@@ -1,11 +1,11 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,14 +31,16 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
@@ -116,6 +118,16 @@ internal fun UniverseToolbar(
                 contentAlignment = Alignment.Center,
             ) {
                 GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
+            }
+            if (!locating) {
+                Box(
+                    Modifier.testTag(
+                        "memory.mode.archive"
+                    ).atlasAction("本星系档案") { changeMode(MemoryDisplayMode.ARCHIVE) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(Glyph.Book, p.ink, size = 20.dp)
+                }
             }
             if (name != null) {
                 Box(
@@ -219,6 +231,85 @@ private fun AtlasModeTabs(mode: MemoryDisplayMode, changeMode: (MemoryDisplayMod
     }
 }
 
+/** The search affordance belongs to the fixed toolbar, never a lazy row. */
+@Composable
+internal fun ArchiveToolbar(
+    query: String,
+    change: (String) -> Unit,
+    count: Int,
+    axisRoot: Boolean = true,
+    review: Boolean = false,
+    onSky: (() -> Unit)? = null,
+    chrome: @Composable BoxScope.() -> Unit = {},
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val expanded = editing || query.isNotEmpty()
+    fun close() {
+        editing = false
+        change("")
+    }
+    BackHandler(enabled = expanded) { close() }
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+        if (!expanded) chrome()
+        Row(
+            Modifier.fillMaxWidth().padding(
+                start = if (axisRoot || expanded) 16.dp else 62.dp,
+                end = if (review || expanded || onSky == null) 12.dp else 60.dp,
+            ).heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (expanded) {
+                val focus = remember { FocusRequester() }
+                AtlasSearchField(
+                    query,
+                    change,
+                    "搜索记忆",
+                    Modifier.weight(1f).focusRequester(focus).testTag("memory.archive.search")
+                )
+                LaunchedEffect(Unit) { if (editing && query.isEmpty()) focus.requestFocus() }
+                Box(
+                    Modifier.testTag("memory.archive.search.close").atlasAction("关闭搜索", ::close),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphIcon(Glyph.Back, p.ink, size = 19.dp)
+                }
+            } else {
+                BoxWithConstraints(Modifier.weight(1f).testTag("memory.mode.archive")) {
+                    val scale = Infoset.env.fontScale
+                    val available = maxWidth
+                    val wide = available >= 166.dp * scale
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        IText(if (review) "整理档案" else "记忆档案", t.section.copy(
+                            fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
+                        ), color = p.ink, maxLines = 2)
+                        if (wide) IText("Archive", t.script.copy(fontSize = 20.sp), color = p.accent, maxLines = 1)
+                        if (available >= 232.dp * scale) IText(count.toString(), t.mono, color = p.ink2, maxLines = 1)
+                    }
+                }
+                if (onSky != null && !review) {
+                    Box(
+                        Modifier.testTag("memory.mode.sky").atlasAction("星图", onSky),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        GlyphIcon(Glyph.Spiral, p.accent, size = 21.dp)
+                    }
+                }
+                Box(
+                    Modifier.testTag("memory.archive.search.open").atlasAction("搜索记忆") { editing = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun AtlasSearchField(
     query: String,
@@ -247,7 +338,7 @@ internal fun AtlasSearchField(
         textStyle = t.title.copy(color = p.ink),
         cursorBrush = SolidColor(p.accent),
         interactionSource = source,
-        modifier = modifier.fillMaxWidth().focusRing(focused, shape).then(surface)
+        modifier = modifier.fillMaxWidth().then(surface)
             .heightIn(min = 48.dp).semantics { contentDescription = hint },
         decorationBox = { field ->
             Row(
@@ -344,9 +435,6 @@ internal fun ObservationReadout(
     onReview: () -> Unit,
     onRecent: () -> Unit,
     modifier: Modifier = Modifier,
-    watchLabel: String? = null,
-    watchKind: UniverseEventKind? = null,
-    onWatch: () -> Unit = {},
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -363,46 +451,33 @@ internal fun ObservationReadout(
         modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.End,
     ) {
-        if (review > 0 || recent > 0) {
-            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (review > 0) {
-                    QuietAction(
-                        "待整理 $review",
-                        onReview,
-                        Modifier.heightIn(min = 48.dp).testTag("memory.universe.review.count"),
-                    )
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IText(footer, t.mono, Modifier.weight(1f).testTag("memory.universe.footer"), color = p.ink2)
+            if (review > 0) {
+                Row(
+                    Modifier.testTag("memory.universe.review.count").atlasAction("待整理星系 $review 个", onReview),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    GlyphIcon(Glyph.Book, p.accent, size = 18.dp)
+                    IText(review.toString(), t.mono, color = p.accent)
                 }
-                if (watchLabel != null) {
-                    val shape = RoundedCornerShape(24.dp)
-                    Row(
-                        Modifier.testTag("memory.phenomena.watch")
-                            .atlasAction(watchLabel, onWatch)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(p.accent.copy(alpha = .22f), p.steel.copy(alpha = .08f))
-                                ),
-                                shape,
-                            )
-                            .border(.75.dp, p.accent.copy(alpha = .40f), shape)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        PhenomenonGlyph(watchKind)
-                        IText(watchLabel, t.action, color = p.ink)
-                    }
-                }
-                if (recent > 0) {
-                    QuietAction(
-                        "最近天象 · $recent",
-                        onRecent,
-                        Modifier.heightIn(min = 48.dp).testTag("memory.phenomena.recent"),
-                        color = p.ink2,
-                    )
+            }
+            if (recent > 0) {
+                Row(
+                    Modifier.testTag("memory.phenomena.recent").atlasAction("最近天象 $recent 条", onRecent),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PhenomenonGlyph(UniverseEventKind.COMET)
+                    IText(recent.toString(), t.mono, color = p.ink)
                 }
             }
         }
-        IText(footer, t.mono, Modifier.fillMaxWidth().testTag("memory.universe.footer"), color = p.ink2)
         if (jankMessage != null) IText(jankMessage, t.label, Modifier.fillMaxWidth(), color = p.ink2)
     }
 }

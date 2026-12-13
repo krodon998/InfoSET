@@ -1,18 +1,9 @@
 package me.rerere.rikkahub
 
-import me.rerere.rikkahub.data.opening.OpeningSceneResolver
-import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
-import me.rerere.rikkahub.data.opening.OpeningDestination
-import me.rerere.rikkahub.data.opening.shouldShowOpening
-import me.rerere.rikkahub.data.datastore.InfoSetMode
-import me.rerere.rikkahub.data.datastore.defaultOpeningDestination
-import me.rerere.rikkahub.data.datastore.effectiveModes
-import me.rerere.rikkahub.data.datastore.infoSetMode
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -24,16 +15,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,25 +35,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.net.toUri
@@ -70,14 +60,9 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
-import androidx.navigation3.runtime.rememberDecoratedNavEntries
-import me.rerere.rikkahub.ui.pages.software.SetAxis
-import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
-import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
-import me.rerere.rikkahub.data.repository.ConversationRepository
-import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
@@ -89,36 +74,45 @@ import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.svg.SvgDecoder
-import me.rerere.ui.toast.Toaster
-import me.rerere.ui.toast.rememberToasterState
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.datastore.InfoSetMode
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.defaultOpeningDestination
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.infoSetMode
 import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
-import me.rerere.rikkahub.data.repository.MediaCreationRepository
+import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
+import me.rerere.rikkahub.data.opening.OpeningDestination
+import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
+import me.rerere.rikkahub.data.opening.OpeningSceneResolver
+import me.rerere.rikkahub.data.opening.shouldShowOpening
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
-import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.service.AppDiagnosticCenter
+import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
-import me.rerere.rikkahub.ui.components.ui.TTSController
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
+import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalSharedTransitionScope
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.ui.context.LocalToaster
-import me.rerere.rikkahub.ui.context.isPresentationRoot
 import me.rerere.rikkahub.ui.context.Navigator
+import me.rerere.rikkahub.ui.context.isPresentationRoot
 import me.rerere.rikkahub.ui.context.rebuiltCrossAppStack
 import me.rerere.rikkahub.ui.hooks.readStringPreference
-import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
 import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.pages.assistant.AssistantPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantBasicPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailPage
@@ -134,27 +128,16 @@ import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
-import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
-import me.rerere.rikkahub.ui.pages.software.ConverterOpening
-import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
-import me.rerere.rikkahub.ui.pages.software.MomentPage
-import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
-import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
-import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
 import me.rerere.rikkahub.ui.pages.extensions.skills.SkillDetailPage
-import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
-import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorPage
 import me.rerere.rikkahub.ui.pages.extensions.skills.SkillsPage
-import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceFileEditorPage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceSshEditorPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
-import me.rerere.workspace.WorkspaceStorageArea
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
 import me.rerere.rikkahub.ui.pages.home.ActivityDetailPage
@@ -165,54 +148,71 @@ import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxSettingsPage
-import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
+import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
+import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorPage
+import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
+import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
-import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivitySettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
+import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
-import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
 import me.rerere.rikkahub.ui.pages.setting.RecoverySchedulerPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesGeneralPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNetworkPage
-import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesUIPage
-import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
+import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
 import me.rerere.rikkahub.ui.pages.setting.SettingDonatePage
 import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
+import me.rerere.rikkahub.ui.pages.setting.SettingMediaPage
+import me.rerere.rikkahub.ui.pages.setting.SettingMediaProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelRoutingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesGeneralPage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNetworkPage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesNotificationPage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesPage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesThemePage
+import me.rerere.rikkahub.ui.pages.setting.SettingPreferencesUIPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
-import me.rerere.rikkahub.ui.pages.setting.SettingMediaPage
-import me.rerere.rikkahub.ui.pages.setting.SettingMediaProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
+import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
-import me.rerere.rikkahub.ui.pages.stats.StatsPage
+import me.rerere.rikkahub.ui.pages.software.ConverterOpening
+import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
+import me.rerere.rikkahub.ui.pages.software.MomentPage
+import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
+import me.rerere.rikkahub.ui.pages.software.SetAxis
+import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
+import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
+import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
+import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
+import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
+import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
-import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import me.rerere.rikkahub.utils.CrashHandler
 import me.rerere.rikkahub.utils.openUsageAccessSettings
+import me.rerere.ui.toast.Toaster
+import me.rerere.ui.toast.rememberToasterState
+import me.rerere.workspace.WorkspaceStorageArea
 import okhttp3.OkHttpClient
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
+import android.graphics.Color as AndroidColor
 
 private const val TAG = "RouteActivity"
 private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATING_CONVERSATION"
@@ -261,9 +261,13 @@ class RouteActivity : ComponentActivity() {
     private var darkStatusBarIcons: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT) { resources ->
-            darkStatusBarIcons?.not() ?:
-                ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.auto(
+            AndroidColor.TRANSPARENT,
+            AndroidColor.TRANSPARENT
+        ) { resources ->
+            darkStatusBarIcons?.not()
+                ?: ((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES)
         })
         disableNavigationBarContrast()
         super.onCreate(savedInstanceState)
@@ -355,7 +359,10 @@ class RouteActivity : ComponentActivity() {
                 ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
         }
         if (destination is Screen.Chat && intent.action == ACTION_FLOATING_CONVERSATION) {
-            openSoftwareChat?.let { open -> open(destination); return }
+            openSoftwareChat?.let { open ->
+                open(destination)
+                return
+            }
         }
         if (destination != null && backStack.lastOrNull() != destination) {
             backStack.add(destination)
@@ -437,7 +444,9 @@ class RouteActivity : ComponentActivity() {
                     fun resetOwnedRoot(stack: MutableList<NavKey>, root: NavKey) {
                         val keepFrom = if (Screen.Assistant in stack) {
                             stack.indexOfFirst { it == Screen.Setting || it == Screen.Assistant }
-                        } else -1
+                        } else {
+                            -1
+                        }
                         val managing = if (keepFrom < 0) emptyList() else stack.drop(keepFrom)
                         stack.clear()
                         stack.addAll(listOf(Screen.SoftwareHome, root) + managing)
@@ -461,7 +470,11 @@ class RouteActivity : ComponentActivity() {
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
             while (chatStack.size > 2) chatStack.removeLastOrNull()
-            if (chatStack.size == 1) chatStack.add(chat) else if (chatStack[1] != chat) chatStack[1] = chat
+            if (chatStack.size == 1) {
+                chatStack.add(chat)
+            } else if (chatStack[1] != chat) {
+                chatStack[1] = chat
+            }
             if (axis != SetAxis.CHAT) axisOrigin = axis
             axis = SetAxis.CHAT
         }
@@ -475,20 +488,25 @@ class RouteActivity : ComponentActivity() {
                 this@RouteActivity.finish()
                 return true
             }
-            val atRoot = if (axis == SetAxis.HOME) axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
-                else backStack.size == 2
+            val atRoot = if (axis == SetAxis.HOME) {
+                axisOrigin != null && backStack.lastOrNull() == Screen.SoftwareHome
+            } else {
+                backStack.size == 2
+            }
             if (atRoot) returnFromAxis()
             return atRoot
         }
         LaunchedEffect(axis, backStack.size) {
             if (axis != SetAxis.HOME && backStack.size == 1) {
-                backStack.add(when (axis) {
-                    SetAxis.CHAT -> Screen.SetChatStart
-                    SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
-                    SetAxis.CORE -> Screen.Habitat
-                    SetAxis.ARMILLARY -> Screen.SetArmillary
-                    SetAxis.HOME -> return@LaunchedEffect
-                })
+                backStack.add(
+                    when (axis) {
+                        SetAxis.CHAT -> Screen.SetChatStart
+                        SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
+                        SetAxis.CORE -> Screen.Habitat
+                        SetAxis.ARMILLARY -> Screen.SetArmillary
+                        SetAxis.HOME -> return@LaunchedEffect
+                    }
+                )
                 returnFromAxis()
             }
         }
@@ -512,7 +530,7 @@ class RouteActivity : ComponentActivity() {
 
         val activeScreen = backStack.lastOrNull()
         val observation = when (activeScreen) {
-            is Screen.AssistantMemory -> !activeScreen.management
+            is Screen.AssistantMemory, is Screen.MemoryFile, is Screen.MemoryRecallInspector -> true
             Screen.DaddyHome, Screen.SetCore, Screen.RecoveryScheduler, is Screen.RuntimeTaskCost -> true
             else -> false
         }
@@ -550,33 +568,37 @@ class RouteActivity : ComponentActivity() {
             return incoming togetherWith outgoing
         }
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText) {
-        SharedTransitionLayout {
-            CompositionLocalProvider(
-                LocalNavController provides Navigator(backStack, onOriginPopped = { originId ->
-                    lifecycleScope.launch {
-                        navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
-                    }
-                }, onSurfaceBack = ::returnFromAxisRoot, onOpenChatSurface = if (inSet) ({ chat ->
-                    selectSoftwareChat(chat)
-                    true
-                }) else null),
-                LocalSharedTransitionScope provides this,
-                LocalSettings provides settings,
-                LocalToaster provides toastState,
-                LocalTTSState provides tts,
-                LocalASRState provides asr,
-            ) {
-                TTSController()
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .semantics { testTagsAsResourceId = true }
-                        .background(MaterialTheme.colorScheme.background)
+            SharedTransitionLayout {
+                CompositionLocalProvider(
+                    LocalNavController provides Navigator(backStack, onOriginPopped = { originId ->
+                        lifecycleScope.launch {
+                            navigationOriginRepository.complete(originId, INFOSET_USER_ACTOR_ID)
+                        }
+                    }, onSurfaceBack = ::returnFromAxisRoot, onOpenChatSurface = if (inSet) {
+                        ({ chat ->
+                            selectSoftwareChat(chat)
+                            true
+                        })
+                    } else {
+                        null
+                    }),
+                    LocalSharedTransitionScope provides this,
+                    LocalSettings provides settings,
+                    LocalToaster provides toastState,
+                    LocalTTSState provides tts,
+                    LocalASRState provides asr,
                 ) {
-                    val provider = entryProvider<NavKey> {
+                    TTSController()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .semantics { testTagsAsResourceId = true }
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        val provider = entryProvider<NavKey> {
                             entry<Screen.LockScreen>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                                    + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
                                 val mainLaunch = intent.action == Intent.ACTION_MAIN || intent.action == null
                                 val openingFrequency = settings.infoOsSettings.opening.displayFrequency
@@ -596,10 +618,14 @@ class RouteActivity : ComponentActivity() {
                                     ?.takeIf { it.infoSetMode() in enabledModes }
                                     ?: enabledModes.defaultOpeningDestination()
                                 var directWorld by rememberSaveable(openingFrequency, directMode, enabledModes) {
-                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.WORLD)
+                                    mutableStateOf(
+                                        mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.WORLD
+                                    )
                                 }
                                 var requestSoftware by rememberSaveable(openingFrequency, directMode, enabledModes) {
-                                    mutableStateOf(mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.SOFTWARE)
+                                    mutableStateOf(
+                                        mainLaunch && !showOpeningOnLaunch && directMode == OpeningDestination.SOFTWARE
+                                    )
                                 }
                                 LaunchedEffect(opening, openingFrequency, today) {
                                     if (opening && openingFrequency == OpeningDisplayFrequency.DAILY_FIRST) {
@@ -657,7 +683,10 @@ class RouteActivity : ComponentActivity() {
                                     }
                                     if ((opening || directWorld || holdHorizon) && !settings.init) {
                                         val resolver = koinInject<OpeningSceneResolver>()
-                                        val config = rememberSaveable(openingEntry) { resolver.resolve(settings.infoOsSettings.opening) }
+                                        val config =
+                                            rememberSaveable(
+                                                openingEntry
+                                            ) { resolver.resolve(settings.infoOsSettings.opening) }
                                         if (opening) {
                                             androidx.compose.runtime.DisposableEffect(config) {
                                                 openingDarkIcons = config.timeOfDay == "day"
@@ -670,13 +699,13 @@ class RouteActivity : ComponentActivity() {
                                                 startInWorld = directWorld,
                                                 enabledModes = enabledModes,
                                                 onChoose = { software ->
-                                                if (opening || directWorld) {
-                                                    directWorld = false
-                                                    holdHorizon = software
-                                                    requestSoftware = software
-                                                    opening = false
-                                                }
-                                            },
+                                                    if (opening || directWorld) {
+                                                        directWorld = false
+                                                        holdHorizon = software
+                                                        requestSoftware = software
+                                                        opening = false
+                                                    }
+                                                },
                                             )
                                         }
                                     }
@@ -684,8 +713,8 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.Desktop>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                                    + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
                                 InfoSetDesktopPage(
                                     modifier = Modifier.testTag("infoset.desktop.root"),
@@ -709,7 +738,12 @@ class RouteActivity : ComponentActivity() {
                                             backStack.add(Screen.AssistantMemory(settings.assistantId.toString()))
                                         }
                                     },
-                                    onOpenHabitat = { if (backStack.lastOrNull() == Screen.Desktop) backStack.add(Screen.Habitat) },
+                                    onOpenHabitat = {
+                                        if (backStack.lastOrNull() ==
+                                            Screen.Desktop) {
+                                            backStack.add(Screen.Habitat)
+                                        }
+                                    },
                                     onOpenMailbox = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Mailbox)
@@ -736,16 +770,28 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         },
                                         onOpenMailbox = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.Mailbox)
+                                            }
                                         },
                                         onOpenMoments = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SetMoments)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.SetMoments)
+                                            }
                                         },
                                         onOpenMoment = { id ->
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.SoftwareMoment(id))
+                                            }
                                         },
                                         onOpenMomentFrom = { id, source ->
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id, source))
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.SoftwareMoment(id, source))
+                                            }
                                         },
                                         onOpenConversation = { id ->
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
@@ -753,16 +799,28 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         },
                                         onOpenLetter = { id ->
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.MailboxLetter(id))
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.MailboxLetter(id))
+                                            }
                                         },
                                         onOpenActivity = { id ->
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.ActivityDetail(id))
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.ActivityDetail(id))
+                                            }
                                         },
                                         onOpenPending = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.CrossAppOperations)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.CrossAppOperations)
+                                            }
                                         },
                                         onOpenRuntime = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.DaddyHome)
+                                            }
                                         },
                                         onOpenArmillary = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
@@ -771,7 +829,10 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         },
                                         onOpenSettings = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Setting)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.Setting)
+                                            }
                                         },
                                         onOpenChat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
@@ -786,7 +847,10 @@ class RouteActivity : ComponentActivity() {
                                             }
                                         },
                                         onOpenDaddyHome = {
-                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
+                                            if (backStack.lastOrNull() ==
+                                                Screen.SoftwareHome) {
+                                                backStack.add(Screen.DaddyHome)
+                                            }
                                         },
                                     )
                                 }
@@ -803,8 +867,15 @@ class RouteActivity : ComponentActivity() {
                                 NavObjectContinuity {
                                     MomentPage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                        onOpenMoment = { id, source -> backStack.add(Screen.SoftwareMoment(id, source)) },
-                                        onOpenChat = { axisOrigin = axis; axis = SetAxis.CHAT },
+                                        onOpenMoment = { id, source ->
+                                            backStack.add(
+                                                Screen.SoftwareMoment(id, source)
+                                            )
+                                        },
+                                        onOpenChat = {
+                                            axisOrigin = axis
+                                            axis = SetAxis.CHAT
+                                        },
                                         onOpenHabitat = { backStack.add(Screen.Habitat) },
                                         onOpenMailbox = { backStack.add(Screen.Mailbox) },
                                     )
@@ -815,11 +886,14 @@ class RouteActivity : ComponentActivity() {
                             // (shared objects); back / predictive back reverses the same transition.
                             entry<Screen.SoftwareMoment>(
                                 metadata = NavDisplay.transitionSpec {
-                                    fadeIn(tween(if (systemReducedMotion()) 0 else 200)) togetherWith ExitTransition.KeepUntilTransitionsFinished
+                                    fadeIn(tween(if (systemReducedMotion()) 0 else 200)) togetherWith
+                                        ExitTransition.KeepUntilTransitionsFinished
                                 } + NavDisplay.popTransitionSpec {
-                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                    EnterTransition.None togetherWith
+                                        fadeOut(tween(if (systemReducedMotion()) 0 else 280))
                                 } + NavDisplay.predictivePopTransitionSpec {
-                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                    EnterTransition.None togetherWith
+                                        fadeOut(tween(if (systemReducedMotion()) 0 else 280))
                                 }
                             ) { key ->
                                 NavObjectContinuity {
@@ -871,10 +945,13 @@ class RouteActivity : ComponentActivity() {
                                 })
                             }
                             entry<Screen.Habitat> {
-                                me.rerere.rikkahub.ui.pages.home.HabitatPage(isAxisRoot = axis == SetAxis.CORE && backStack.size == 2)
+                                me.rerere.rikkahub.ui.pages.home.HabitatPage(isAxisRoot =
+                                    axis == SetAxis.CORE && backStack.size == 2)
                             }
                             entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
-                            entry<Screen.HabitatMaintenance> { me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage() }
+                            entry<Screen.HabitatMaintenance> {
+                                me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage()
+                            }
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
@@ -893,27 +970,40 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Chat>(
                                 metadata = mapOf(CHAT_SURFACE to true) + NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true)
+                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
+                                            CHAT_SURFACE
+                                        ) != true) {
                                         softwareTransition(back = false)
-                                    else if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null)
-                                        androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
-                                    else fadeIn() togetherWith fadeOut()
-                                }
-                                    + NavDisplay.popTransitionSpec {
-                                        if (inSet && targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true)
+                                    } else if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        androidx.compose.animation.EnterTransition.None togetherWith
+                                            androidx.compose.animation.ExitTransition.None
+                                    } else {
+                                        fadeIn() togetherWith fadeOut()
+                                    }
+                                } +
+                                    NavDisplay.popTransitionSpec {
+                                        if (inSet &&
+                                            targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true) {
                                             softwareTransition(back = true)
-                                        else fadeIn() togetherWith fadeOut()
+                                        } else {
+                                            fadeIn() togetherWith fadeOut()
+                                        }
                                     }
                             ) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
                                 var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
-                                val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in backStack) ({ id, message ->
-                                    if (backStack.lastOrNull() == key) {
-                                        returnedFromMoment = true
-                                        originMessage = message
-                                        backStack.add(Screen.SoftwareMoment(id, "chat"))
-                                    }
-                                }) else null
+                                val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in
+                                    backStack) {
+                                    ({ id, message ->
+                                        if (backStack.lastOrNull() == key) {
+                                            returnedFromMoment = true
+                                            originMessage = message
+                                            backStack.add(Screen.SoftwareMoment(id, "chat"))
+                                        }
+                                    })
+                                } else {
+                                    null
+                                }
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
@@ -922,12 +1012,23 @@ class RouteActivity : ComponentActivity() {
                                         files = key.files.map { it.toUri() },
                                         pagedTimeline = Screen.SoftwareHome in backStack &&
                                             (key.unifiedTimeline ||
-                                                Uuid.parse(key.id) == softwarePrimaryConversationId(settings.assistantId)),
+                                                Uuid.parse(key.id) ==
+                                                softwarePrimaryConversationId(settings.assistantId)),
                                         nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
-                                        messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        messageId = key.messageId?.takeUnless { returnedFromMoment }?.let {
+                                            Uuid.parse(
+                                                it
+                                            )
+                                        },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
                                         onMomentOriginHandled = { originMessage = null },
-                                        momentOrigin = originMessage?.takeIf { backStack.lastOrNull() == key }?.let { Uuid.parse(it) },
+                                        momentOrigin = originMessage?.takeIf {
+                                            backStack.lastOrNull() == key
+                                        }?.let {
+                                            Uuid.parse(
+                                                it
+                                            )
+                                        },
                                     )
                                 }
                             }
@@ -990,22 +1091,34 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.AssistantMemory>(
                                 metadata = NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true)
+                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
+                                            CHAT_SURFACE
+                                        ) == true) {
                                         softwareTransition(back = false)
-                                    else EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
                                 } + NavDisplay.popTransitionSpec {
-                                    if (inSet && targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true)
+                                    if (inSet && targetState.entries.lastOrNull()?.metadata?.get(
+                                            CHAT_SURFACE
+                                        ) == true) {
                                         softwareTransition(back = true)
-                                    else EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    }
                                 }
                             ) { key ->
-                                if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
+                                if (axis != SetAxis.MEMORY ||
+                                    (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
                                     AssistantMemoryPage(
-                                        key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY },
+                                        key.id,
+                                        selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY },
                                         management = key.management,
                                         isAxisRoot = axis == SetAxis.MEMORY && !key.management && backStack.size == 2,
                                     )
-                                } else Text("记忆来源暂不可用")
+                                } else {
+                                    Text("记忆来源暂不可用")
+                                }
                             }
 
                             entry<Screen.MemoryFile> { key ->
@@ -1018,7 +1131,9 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.MemoryRecallInspector> { key ->
                                 if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
                                     MemoryRecallInspectorPage(memoryId = key.memoryId)
-                                } else Text("记忆来源暂不可用")
+                                } else {
+                                    Text("记忆来源暂不可用")
+                                }
                             }
 
                             entry<Screen.AssistantRequest> { key ->
@@ -1109,9 +1224,9 @@ class RouteActivity : ComponentActivity() {
 
                             // 从会话列表展开（容器变换），页面本身只做淡入淡出，避免和平移打架
                             entry<Screen.MediaCreation>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                                    + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
-                                    + NavDisplay.predictivePopTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() } +
+                                    NavDisplay.predictivePopTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
                                 MediaCreationPage(key.id)
                             }
@@ -1277,141 +1392,158 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Stats> {
                                 StatsPage()
                             }
-                    }
-                    val entries = stacks.mapValues { (tab, stack) ->
-                        androidx.compose.runtime.key(tab) {
-                            rememberDecoratedNavEntries(stack, listOf(
-                                rememberSaveableStateHolderNavEntryDecorator(),
-                                rememberViewModelStoreNavEntryDecorator()
-                            ), provider)
                         }
-                    }
-                    val shellEntries = entries.getValue(SetAxis.HOME)
-                    // Predictive back paints the preceding entry before it commits the navigation.
-                    // Put the real directory underneath a surface opened from its globe.
-                    val directoryEntries = if (axisOrigin == SetAxis.ARMILLARY && axis != SetAxis.ARMILLARY)
-                        entries.getValue(SetAxis.ARMILLARY).drop(1) else emptyList()
-                    val visibleEntries = when {
-                        axis != SetAxis.HOME -> shellEntries + directoryEntries + entries.getValue(axis).drop(1)
-                        directoryEntries.isNotEmpty() -> {
-                            val home = shellStack.indexOf(Screen.SoftwareHome).coerceAtLeast(0)
-                            shellEntries.take(home) + directoryEntries + shellEntries.drop(home)
+                        val entries = stacks.mapValues { (tab, stack) ->
+                            androidx.compose.runtime.key(tab) {
+                                rememberDecoratedNavEntries(stack, listOf(
+                                    rememberSaveableStateHolderNavEntryDecorator(),
+                                    rememberViewModelStoreNavEntryDecorator()
+                                ), provider)
+                            }
                         }
-                        else -> shellEntries
-                    }
-                    val primaryVisible = inSet && when (axis) {
-                        SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
-                        SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
-                        SetAxis.MEMORY -> backStack.size == 2 && (activeScreen as? Screen.AssistantMemory)?.management == false
-                        SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
-                        SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
-                    }
-                    SetAxisFrame(axis, primaryVisible, { target ->
-                        axisOrigin = null
-                        axis = target
-                    }) {
-                        NavDisplay(
-                            entries = visibleEntries,
-                            modifier = Modifier.fillMaxSize(),
-                            // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
-                            onBack = {
-                                if (!returnFromAxisRoot() && backStack.size > 1) {
-                                    if (backStack.lastOrNull().isPresentationRoot()) {
-                                        shellUnlocked = false
-                                    }
-                                    val removed = backStack.removeLastOrNull()
-                                    if (removed is Screen.CrossAppRoute) {
-                                        lifecycleScope.launch {
-                                            navigationOriginRepository.complete(
-                                                removed.originId,
-                                                INFOSET_USER_ACTOR_ID,
-                                            )
+                        val shellEntries = entries.getValue(SetAxis.HOME)
+                        // Predictive back paints the preceding entry before it commits the navigation.
+                        // Put the real directory underneath a surface opened from its globe.
+                        val directoryEntries = if (axisOrigin == SetAxis.ARMILLARY && axis != SetAxis.ARMILLARY) {
+                            entries.getValue(SetAxis.ARMILLARY).drop(1)
+                        } else {
+                            emptyList()
+                        }
+                        val visibleEntries = when {
+                            axis != SetAxis.HOME -> shellEntries + directoryEntries + entries.getValue(axis).drop(1)
+                            directoryEntries.isNotEmpty() -> {
+                                val home = shellStack.indexOf(Screen.SoftwareHome).coerceAtLeast(0)
+                                shellEntries.take(home) + directoryEntries + shellEntries.drop(home)
+                            }
+                            else -> shellEntries
+                        }
+                        val primaryVisible = inSet && when (axis) {
+                            SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
+                            SetAxis.CHAT -> backStack.size == 2 &&
+                                (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
+                            SetAxis.MEMORY -> backStack.size == 2 &&
+                                (activeScreen as? Screen.AssistantMemory)?.management == false
+                            SetAxis.CORE -> backStack.size == 2 && activeScreen == Screen.Habitat
+                            SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
+                        }
+                        SetAxisFrame(axis, primaryVisible, { target ->
+                            axisOrigin = null
+                            axis = target
+                        }) {
+                            NavDisplay(
+                                entries = visibleEntries,
+                                modifier = Modifier.fillMaxSize(),
+                                // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
+                                onBack = {
+                                    if (!returnFromAxisRoot() && backStack.size > 1) {
+                                        if (backStack.lastOrNull().isPresentationRoot()) {
+                                            shellUnlocked = false
+                                        }
+                                        val removed = backStack.removeLastOrNull()
+                                        if (removed is Screen.CrossAppRoute) {
+                                            lifecycleScope.launch {
+                                                navigationOriginRepository.complete(
+                                                    removed.originId,
+                                                    INFOSET_USER_ACTOR_ID,
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            },
-                            transitionSpec = {
-                                if (inSet) softwareTransition(back = false)
-                                else if (backStack.size == 1) fadeIn() togetherWith fadeOut()
-                                else {
-                                    slideInHorizontally { it } togetherWith
-                                        slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
-                                }
-                            },
-                            popTransitionSpec = {
-                                if (inSet) softwareTransition(back = true)
-                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                    slideOutHorizontally { it }
-                            },
-                            predictivePopTransitionSpec = {
-                                if (inSet) softwareTransition(back = true)
-                                else slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                    slideOutHorizontally { it }
-                            },
-                        )
-                    }
-                    if (BuildConfig.DEBUG && backStack.lastOrNull() !in setOf(
-                            Screen.LockScreen,
-                            Screen.Desktop,
-                            Screen.SoftwareHome,
-                        )
-                    ) {
-                        Text(
-                            text = "[开发模式]",
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = migrationState is MigrationState.Migrating,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        val state = migrationState as? MigrationState.Migrating
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
-                            contentAlignment = Alignment.Center
+                                },
+                                transitionSpec = {
+                                    if (inSet) {
+                                        softwareTransition(back = false)
+                                    } else if (backStack.size == 1) {
+                                        fadeIn() togetherWith fadeOut()
+                                    } else {
+                                        slideInHorizontally { it } togetherWith
+                                            slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
+                                    }
+                                },
+                                popTransitionSpec = {
+                                    if (inSet) {
+                                        softwareTransition(back = true)
+                                    } else {
+                                        slideInHorizontally { -it / 2 } + scaleIn(
+                                            initialScale = 0.7f
+                                        ) + fadeIn() togetherWith
+                                            slideOutHorizontally { it }
+                                    }
+                                },
+                                predictivePopTransitionSpec = {
+                                    if (inSet) {
+                                        softwareTransition(back = true)
+                                    } else {
+                                        slideInHorizontally { -it / 2 } + scaleIn(
+                                            initialScale = 0.7f
+                                        ) + fadeIn() togetherWith
+                                            slideOutHorizontally { it }
+                                    }
+                                },
+                            )
+                        }
+                        if (BuildConfig.DEBUG && backStack.lastOrNull() !in setOf(
+                                Screen.LockScreen,
+                                Screen.Desktop,
+                                Screen.SoftwareHome,
+                            )
                         ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            Text(
+                                text = "[开发模式]",
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 4.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+                            )
+                        }
+                        AnimatedVisibility(
+                            visible = migrationState is MigrationState.Migrating,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            val state = migrationState as? MigrationState.Migrating
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
+                                contentAlignment = Alignment.Center
                             ) {
-                                CircularProgressIndicator()
-                                Text(
-                                    text = stringResource(R.string.db_migrating),
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                if (state != null) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    CircularProgressIndicator()
                                     Text(
-                                        text = "v${state.from} → v${state.to}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = stringResource(R.string.db_migrating),
+                                        style = MaterialTheme.typography.bodyLarge
                                     )
+                                    if (state != null) {
+                                        Text(
+                                            text = "v${state.from} → v${state.to}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
+                        Toaster(
+                            state = toastState,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                        )
+                        ErrorCardsDisplay(
+                            errors = diagnostics,
+                            onDismissError = diagnosticCenter::dismiss,
+                            onClearAllErrors = diagnosticCenter::clearAll,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .zIndex(100f),
+                        )
                     }
-                    Toaster(
-                        state = toastState,
-                        modifier = Modifier.align(Alignment.TopCenter),
-                    )
-                    ErrorCardsDisplay(
-                        errors = diagnostics,
-                        onDismissError = diagnosticCenter::dismiss,
-                        onClearAllErrors = diagnosticCenter::clearAll,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .zIndex(100f),
-                    )
                 }
             }
-        }
         }
     }
 }
@@ -1427,10 +1559,15 @@ sealed interface Screen : NavKey {
     data object SoftwareHome : Screen
 
     @Serializable data object SetChatStart : Screen
+
     @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
+
     @Serializable data object Todo : Screen
+
     @Serializable data object SetMoments : Screen
+
     @Serializable data object SetCore : Screen
+
     @Serializable data object SetArmillary : Screen
 
     @Serializable
@@ -1484,8 +1621,13 @@ sealed interface Screen : NavKey {
     ) : Screen
 
     @Serializable
-    data class HistoryReader(val conversationId: String, val title: String,
-        val nodeId: String? = null, val messageId: String? = null, val partId: String? = null) : Screen
+    data class HistoryReader(
+        val conversationId: String,
+        val title: String,
+        val nodeId: String? = null,
+        val messageId: String? = null,
+        val partId: String? = null
+    ) : Screen
 
     @Serializable
     data class ShareHandler(val text: String, val streamUri: String? = null) : Screen

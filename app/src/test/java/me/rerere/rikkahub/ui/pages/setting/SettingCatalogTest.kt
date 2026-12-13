@@ -7,6 +7,21 @@ import org.junit.Test
 
 class SettingCatalogTest {
     @Test
+    fun fontControlsAndLegacyShortcutsLeadToFontSettings() {
+        val font = listOf(R.string.settings, R.string.infoos_settings_display_brightness, R.string.infoos_settings_font)
+        for (word in listOf("字体大小", "文字大小", "字号", "聊天字体", "导入字体", "TTF", "text size")) {
+            val hit = SettingCatalog.search(word) { "" }.first()
+            assertEquals(SettingDestination.FONT, hit.destination)
+            assertEquals(font, hit.breadcrumbRes)
+        }
+        assertEquals("interface.font_size", SettingCatalog.recentEntry("infoos.text_size")?.id)
+        assertEquals("interface.custom_font", SettingCatalog.recentEntry("infoos.custom_font")?.id)
+        for (word in listOf("上下文压缩", "压缩阈值", "token阈值")) {
+            assertEquals(SettingDestination.MEMORY, SettingCatalog.search(word) { "" }.first().destination)
+        }
+    }
+
+    @Test
     fun everyEntryHasUniqueStableIdentityAndDestination() {
         val entries = SettingCatalog.entries
 
@@ -87,9 +102,14 @@ class SettingCatalogTest {
             "theme.amoled" to listOf(settings, display, R.string.setting_page_preferences_theme),
             "interface.background_effect" to listOf(settings, display, R.string.setting_page_preferences_ui),
             "interface.background_effect_type" to listOf(settings, display, R.string.setting_page_preferences_ui),
-            "general.voice_listen" to listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
-            "extensions.mode_injections" to listOf(settings, R.string.infoos_settings_apps_services,
-                R.string.setting_page_extensions, R.string.extensions_page_prompts),
+            "general.voice_listen" to
+                listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
+            "extensions.mode_injections" to listOf(
+                settings,
+                R.string.infoos_settings_apps_services,
+                R.string.setting_page_extensions,
+                R.string.extensions_page_prompts
+            ),
         )
         val entries = SettingCatalog.entries.associateBy { it.id }
         routes.forEach { (id, path) -> assertEquals(id, path, entries.getValue(id).breadcrumbRes) }

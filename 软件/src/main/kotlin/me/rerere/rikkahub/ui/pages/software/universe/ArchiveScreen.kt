@@ -25,7 +25,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -64,7 +63,6 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
-import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import java.time.Instant
 import java.time.ZoneId
@@ -95,6 +93,8 @@ internal fun ArchiveScreen(
     listState: LazyListState = rememberLazyListState(),
     restoreRow: AtlasAddress? = null,
     onReviewVisible: (Boolean) -> Unit = {},
+    hostedToolbar: Boolean = false,
+    firstGalaxyId: String? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -167,204 +167,183 @@ internal fun ArchiveScreen(
             }
 
     Box(modifier.fillMaxSize().cataloguePaper(p)) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
-        ) {
-            item("archive-title") {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (density.fontScale <= 1.3f && state.searchQuery.isEmpty()) {
-                        Column(Modifier.weight(1f)) {
-                            IText("记忆档案", t.title, color = p.ink)
-                            IText("${state.visibleAtomIds.size} 条", t.mono, color = p.ink2)
+        Column(Modifier.fillMaxSize()) {
+            if (!hostedToolbar) ArchiveToolbar(state.searchQuery, onSearchQueryChange, state.visibleAtomIds.size)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = bottom),
+            ) {
+                item("archive-filters") {
+                    FlowRow(
+                        Modifier.fillMaxWidth().selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ArchiveFilter.entries.forEach { filter ->
+                            CatalogueFilter(filter, state.currentFilter == filter) { onFilterChange(filter) }
                         }
                     }
-                    AtlasSearchField(
-                        state.searchQuery,
-                        onSearchQueryChange,
-                        "搜索记忆",
-                        Modifier.weight(1.2f).testTag("memory.archive.search"),
-                    )
-                }
-                if (density.fontScale > 1.3f && state.searchQuery.isEmpty()) {
-                    CatalogueMasthead(state.visibleAtomIds.size)
-                }
-            }
-            item("archive-filters") {
-                FlowRow(
-                    Modifier.fillMaxWidth().selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    ArchiveFilter.entries.forEach { filter ->
-                        CatalogueFilter(filter, state.currentFilter == filter) { onFilterChange(filter) }
-                    }
-                }
-            }
-
-            val groups = state.preparedGroups
-            val empty = when {
-                state.searchQuery.isNotBlank() && state.searchRows.isEmpty() -> "没有匹配的记忆"
-                state.searchQuery.isNotBlank() -> null
-                groups.active.isNotEmpty() || groups.review.isNotEmpty() ||
-                    groups.archived.isNotEmpty() || groups.drifting.isNotEmpty() -> null
-                state.currentFilter == ArchiveFilter.ALL -> "这里还没有记忆"
-                else -> "这个分类里还没有记忆"
-            }
-            if (empty != null && actionError.isNullOrBlank()) {
-                item("archive-empty") { IText(empty, t.body, Modifier.padding(vertical = 24.dp), color = p.ink2) }
-            }
-
-            actionError?.takeIf(String::isNotBlank)?.let { message ->
-                item("archive-error") {
-                    IText(
-                        message,
-                        t.bodySmall,
-                        color = p.signal,
-                        modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .testTag("memory.archive.error"),
-                    )
-                }
-            }
-
-            if (state.searchQuery.isNotBlank()) {
-                item("archive-search-header") {
-                    ArchiveSectionHeader(
-                        title = "搜索结果",
-                        meta = "${state.searchRows.size} 条",
-                    )
-                }
-                items(
-                    items = state.searchRows,
-                    key = { "search-${it.atom.id}" },
-                ) { row ->
-                    ArchiveAtomRowView(
-                        row = row,
-                        restoreRow = restoreRow,
-                        selected = row.atom.id in state.selectedAtomIds,
-                        selectionMode = selectionMode,
-                        onClick = { openRow(row) },
-                        onLongClick = { onToggleSelection(row) },
-                    )
-                }
-            } else {
-                state.preparedGroups.active.forEach { group ->
-                    item("active-header-${group.galaxy.id}") {
-                        ActiveGalaxyHeader(group)
-                    }
-                    items(
-                        items = group.rows,
-                        key = { "atom-${group.galaxy.id}-${it.atom.id}" },
-                    ) { row ->
-                        ArchiveAtomRowView(
-                            row = row,
-                            restoreRow = restoreRow,
-                            selected = row.atom.id in state.selectedAtomIds,
-                            selectionMode = selectionMode,
-                            onClick = { openRow(row) },
-                            onLongClick = { onToggleSelection(row) },
-                        )
-                    }
                 }
 
-                if (state.preparedGroups.review.isNotEmpty()) {
-                    item("review-section") {
-                        ArchiveSectionHeader(
-                            title = "历史 / 待整理 Galaxy",
-                            meta = "${state.preparedGroups.review.size} 个",
-                        )
-                    }
-                    items(
-                        items = state.preparedGroups.review,
-                        key = { "review-${it.galaxy.id}" },
-                    ) { group ->
-                        ReviewGalaxyRow(
-                            group = group,
-                            onClick = { reviewDetail = group },
-                        )
-                    }
+                val groups = state.preparedGroups
+                val empty = when {
+                    state.searchQuery.isNotBlank() && state.searchRows.isEmpty() -> "没有匹配的记忆"
+                    state.searchQuery.isNotBlank() -> null
+                    groups.active.isNotEmpty() || groups.review.isNotEmpty() ||
+                        groups.archived.isNotEmpty() || groups.drifting.isNotEmpty() -> null
+                    state.currentFilter == ArchiveFilter.ALL -> "这里还没有记忆"
+                    else -> "这个分类里还没有记忆"
+                }
+                if (empty != null && actionError.isNullOrBlank()) {
+                    item("archive-empty") { IText(empty, t.body, Modifier.padding(vertical = 24.dp), color = p.ink2) }
                 }
 
-                if (state.preparedGroups.drifting.isNotEmpty()) {
-                    item("drifting-section") {
-                        ArchiveSectionHeader(
-                            title = "漂流星",
-                            meta = "${state.preparedGroups.drifting.size} 颗",
-                        )
-                    }
-                    items(
-                        items = state.preparedGroups.drifting,
-                        key = { "drifting-${it.atom.id}" },
-                    ) { row ->
-                        ArchiveAtomRowView(
-                            row = row,
-                            restoreRow = restoreRow,
-                            selected = row.atom.id in state.selectedAtomIds,
-                            selectionMode = selectionMode,
-                            onClick = { openRow(row) },
-                            onLongClick = { onToggleSelection(row) },
-                        )
-                    }
-                }
-
-                if (state.preparedGroups.archived.isNotEmpty()) {
-                    item("archived-section") {
-                        val expanded =
-                            archivedExpanded ||
-                                state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
-                        Row(
+                actionError?.takeIf(String::isNotBlank)?.let { message ->
+                    item("archive-error") {
+                        IText(
+                            message,
+                            t.bodySmall,
+                            color = p.signal,
+                            modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .clickable {
-                                    archivedExpanded = !archivedExpanded
-                                }
-                                .testTag("memory.archive.archived.toggle")
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IText(
-                                "已归档星系",
-                                t.title,
-                                Modifier.weight(1f),
-                                color = p.ink,
-                            )
-                            Mono(
-                                "${state.preparedGroups.archived.size} · ${if (expanded) "收起" else "展开"}",
-                                color = p.ink2,
-                                micro = true,
+                                .padding(vertical = 4.dp)
+                                .testTag("memory.archive.error"),
+                        )
+                    }
+                }
+
+                if (state.searchQuery.isNotBlank()) {
+                    item("archive-search-header") {
+                        ArchiveSectionHeader(
+                            title = "搜索结果",
+                            meta = "${state.searchRows.size} 条",
+                        )
+                    }
+                    items(
+                        items = state.searchRows,
+                        key = { "search-${it.atom.id}" },
+                    ) { row ->
+                        ArchiveAtomRowView(
+                            row = row,
+                            restoreRow = restoreRow,
+                            selected = row.atom.id in state.selectedAtomIds,
+                            selectionMode = selectionMode,
+                            onClick = { openRow(row) },
+                            onLongClick = { onToggleSelection(row) },
+                        )
+                    }
+                } else {
+                    state.preparedGroups.active.sortedByDescending { it.galaxy.id == firstGalaxyId }.forEach { group ->
+                        item("active-header-${group.galaxy.id}") {
+                            ActiveGalaxyHeader(group)
+                        }
+                        items(
+                            items = group.rows,
+                            key = { "atom-${group.galaxy.id}-${it.atom.id}" },
+                        ) { row ->
+                            ArchiveAtomRowView(
+                                row = row,
+                                restoreRow = restoreRow,
+                                selected = row.atom.id in state.selectedAtomIds,
+                                selectionMode = selectionMode,
+                                onClick = { openRow(row) },
+                                onLongClick = { onToggleSelection(row) },
                             )
                         }
-                        HorizontalDivider(color = p.lineFaint)
                     }
 
-                    if (
-                        archivedExpanded ||
-                        state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
-                    ) {
-                        items(
-                            items = state.preparedGroups.archived,
-                            key = { "archived-${it.galaxy.id}" },
-                        ) { group ->
-                            ArchivedGalaxyRow(
-                                group = group,
-                                onRestore = {
-                                    onRestoreArchivedGalaxy(group.galaxy)
-                                },
+                    if (state.preparedGroups.review.isNotEmpty()) {
+                        item("review-section") {
+                            ArchiveSectionHeader(
+                                title = "待整理星系",
+                                meta = "${state.preparedGroups.review.size} 个",
                             )
+                        }
+                        items(
+                            items = state.preparedGroups.review,
+                            key = { "review-${it.galaxy.id}" },
+                        ) { group ->
+                            ReviewGalaxyRow(
+                                group = group,
+                                onClick = { reviewDetail = group },
+                            )
+                        }
+                    }
+
+                    if (state.preparedGroups.drifting.isNotEmpty()) {
+                        item("drifting-section") {
+                            ArchiveSectionHeader(
+                                title = "漂流星",
+                                meta = "${state.preparedGroups.drifting.size} 颗",
+                            )
+                        }
+                        items(
+                            items = state.preparedGroups.drifting,
+                            key = { "drifting-${it.atom.id}" },
+                        ) { row ->
+                            ArchiveAtomRowView(
+                                row = row,
+                                restoreRow = restoreRow,
+                                selected = row.atom.id in state.selectedAtomIds,
+                                selectionMode = selectionMode,
+                                onClick = { openRow(row) },
+                                onLongClick = { onToggleSelection(row) },
+                            )
+                        }
+                    }
+
+                    if (state.preparedGroups.archived.isNotEmpty()) {
+                        item("archived-section") {
+                            val expanded =
+                                archivedExpanded ||
+                                    state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        archivedExpanded = !archivedExpanded
+                                    }
+                                    .testTag("memory.archive.archived.toggle")
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IText(
+                                    "已归档星系",
+                                    t.title,
+                                    Modifier.weight(1f),
+                                    color = p.ink,
+                                )
+                                Mono(
+                                    "${state.preparedGroups.archived.size} · ${if (expanded) "收起" else "展开"}",
+                                    color = p.ink2,
+                                    micro = true,
+                                )
+                            }
+                            HorizontalDivider(color = p.lineFaint)
+                        }
+
+                        if (
+                            archivedExpanded ||
+                            state.currentFilter == ArchiveFilter.ARCHIVED_GALAXIES
+                        ) {
+                            items(
+                                items = state.preparedGroups.archived,
+                                key = { "archived-${it.galaxy.id}" },
+                            ) { group ->
+                                ArchivedGalaxyRow(
+                                    group = group,
+                                    onRestore = {
+                                        onRestoreArchivedGalaxy(group.galaxy)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-
         ArchiveSelectionBar(
             selectedCount = state.selectedAtomIds.size,
             canRemoveFromCurrentGalaxy = canRemoveFromCurrentGalaxy,
@@ -567,7 +546,7 @@ private fun ArchiveAtomRowView(
                 IText(date, t.mono, color = p.ink2)
                 if (row.atom.pinned) ArchiveBadge("置顶")
                 if (row.isNew) ArchiveBadge("新")
-                if (row.reviewOnly) ArchiveBadge("在待整理 Galaxy 中")
+                if (row.reviewOnly) ArchiveBadge("待整理星系")
                 if (row.atom.state == MemoryAtomState.DORMANT) ArchiveBadge("沉睡")
                 if (row.atom.sourceKind.equals("MARKDOWN", ignoreCase = true)) ArchiveBadge("Markdown")
                 row.membershipDots.forEach { dot -> MembershipColorDot(dot) }
@@ -628,7 +607,7 @@ private fun ReviewGalaxyRow(
             color = p.ink2,
         )
         val overlap =
-            group.nearestActiveGalaxyName?.let { activeName ->
+            group.nearestActiveGalaxyName?.takeIf { group.nearestActiveOverlap > 0.0 }?.let { activeName ->
                 " · 与 $activeName 重叠 ${(group.nearestActiveOverlap * 100.0).roundToInt()}%"
             }.orEmpty()
         IText(
@@ -877,7 +856,7 @@ private fun archiveDate(value: Long?): String =
 private fun archiveOriginLabel(origin: String): String =
     when (origin.uppercase()) {
         "AIRE", "ANALYZER" -> "Aire 建立"
-        "MIGRATION", "LEGACY" -> "迁移发现"
+        "MIGRATION", "LEGACY", "LEGACY_TOOL" -> "旧版迁入"
         "SEED" -> "默认结构"
         "USER", "MANUAL" -> "手动建立"
         else -> origin

@@ -52,6 +52,7 @@ class MemoryUniverseP14ArchiveTest {
 
         shots.show(large) { P14Archive(model) }
         shots.frame("P14-archive-night", list)
+        compose.onNodeWithTag("memory.archive.search.open").performClick()
         val search = compose.onNodeWithTag("memory.archive.search")
         search.performTextReplacement("雨后")
         shots.frame("P14-archive-hits", "memory.archive.atom/a0")

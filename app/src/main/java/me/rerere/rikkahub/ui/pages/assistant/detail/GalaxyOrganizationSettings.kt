@@ -18,9 +18,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
 import me.rerere.rikkahub.data.datastore.Settings
@@ -33,6 +30,9 @@ import me.rerere.rikkahub.data.memory.universe.events.EventRunResult
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 internal enum class GalaxySettingsDestination {
     REVIEW,
@@ -70,19 +70,19 @@ internal fun GalaxyOrganizationSettingsCard(
             val currentPolicy = current.memoryUniversePolicies[memoryId] ?: MemoryUniversePolicy()
             current.copy(
                 memoryUniversePolicies =
-                    current.memoryUniversePolicies +
-                        (memoryId to currentPolicy.copy(autoMode = mode))
+                current.memoryUniversePolicies +
+                    (memoryId to currentPolicy.copy(autoMode = mode))
             )
         }
     }
 
     CardGroup(
-        title = { Text("Galaxy 整理") },
+        title = { Text("星系整理") },
     ) {
         item(
             modifier = Modifier.testTag("memory.galaxy.settings.mode"),
             headlineContent = { Text("整理方式") },
-            supportingContent = { Text("Galaxy 的后台整理只会关闭，或生成提议交给隐确认") },
+            supportingContent = { Text("开启后，Aire 会提出整理建议。确认后才会调整星系。") },
             trailingContent = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
@@ -117,8 +117,8 @@ internal fun GalaxyOrganizationSettingsCard(
                             onUpdateSettings { current ->
                                 current.copy(
                                     memoryUniverseCalibrationSummaryReadAt =
-                                        current.memoryUniverseCalibrationSummaryReadAt +
-                                            (memoryId to System.currentTimeMillis())
+                                    current.memoryUniverseCalibrationSummaryReadAt +
+                                        (memoryId to System.currentTimeMillis())
                                 )
                             }
                         }
@@ -140,19 +140,19 @@ internal fun GalaxyOrganizationSettingsCard(
                     seedDialogOpen = true
                 }
             },
-            headlineContent = { Text("恢复默认 Galaxy") },
-            supportingContent = { Text("只恢复已归档的默认 Galaxy；已并入或已拆分的角色保持原谱系") },
+            headlineContent = { Text("恢复默认星系") },
+            supportingContent = { Text("恢复已归档的默认星系，保留合并和拆分记录") },
         )
         item(
             modifier = Modifier.testTag("memory.galaxy.settings.review"),
             onClick = { onOpen(GalaxySettingsDestination.REVIEW) },
-            headlineContent = { Text("待整理 Galaxy") },
+            headlineContent = { Text("待整理星系") },
             trailingContent = { CardGroupValue(reviewCount.toString()) },
         )
         item(
             modifier = Modifier.testTag("memory.galaxy.settings.history"),
             onClick = { onOpen(GalaxySettingsDestination.HISTORY) },
-            headlineContent = { Text("Galaxy 变化记录") },
+            headlineContent = { Text("星系变化记录") },
             trailingContent = { Text("查看") },
         )
         item(
@@ -185,7 +185,7 @@ internal fun GalaxyOrganizationSettingsCard(
                     when {
                         rebuildRunning -> "正在从最近 30 天事实重建"
                         result != null -> "已重建并标记为已看过 · ${result.inserted} 条事件"
-                        else -> "重新从最近 30 天事实投影事件；重建后不会补播旧动画"
+                        else -> "根据最近 30 天的记忆变化重建记录，旧动画不会补播"
                     }
                 )
             },
@@ -268,7 +268,7 @@ private fun DefaultSeedsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("恢复默认 Galaxy") },
+        title = { Text("恢复默认星系") },
         text = {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),

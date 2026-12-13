@@ -78,6 +78,7 @@ fun Modifier.universeRenderer(
     frameTopPx: Int = 0,
     frameBottomPx: Int = 0,
     carriedStar: Int = -1,
+    neighbours: List<SkyNeighbour> = emptyList(),
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex)
@@ -142,8 +143,8 @@ fun Modifier.universeRenderer(
         val penumbra = Stroke(4.5.dp.toPx(), cap = StrokeCap.Round)
         val pointScratch = ProjectionScratch()
         val worldScratch = WorldScratch(scene.localDisc)
-        val starlight =
-            if (scene.localDisc && !lowGpu && scene.starAtomIds.isNotEmpty()) FocusedGalaxyLight() else null
+        val starlight = FocusedGalaxyLight(economical = lowGpu)
+        val neighbourScratch = ProjectionScratch()
         val phenomenonMarkers = ArrayList<PhenomenaStaticMarker>(24)
 
         onDrawBehind {
@@ -175,7 +176,10 @@ fun Modifier.universeRenderer(
                 hairline = hairline,
                 showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selectedAtomId() == null,
             )
-            starlight?.drawSky(this, camera)
+            starlight.drawSky(this, camera)
+            if (scene.localDisc) {
+                drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
+            }
             with(NebulaLayer) {
                 draw(
                     nebulae = nebulae,
@@ -189,7 +193,9 @@ fun Modifier.universeRenderer(
                     hitIndex = nebulaHitIndex,
                 )
             }
-            starlight?.draw(this, camera, scene.galaxyExtent[0])
+            if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
+                starlight.draw(this, camera, scene.galaxyExtent[0])
+            }
             drawGalaxies(
                 scene = scene,
                 projection = projection,
@@ -321,6 +327,37 @@ private fun observationFrame(size: Size, inset: Float, top: Float, bottom: Float
     return path
 }
 
+// Other galaxies are distant lights from the actual overview. They never enter the atom hit index.
+private fun DrawScope.drawNeighbours(
+    neighbours: List<SkyNeighbour>,
+    camera: UniverseCamera,
+    scratch: ProjectionScratch,
+    sprites: StarSprites,
+    palette: UniverseRenderPalette,
+) {
+    for (other in neighbours) {
+        UniverseProjection.projectPoint(
+            other.x, other.y, other.z, size.width, size.height, camera.yaw, camera.pitch,
+            1.5f + .32f * camera.zoom, scratch, other.depthBias,
+        )
+        val x = scratch.x
+        val y = scratch.y
+        if (scratch.depthScale <= 0f || x !in 0f..size.width || y !in 0f..size.height) continue
+        val point = Offset(x, y)
+        val radius = (other.extent * size.minDimension * .15f * scratch.depthScale)
+            .coerceIn(3.dp.toPx(), 30.dp.toPx())
+        val side = (radius * 2f).roundToInt()
+        drawImage(
+            image = sprites.get(other.color, 2),
+            dstOffset = IntOffset((x - radius).roundToInt(), (y - radius).roundToInt()),
+            dstSize = IntSize(side, side),
+            alpha = if (other.populated) .62f else .26f
+        )
+        drawCircle(palette.steel, radius * .54f, point, alpha = .38f, style = Stroke(.5.dp.toPx()))
+        if (other.populated) drawCircle(palette.ink, 1.1.dp.toPx(), point, alpha = .68f)
+    }
+}
+
 private fun DrawScope.drawUniverseBackground(
     palette: UniverseRenderPalette,
     backgroundBrush: Brush,
@@ -395,7 +432,7 @@ private fun DrawScope.drawGalaxies(
         val populated = scene.galaxyMemberCounts[galaxyIndex] != 0
         val extentPx = size.minDimension * .43f * extent * zoom * projection.galaxyDepthScale[galaxyIndex]
         val glow = (extentPx * .32f).coerceIn(4.dp.toPx(), size.minDimension.coerceAtLeast(24.dp.toPx()) * .17f)
-        if (populated && !lowGpu) {
+        if (populated && !lowGpu && !scene.localDisc) {
             // Project the normal of the same inclined plane used by the arms. A face-on disc
             // rounds out, an edge-on disc keeps a narrow luminous seam through the bulge.
             localToWorld(scene.galaxyIds[galaxyIndex], 0f, 0f, 0f, 0f, 1f, 0f, worldScratch)
@@ -433,7 +470,7 @@ private fun DrawScope.drawGalaxies(
             scene.mode == UniverseSceneMode.FOCUSED ||
                 morphology == GalaxyMorphologyCode.SPIRAL ||
                 morphology == GalaxyMorphologyCode.DWARF
-        if (drawSpiral && populated) {
+        if (drawSpiral && populated && !scene.localDisc) {
             for (arm in 0..1) {
                 val path = armPaths[galaxyIndex * 2 + arm]
                 path.reset()
@@ -919,6 +956,14 @@ private fun DrawScope.drawStars(
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val center = Offset(projection.starX[starIndex], projection.starY[starIndex])
         val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
+        if (scene.localDisc && scene.starAtomIds.size <= 40) {
+            // Only genuine, interactive stars get the pearl centre and open registration rings.
+            val r = radius.coerceAtLeast(2.6.dp.toPx())
+            drawCircle(palette.base.copy(alpha = .66f), r * 1.5f, center)
+            drawCircle(palette.ink, r, center)
+            drawCircle(palette.gold.copy(alpha = .8f), r + 3.dp.toPx(), center, style = Stroke(.8.dp.toPx()))
+            drawCircle(palette.accent.copy(alpha = .48f), r + 6.dp.toPx(), center, style = Stroke(.55.dp.toPx()))
+        }
         val flags = scene.starFlags[starIndex]
         val alpha = scene.starAlpha[starIndex].coerceIn(.10f, 1f)
         val lifecycle = scene.starLifecycle.getOrElse(starIndex) { StarLifecycleCode.ACTIVE }

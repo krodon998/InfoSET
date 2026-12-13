@@ -31,6 +31,12 @@ class MemoryUniverseViewModel(
     private val atomDao = database.memoryAtomDao()
     private val objectReferenceDao = database.objectReferenceDao()
 
+    // Observe only the inputs. Acknowledging a phenomenon must not schedule another projection.
+    internal val phenomenonSources = database.invalidationTracker
+        .createFlow("memory_atom", "memory_galaxy_change", "memory_recall_trace", "memory_recall_candidate")
+        .debounce(180L)
+        .conflate()
+
     private val sourceEdgeCounts =
         database.invalidationTracker
             .createFlow("object_reference_edge")

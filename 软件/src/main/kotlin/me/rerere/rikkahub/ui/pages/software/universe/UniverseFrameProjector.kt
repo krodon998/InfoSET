@@ -40,6 +40,7 @@ internal class UniverseFrameProjector(
             height = height,
             cellSizePx = cellSizePx,
             projection = projection,
+            minimumStarRadius = if (scene.localDisc) cellSizePx * .5f else 18f,
         )
         return projection
     }

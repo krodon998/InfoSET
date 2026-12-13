@@ -1,0 +1,5 @@
+<resources>
+    <string name="memory_setting_compression">自动压缩与续接</string>
+    <string name="memory_setting_context_threshold">上下文占用阈值</string>
+    <string name="memory_setting_token_threshold">经济压缩阈值</string>
+</resources>

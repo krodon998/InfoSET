@@ -273,11 +273,15 @@ internal fun AtomDetailScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             atom.sourceRef
-                ?.takeIf { atom.sourceKind == "CHAT" && it.isNotBlank() }
+                ?.takeIf { atom.sourceKind.equals("CHAT", ignoreCase = true) && it.isNotBlank() }
                 ?.let { source ->
-                    val conversationId = source.substringBefore('#')
+                    val conversationId = source.substringBefore('#').removePrefix("CHAT:").trim()
                     val messageId = source.substringAfter('#', "").takeIf(String::isNotBlank)
-                    FolioAction("↗ 来源", { onOpenChatSource(conversationId, messageId) })
+                    FolioAction(
+                        "↗ 来源",
+                        { onOpenChatSource(conversationId, messageId) },
+                        modifier = Modifier.testTag("memory.atom.chatSource")
+                    )
                 }
             atom.sourceRef
                 ?.takeIf { atom.sourceKind.equals("MARKDOWN", true) && it.isNotBlank() }

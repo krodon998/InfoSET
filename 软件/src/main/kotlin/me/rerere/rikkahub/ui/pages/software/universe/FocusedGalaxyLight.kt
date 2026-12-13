@@ -1,11 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -17,15 +12,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/**
- * Diffuse emissive layer for the disk. Only the light lying on the midplane
- * is cached. The surrounding dust and the selectable memories stay in 3D.
- */
-internal class FocusedGalaxyLight {
-    private val projection = ProjectionScratch()
-    private val corners = FloatArray(8)
-    private val matrix = Matrix()
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+/** Non-interactive starlight. Cache world coordinates, never a raster of the spiral. */
+internal class FocusedGalaxyLight(private val economical: Boolean = false) {
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val points = FloatArray(SKY_COUNT * 2)
 
@@ -52,7 +40,7 @@ internal class FocusedGalaxyLight {
                     1 -> 6_100
                     else -> SKY_COUNT
                 }
-                for (i in start until end) {
+                for (i in start until end step if (economical) 3 else 1) {
                     val x = field[3 * i]
                     val y = field[3 * i + 1]
                     val z = field[3 * i + 2]
@@ -66,42 +54,57 @@ internal class FocusedGalaxyLight {
                     points[used++] = py
                 }
                 skyPaint.color = when (band) {
-                    0 -> 0x4689A7E8
-                    1 -> 0x70B7CEFF
+                    0 -> 0x528CABEA
+                    1 -> 0x92B7CEFF.toInt()
                     else -> 0xA0FFE3C1.toInt()
                 }
-                skyPaint.strokeWidth = (.48f + .25f * band) * scope.density
+                skyPaint.strokeWidth = (.66f + .36f * band) * scope.density
                 if (used > 0) canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
             }
         }
     }
 
     fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float) {
-        val tilt = abs(sin(camera.pitch))
-        if (tilt < .008f) return
-        val half = extent * MARGIN
-        for (i in 0..3) {
-            UniverseProjection.projectPoint(
-                (if (i == 0 || i == 3) -half else half) - camera.targetX,
-                -camera.targetY,
-                (if (i < 2) -half else half) - camera.targetZ,
-                scope.size.width, scope.size.height,
-                camera.yaw, camera.pitch, camera.zoom, projection,
-            )
-            if (projection.depthScale <= 0f) return
-            corners[2 * i] = projection.x
-            corners[2 * i + 1] = projection.y
+        val cy = cos(camera.yaw)
+        val sy = sin(camera.yaw)
+        val cp = cos(camera.pitch)
+        val sp = sin(camera.pitch)
+        val width = scope.size.width
+        val height = scope.size.height
+        val scale = scope.size.minDimension * .43f * camera.zoom
+        val ox = camera.targetX
+        val oy = camera.targetY
+        val oz = camera.targetZ
+        val stride = if (economical) 5 else 1
+        scope.drawIntoCanvas { canvas ->
+            for (band in populations.indices) {
+                val xyz = populations[band]
+                var used = 0
+                for (i in xyz.indices step 3 * stride) {
+                    val x = xyz[i] * extent - ox
+                    val y = xyz[i + 1] * extent - oy
+                    val z = xyz[i + 2] * extent - oz
+                    val rotatedZ = z * cy - x * sy
+                    val depth = y * sp + rotatedZ * cp
+                    val distance = 2.75f - depth
+                    if (distance < .15f) continue
+                    val perspective = scale * 2.75f / distance
+                    val px = width * .5f + (x * cy + z * sy) * perspective
+                    val py = height * .5f + (y * cp - rotatedZ * sp) * perspective
+                    if (px < 0f || px > width || py < 0f || py > height) continue
+                    points[used++] = px
+                    points[used++] = py
+                }
+                if (used == 0) continue
+                skyPaint.color = hues[band]
+                skyPaint.strokeWidth = widths[band] * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
+                canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
+            }
         }
-        if (!matrix.setPolyToPoly(SOURCE, 0, corners, 0, 4)) return
-        paint.alpha = (255f * (tilt / .10f).coerceAtMost(1f)).toInt()
-        scope.drawIntoCanvas { canvas -> canvas.nativeCanvas.drawBitmap(texture, matrix, paint) }
     }
 
     companion object {
         private const val SKY_COUNT = 6_400
-        private const val SIDE = 768f
-        private const val MARGIN = 1.22f
-        private val SOURCE = floatArrayOf(0f, 0f, SIDE, 0f, SIDE, SIDE, 0f, SIDE)
         private val directions = FloatArray(SKY_COUNT * 3).also { field ->
             val random = Random(109)
             repeat(SKY_COUNT) { i ->
@@ -113,53 +116,56 @@ internal class FocusedGalaxyLight {
                 field[3 * i + 2] = radius * sin(angle)
             }
         }
-        private val texture by lazy { buildTexture() }
 
-        fun prepare() = texture.prepareToDraw()
-
-        private fun buildTexture(): Bitmap {
-            val bitmap = Bitmap.createBitmap(SIDE.toInt(), SIDE.toInt(), Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            val random = Random(97)
-            val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-            val half = SIDE / 2f
-            canvas.translate(half, half)
-
-            fun glow(x: Float, y: Float, radius: Float, color: Int) {
-                ink.shader = RadialGradient(x, y, radius, color, color and 0x00FFFFFF, Shader.TileMode.CLAMP)
-                canvas.drawCircle(x, y, radius, ink)
-            }
-
-            glow(0f, 0f, 212f, 0x235168DA)
-            glow(0f, 0f, 95f, 0x455875FE)
-            repeat(15_200) { i ->
-                val u = random.nextFloat()
-                val wide = i % 6 == 0
-                val scatter = if (wide) .42f else .13f
-                val angle = u * 10.053096f + (i and 1) * PI.toFloat() +
-                    (random.nextFloat() + random.nextFloat() - 1f) * scatter * 2.5f
-                val radial = exp(2.211681f * (u - 1f)) *
-                    (1f + (random.nextFloat() + random.nextFloat() - 1f) * scatter)
-                val x = half / MARGIN * radial * cos(angle)
-                val y = half / MARGIN * radial * sin(angle)
-                if (i < 1_200) {
-                    glow(x, y, 6f + random.nextFloat() * 22f, if (wide) 0x0EAA73F3 else 0x0C72A6FA)
-                } else {
-                    ink.shader = null
-                    ink.color = when {
-                        i % 19 == 0 -> 0xBAFFDEAC.toInt()
-                        i % 5 == 0 -> 0x9075BBFF.toInt()
-                        i % 3 == 0 -> 0x85B09AFF.toInt()
-                        else -> 0x6CD4EAFF
+        // A warm spheroid, diffuse gas, split blue arms, sparse amber giants and violet knots.
+        private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600)
+        private val hues = intArrayOf(
+            0x43FFF0CD,
+            0x1B5481FF,
+            0x6D8DAFFF,
+            0xB3CDEBFF.toInt(),
+            0xD5FFE1A4.toInt(),
+            0x71B089FF
+        )
+        private val widths = floatArrayOf(.91f, 2.9f, .81f, .95f, 1.26f, 1.3f)
+        private val populations by lazy {
+            val rng = Random(97)
+            fun scatter() = rng.nextFloat() + rng.nextFloat() + rng.nextFloat() - 1.5f
+            Array(counts.size) { band ->
+                val positions = FloatArray(counts[band] * 3)
+                repeat(counts[band]) { index ->
+                    val core = band == 0
+                    val broad = band == 1 || index % 8 == 0
+                    val u = rng.nextFloat()
+                    val arm = if (index % 2 == 0) 0f else PI.toFloat()
+                    val t = if (band == 5) (index % 15 + scatter() * .36f) / 15f else u
+                    val radius = if (core) {
+                        .23f * u * u
+                    } else {
+                        exp(2.211681f * (t - 1f)) * (1f + scatter() * (if (broad) .33f else .104f))
                     }
-                    canvas.drawCircle(x, y, .20f + random.nextFloat() * .68f, ink)
+                    val phase = if (core) {
+                        6.2831855f * rng.nextFloat()
+                    } else {
+                        arm + t * 10.053096f + scatter() * (if (broad) .94f else .19f) +
+                            .09f * sin(t * 27f + arm) + (if (band == 5) .22f else 0f)
+                    }
+                    val thickness = if (core) {
+                        .71f * radius
+                    } else if (broad) {
+                        .115f
+                    } else {
+                        .028f
+                    }
+                    positions[3 * index] = radius * cos(phase)
+                    positions[3 * index + 1] = thickness * scatter() + .035f * radius * sin(phase * 2f + t)
+                    positions[3 * index + 2] = radius * sin(phase)
                 }
+                positions
             }
-            ink.color = -1
-            glow(0f, 0f, 66f, 0x78C3BCFF)
-            glow(0f, 0f, 29f, 0xEBFFEAD3.toInt())
-            glow(0f, 0f, 11f, 0xFFFFFAF2.toInt())
-            return bitmap
+        }
+        fun prepare() {
+            populations.size
         }
     }
 }

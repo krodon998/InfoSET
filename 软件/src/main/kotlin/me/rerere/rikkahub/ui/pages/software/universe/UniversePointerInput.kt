@@ -30,6 +30,7 @@ fun Modifier.universePointerInput(
     onGalaxyLongPress: (galaxyIndex: Int) -> Unit = {},
     onZoomEnterGalaxy: (galaxyIndex: Int) -> Unit = onGalaxyHit,
     onStarHit: (starIndex: Int) -> Unit,
+    onStarOverlap: ((List<Int>) -> Unit)? = null,
     onPhenomenonHit: (eventId: String) -> Unit = {},
     onNebulaHit: (fingerprint: String) -> Unit = {},
     onGestureStart: () -> Unit = {},
@@ -45,6 +46,7 @@ fun Modifier.universePointerInput(
     val galaxyHitState = rememberUpdatedState(onGalaxyHit)
     val galaxyLongPressState = rememberUpdatedState(onGalaxyLongPress)
     val zoomEnterState = rememberUpdatedState(onZoomEnterGalaxy)
+    val overlapState = rememberUpdatedState(onStarOverlap)
     val starHitState = rememberUpdatedState(onStarHit)
     val phenomenaHitState = rememberUpdatedState(onPhenomenonHit)
     val nebulaHitState = rememberUpdatedState(onNebulaHit)
@@ -118,7 +120,7 @@ fun Modifier.universePointerInput(
             }
         }
         .pointerInput(camera, focusedGalaxyId) {
-            detectTransformGestures { centroid, pan, gestureZoom, rotation ->
+            detectTransformGestures { _, pan, gestureZoom, rotation ->
                 if (!enabledState.value || runtime.autoEnterTriggered) {
                     return@detectTransformGestures
                 }
@@ -155,10 +157,11 @@ fun Modifier.universePointerInput(
                 if (
                     !focused &&
                     gestureZoom > 1f &&
+                    runtime.twoFinger &&
                     previousZoom < OVERVIEW_AUTO_ENTER_ZOOM &&
                     camera.zoom >= OVERVIEW_AUTO_ENTER_ZOOM
                 ) {
-                    val galaxy = hitIndex.nearestGalaxy(centroid.x, centroid.y)
+                    val galaxy = if (pan.getDistance() <= 4f * density) hitIndex.alignedGalaxy(9f * density) else -1
                     if (galaxy >= 0) {
                         runtime.autoEnterTriggered = true
                         zoomEnterState.value(galaxy)
@@ -177,7 +180,9 @@ fun Modifier.universePointerInput(
                     if (!enabledState.value || runtime.dragged) return@detectTapGestures
                     val star = hitIndex.hitStar(point.x, point.y)
                     if (focusedState.value != null && star >= 0) {
-                        starHitState.value(star)
+                        val overlapping = hitIndex.overlappingStars(star, 11f * density)
+                        val show = overlapState.value
+                        if (overlapping.size > 1 && show != null) show(overlapping) else starHitState.value(star)
                         return@detectTapGestures
                     }
                     phenomenaHitIndex?.hit(point.x, point.y)?.let { eventId ->

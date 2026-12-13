@@ -21,21 +21,26 @@ class HitIndex {
     private var galaxyY = FloatArray(0)
     private var galaxyRadius = FloatArray(0)
     private var galaxyCount = 0
+    private var galaxyVisible = ByteArray(0)
+    private var starVisible = ByteArray(0)
 
     fun rebuild(
         width: Float,
         height: Float,
         cellSizePx: Float,
         projection: ProjectionBuffer,
+        minimumStarRadius: Float = 18f,
     ) {
         require(cellSizePx > 0f)
         configure(width, height, cellSizePx, projection.starX.size, projection.galaxyX.size)
 
+        starVisible = projection.starVisible
+        galaxyVisible = projection.galaxyVisible
         starCount = projection.starX.size
         for (index in 0 until starCount) {
             starX[index] = projection.starX[index]
             starY[index] = projection.starY[index]
-            starRadius[index] = max(18f, projection.starRadius[index] * 2.2f)
+            starRadius[index] = max(minimumStarRadius, legacyHitRadius(projection.starRadius[index]))
         }
 
         galaxyCount = projection.galaxyX.size
@@ -73,6 +78,30 @@ class HitIndex {
             }
         }
         return best
+    }
+
+    /** Only an unambiguous nucleus actually inside the reticle can enter on zoom. */
+    fun alignedGalaxy(tolerancePx: Float): Int {
+        var candidate = -1
+        for (i in 0 until galaxyCount) {
+            if (galaxyVisible[i].toInt() == 0) continue
+            val x = galaxyX[i] - width * .5f
+            val y = galaxyY[i] - height * .5f
+            if (x * x + y * y > tolerancePx * tolerancePx) continue
+            if (candidate >= 0) return -1
+            candidate = i
+        }
+        return candidate
+    }
+
+    // Checked only on a tap. Edge-on projections can place different memories at one pixel.
+    fun overlappingStars(index: Int, tolerancePx: Float): List<Int> {
+        if (index !in 0 until starCount) return emptyList()
+        return (0 until starCount).filter { other ->
+            val x = starX[other] - starX[index]
+            val y = starY[other] - starY[index]
+            starVisible[other].toInt() != 0 && x * x + y * y <= tolerancePx * tolerancePx
+        }
     }
 
     fun nearestGalaxy(

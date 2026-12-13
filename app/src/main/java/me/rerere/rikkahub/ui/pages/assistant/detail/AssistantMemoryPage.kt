@@ -56,8 +56,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Delete01
@@ -157,6 +160,44 @@ fun AssistantMemoryPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     val returnToMap = navController::popBackStack
+
+    // Use the same paged, read-only destination as archive search. Keep the selected branch intact.
+    fun openSource(conversationId: String, messageId: String?) {
+        scope.launch {
+            try {
+                val id = Uuid.parse(conversationId.trim())
+                val window = conversationRepository.getConversationById(id)
+                if (window == null) {
+                    Toast.makeText(context, "找不到来源窗口", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                val target = messageId?.trim()?.takeIf { it.isNotEmpty() }
+                val node = target?.let { ref ->
+                    window.messageNodes.firstOrNull { row ->
+                        row.messages.any { it.id.toString() == ref } || row.id.toString() == ref
+                    }
+                }
+                val message = node?.let { row ->
+                    row.messages.firstOrNull { it.id.toString() == target } ?: row.messages.getOrNull(row.selectIndex)
+                }
+                if (target != null &&
+                    (message == null || message.isPermanentlyDeleted || message.role == MessageRole.TOOL)) {
+                    Toast.makeText(context, "来源消息已不可用", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                navController.navigate(Screen.HistoryReader(
+                    conversationId = id.toString(),
+                    title = window.title.ifBlank { "来源聊天" },
+                    nodeId = node?.id?.toString(),
+                    messageId = message?.id?.toString(),
+                ))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Toast.makeText(context, "无法打开来源聊天", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
     var pendingProposalCount by remember(vm.memoryId) { mutableIntStateOf(0) }
     var syncConflictCount by remember(vm.memoryId) { mutableIntStateOf(0) }
@@ -194,14 +235,7 @@ fun AssistantMemoryPage(
                 onOpenMarkdownSource = { sourceMemoryId, path ->
                     navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                 },
-                onOpenChatSource = { conversationId, messageId ->
-                    scope.launch {
-                        val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
-                        if (sourceId != null && conversationRepository.getConversationById(sourceId) != null) {
-                            navController.openChatSurface(Screen.Chat(id = conversationId, messageId = messageId))
-                        }
-                    }
-                },
+                onOpenChatSource = ::openSource,
                 onUpdateAtom = vm::updateMemoryAtom,
                 onDeleteAtom = vm::deleteMemoryAtom,
                 overviewChrome = {
@@ -279,6 +313,7 @@ fun AssistantMemoryPage(
                 Box(Modifier.fillMaxSize().testTag("memory.galaxy.overview")) {
                     MemoryUniverseEntry(
                         useV2 = settings.memoryUniverseV2,
+                        axisRoot = isAxisRoot,
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),
@@ -289,24 +324,7 @@ fun AssistantMemoryPage(
                             )
                             navController.navigate(Screen.MemoryFile(sourceMemoryId, path))
                         },
-                        onOpenChatSource = { conversationId, messageId ->
-                            scope.launch {
-                                val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
-                                val exists = sourceId?.let {
-                                    conversationRepository.getConversationById(it) != null
-                                } == true
-                                if (exists) {
-                                    navController.openChatSurface(
-                                        Screen.Chat(
-                                            id = conversationId,
-                                            messageId = messageId,
-                                        )
-                                    )
-                                } else {
-                                    Toast.makeText(context, "来源聊天已不可用", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        },
+                        onOpenChatSource = ::openSource,
                         onUpdateAtom = vm::updateMemoryAtom,
                         onDeleteAtom = vm::deleteMemoryAtom,
                         overviewChrome = {
@@ -536,11 +554,11 @@ private fun MemorySettingsTab(
                     onUpdateSettings(settings.copy(enableAutoCompress = it))
                 },
                 supportingContent = { Text("长聊达到预算阈值时生成派生检查点，Archive 原文保持不动") },
-                headlineContent = { Text("自动压缩与续接") },
+                headlineContent = { Text(stringResource(R.string.memory_setting_compression)) },
             )
             if (settings.enableAutoCompress) {
                 formItem(
-                    headlineContent = { Text("上下文占用阈值") },
+                    headlineContent = { Text(stringResource(R.string.memory_setting_context_threshold)) },
                     supportingContent = { Text("达到模型上下文窗口的此比例时建立检查点") },
                     trailingContent = {
                         CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%")
@@ -558,7 +576,7 @@ private fun MemorySettingsTab(
                     )
                 }
                 formItem(
-                    headlineContent = { Text("经济压缩阈值") },
+                    headlineContent = { Text(stringResource(R.string.memory_setting_token_threshold)) },
                     supportingContent = { Text("超大上下文模型也会在热历史到达此 token 数时建立检查点") },
                     trailingContent = {
                         CardGroupValue("${settings.autoCompressTokenThreshold / 1_000}K")

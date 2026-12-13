@@ -114,6 +114,7 @@ class MemoryUniverseP10LargeDataTest {
             .onNodeWithTag("memory.archive.filter/by_galaxy")
             .performClick()
         compose.waitForIdle()
+        compose.onNodeWithTag("memory.archive.search.open").performClick()
         compose
             .onNodeWithTag("memory.archive.search")
             .performTextInput(MULTI_QUERY)

@@ -96,6 +96,7 @@ class MemoryUniverseP10ArchiveComposeTest {
             assertEquals("g-archived", restoredGalaxyId)
         }
 
+        compose.onNodeWithTag("memory.archive.search.open").performClick()
         compose
             .onNodeWithTag("memory.archive.search")
             .performTextInput("multi memory")

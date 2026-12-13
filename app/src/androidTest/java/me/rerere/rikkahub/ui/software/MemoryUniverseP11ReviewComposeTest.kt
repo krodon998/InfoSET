@@ -93,6 +93,7 @@ class MemoryUniverseP11ReviewComposeTest {
             },
         )
         compose.onNodeWithTag("memory.archive.review/review-merge").performClick()
+        compose.onNodeWithTag("memory.review.merge").performClick()
         compose.onNodeWithTag("memory.review.merge.target/active-target").performClick()
         compose.onNodeWithTag("memory.review.merge.confirm").performClick()
         compose.waitUntil(5_000) { runBlocking { db.memoryGalaxyDao().getGalaxy("review-merge")?.status == "MERGED" } }

@@ -171,7 +171,12 @@ class MemoryUniverseP8ComposeTest {
                 }
                 compose.waitForIdle()
                 val tags = if (enter) {
-                    listOf("memory.universe.search", "memory.galaxy.focused.name", "memory.galaxy.focused.info")
+                    listOf(
+                        "memory.mode.archive",
+                        "memory.universe.search",
+                        "memory.galaxy.focused.name",
+                        "memory.galaxy.focused.info"
+                    )
                 } else {
                     listOf("memory.mode.archive", "memory.mode.sky", "memory.universe.search", "memory.galaxy.settings")
                 }

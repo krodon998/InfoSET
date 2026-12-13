@@ -147,3 +147,29 @@ object StarLifecycleCode {
             StarLifecycleVisual.WHITE_DWARF -> WHITE_DWARF
         }
 }
+
+@Immutable
+data class SkyNeighbour(
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val depthBias: Float,
+    val extent: Float,
+    val color: Int,
+    val populated: Boolean,
+)
+
+internal fun Scene.neighboursOf(focus: Int): List<SkyNeighbour> =
+    galaxyIds.indices.filter { it != focus }.map { i ->
+        SkyNeighbour(
+            galaxyIds[i],
+            galaxyWorldX[i] - galaxyWorldX[focus],
+            galaxyWorldY[i] - galaxyWorldY[focus],
+            galaxyWorldZ[i] - galaxyWorldZ[focus],
+            galaxyDepthBias[i],
+            galaxyExtent[i],
+            galaxyColorBuckets[i].toInt(),
+            galaxyMemberCounts[i] > 0
+        )
+    }

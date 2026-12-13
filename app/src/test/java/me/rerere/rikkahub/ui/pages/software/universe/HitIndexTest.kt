@@ -5,6 +5,38 @@ import org.junit.Test
 
 class HitIndexTest {
     @Test
+    fun offAxisOrAmbiguousCoreCannotHijackZoom() {
+        fun target(vararg x: Float): Int {
+            val index = HitIndex()
+            val frame = project(scene(floatArrayOf(), floatArrayOf(), floatArrayOf(), galaxyX = x))
+            index.rebuild(480f, 480f, 48f, frame)
+            return index.alignedGalaxy(9f)
+        }
+        assertEquals(-1, target(-.1f, .1f))
+        assertEquals(1, target(-.1f, 0f))
+        assertEquals(-1, target(-.01f, .01f))
+        assertEquals(-1, target())
+    }
+
+    @Test
+    fun denseDisplayHasFingerTargetsAndCoincidentStarsStayReachable() {
+        val frame = project(scene(floatArrayOf(0f, 0f, 0.5f), FloatArray(3), FloatArray(3) { 2f }))
+        val index = HitIndex()
+        index.rebuild(480f, 480f, 144f, frame, minimumStarRadius = 72f)
+        assertEquals(0, index.hitStar(240f, 300f))
+        assertEquals(listOf(0, 1), index.overlappingStars(0, 33f))
+        assertEquals(listOf(2), index.overlappingStars(2, 33f))
+    }
+
+    @Test
+    fun neighboursKeepIdentityAndPerspectiveWithoutDuplicatingTheCentralGalaxy() {
+        val field = scene(floatArrayOf(), floatArrayOf(), floatArrayOf(), floatArrayOf(-.5f, 0f, .25f))
+        val distant = field.neighboursOf(1)
+        assertEquals(listOf("g0", "g2"), distant.map { it.id })
+        assertEquals(listOf(-.5f, .25f), distant.map { it.x })
+    }
+
+    @Test
     fun nearestStarWinsAcrossNeighbourCells() {
         val scene = scene(
             starX = floatArrayOf(-0.02f, 0.08f),

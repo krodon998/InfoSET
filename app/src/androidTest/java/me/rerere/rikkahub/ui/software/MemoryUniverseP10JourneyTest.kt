@@ -236,6 +236,7 @@ class MemoryUniverseP10JourneyTest {
                 list.performTouchInput { swipeUp() }
                 compose.waitForIdle()
                 assertTrue("A drag in the daily archive must move the list", position() > initial)
+                compose.onNodeWithTag("memory.archive.search.open").assertIsDisplayed()
                 list.performScrollToIndex(0)
 
                 compose
@@ -281,6 +282,7 @@ class MemoryUniverseP10JourneyTest {
                 compose
                     .onNodeWithTag("memory.archive.filter/all")
                     .performSemanticsAction(SemanticsActions.OnClick)
+                compose.onNodeWithTag("memory.archive.search.open").performClick()
                 compose
                     .onNodeWithTag("memory.archive.search")
                     .performTextInput("P10 SEARCHABLE MULTI")

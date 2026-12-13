@@ -72,8 +72,15 @@ class UniverseCamera(
     ) {
         if (viewportMinPx <= 0f) return
         val worldPerPx = 1f / (viewportMinPx * 0.43f * zoom.coerceAtLeast(0.58f))
-        targetX -= panX * worldPerPx
-        targetY -= panY * worldPerPx
+        // Convert screen-space pan through the inverse camera rotation, including after orbit.
+        val dx = panX * worldPerPx
+        val dy = panY * worldPerPx
+        val cy = kotlin.math.cos(yaw)
+        val sy = kotlin.math.sin(yaw)
+        val dz = -dy * kotlin.math.sin(pitch)
+        targetX -= dx * cy - dz * sy
+        targetY -= dy * kotlin.math.cos(pitch)
+        targetZ -= dx * sy + dz * cy
     }
 
     fun pose(): CameraPose =

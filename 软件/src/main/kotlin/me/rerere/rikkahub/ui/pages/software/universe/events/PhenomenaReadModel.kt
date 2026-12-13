@@ -110,7 +110,7 @@ object PhenomenaReadModel {
                 val years = payload.int("years") ?: 1
                 "$years 年前的今天 · $subject"
             }
-            null -> "发生了一次可回看的记忆天象。"
+            null -> "记忆发生了变化。"
         }
 
     private fun facts(

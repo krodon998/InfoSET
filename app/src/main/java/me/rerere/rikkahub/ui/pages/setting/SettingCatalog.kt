@@ -32,6 +32,7 @@ enum class SettingDestination {
     NOTIFICATIONS,
     GENERAL,
     INTERFACE,
+    MEMORY,
     NETWORK,
     ASSISTANTS,
     EXTENSIONS,
@@ -308,28 +309,12 @@ object SettingCatalog {
             aliases = setOf("字体", "font")
         ),
         entry(
-            "infoos.text_size",
-            R.string.infoos_settings_text_size,
-            SettingDestination.FONT,
-            R.string.infoos_settings_display_brightness,
-            R.string.infoos_settings_font,
-            aliases = setOf("文字大小", "字号", "text size")
-        ),
-        entry(
             "infoos.bold_text",
             R.string.infoos_settings_bold_text,
             SettingDestination.FONT,
             R.string.infoos_settings_display_brightness,
             R.string.infoos_settings_font,
             aliases = setOf("粗体", "bold text")
-        ),
-        entry(
-            "infoos.custom_font",
-            R.string.infoos_settings_custom_font,
-            SettingDestination.FONT,
-            R.string.infoos_settings_display_brightness,
-            R.string.infoos_settings_font,
-            aliases = setOf("TTF", "导入字体", "custom font")
         ),
 
         entry(
@@ -660,19 +645,36 @@ object SettingCatalog {
             aliases = setOf("回车发送", "enter to send")
         ),
         entry(
+            "memory.page",
+            R.string.memory_universe_title,
+            SettingDestination.MEMORY,
+            aire,
+            R.string.setting_page_assistant,
+            aliases = setOf("记忆设置", "记忆之宇", "忆脉", "记忆整理", "记忆提取", "memory")
+        ),
+        entry(
             "general.auto_compress",
-            R.string.setting_display_page_auto_compress_title,
-            SettingDestination.GENERAL,
-            general,
-            R.string.setting_page_preferences_general,
-            aliases = setOf("上下文压缩", "经济压缩阈值", "token阈值", "auto compress")
+            R.string.memory_setting_compression,
+            SettingDestination.MEMORY,
+            aire,
+            R.string.memory_universe_title,
+            aliases = setOf("上下文压缩", "自动压缩", "auto compress")
         ),
         entry(
             "general.compress_threshold",
-            R.string.setting_display_page_auto_compress_threshold_title,
-            SettingDestination.GENERAL,
-            general,
-            R.string.setting_page_preferences_general
+            R.string.memory_setting_context_threshold,
+            SettingDestination.MEMORY,
+            aire,
+            R.string.memory_universe_title,
+            aliases = setOf("压缩阈值", "上下文阈值")
+        ),
+        entry(
+            "memory.token_threshold",
+            R.string.memory_setting_token_threshold,
+            SettingDestination.MEMORY,
+            aire,
+            R.string.memory_universe_title,
+            aliases = setOf("token阈值", "token threshold")
         ),
         entry(
             "general.message_jumper",
@@ -786,7 +788,7 @@ object SettingCatalog {
             R.string.setting_page_preferences_ui,
             SettingDestination.INTERFACE,
             display,
-            aliases = setOf("显示", "界面", "字体", "interface", "ui")
+            aliases = setOf("显示", "界面", "interface", "ui")
         ),
         entry(
             "interface.user_avatar",
@@ -906,26 +908,26 @@ object SettingCatalog {
         entry(
             "interface.font_family",
             R.string.setting_display_page_chat_font_family_title,
-            SettingDestination.INTERFACE,
+            SettingDestination.FONT,
             display,
-            R.string.setting_page_preferences_ui,
+            R.string.infoos_settings_font,
             aliases = setOf("聊天字体", "字体系列", "font family")
         ),
         entry(
             "interface.custom_font",
             R.string.setting_display_page_custom_font_title,
-            SettingDestination.INTERFACE,
+            SettingDestination.FONT,
             display,
-            R.string.setting_page_preferences_ui,
-            aliases = setOf("导入字体", "ttf", "custom font")
+            R.string.infoos_settings_font,
+            aliases = setOf("导入字体", "自定义字体", "ttf", "custom font")
         ),
         entry(
             "interface.font_size",
             R.string.setting_display_page_font_size_title,
-            SettingDestination.INTERFACE,
+            SettingDestination.FONT,
             display,
-            R.string.setting_page_preferences_ui,
-            aliases = setOf("文字大小", "字号", "font size")
+            R.string.infoos_settings_font,
+            aliases = setOf("字体大小", "文字大小", "字号", "font size", "text size")
         ),
         entry(
             "interface.code_wrap",
@@ -1446,6 +1448,15 @@ object SettingCatalog {
             aliases = setOf("请求日志", "调试日志", "logs")
         ),
     )
+
+    fun recentEntry(id: String): SettingSearchEntry? {
+        val canonical = when (id) {
+            "infoos.text_size" -> "interface.font_size"
+            "infoos.custom_font" -> "interface.custom_font"
+            else -> id
+        }
+        return entries.find { it.id == canonical }
+    }
 
     fun search(
         query: String,

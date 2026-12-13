@@ -75,6 +75,7 @@ class MemoryUniverseP9DetailTest {
 
     @Test
     fun u4_longDetailKeepsTopAndBottomReachableAtTwoHundredPercentFontScale() {
+        var source = ""
         val body = buildString {
             repeat(500) { index ->
                 append("第")
@@ -115,7 +116,7 @@ class MemoryUniverseP9DetailTest {
                         onDelete = {},
                         onLocateInGalaxy = {},
                         onOpenMarkdownSource = { _, _ -> },
-                        onOpenChatSource = { _, _ -> },
+                        onOpenChatSource = { window, message -> source = "$window#$message" },
                         modifier =
                         androidx.compose.ui.Modifier
                             .width(360.dp)
@@ -131,5 +132,7 @@ class MemoryUniverseP9DetailTest {
         compose.onNodeWithTag("memory.atom.detail.end").assertIsDisplayed()
         compose.onNodeWithTag("memory.atom.detail.topbar").assertIsDisplayed()
         compose.onNodeWithTag("memory.atom.detail.actions").assertIsDisplayed()
+        compose.onNodeWithTag("memory.atom.chatSource").performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals("conversation#message", source) }
     }
 }
