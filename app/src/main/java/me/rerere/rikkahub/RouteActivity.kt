@@ -154,6 +154,9 @@ import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorPage
 import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
+import me.rerere.rikkahub.ui.pages.reading.ReadingBookPage
+import me.rerere.rikkahub.ui.pages.reading.ReadingSettingsPage
+import me.rerere.rikkahub.ui.pages.reading.ReadingShelfPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivitySettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
@@ -759,6 +762,11 @@ class RouteActivity : ComponentActivity() {
                                             backStack.add(Screen.Mailbox)
                                         }
                                     },
+                                    onOpenReading = {
+                                        if (backStack.lastOrNull() == Screen.Desktop) {
+                                            backStack.add(Screen.Reading)
+                                        }
+                                    },
                                     onOpenSettings = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Setting)
@@ -1189,6 +1197,25 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SourceMigration> {
                                 SourceMigrationPage()
+                            }
+
+                            entry<Screen.Reading> {
+                                ReadingShelfPage(
+                                    onOpenBook = { itemId -> backStack.add(Screen.ReadingBook(itemId)) },
+                                    onOpenSettings = { backStack.add(Screen.ReadingSettings) },
+                                )
+                            }
+
+                            entry<Screen.ReadingBook> { key ->
+                                ReadingBookPage(
+                                    itemId = key.itemId,
+                                    documentVersion = key.documentVersion,
+                                    onOpenSettings = { backStack.add(Screen.ReadingSettings) },
+                                )
+                            }
+
+                            entry<Screen.ReadingSettings> {
+                                ReadingSettingsPage()
                             }
 
                             entry<Screen.CrossAppRoute> { key ->
@@ -1703,6 +1730,18 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SourceMigration : Screen
+
+    @Serializable
+    data object Reading : Screen
+
+    @Serializable
+    data class ReadingBook(
+        val itemId: String,
+        val documentVersion: Int? = null,
+    ) : Screen
+
+    @Serializable
+    data object ReadingSettings : Screen
 
     @Serializable
     data class CrossAppRoute(

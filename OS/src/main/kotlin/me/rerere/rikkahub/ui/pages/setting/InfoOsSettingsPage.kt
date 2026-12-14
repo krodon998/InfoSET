@@ -610,6 +610,12 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.ReadingSettings) },
+                            headlineContent = { Text("共读") },
+                            supportingContent = { Text("阅读设置 · 全书共用同一份排版与翻页偏好") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.HabitatSettings) },
                             headlineContent = { Text("栖所") },
                             supportingContent = { Text("通知、数据管理、房间与 Activity Journal 显示偏好") },

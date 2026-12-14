@@ -45,7 +45,9 @@ class ReadingRepository(
 
     suspend fun allItems(): List<ReadingItemEntity> = dao.allItems()
     suspend fun getItem(itemId: String): ReadingItemEntity? = dao.getItem(itemId)
-    suspend fun progress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? = dao.getProgress(actorId, itemId, version)
+    suspend fun progress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? =
+        dao.getProgress(actorId, itemId, version)
+            ?: dao.progressHistory(actorId, itemId).firstOrNull()?.copy(documentVersion = version)
     suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(groupId)
     suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity> = dao.seriesMembers(seriesId)
 
@@ -210,10 +212,15 @@ class ReadingRepository(
         }
     }
 
-    private fun requireOwner(owner:String,actor:String){ check(actor==INFOSET_USER_ACTOR_ID||actor==owner){"Actor cannot edit another actor's reading collection"} }
+    private fun requireOwner(owner:String,actor:String){ check(actor==owner){"Actor cannot edit another actor's reading collection"} }
     private fun parseEpubSections(bytes:ByteArray):List<ReadingSection>{
         val f=File.createTempFile("infoset-reading-",".epub",context.cacheDir)
-        return try{f.writeBytes(bytes);EpubParser.parseChapters(f).mapIndexed{i,c->ReadingSection("epub:"+c.id,c.title,c.text,i)}}finally{f.delete()}
+        return try{
+            f.writeBytes(bytes)
+            val chapters=EpubParser.parseChapters(f)
+            require(chapters.isNotEmpty()){"No readable EPUB chapters"}
+            chapters.mapIndexed{i,c->ReadingSection("epub:"+c.id,c.title,c.text,i)}
+        }finally{f.delete()}
     }
     private fun parsePdfSections(bytes:ByteArray):List<ReadingSection>{
         val f=File.createTempFile("infoset-reading-",".pdf",context.cacheDir)
@@ -236,9 +243,33 @@ private fun stripFrontmatter(text:String):String{
     val clean=text.removePrefix("\uFEFF");if(!clean.startsWith("---"))return clean;val lines=clean.lines();val end=lines.drop(1).indexOfFirst{it.trim()=="---"};return if(end>=0)lines.drop(end+2).joinToString("\n")else clean
 }
 private fun markdownSections(text:String):List<ReadingSection>{
-    val body=stripFrontmatter(text);val out=mutableListOf<ReadingSection>();var title:String?=null;val b=StringBuilder()
-    fun flush(){val c=b.toString().trim();if(c.isNotEmpty()){val i=out.size;out+=ReadingSection("md:"+i,title,c,i)};b.clear()}
-    body.lineSequence().forEach{line->if(line.matches(Regex("^#{1,6}\\s+.+"))){if(b.toString().isNotBlank())flush();title=line.substringAfter(' ').trim();b.appendLine(line)}else b.appendLine(line)}
-    if(b.toString().isNotBlank())flush();return out.ifEmpty{listOf(ReadingSection("md:0",null,body,0))}
+    val body=stripFrontmatter(text)
+    val out=mutableListOf<ReadingSection>()
+    val counts=mutableMapOf<String,Int>()
+    var title:String?=null
+    val b=StringBuilder()
+    fun flush(){
+        val c=b.toString().trim()
+        if(c.isNotEmpty()){
+            val base=(title?:c.take(64)).lowercase()
+                .replace(Regex("[^\\p{L}\\p{N}]+"),"-")
+                .trim('-')
+                .take(48)
+                .ifBlank{"section"}
+            val occurrence=counts.getOrDefault(base,0)
+            counts[base]=occurrence+1
+            out+=ReadingSection("md:"+base+":"+occurrence,title,c,out.size)
+        }
+        b.clear()
+    }
+    body.lineSequence().forEach{line->
+        if(line.matches(Regex("^#{1,6}\\s+.+"))){
+            if(b.toString().isNotBlank())flush()
+            title=line.substringAfter(' ').trim()
+            b.appendLine(line)
+        }else b.appendLine(line)
+    }
+    if(b.toString().isNotBlank())flush()
+    return out.ifEmpty{listOf(ReadingSection("md:section:0",null,body,0))}
 }
 private fun textSections(text:String):List<ReadingSection>=text.split(Regex("\\n{3,}")).map(String::trim).filter(String::isNotEmpty).mapIndexed{i,p->ReadingSection("text:"+i,null,p,i)}.ifEmpty{listOf(ReadingSection("text:0",null,text,0))}
