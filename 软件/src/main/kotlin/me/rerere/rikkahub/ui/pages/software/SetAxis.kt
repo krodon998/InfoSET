@@ -297,6 +297,13 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                                 }
                             }
                         }, open, switch)
+                        Box(
+                            Modifier.align(Alignment.BottomStart)
+                                .widthIn(max = 280.dp)
+                                .padding(12.dp)
+                        ) {
+                            ShakeLifeSurface()
+                        }
                     }
                 }
             }

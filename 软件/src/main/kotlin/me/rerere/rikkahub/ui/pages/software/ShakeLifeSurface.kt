@@ -26,10 +26,13 @@ import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.ui.pages.software.visual.Annotation
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import org.koin.compose.koinInject
 
+/**
+ * A small object living inside 万象. It opens a lightweight chooser/result sheet instead of
+ * becoming another top-level app.
+ */
 @Composable
 internal fun ShakeLifeSurface(
     repository: LifeRandomRepository = koinInject(),
@@ -40,12 +43,10 @@ internal fun ShakeLifeSurface(
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var initialized by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<LifeRandomDrawResult?>(null) }
-    var showResult by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        repository.ensureBuiltinPools()
-    }
+    LaunchedEffect(Unit) { repository.ensureBuiltinPools() }
     LaunchedEffect(pools) {
         if (!initialized && pools.isNotEmpty()) {
             selected = pools.filterNot(LifeRandomPoolEntity::adultOnly).map { it.poolId }.toSet()
@@ -53,110 +54,109 @@ internal fun ShakeLifeSurface(
         }
     }
 
-    Column(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        PlateTitle("摇一摇", "Wonder", compact = true)
-        IText("想摸一张什么？可以单池，也可以混在一起。", Infoset.type.bodySmall)
+    Annotation(
+        category = "轻量生活 · WONDER",
+        title = "摇一摇",
+        sub = result?.let { "刚摇到 · " + it.title } ?: "纸条、罐罐、小奖励，也可以主动把私密池混进来",
+        onClick = { panel = true },
+    )
 
-        pools.forEach { pool ->
-            val active = pool.poolId in selected
-            Annotation(
-                category = if (pool.adultOnly) "主动开启 · PRIVATE" else "内容池 · POOL",
-                title = (if (active) "已选 · " else "") + pool.label,
-                sub = if (active) "点一下排除这个池" else "点一下加入混合抽取",
-                onClick = {
-                    selected = if (active) selected - pool.poolId else selected + pool.poolId
-                    message = null
-                },
-            )
-        }
+    if (!panel) return
 
-        QuietAction(if (result == null) "摇一下" else "再摇一次") {
-            scope.launch {
-                runCatching {
-                    repository.draw(
-                        selectedPoolIds = selected,
-                        previousSourceObjectId = result?.draw?.sourceObjectId,
+    SoftwareAlertDialog(
+        onDismissRequest = { panel = false },
+        title = { Text("摇一摇") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                IText("想摸一张什么？单选、混选都行，再点一次就把这个池排除。", Infoset.type.bodySmall)
+                pools.forEach { pool ->
+                    val active = pool.poolId in selected
+                    Annotation(
+                        category = if (pool.adultOnly) "主动开启 · PRIVATE" else "内容池 · POOL",
+                        title = (if (active) "已选 · " else "") + pool.label,
+                        sub = if (active) "点一下排除" else "点一下加入这次抽取",
+                        onClick = {
+                            selected = if (active) selected - pool.poolId else selected + pool.poolId
+                            message = null
+                        },
                     )
-                }.onSuccess {
-                    result = it
-                    showResult = true
-                    message = null
-                }.onFailure {
-                    message = it.message ?: "这个组合里还没有可抽的内容"
                 }
-            }
-        }
 
-        result?.let { current ->
-            Annotation(
-                category = "这一次 · DRAW",
-                title = current.title,
-                sub = if (current.sourceAvailable) {
-                    "点开完整内容 · " + current.sourcePath.substringAfterLast('/')
-                } else {
-                    "来源已不可用 · 已保存快照仍可打开"
-                },
-                onClick = { showResult = true },
-            )
-            QuietAction(if (current.draw.favorite) "已收藏这次结果" else "收藏这次结果") {
-                scope.launch {
-                    val updated = repository.setFavorite(current.draw.drawId, !current.draw.favorite)
-                    result = current.copy(draw = updated)
-                }
-            }
-        }
-
-        message?.let { IText(it, Infoset.type.bodySmall, color = Infoset.palette.ink2) }
-
-        if (history.isNotEmpty()) {
-            IText("最近摇到", Infoset.type.bodySmall, color = Infoset.palette.ink2)
-            history.take(3).forEach { draw ->
-                Annotation(
-                    category = if (draw.favorite) "历史 · 已收藏" else "历史",
-                    title = draw.sourceObjectId.take(18),
-                    sub = "打开当时那一版快照",
-                    onClick = {
-                        scope.launch {
-                            runCatching { repository.readDraw(draw.drawId) }
-                                .onSuccess {
-                                    result = it
-                                    showResult = true
-                                    message = null
-                                }
-                                .onFailure { message = it.message }
+                QuietAction(if (result == null) "摇一下" else "再摇一次") {
+                    scope.launch {
+                        runCatching {
+                            repository.draw(
+                                selectedPoolIds = selected,
+                                previousSourceObjectId = result?.draw?.sourceObjectId,
+                            )
+                        }.onSuccess {
+                            result = it
+                            message = null
+                        }.onFailure {
+                            message = it.message ?: "这个组合里还没有可抽的内容"
                         }
-                    },
-                )
-            }
-        }
-    }
+                    }
+                }
 
-    val visible = result
-    if (showResult && visible != null) {
-        SoftwareAlertDialog(
-            onDismissRequest = { showResult = false },
-            title = { Text(visible.title) },
-            text = {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(visible.text)
-                    Text(
-                        if (visible.sourceAvailable) {
-                            "来源 · " + visible.sourcePath
+                result?.let { current ->
+                    Annotation(
+                        category = "这一次 · DRAW",
+                        title = current.title,
+                        sub = if (current.sourceAvailable) {
+                            current.sourcePath.substringAfterLast('/')
                         } else {
-                            "原来源已不可用 · 当前显示的是迁入时保存的完整快照"
-                        }
+                            "原来源已不可用 · 完整快照仍在"
+                        },
+                        onClick = {},
                     )
+                    IText(current.text, Infoset.type.body)
+                    IText(
+                        if (current.sourceAvailable) {
+                            "来源 · " + current.sourcePath
+                        } else {
+                            "来源已不可用 · 当前显示迁入时保存的完整快照"
+                        },
+                        Infoset.type.bodySmall,
+                        color = Infoset.palette.ink2,
+                    )
+                    QuietAction(if (current.draw.favorite) "已收藏这次结果" else "收藏这次结果") {
+                        scope.launch {
+                            val updated = repository.setFavorite(current.draw.drawId, !current.draw.favorite)
+                            result = current.copy(draw = updated)
+                        }
+                    }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showResult = false }) { Text("收好") }
-            },
-        )
-    }
+
+                message?.let { IText(it, Infoset.type.bodySmall, color = Infoset.palette.ink2) }
+
+                if (history.isNotEmpty()) {
+                    IText("最近摇到", Infoset.type.bodySmall, color = Infoset.palette.ink2)
+                    history.take(3).forEach { draw ->
+                        Annotation(
+                            category = if (draw.favorite) "历史 · 已收藏" else "历史",
+                            title = "打开当时那一版",
+                            sub = draw.sourceObjectId.take(18),
+                            onClick = {
+                                scope.launch {
+                                    runCatching { repository.readDraw(draw.drawId) }
+                                        .onSuccess {
+                                            result = it
+                                            message = null
+                                        }
+                                        .onFailure { message = it.message }
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { panel = false }) { Text("收好") }
+        },
+    )
 }

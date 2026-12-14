@@ -214,7 +214,6 @@ internal fun HomeLifeHub(
             IText("有一部分生活投影暂时没有读到。", Infoset.type.bodySmall, color = Infoset.palette.ink2)
         }
 
-        ShakeLifeSurface()
     }
 }
 
