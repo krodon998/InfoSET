@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.software
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +41,7 @@ internal fun MomentDraftBox(
     )
 
     if (!open) return
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!vm.draftBusy) open = false },
         title = { IText("草稿箱", Infoset.type.title) },

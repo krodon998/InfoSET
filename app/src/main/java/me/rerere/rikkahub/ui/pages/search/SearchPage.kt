@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -64,6 +63,7 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
@@ -82,7 +82,7 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     if (showRebuildDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showRebuildDialog = false },
             title = { Text(stringResource(R.string.search_page_rebuild_index)) },
             text = { Text(stringResource(R.string.search_page_rebuild_index_desc)) },

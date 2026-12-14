@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -48,7 +47,7 @@ internal fun ArchivedMomentPreview(
         posts.observeInteractions(post.id)
     }.collectAsStateWithLifecycle(initialValue = null)
 
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = onDismiss,
         title = { IText("归档动态", Infoset.type.title) },

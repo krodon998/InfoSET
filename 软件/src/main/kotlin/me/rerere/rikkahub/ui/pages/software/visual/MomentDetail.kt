@@ -2,8 +2,11 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +21,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.DropdownMenu
@@ -35,11 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -420,12 +429,15 @@ private fun DetailComposer(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
     Column(
         modifier
             .widthIn(max = 680.dp)
             .fillMaxWidth()
-            .thickSheet(shape, p, elevation = 16.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(androidx.compose.ui.graphics.Color.Transparent, p.base.copy(.94f), p.base)
+                )
+            )
             .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp + bottomInset),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -444,7 +456,7 @@ private fun DetailComposer(
             Box(
                 Modifier
                     .weight(1f)
-                    .hairlineGlass(RoundedCornerShape(24.dp), p, elevation = 0.dp),
+                    .hairlineGlass(RoundedCornerShape(30.dp), p, .78f, 2.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 BasicTextField(
@@ -456,7 +468,7 @@ private fun DetailComposer(
                     maxLines = 5,
                     decorationBox = { field ->
                         Box(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 9.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 19.dp, vertical = 11.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (s.text.isEmpty()) {
@@ -474,8 +486,40 @@ private fun DetailComposer(
                     },
                 )
             }
-            PrimaryCapsule(if (s.busy) "发送中…" else "发送", s.onSend, enabled =
-                s.enabled && s.targetAvailable && !s.busy && s.text.isNotBlank())
+            val ready = s.enabled && s.targetAvailable && !s.busy && s.text.isNotBlank()
+            val source = remember { MutableInteractionSource() }
+            val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+            val tint = if (ready) p.accent else p.ink3
+            Box(
+                Modifier.size(50.dp).hairlineGlass(CircleShape, p, .8f, 3.dp)
+                    .background(tint.copy(if (ready) .17f else .045f), CircleShape)
+                    .clip(CircleShape)
+                    .testTag("software.comment.send")
+                    .semantics { contentDescription = if (s.busy) "发送中…" else "发送" }
+                    .clickable(
+                        source,
+                        GlassPress(still, p.accent),
+                        enabled = ready,
+                        role = Role.Button,
+                        onClick = s.onSend
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(23.dp)) {
+                    val d = size.minDimension
+                    val plane = Path().apply {
+                        moveTo(.06f * d, .41f * d)
+                        lineTo(.94f * d, .06f * d)
+                        lineTo(.64f * d, .94f * d)
+                        lineTo(.45f * d, .57f * d)
+                        close()
+                        moveTo(.45f * d, .57f * d)
+                        lineTo(.94f * d, .06f * d)
+                    }
+                    drawPath(plane, tint, alpha = .16f)
+                    drawPath(plane, tint, style = Stroke(1.65.dp.toPx(), join = StrokeJoin.Round))
+                }
+            }
         }
         if (s.error) IText("发送失败，文字已保留。", t.label.copy(color = p.signal))
     }

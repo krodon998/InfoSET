@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -363,7 +362,7 @@ internal fun MemoryStarMap(
             val editing = remember(atoms, editingId) { atoms.firstOrNull { it.id == editingId } }
 
             editing?.let { atom ->
-                AlertDialog(
+                SoftwareAlertDialog(
                     onDismissRequest = { editingId = null },
                     containerColor = p.paper,
                     title = { IText("编辑记忆星", t.title) },
@@ -1411,7 +1410,7 @@ internal fun MemoryAtomEditDialog(
             )
         }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         containerColor = p.paper,
         title = { IText("编辑记忆星", t.title) },
@@ -1761,7 +1760,7 @@ internal fun memoryStarMapShouldOpenGalaxy(focusedGalaxyId: String?, hitGalaxyId
  * negative screen Y (finger up) lowers it through edge-on toward the bottom face.
  */
 internal fun memoryPitchAfterVerticalDrag(currentPitch: Float, dragY: Float): Float =
-    (currentPitch + dragY / 420f).coerceIn(-1.15f, 1.15f)
+    (currentPitch + dragY / 420f) % (2f * kotlin.math.PI.toFloat())
 
 /**
  * Horizontal drag is a camera-orbit gesture:

@@ -1,71 +1,72 @@
 package me.rerere.rikkahub.data.db.fts
 
-import me.rerere.ai.ui.isHiddenFromTimeline
-import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
-import me.rerere.rikkahub.data.model.setArchiveBatchHidden
-import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
-import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
-import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
-import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
-import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
-import me.rerere.rikkahub.data.archive.archiveOrigin
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.serialization.json.*
-import me.rerere.ai.core.Tool
-import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
-import me.rerere.rikkahub.data.repository.AtomMergeService
-import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
-import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
-import me.rerere.rikkahub.data.ai.tools.memorySegmentTool
-import me.rerere.rikkahub.data.repository.MemorySegmentService
-import me.rerere.rikkahub.data.repository.MemoryRepository
-import me.rerere.rikkahub.data.ai.tools.buildActiveMemoryRecallTools
-import me.rerere.rikkahub.data.ai.tools.atomSplitTool
-import me.rerere.rikkahub.data.ai.tools.atomMergeTool
-import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
-import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
-import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
-import me.rerere.rikkahub.data.ai.tools.favoriteTool
-import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.repository.DaddyCapability
-import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDateTime
+import kotlinx.serialization.json.*
 import me.rerere.ai.core.MessageRole
-import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.ArchiveTimePrecision
-import me.rerere.rikkahub.AppScope
-import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.rikkahub.data.repository.FilesRepository
-import me.rerere.rikkahub.data.repository.FavoriteRepository
-import me.rerere.rikkahub.data.repository.ConversationRepository
-import me.rerere.rikkahub.data.search.ArchiveBrowseKind
-import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
-import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
-import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.tools.archiveBulkInsertTool
+import me.rerere.rikkahub.data.ai.tools.archiveImportReceiptTool
+import me.rerere.rikkahub.data.ai.tools.archiveRebuildSearchTool
+import me.rerere.rikkahub.data.ai.tools.atomMergeTool
+import me.rerere.rikkahub.data.ai.tools.atomSplitTool
+import me.rerere.rikkahub.data.ai.tools.buildActiveMemoryRecallTools
+import me.rerere.rikkahub.data.ai.tools.buildAtomicMemoryTools
+import me.rerere.rikkahub.data.ai.tools.favoriteTool
+import me.rerere.rikkahub.data.ai.tools.memorySegmentTool
+import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
+import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
+import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
+import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.hideMessage
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
+import me.rerere.rikkahub.data.repository.AtomCandidate
+import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.data.repository.FilesRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
+import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemorySegmentService
+import me.rerere.rikkahub.data.search.ArchiveBrowseKind
+import me.rerere.rikkahub.data.search.ChatAppLocalSearchProvider
+import me.rerere.rikkahub.data.search.SettingsNavigationSearchProvider
+import me.rerere.rikkahub.data.sync.importer.ArchiveInputMessage
+import me.rerere.rikkahub.data.sync.importer.archiveInputWindow
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.After
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.nio.file.Files
-import kotlinx.datetime.LocalDateTime
 import kotlin.uuid.Uuid
 
 @RunWith(AndroidJUnit4::class)
@@ -97,8 +98,12 @@ class MessageFtsManagerTest {
         database = AppDatabaseFactory.create(context, File(directory, "db").path)
         fts = MessageFtsManager(database)
         repository = ConversationRepository(
-            database.conversationDao(), database.messageNodeDao(), database.favoriteDao(), database,
-            FilesManager(context, FilesRepository(database.managedFileDao()), scope), fts,
+            database.conversationDao(),
+            database.messageNodeDao(),
+            database.favoriteDao(),
+            database,
+            FilesManager(context, FilesRepository(database.managedFileDao()), scope),
+            fts,
         )
     }
 
@@ -176,8 +181,10 @@ class MessageFtsManagerTest {
 
         val listed = invoke(buildJsonObject { put("action", "list") })
         assertEquals(1, listed.getValue("count").jsonPrimitive.int)
-        assertEquals(own.id.toString(),
-            listed.getValue("favorites").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content)
+        assertEquals(
+            own.id.toString(),
+            listed.getValue("favorites").jsonArray.single().jsonObject.getValue("conversationId").jsonPrimitive.content
+        )
     }
 
     @Test(timeout = 90_000)
@@ -262,11 +269,18 @@ class MessageFtsManagerTest {
     private fun fixture(): Conversation {
         val mixed = UIMessage.assistant(publicWord).copy(parts = listOf(
             UIMessagePart.Text(publicWord),
-            UIMessagePart.Tool("mail", "mailbox_write_letter", """{"unlock_at":1,"body":"mailboxsealedprobe"}""",
-                listOf(UIMessagePart.Text("mailboxsealedprobe"))),
-            UIMessagePart.Tool("draft", "infoset_tool_directory",
+            UIMessagePart.Tool(
+                "mail",
+                "mailbox_write_letter",
+                """{"unlock_at":1,"body":"mailboxsealedprobe"}""",
+                listOf(UIMessagePart.Text("mailboxsealedprobe"))
+            ),
+            UIMessagePart.Tool(
+                "draft",
+                "infoset_tool_directory",
                 """{"action":"execute","tool_name":"mailbox_draft","arguments":{"action":"update","body":"draftsealedprobe"}}""",
-                listOf(UIMessagePart.Text("""{"body":"draftsealedprobe"}"""))),
+                listOf(UIMessagePart.Text("""{"body":"draftsealedprobe"}"""))
+            ),
             UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
         ), translation = secret)
         val untypedResult = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
@@ -336,8 +350,10 @@ class MessageFtsManagerTest {
         repository.insertConversation(fixture)
         val db = database.openHelper.writableDatabase
         val first = fixture.messageNodes.first()
-        db.execSQL("UPDATE message_node SET messages = ? WHERE id = ?",
-            arrayOf(JsonInstant.encodeToString(first.messages), first.id.toString()))
+        db.execSQL(
+            "UPDATE message_node SET messages = ? WHERE id = ?",
+            arrayOf(JsonInstant.encodeToString(first.messages), first.id.toString())
+        )
         db.execSQL("UPDATE message_fts SET text = ?", arrayOf("$publicWord $secret"))
         db.execSQL("DROP TABLE message_fts_pending_vault_v1")
         database.close()
@@ -422,8 +438,12 @@ class MessageFtsManagerTest {
         val owner = Uuid.random()
         val january2025 = 1_735_689_600_000L
         val rows = (1L..1000L).map { ordinal ->
-            ArchiveInputMessage(ordinal, "user", "archive row " + ordinal,
-                occurredAt = january2025.takeIf { ordinal % 2L == 0L })
+            ArchiveInputMessage(
+                ordinal,
+                "user",
+                "archive row " + ordinal,
+                occurredAt = january2025.takeIf { ordinal % 2L == 0L }
+            )
         }
         fun window(input: List<ArchiveInputMessage>, batch: String) =
             archiveInputWindow(owner, "legacy", "source-window", "Original", input, batch, 10L)
@@ -459,7 +479,9 @@ class MessageFtsManagerTest {
                         if (expectedNode.isFavorite != actualNode.isFavorite) add("isFavorite")
                     }
                 }
-                "firstDiffIndex=$index expectedNodeId=${expectedNode?.id} actualNodeId=${actualNode?.id} diffFields=${fields.joinToString(",")}"
+                "firstDiffIndex=$index expectedNodeId=${expectedNode?.id} actualNodeId=${actualNode?.id} diffFields=${fields.joinToString(
+                    ","
+                )}"
             } ?: "firstDiffIndex=none"
             assertEquals(
                 "$stage expectedNodes=${expected.size} actualNodes=${actual?.size ?: -1} $detail",
@@ -477,7 +499,10 @@ class MessageFtsManagerTest {
         assertEquals(january2025, origins.last().sourceTimeEpochMillis)
         assertEquals(ArchiveTimePrecision.UNKNOWN, origins[1].sourceTimePrecision)
         assertEquals(null, origins[1].sourceTimeEpochMillis)
-        assertEquals("first", origins[1].metadata?.get("batch")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        assertEquals(
+            "first",
+            origins[1].metadata?.get("batch")?.let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        )
 
         val ranged = window(
             listOf(
@@ -502,7 +527,10 @@ class MessageFtsManagerTest {
         assertEquals("2025-01-02", rangedStored.sourceTime)
         val retainedNodeIds = setOf(extra.messageNodes.single().id, ranged.messageNodes.single().id)
         val afterFirstRollback = archiveWithRange.messageNodes.filter { it.id in retainedNodeIds }
-        assertEquals(listOf(extra.messageNodes.single().id, ranged.messageNodes.single().id), afterFirstRollback.map { it.id })
+        assertEquals(
+            listOf(extra.messageNodes.single().id, ranged.messageNodes.single().id),
+            afterFirstRollback.map { it.id }
+        )
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
         assertEquals("NO_ADDITIONS", repository.inspectArchiveRollback(owner, "retry"))
         assertEquals("NOT_FOUND", repository.inspectArchiveRollback(Uuid.random(), "first"))
@@ -531,9 +559,19 @@ class MessageFtsManagerTest {
             metadata = buildJsonObject { put("project", "fixture") },
         )
         assertTrue(runCatching {
-            repository.changeArchivePatch(owner, first.id, "first", listOf(patch, patch.copy(sourceMessageId = "absent")), snapshots)
+            repository.changeArchivePatch(
+                owner,
+                first.id,
+                "first",
+                listOf(patch, patch.copy(sourceMessageId = "absent")),
+                snapshots
+            )
         }.isFailure)
-        assertNodesEqual("failed patch atomicity", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual(
+            "failed patch atomicity",
+            archiveWithRange.messageNodes,
+            repository.getConversationById(first.id)?.messageNodes
+        )
         val changeId = repository.changeArchivePatch(owner, first.id, "first", listOf(patch), snapshots)
         val patched = requireNotNull(repository.getConversationById(first.id))
         assertEquals(target, patched.currentMessages.first().archiveOrigin?.sourceMessageId)
@@ -547,14 +585,28 @@ class MessageFtsManagerTest {
         database.close()
         open()
         repository.changeArchivePatch(owner, first.id, changeId, null, snapshots)
-        assertNodesEqual("single patch undo after restart", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual(
+            "single patch undo after restart",
+            archiveWithRange.messageNodes,
+            repository.getConversationById(first.id)?.messageNodes
+        )
         assertTrue(repository.searchMessages("patchedquartz").isEmpty())
         val group = "fixture-corrected"
-        val firstGroup = repository.changeArchivePatch(owner, first.id, "first",
-            listOf(ArchiveMessagePatch(target, maintenanceGroup = group)), snapshots)
+        val firstGroup = repository.changeArchivePatch(
+            owner,
+            first.id,
+            "first",
+            listOf(ArchiveMessagePatch(target, maintenanceGroup = group)),
+            snapshots
+        )
         val extraTarget = requireNotNull(extra.currentMessages.single().archiveOrigin).sourceMessageId
-        val secondGroup = repository.changeArchivePatch(owner, first.id, "earlier",
-            listOf(ArchiveMessagePatch(extraTarget, maintenanceGroup = group)), snapshots)
+        val secondGroup = repository.changeArchivePatch(
+            owner,
+            first.id,
+            "earlier",
+            listOf(ArchiveMessagePatch(extraTarget, maintenanceGroup = group)),
+            snapshots
+        )
         database.close()
         open()
         val grouped = requireNotNull(repository.getConversationById(first.id))
@@ -578,20 +630,32 @@ class MessageFtsManagerTest {
         assertEquals(grouped, groupHidden.setArchiveBatchHidden("earlier", false, ArchiveVisibilityScope.Group(group)))
         repository.changeArchivePatch(owner, first.id, secondGroup, null, snapshots)
         repository.changeArchivePatch(owner, first.id, firstGroup, null, snapshots)
-        assertNodesEqual("maintenance group undo", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual(
+            "maintenance group undo",
+            archiveWithRange.messageNodes,
+            repository.getConversationById(first.id)?.messageNodes
+        )
         val rollback = repository.changeArchiveRollback(owner, "first", false, snapshots)
         assertEquals(rollback, repository.changeArchiveRollback(owner, "first", false, snapshots))
         assertEquals("archive_rollback", repository.archiveImportReceipt(owner, rollback)?.action)
         assertEquals("ROLLED_BACK", repository.inspectArchiveRollback(owner, "first"))
         assertTrue(runCatching { repository.changeArchiveRollback(Uuid.random(), "first", true, snapshots) }.isFailure)
-        assertNodesEqual("first batch rollback", afterFirstRollback, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual(
+            "first batch rollback",
+            afterFirstRollback,
+            repository.getConversationById(first.id)?.messageNodes
+        )
         assertTrue(repository.searchMessages("archive").isEmpty())
         assertTrue(repository.searchMessages("earliest").isNotEmpty())
         database.close()
         open()
         val restored = repository.changeArchiveRollback(owner, "first", true, snapshots)
         assertEquals(restored, repository.changeArchiveRollback(owner, "first", true, snapshots))
-        assertNodesEqual("archive batch restore after restart", archiveWithRange.messageNodes, repository.getConversationById(first.id)?.messageNodes)
+        assertNodesEqual(
+            "archive batch restore after restart",
+            archiveWithRange.messageNodes,
+            repository.getConversationById(first.id)?.messageNodes
+        )
         assertTrue(repository.searchMessages("archive").isNotEmpty())
         assertEquals("UNCHANGED", repository.inspectArchiveRollback(owner, "first"))
     }
@@ -604,13 +668,27 @@ class MessageFtsManagerTest {
             ArchiveInputMessage(2, "user", "quartzkeep", sourceMessageId = "keep"),
         )
         val source = archiveInputWindow(owner, "fixture", "one", "One", rows, "first", 1)
-        val destination = archiveInputWindow(owner, "fixture", "two", "Two",
-            listOf(ArchiveInputMessage(1, "user", "original")), "second", 1)
+        val destination = archiveInputWindow(
+            owner,
+            "fixture",
+            "two",
+            "Two",
+            listOf(ArchiveInputMessage(1, "user", "original")),
+            "second",
+            1
+        )
         repository.appendArchiveToolBatch(source, "first", 1)
         repository.appendArchiveToolBatch(destination, "second", 1)
         val store = ArchiveSnapshotStore(File(directory, "snapshots"))
-        val outsider = archiveInputWindow(Uuid.random(), "fixture", "one", "Other assistant",
-            listOf(ArchiveInputMessage(1, "user", "outsider")), "outside", 1)
+        val outsider = archiveInputWindow(
+            Uuid.random(),
+            "fixture",
+            "one",
+            "Other assistant",
+            listOf(ArchiveInputMessage(1, "user", "outsider")),
+            "outside",
+            1
+        )
         repository.appendArchiveToolBatch(outsider, "outside", 1)
         val windows = repository.sourceVisibilityWindows(owner, "fixture", true)
         assertEquals(setOf(source.id, destination.id), windows)
@@ -624,7 +702,9 @@ class MessageFtsManagerTest {
         open()
         assertTrue(repository.sourceVisibilityWindows(owner, "fixture", true).isEmpty())
         assertEquals(windows, repository.sourceVisibilityWindows(owner, "fixture", false))
-        assertTrue(requireNotNull(repository.getConversationById(outsider.id)).currentMessages.none { it.isHiddenFromTimeline })
+        assertTrue(
+            requireNotNull(repository.getConversationById(outsider.id)).currentMessages.none { it.isHiddenFromTimeline }
+        )
         repository.changeSourceVisibility(owner, "fixture", false, windows, store)
         assertEquals(windows, repository.sourceVisibilityWindows(owner, "fixture", true))
         val before = requireNotNull(repository.getConversationById(source.id)).messageNodes
@@ -722,7 +802,10 @@ class MessageFtsManagerTest {
         val library = assistantId.toString()
         val archive = conversation("segment fixture", UIMessage.user("rawsegmentfixture"))
         repository.insertConversation(archive)
-        val source = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), archive.currentMessages.first().id.toString())
+        val source = AtomicMemoryRepository.chatSourceRef(
+            archive.id.toString(),
+            archive.currentMessages.first().id.toString()
+        )
         fun atoms() = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
         fun ledger() = MemoryRepository(database.memoryDao(), atoms())
         val atom = atoms().create(library, "fixture evidence", sourceKind = "CHAT", sourceRef = source)
@@ -733,7 +816,11 @@ class MessageFtsManagerTest {
             return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
         }
         fun write(version: String, body: String) = buildJsonObject {
-            put("action", "write"); put("path", path); put("body", body); put("ifVersion", version); put("eligible", false)
+            put("action", "write")
+            put("path", path)
+            put("body", body)
+            put("ifVersion", version)
+            put("eligible", false)
             put("sourceAtomIds", buildJsonArray { add(JsonPrimitive(atom.id)) })
         }
         val home = DaddyHomeRepository(database.daddyHomeDao())
@@ -750,28 +837,44 @@ class MessageFtsManagerTest {
         assertEquals(listOf(atom.id), atoms().getAtoms(library).map { it.id })
         val version = first.getValue("version").jsonPrimitive.content
         val policy = invoke(buildJsonObject {
-            put("action", "policy"); put("path", path); put("ifVersion", version)
-            put("scope", "project:fixture"); put("dormant", true); put("eligible", true)
+            put("action", "policy")
+            put("path", path)
+            put("ifVersion", version)
+            put("scope", "project:fixture")
+            put("dormant", true)
+            put("eligible", true)
         })
         val scoped = requireNotNull(ledger().getFile(library, path))
         assertFalse(scoped.segmentEligible)
         assertTrue(scoped.segmentMatches(null, null, "fixture"))
         assertFalse(scoped.segmentMatches(null, null, "other"))
-        invoke(buildJsonObject { put("action", "undo"); put("operationId", policy.getValue("operationId")) })
+        invoke(buildJsonObject {
+            put("action", "undo")
+            put("operationId", policy.getValue("operationId"))
+        })
         assertEquals(version, requireNotNull(ledger().getFile(library, path)).version)
         val edit = invoke(write(version, "fixture two"))
         assertTrue(runCatching { invoke(write(version, "stale")) }.isFailure)
         assertEquals("fixture two", requireNotNull(ledger().getFile(library, path)).body.trim())
         database.close()
         open()
-        val revision = buildJsonObject { put("action", "revision"); put("operationId", edit.getValue("operationId")) }
+        val revision = buildJsonObject {
+            put("action", "revision")
+            put("operationId", edit.getValue("operationId"))
+        }
         assertTrue(runCatching { invoke(revision) }.isFailure)
-        val undo = buildJsonObject { put("action", "undo"); put("operationId", edit.getValue("operationId")) }
+        val undo = buildJsonObject {
+            put("action", "undo")
+            put("operationId", edit.getValue("operationId"))
+        }
         val reverted = invoke(undo)
         assertEquals(version, reverted.getValue("version").jsonPrimitive.content)
         assertEquals(reverted.getValue("operationId"), invoke(undo).getValue("operationId"))
         run {
-            val read = buildJsonObject { put("action", "read"); put("path", path) }
+            val read = buildJsonObject {
+                put("action", "read")
+                put("path", path)
+            }
             assertTrue(runCatching { invoke(read) }.isFailure)
             DaddyHomeRepository(database.daddyHomeDao()).grant(DaddyCapability.MEMORY_READ)
             assertEquals(atom.id, invoke(read).getValue("sourceAtomIds").jsonArray.single().jsonPrimitive.content)
@@ -792,7 +895,10 @@ class MessageFtsManagerTest {
             assertEquals(null, ledger().getFile(library, draftPath))
             val fresh = generation.generationEvidence(library, selectedIds)
             val (generationId, _) = generation.write(library, draftPath, "new", "fresh draft", selectedIds, null, null, null, fresh, "fixture/model")
-            val generated = invoke(buildJsonObject { put("action", "read"); put("path", draftPath) })
+            val generated = invoke(buildJsonObject {
+                put("action", "read")
+                put("path", draftPath)
+            })
             assertEquals("fixture/model", generated.getValue("generatedByModel").jsonPrimitive.content)
             assertEquals(first.getValue("sourceArchiveRefs"), generated.getValue("sourceArchiveRefs"))
             generation.undo(library, generationId)
@@ -828,7 +934,11 @@ class MessageFtsManagerTest {
             assertTrue(runCatching { invoke(sources(initialVersion, add = atom.id)) }.isFailure)
             database.close()
             open()
-            val restored = invoke(buildJsonObject { put("action", "undo"); put("operationId", changed.getValue("operationId")) })
+            val restored =
+                invoke(buildJsonObject {
+                    put("action", "undo")
+                    put("operationId", changed.getValue("operationId"))
+                })
             assertEquals(initialVersion, restored.getValue("version"))
             assertEquals(first.getValue("sourceArchiveRefs"), restored.getValue("sourceArchiveRefs"))
             assertEquals(first.getValue("sourceRefs"), restored.getValue("sourceRefs"))
@@ -845,25 +955,39 @@ class MessageFtsManagerTest {
             assertEquals(path, page.getValue("next").jsonPrimitive.content)
             val lastPage = search("fixture", path)
             assertFalse(lastPage.containsKey("next"))
-            assertEquals(secondPath, lastPage.getValue("segments").jsonArray.single().jsonObject.getValue("path").jsonPrimitive.content)
+            assertEquals(
+                secondPath,
+                lastPage.getValue("segments").jsonArray.single().jsonObject.getValue("path").jsonPrimitive.content
+            )
             assertTrue(search("unmatched").getValue("segments").jsonArray.isEmpty())
-            fun input(ref: String, rev: String) = buildJsonObject { put("path", ref); put("ifVersion", rev) }
+            fun input(ref: String, rev: String) = buildJsonObject {
+                put("path", ref)
+                put("ifVersion", rev)
+            }
             fun draft(ref: String, body: String) = buildJsonObject {
-                put("path", ref); put("body", body)
+                put("path", ref)
+                put("body", body)
                 put("sourceAtomIds", buildJsonArray { add(JsonPrimitive(atom.id)) })
             }
-            suspend fun group(action: String, inputs: List<JsonObject>, outputs: List<JsonObject>) = invoke(buildJsonObject {
+            suspend fun group(
+                action: String,
+                inputs: List<JsonObject>,
+                outputs: List<JsonObject>
+            ) = invoke(buildJsonObject {
                 put("action", action)
                 put("inputs", buildJsonArray { inputs.forEach { add(it) } })
                 put("outputs", buildJsonArray { outputs.forEach { add(it) } })
             })
             suspend fun undoGroup(result: JsonObject) = invoke(buildJsonObject {
-                put("action", "undo"); put("operationId", result.getValue("operationId"))
+                put("action", "undo")
+                put("operationId", result.getValue("operationId"))
             })
             val combined = "/segments/combined.md"
             val groupLeft = "/segments/group-left.md"
             val groupRight = "/segments/group-right.md"
-            suspend fun seed(target: String) = invoke(JsonObject(write("new", "fixture") + ("path" to JsonPrimitive(target))))
+            suspend fun seed(target: String) = invoke(
+                JsonObject(write("new", "fixture") + ("path" to JsonPrimitive(target)))
+            )
             val groupLeftVersion = seed(groupLeft).getValue("version").jsonPrimitive.content
             val second = seed(groupRight).getValue("version").jsonPrimitive.content
             val parents = listOf(input(groupLeft, groupLeftVersion), input(groupRight, second))
@@ -886,10 +1010,18 @@ class MessageFtsManagerTest {
             invoke(JsonObject(write(left.version, "later edit") + ("path" to JsonPrimitive(groupLeft))))
             assertTrue(runCatching { undoGroup(restoredSplit) }.isFailure)
             assertEquals("part two", requireNotNull(ledger().getFile(library, groupRight)).body.trim())
-            val removed = invoke(buildJsonObject { put("action", "delete"); put("path", path); put("ifVersion", version) })
+            val removed =
+                invoke(buildJsonObject {
+                    put("action", "delete")
+                    put("path", path)
+                    put("ifVersion", version)
+                })
             assertEquals(null, ledger().getFile(library, path))
             assertFalse(invoke(revision).getValue("hasFile").jsonPrimitive.boolean)
-            invoke(buildJsonObject { put("action", "undo"); put("operationId", removed.getValue("operationId")) })
+            invoke(buildJsonObject {
+                put("action", "undo")
+                put("operationId", removed.getValue("operationId"))
+            })
             assertEquals("fixture one", invoke(read).getValue("body").jsonPrimitive.content.trim())
         }
         assertEquals(archive.id.toString(), repository.searchMessages("rawsegmentfixture").single().conversationId)
@@ -904,11 +1036,21 @@ class MessageFtsManagerTest {
         atoms.create(library, "quartz first")
         atoms.create(library, "quartz second")
         val home = DaddyHomeRepository(database.daddyHomeDao())
-        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }
+        val tool = buildActiveMemoryRecallTools(
+            atoms,
+            repository,
+            library,
+            assistantId,
+            archive.id,
+            database,
+            home
+        ) { 200 }
             .single { it.name == "memory_recall" }
         suspend fun recall(vararg extra: Pair<String, JsonElement>): JsonObject {
             val args = buildJsonObject {
-                put("query", "quartz"); put("limit", 1); put("token_budget", 5_000)
+                put("query", "quartz")
+                put("limit", 1)
+                put("token_budget", 5_000)
                 for ((key, value) in extra) put(key, value)
             }
             return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
@@ -939,14 +1081,67 @@ class MessageFtsManagerTest {
     }
 
     @Test
+    fun atomizationIsOneAtomicReplayableAndReversibleBatch() = runBlocking {
+        val library = assistantId.toString()
+        val archive = archiveInputWindow(
+            assistantId,
+            "fixture",
+            "candidate",
+            "Batch fixture",
+            listOf(ArchiveInputMessage(1, "user", "mintalpha"), ArchiveInputMessage(2, "user", "mintbeta")),
+            "candidate-origin",
+            1
+        )
+        repository.appendArchiveToolBatch(archive, "candidate-origin", 1)
+        val refs = requireNotNull(repository.getConversationById(archive.id)).messageNodes.map {
+            AtomicMemoryRepository.chatSourceRef(archive.id.toString(), it.currentMessage.id.toString())
+        }
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val service =
+            AtomMergeService(database, atoms, MemoryGalaxyService(database), File(directory, "candidate-test"))
+        val base = atoms.create(library, "initial", sourceKind = "CHAT", sourceRef = refs.first())
+        val rows = listOf(
+            AtomCandidate("create", "a new fact", refs.first()),
+            AtomCandidate("update", "edited fact", refs.first(), base.id, base.updatedAt),
+            AtomCandidate("merge", "edited fact", refs.last(), base.id, base.updatedAt),
+        )
+        val before = atoms.getAtoms(library)
+        assertTrue(runCatching {
+            service.commitCandidates(library, rows, "bad-source") { check(it.source != refs.last()) }
+        }.isFailure)
+        assertEquals(before, atoms.getAtoms(library))
+        val receipt = service.commitCandidates(library, rows, "first-batch") { check(it.source in refs) }
+        assertEquals(receipt, service.commitCandidates(library, rows, "first-batch") { error("replayed") })
+        assertTrue(runCatching { service.commitCandidates(library, rows.take(1), "first-batch") {} }.isFailure)
+        assertEquals(before.size + 1, atoms.getAtoms(library).size)
+        assertEquals("edited fact", atoms.getAtom(library, base.id)?.statement)
+        assertEquals(refs.toSet(), atoms.sourcesOf(library, base.id).map { it.second }.toSet())
+        val undo = service.undo(library, receipt, "memory_atom_batch")
+        assertEquals(undo, service.undo(library, receipt, "memory_atom_batch"))
+        assertEquals("initial", atoms.getAtom(library, base.id)?.statement)
+        assertEquals(listOf("CHAT" to refs.first()), atoms.sourcesOf(library, base.id))
+    }
+
+    @Test
     fun chatMergeRestoresAtomProvenanceRelationsAndManualMemberships() = runBlocking {
         val library = assistantId.toString()
-        val archive = archiveInputWindow(assistantId, "fixture", "merge", "Merge fixture",
+        val archive = archiveInputWindow(
+            assistantId,
+            "fixture",
+            "merge",
+            "Merge fixture",
             listOf(ArchiveInputMessage(1, "user", "quartzalpha"), ArchiveInputMessage(2, "user", "quartzbeta")),
-            "merge-origin", 1)
+            "merge-origin",
+            1
+        )
         repository.appendArchiveToolBatch(archive, "merge-origin", 1)
         val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
-        val refs = original.map { AtomicMemoryRepository.chatSourceRef(archive.id.toString(), it.currentMessage.id.toString()) }
+        val refs = original.map {
+            AtomicMemoryRepository.chatSourceRef(
+                archive.id.toString(),
+                it.currentMessage.id.toString()
+            )
+        }
         fun atoms() = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
         fun galaxyService() = MemoryGalaxyService(database)
         fun galaxies() =
@@ -975,7 +1170,8 @@ class MessageFtsManagerTest {
             return Json.parseToJsonElement(response.text).jsonObject.getValue("operationId").jsonPrimitive.content
         }
         val request = buildJsonObject {
-            put("targetAtomId", target.id); put("donorAtomIds", buildJsonArray { add(JsonPrimitive(donor.id)) })
+            put("targetAtomId", target.id)
+            put("donorAtomIds", buildJsonArray { add(JsonPrimitive(donor.id)) })
             put("statement", "combined fixture")
         }
         val home = DaddyHomeRepository(database.daddyHomeDao())
@@ -1012,7 +1208,10 @@ class MessageFtsManagerTest {
         assertTrue(galaxies().galaxyIdsForAtom(target.id).isEmpty())
         val division = invoke(buildJsonObject {
             put("atomId", donor.id)
-            put("statements", buildJsonArray { add(JsonPrimitive("part one")); add(JsonPrimitive("part two")) })
+            put("statements", buildJsonArray {
+                add(JsonPrimitive("part one"))
+                add(JsonPrimitive("part two"))
+            })
         }, split = true)
         val part = atoms().getAtoms(library).single { it.statement == "part two" }
         assertEquals("part one", atoms().getAtom(library, donor.id)?.statement)
@@ -1046,22 +1245,49 @@ class MessageFtsManagerTest {
 
     @Test
     fun chatAtomReceiptsAndEditsPreserveArchiveAcrossRestart() = runBlocking {
-        val archive = archiveInputWindow(assistantId, "fixture", "atom", "Atom fixture",
-            listOf(ArchiveInputMessage(1, "user", "quartzhistory"), ArchiveInputMessage(2, "user", "secondfixture")), "atom-origin", 1)
+        val archive = archiveInputWindow(
+            assistantId,
+            "fixture",
+            "atom",
+            "Atom fixture",
+            listOf(ArchiveInputMessage(1, "user", "quartzhistory"), ArchiveInputMessage(2, "user", "secondfixture")),
+            "atom-origin",
+            1
+        )
         repository.appendArchiveToolBatch(archive, "atom-origin", 1)
         val original = requireNotNull(repository.getConversationById(archive.id)).messageNodes
-        val source = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), original.first().currentMessage.id.toString())
-        val secondSource = AtomicMemoryRepository.chatSourceRef(archive.id.toString(), original.last().currentMessage.id.toString())
+        val source = AtomicMemoryRepository.chatSourceRef(
+            archive.id.toString(),
+            original.first().currentMessage.id.toString()
+        )
+        val secondSource = AtomicMemoryRepository.chatSourceRef(
+            archive.id.toString(),
+            original.last().currentMessage.id.toString()
+        )
         val library = assistantId.toString()
-        suspend fun call(name: String, args: JsonObject, memory: String = library, chatSource: String = source): JsonObject {
+        suspend fun call(
+            name: String,
+            args: JsonObject,
+            memory: String = library,
+            chatSource: String = source
+        ): JsonObject {
             val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
-            val tool = buildAtomicMemoryTools(atoms, memory, chatSource, database, DaddyHomeRepository(database.daddyHomeDao()),
-                me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(directory, "atom-revisions")))
+            val tool = buildAtomicMemoryTools(
+                atoms,
+                memory,
+                chatSource,
+                database,
+                DaddyHomeRepository(database.daddyHomeDao()),
+                me.rerere.rikkahub.data.repository.AtomSnapshotStore(File(directory, "atom-revisions"))
+            )
                 .single { it.name == name }
             return Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
         }
         val home = DaddyHomeRepository(database.daddyHomeDao())
-        val create = buildJsonObject { put("action", "create"); put("statement", "fictional fixture") }
+        val create = buildJsonObject {
+            put("action", "create")
+            put("statement", "fictional fixture")
+        }
         home.grant(DaddyCapability.TOOL_EXECUTE)
         assertTrue(runCatching { call("memory_atom_write", create) }.isFailure)
         home.grant(DaddyCapability.MEMORY_WRITE)
@@ -1071,8 +1297,12 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { call("memory_atom_read", lookup) }.isFailure)
         home.grant(DaddyCapability.MEMORY_READ)
         val edit = buildJsonObject {
-            put("action", "update"); put("atom_id", atomId); put("expected_updated_at", first.getValue("updated_at"))
-            put("statement", "revised fixture"); put("state", "DORMANT"); put("activation", 0.25)
+            put("action", "update")
+            put("atom_id", atomId)
+            put("expected_updated_at", first.getValue("updated_at"))
+            put("statement", "revised fixture")
+            put("state", "DORMANT")
+            put("activation", 0.25)
         }
         val updated = call("memory_atom_write", edit, chatSource = secondSource)
         assertTrue(runCatching { call("memory_atom_write", edit) }.isFailure)
@@ -1081,19 +1311,34 @@ class MessageFtsManagerTest {
         val read = call("memory_atom_read", lookup)
         assertEquals("DORMANT", read.getValue("state").jsonPrimitive.content)
         assertEquals(0.25, read.getValue("activation").jsonPrimitive.double, 0.0)
-        assertEquals(setOf(source, secondSource), read.getValue("sources").jsonArray.map { it.jsonObject.getValue("ref").jsonPrimitive.content }.toSet())
+        assertEquals(
+            setOf(source, secondSource),
+            read.getValue("sources").jsonArray.map { it.jsonObject.getValue("ref").jsonPrimitive.content }.toSet()
+        )
         val receiptArgs = buildJsonObject { put("operationId", updated.getValue("operationId")) }
         val receipt = call("memory_atom_receipt", receiptArgs)
         assertEquals("memory_atom_update", receipt.getValue("action").jsonPrimitive.content)
-        assertEquals("not_found", call("memory_atom_receipt", receiptArgs, "other").getValue("status").jsonPrimitive.content)
+        assertEquals(
+            "not_found",
+            call("memory_atom_receipt", receiptArgs, "other").getValue("status").jsonPrimitive.content
+        )
         val previous = call("memory_atom_revision", receiptArgs)
         assertEquals("fictional fixture", previous.getValue("statement").jsonPrimitive.content)
         val restoreArgs = JsonObject(receiptArgs + ("restore" to JsonPrimitive(true)))
         val reverted = call("memory_atom_revision", restoreArgs)
         assertEquals("ACTIVE", reverted.getValue("state").jsonPrimitive.content)
         assertEquals("fictional fixture", reverted.getValue("statement").jsonPrimitive.content)
-        assertEquals(reverted.getValue("operationId"), call("memory_atom_revision", restoreArgs).getValue("operationId"))
-        assertEquals(source, call("memory_atom_read", lookup).getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content)
+        assertEquals(
+            reverted.getValue("operationId"),
+            call("memory_atom_revision", restoreArgs).getValue("operationId")
+        )
+        assertEquals(
+            source,
+            call(
+                "memory_atom_read",
+                lookup
+            ).getValue("sources").jsonArray.single().jsonObject.getValue("ref").jsonPrimitive.content
+        )
         val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
         val service =
             me.rerere.rikkahub.data.repository.AtomMergeService(
@@ -1102,55 +1347,89 @@ class MessageFtsManagerTest {
                 MemoryGalaxyService(database),
                 File(directory, "bulk-test"),
             )
-        val batch = me.rerere.rikkahub.data.ai.tools.atomBatchTool(library, source, atoms, service, DaddyHomeRepository(database.daddyHomeDao()))
+        val batch = me.rerere.rikkahub.data.ai.tools.atomBatchTool(
+            library,
+            source,
+            atoms,
+            service,
+            DaddyHomeRepository(database.daddyHomeDao())
+        )
         val another = atoms.create(library, "second test atom", sourceKind = "CHAT", sourceRef = source)
         val before = service.exportSelection(library, listOf(atomId.jsonPrimitive.content, another.id))
         fun patches(stale: Boolean) = buildJsonObject {
             put("patches", buildJsonArray {
-                before.forEachIndexed { index, row -> add(buildJsonObject {
-                    put("atom_id", row.atom.id)
-                    put("expected_updated_at", if (stale && index == 1) -1L else row.atom.updatedAt)
-                    put("pinned", true)
-                }) }
+                before.forEachIndexed { index, row ->
+                    add(buildJsonObject {
+                        put("atom_id", row.atom.id)
+                        put("expected_updated_at", if (stale && index == 1) -1L else row.atom.updatedAt)
+                        put("pinned", true)
+                    })
+                }
             })
         }
         assertTrue(runCatching { batch.execute(patches(true)) }.isFailure)
         assertEquals(before, service.exportSelection(library, before.map { it.atom.id }))
-        val changed = Json.parseToJsonElement((batch.execute(patches(false)).single() as UIMessagePart.Text).text).jsonObject
+        val changed = Json.parseToJsonElement(
+            (batch.execute(patches(false)).single() as UIMessagePart.Text).text
+        ).jsonObject
         assertTrue(service.exportSelection(library, before.map { it.atom.id }).all { it.atom.pinned })
         batch.execute(buildJsonObject { put("undoOperationId", changed.getValue("operationId")) })
         assertFalse(service.exportSelection(library, before.map { it.atom.id }).any { it.atom.pinned })
         val ids = before.map { it.atom.id }
         val revisions = service.exportSelection(library, ids)
-        val op = service.changeProvenance(library, revisions.associate { it.atom.id to it.atom.updatedAt },
-            "project:fixture", "CHAT" to secondSource, setOf("CHAT" to source)) { kind, ref ->
+        val op = service.changeProvenance(
+            library,
+            revisions.associate { it.atom.id to it.atom.updatedAt },
+            "project:fixture",
+            "CHAT" to secondSource,
+            setOf("CHAT" to source)
+        ) { kind, ref ->
             assertEquals("CHAT", kind)
             assertEquals(secondSource, ref)
         }
-        assertTrue(service.exportSelection(library, ids).all { it.scope == "project:fixture" && it.sources == setOf("CHAT" to secondSource) })
-        assertTrue(atoms.activeRecall(library, "fictional fixture", 250, scopeKeys = setOf("project:other")).injectedContent.isEmpty())
+        assertTrue(service.exportSelection(library, ids).all {
+            it.scope == "project:fixture" &&
+                it.sources == setOf("CHAT" to secondSource)
+        })
+        assertTrue(
+            atoms.activeRecall(
+                library,
+                "fictional fixture",
+                250,
+                scopeKeys = setOf("project:other")
+            ).injectedContent.isEmpty()
+        )
         service.undo(library, op, "memory_atom_provenance") { kind, ref ->
             assertEquals("CHAT", kind)
             assertEquals(source, ref)
         }
-        assertTrue(service.exportSelection(library, ids).all { it.scope == "library" && it.sources == setOf("CHAT" to source) })
+        assertTrue(service.exportSelection(library, ids).all {
+            it.scope == "library" &&
+                it.sources == setOf("CHAT" to source)
+        })
         val copied = before.map { it.copy(atom = it.atom.copy(id = Uuid.random().toString())) }
         val (imported, count) = service.importSelection(library, copied) { kind, ref ->
-            assertEquals("CHAT", kind); assertEquals(source, ref)
+            assertEquals("CHAT", kind)
+            assertEquals(source, ref)
         }
         assertEquals(2, count)
         assertEquals(copied, service.exportSelection(library, copied.map { it.atom.id }))
         assertEquals(0, service.importSelection(library, copied) { _, _ -> error("duplicate source read") }.second)
         service.undo(library, requireNotNull(imported), "memory_atom_import")
         assertTrue(copied.all { atoms.getAtom(library, it.atom.id)?.state?.name == "TOMBSTONED" })
-        call("memory_atom_write", buildJsonObject { put("action", "delete"); put("atom_id", atomId) })
+        call("memory_atom_write", buildJsonObject {
+            put("action", "delete")
+            put("atom_id", atomId)
+        })
         assertTrue(runCatching { call("memory_atom_revision", receiptArgs) }.isFailure)
         assertEquals(original, requireNotNull(repository.getConversationById(archive.id)).messageNodes)
         assertEquals(archive.id.toString(), repository.searchMessages("quartzhistory").single().conversationId)
         val bin = me.rerere.rikkahub.data.archive.WindowRemovalStore(File(directory, "removed-fixture"))
         val batchId = java.util.UUID.randomUUID()
         repository.prepareWindowRemoval(assistantId, listOf(archive.id), batchId, "UI")
-        assertTrue(runCatching { repository.prepareWindowRemoval(assistantId, listOf(Uuid.random()), batchId, "UI") }.isFailure)
+        assertTrue(
+            runCatching { repository.prepareWindowRemoval(assistantId, listOf(Uuid.random()), batchId, "UI") }.isFailure
+        )
         repository.removeSelectedWindow(assistantId, archive.id, batchId, bin, "UI")
         assertTrue(repository.searchMessages("quartzhistory").isEmpty())
         database.close()
@@ -1185,14 +1464,16 @@ class MessageFtsManagerTest {
             put("source", "fixture")
             put("conversationId", "historical-window")
             put("messages", buildJsonArray {
-                for (ordinal in 1000 downTo 1) add(buildJsonObject {
-                    put("sequence", ordinal)
-                    put("role", "user")
-                    put("content", "synthetic row $ordinal")
-                    put("occurredAt", 1_735_689_600_000L)
-                    put("timePrecision", "WINDOW_ANCHOR")
-                    put("sourceTime", "January 2025 window")
-                })
+                for (ordinal in 1000 downTo 1) {
+                    add(buildJsonObject {
+                        put("sequence", ordinal)
+                        put("role", "user")
+                        put("content", "synthetic row $ordinal")
+                        put("occurredAt", 1_735_689_600_000L)
+                        put("timePrecision", "WINDOW_ANCHOR")
+                        put("sourceTime", "January 2025 window")
+                    })
+                }
             })
         }
         home.grant(DaddyCapability.TOOL_EXECUTE)
@@ -1209,9 +1490,15 @@ class MessageFtsManagerTest {
         assertTrue(runCatching { invoke(receipt, lookup) }.isFailure)
         home.grant(DaddyCapability.ARCHIVE_READ)
         assertEquals("UNCHANGED", invoke(receipt, lookup).getValue("rollbackInputState").jsonPrimitive.content)
-        val stored = requireNotNull(repository.getConversationById(Uuid.parse(first.getValue("conversationId").jsonPrimitive.content)))
+        val stored =
+            requireNotNull(
+                repository.getConversationById(Uuid.parse(first.getValue("conversationId").jsonPrimitive.content))
+            )
         assertEquals((1L..1000L).toList(), stored.currentMessages.map { it.archiveOrigin?.sourceOrder })
-        assertTrue(stored.currentMessages.all { it.archiveOrigin?.sourceTimePrecision == ArchiveTimePrecision.WINDOW_ANCHOR })
+        assertTrue(stored.currentMessages.all {
+            it.archiveOrigin?.sourceTimePrecision ==
+                ArchiveTimePrecision.WINDOW_ANCHOR
+        })
 
         val uncertainBatch = buildJsonObject {
             put("source", "fixture")

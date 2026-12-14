@@ -4,13 +4,13 @@ import android.util.Base64
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.common.http.await
 import me.rerere.rikkahub.data.ai.account.GitHubAccountManager
@@ -75,7 +75,8 @@ class GitHubHomeGateway(
     suspend fun readableArchiveBindings(): List<GitHubRepositoryBindingEntity> {
         val accountId = accountManager.requireCredential().accountId
         return homeRepository.observeRepositoryBindings().first().filter { binding ->
-            binding.accountId == accountId && homeRepository.hasCapability(DaddyCapability.GITHUB_REPOSITORY_READ, binding.scope)
+            binding.accountId == accountId &&
+                homeRepository.hasCapability(DaddyCapability.GITHUB_REPOSITORY_READ, binding.scope)
         }
     }
 
@@ -87,17 +88,32 @@ class GitHubHomeGateway(
     }
 
     suspend fun listSyncFiles(bindingId: String, directory: String, revision: String): Map<String, String> =
-        listBoundTree(bindingId, directory, revision).filter { it.getValue("mode").jsonPrimitive.content in setOf("100644","100755") }
+        listBoundTree(bindingId, directory, revision).filter {
+            it.getValue("mode").jsonPrimitive.content in
+                setOf("100644", "100755")
+        }
             .associate { it.getValue("path").jsonPrimitive.content to it.getValue("sha").jsonPrimitive.content }
 
     private suspend fun listBoundTree(bindingId: String, directory: String, revision: String): List<JsonObject> {
         val binding = requireBinding(bindingId)
-        val path = if (directory.isEmpty()) binding.pathPrefix.orEmpty().trim('/') else binding.controlledPath(directory)
+        val path = if (directory.isEmpty()) {
+            binding.pathPrefix.orEmpty().trim(
+                '/'
+            )
+        } else {
+            binding.controlledPath(directory)
+        }
         val capability = DaddyCapability.GITHUB_REPOSITORY_READ
         suspend fun read(endpoint: String): JsonObject {
             homeRepository.requireCapability(capability, binding.scope)
-            return auditedRequest("GITHUB_DIRECTORY_READ", capability, binding, "GET",
-                "${apiUrl(binding)}/git/$endpoint", targetSuffix = path) { JsonInstant.parseToJsonElement(it).jsonObject }
+            return auditedRequest(
+                "GITHUB_DIRECTORY_READ",
+                capability,
+                binding,
+                "GET",
+                "${apiUrl(binding)}/git/$endpoint",
+                targetSuffix = path
+            ) { JsonInstant.parseToJsonElement(it).jsonObject }
         }
         var sha = read("commits/${encode(revision)}").getValue("tree").jsonObject.getValue("sha").jsonPrimitive.content
         suspend fun tree(treeSha: String, recursive: Boolean): JsonObject =
@@ -107,7 +123,9 @@ class GitHubHomeGateway(
             return result.getValue("tree").jsonArray.map { it.jsonObject }
         }
         for (segment in path.split('/').filter(String::isNotEmpty)) {
-            val row = completeRows(tree(sha, false)).firstOrNull { it.getValue("path").jsonPrimitive.content == segment } ?: return emptyList()
+            val row =
+                completeRows(tree(sha, false)).firstOrNull { it.getValue("path").jsonPrimitive.content == segment }
+                    ?: return emptyList()
             check(row.getValue("type").jsonPrimitive.content == "tree") { "同步目录被文件占用" }
             sha = row.getValue("sha").jsonPrimitive.content
         }
@@ -136,8 +154,13 @@ class GitHubHomeGateway(
         val binding = requireBinding(bindingId)
         val capability = DaddyCapability.GITHUB_REPOSITORY_READ
         homeRepository.requireCapability(capability, binding.scope)
-        return auditedRequest("GITHUB_BRANCH_LIST", capability, binding, "GET",
-            "${apiUrl(binding)}/branches?per_page=100&page=$page") {
+        return auditedRequest(
+            "GITHUB_BRANCH_LIST",
+            capability,
+            binding,
+            "GET",
+            "${apiUrl(binding)}/branches?per_page=100&page=$page"
+        ) {
             JsonInstant.parseToJsonElement(it).jsonArray
         }
     }
@@ -145,23 +168,36 @@ class GitHubHomeGateway(
     // Request only the path's commit history. Return revision and date, never an entire
     // commit message or patch that could expose paths outside a binding's controlled prefix.
     internal suspend fun fileHistory(
-        bindingId: String, path: String, revision: String, page: Int,
+        bindingId: String,
+        path: String,
+        revision: String,
+        page: Int,
     ): kotlinx.serialization.json.JsonArray {
         require(page >= 1)
         val binding = requireBinding(bindingId)
         val capability = DaddyCapability.GITHUB_REPOSITORY_READ
         homeRepository.requireCapability(capability, binding.scope)
         val controlled = binding.controlledPath(path)
-        return auditedRequest("GITHUB_FILE_HISTORY", capability, binding, "GET",
+        return auditedRequest(
+            "GITHUB_FILE_HISTORY",
+            capability,
+            binding,
+            "GET",
             "${apiUrl(binding)}/commits?sha=${encode(revision)}&path=${encode(controlled)}&per_page=50&page=$page",
-            targetSuffix = controlled) { JsonInstant.parseToJsonElement(it).jsonArray }
+            targetSuffix = controlled
+        ) { JsonInstant.parseToJsonElement(it).jsonArray }
     }
 
     suspend fun resolveRevision(bindingId: String, branch: String): String {
         val binding = requireBinding(bindingId)
         homeRepository.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, binding.scope)
-        return auditedRequest("GITHUB_REVISION_READ", DaddyCapability.GITHUB_REPOSITORY_READ,
-            binding, "GET", "${apiUrl(binding)}/commits/${encode(branch)}") { body ->
+        return auditedRequest(
+            "GITHUB_REVISION_READ",
+            DaddyCapability.GITHUB_REPOSITORY_READ,
+            binding,
+            "GET",
+            "${apiUrl(binding)}/commits/${encode(branch)}"
+        ) { body ->
             JsonInstant.parseToJsonElement(body).jsonObject.getValue("sha").toString().trim('"')
         }
     }
@@ -284,20 +320,177 @@ class GitHubHomeGateway(
         return responseSha
     }
 
+    internal suspend fun branchStep(
+        id: String,
+        branch: String,
+        expected: String,
+        action: String,
+        title: String?,
+        number: Int?,
+        baseRevision: String?,
+        undo: Boolean,
+    ): JsonObject {
+        val binding = requireBinding(id)
+        check(binding.allowBranchWrite)
+        pinnedRevision(expected)
+        val base = inspectRepository(id).defaultBranch
+        requireTemporaryBranch(branch, base)
+        val active = requireBinding(id)
+        check(active == binding.copy(defaultBranch = base))
+        suspend fun request(endpoint: String, method: String = "GET", payload: JsonObject? = null): JsonObject {
+            val capability = if (method ==
+                "GET") {
+                DaddyCapability.GITHUB_REPOSITORY_READ
+            } else {
+                DaddyCapability.GITHUB_REPOSITORY_WRITE
+            }
+            homeRepository.requireCapability(capability, active.scope)
+            check(requireBinding(id) == active)
+            return auditedRequest(
+                "GITHUB_${action.uppercase()}",
+                capability,
+                active,
+                method,
+                "${apiUrl(active)}/$endpoint",
+                payload?.toString(),
+                branch
+            ) {
+                if (it.isBlank()) buildJsonObject {} else JsonInstant.parseToJsonElement(it).jsonObject
+            }
+        }
+        fun JsonObject.field(key: String) = getValue(key).jsonPrimitive.content
+        suspend fun head(name: String) =
+            request("git/ref/heads/${encodePath(name)}").getValue("object").jsonObject.field("sha")
+        suspend fun create(name: String, sha: String) {
+            requireTemporaryBranch(name, base)
+            val ref = request("git/refs", "POST", buildJsonObject {
+                put("ref", "refs/heads/$name")
+                put("sha", sha)
+            })
+            check(ref.getValue("object").jsonObject.field("sha") == sha)
+        }
+        var resultBranch = branch
+        var commit = expected
+        var pr = number
+        var parent = baseRevision
+        when {
+            action == "merge_pr" && undo -> {
+                // Revert on a new branch only. Never rewind the base or erase later changes.
+                check(head(base) == expected)
+                val parents = request("git/commits/$expected").getValue("parents").jsonArray
+                check(parents.size == 2 && parents.first().jsonObject.field("sha") == parent)
+                val tree = request(
+                    "git/commits/${pinnedRevision(requireNotNull(parent))}"
+                ).getValue("tree").jsonObject.field("sha")
+                resultBranch = "aire/revert-${java.util.UUID.randomUUID()}"
+                commit = request("git/commits", "POST", buildJsonObject {
+                    put("tree", tree)
+                    put("parents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(expected)) })
+                    put("message", "Revert PR #$pr for review")
+                }).field("sha")
+                create(resultBranch, commit)
+            }
+            (action == "create_branch" && !undo) || (action == "delete_branch" && undo) -> {
+                check(resolveRevision(id, expected) == expected)
+                create(branch, expected)
+            }
+            action == "delete_branch" || (action == "create_branch" && undo) -> {
+                check(head(branch) == expected) { "临时分支已移动" }
+                request("git/refs/heads/${encodePath(branch)}", "DELETE")
+            }
+            action == "create_pr" && !undo -> {
+                check(head(branch) == expected)
+                parent = head(base)
+                val created = request("pulls", "POST", buildJsonObject {
+                    put("head", branch)
+                    put("base", base)
+                    put("title", requireNotNull(title).also { require(it.isNotBlank()) })
+                })
+                pr = created.field("number").toInt()
+                commit = created.getValue("head").jsonObject.field("sha")
+            }
+            else -> {
+                require(action == "merge_pr" || (action == "create_pr" && undo))
+                val path = "pulls/${requireNotNull(number).also { require(it > 0) }}"
+                val pull = request(path)
+                val source = pull.getValue("head").jsonObject
+                val target = pull.getValue("base").jsonObject
+                check(pull.field("state") == "open" && source.field("ref") == branch && source.field("sha") == expected)
+                check(source.getValue("repo").jsonObject.field("full_name").equals(active.scope, true))
+                check(target.field("ref") == base)
+                if (undo) {
+                    request(path, "PATCH", buildJsonObject { put("state", "closed") })
+                } else {
+                    check(target.field("sha") == parent && head(base) == parent) { "基线已变，请重新审阅" }
+                    // Only merge changes in the authorized subtree, including both ends of renames.
+                    active.pathPrefix?.trim('/')?.takeIf { it.isNotBlank() }?.let { prefix ->
+                        val count = pull.field("changed_files").toInt()
+                        require(count in 1..100)
+                        val delta = request("compare/$parent...$expected").getValue("files").jsonArray
+                        check(delta.size == count && delta.all { item ->
+                            val file = item.jsonObject
+                            file.field("filename").startsWith("$prefix/") &&
+                                ("previous_filename" !in file || file.field("previous_filename").startsWith("$prefix/"))
+                        })
+                    }
+                    val merged = request("$path/merge", "PUT", buildJsonObject {
+                        put("sha", expected)
+                        put("merge_method", "merge")
+                    })
+                    check(merged["merged"]?.jsonPrimitive?.booleanOrNull == true)
+                    commit = merged.field("sha")
+                    resultBranch = base
+                }
+            }
+        }
+        return buildJsonObject {
+            put("branch", resultBranch)
+            put("commit", commit)
+            put("revision", commit)
+            pr?.let { put("pr", it) }
+            parent?.let { put("baseRevision", it) }
+        }
+    }
+
     internal suspend fun editFiles(
-        bindingId: String, branch: String, expected: String, message: String,
-        changes: List<GitFileChange>, restoreCommit: String? = null, beforePublish: (String) -> Unit,
+        bindingId: String,
+        branch: String,
+        expected: String,
+        message: String,
+        changes: List<GitFileChange>,
+        restoreCommit: String? = null,
+        beforePublish: (String) -> Unit,
     ): String {
         val binding = requireBinding(bindingId)
-        require(branch.isNotBlank() && !branch.startsWith('/') && branch.split('/').none { it.isBlank() || it in setOf(".", "..") })
+        require(
+            branch.isNotBlank() && !branch.startsWith('/') &&
+                branch.split('/').none { it.isBlank() || it in setOf(".", "..") }
+        )
         require(message.isNotBlank() && expected.matches(Regex("[0-9a-fA-F]{40}")))
         val direct = branch in setOf(binding.defaultBranch, "main", "master")
         val capability = if (direct) DaddyCapability.GITHUB_DIRECT_MAIN else DaddyCapability.GITHUB_REPOSITORY_WRITE
         check(direct || binding.allowBranchWrite) { "仓库绑定关闭了分支写入" }
         suspend fun request(path: String, method: String = "GET", payload: JsonObject? = null): JsonObject {
-            homeRepository.requireCapability(if (method == "GET") DaddyCapability.GITHUB_REPOSITORY_READ else capability, binding.scope)
-            return auditedRequest("GITHUB_FILE_BATCH", if (method == "GET") DaddyCapability.GITHUB_REPOSITORY_READ else capability,
-                binding, method, "${apiUrl(binding)}/git/$path", payload?.toString(), branch) { JsonInstant.parseToJsonElement(it).jsonObject }
+            homeRepository.requireCapability(if (method ==
+                "GET") {
+                DaddyCapability.GITHUB_REPOSITORY_READ
+            } else {
+                capability
+            }, binding.scope)
+            return auditedRequest(
+                "GITHUB_FILE_BATCH",
+                if (method ==
+                    "GET") {
+                    DaddyCapability.GITHUB_REPOSITORY_READ
+                } else {
+                    capability
+                },
+                binding,
+                method,
+                "${apiUrl(binding)}/git/$path",
+                payload?.toString(),
+                branch
+            ) { JsonInstant.parseToJsonElement(it).jsonObject }
         }
         fun JsonObject.sha() = getValue("sha").jsonPrimitive.content
         val head = request("ref/heads/${encodePath(branch)}").getValue("object").jsonObject.sha()
@@ -310,15 +503,23 @@ class GitHubHomeGateway(
         } else {
             val entries = listBoundTree(bindingId, "", head)
             val edited = planGitFileChanges(entries, changes, binding.pathPrefix.orEmpty())
-            request("trees", "POST", buildJsonObject { put("base_tree", baseTree); put("tree", edited) }).sha()
+            request("trees", "POST", buildJsonObject {
+                put("base_tree", baseTree)
+                put("tree", edited)
+            }).sha()
         }
         if (baseTree == tree) return head
         val next = request("commits", "POST", buildJsonObject {
-            put("tree", tree); put("message", message); put("parents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(head)) })
+            put("tree", tree)
+            put("message", message)
+            put("parents", buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive(head)) })
         }).sha()
         check(requireBinding(bindingId) == binding) { "仓库绑定已变化" }
         beforePublish(next)
-        request("refs/heads/${encodePath(branch)}", "PATCH", buildJsonObject { put("sha", next); put("force", false) })
+        request("refs/heads/${encodePath(branch)}", "PATCH", buildJsonObject {
+            put("sha", next)
+            put("force", false)
+        })
         return next
     }
 
@@ -404,7 +605,12 @@ class GitHubHomeGateway(
         return try {
             val result = workspaceRepository.executeCommand(workspaceId, command, cwd)
             val elapsed = System.currentTimeMillis() - started
-            val status = if (result.exitCode == 0 && !result.timedOut) ActivityResult.SUCCEEDED else ActivityResult.FAILED
+            val status = if (result.exitCode == 0 &&
+                !result.timedOut) {
+                ActivityResult.SUCCEEDED
+            } else {
+                ActivityResult.FAILED
+            }
             homeRepository.finishActivity(
                 id = activity.id,
                 result = status,
@@ -462,6 +668,7 @@ class GitHubHomeGateway(
             .apply {
                 when (method) {
                     "GET" -> get()
+                    "DELETE" -> delete()
                     "POST" -> post(requireNotNull(requestBody).toRequestBody(JSON_MEDIA_TYPE))
                     "PATCH" -> patch(requireNotNull(requestBody).toRequestBody(JSON_MEDIA_TYPE))
                     "PUT" -> put(requireNotNull(requestBody).toRequestBody(JSON_MEDIA_TYPE))
@@ -505,7 +712,10 @@ class GitHubHomeGateway(
     private fun apiUrl(binding: GitHubRepositoryBindingEntity): String =
         "https://api.github.com/repos/${encode(binding.owner)}/${encode(binding.repository)}"
 
-    private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+    private fun encode(value: String): String = URLEncoder.encode(
+        value,
+        StandardCharsets.UTF_8.name()
+    ).replace("+", "%20")
 
     private fun encodePath(value: String): String = value.split('/').joinToString("/") { encode(it) }
 

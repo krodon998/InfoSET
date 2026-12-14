@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -28,7 +27,6 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +87,8 @@ import me.rerere.rikkahub.ui.components.ai.StickerLibraryDialog
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.fileSizeToString
 import org.koin.compose.koinInject
@@ -140,7 +140,7 @@ fun SettingFilesPage(
 
     if (pendingDelete != null) {
         val target = pendingDelete!!
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text(stringResource(R.string.setting_files_page_delete_file_title)) },
             text = { Text(target.displayName) },
@@ -427,7 +427,11 @@ private fun FileItem(
                     .aspectRatio(4f / 3f)
                     .padding(FileItemPreviewInset)
                     // 预览图内缩一圈，圆角跟着减小，和卡片外沿保持同心
-                    .clip(if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(FileItemCorner - FileItemPreviewInset))
+                    .clip(if (LocalSoftwareSurface.current) {
+                        MaterialTheme.shapes.small
+                    } else {
+                        RoundedCornerShape(FileItemCorner - FileItemPreviewInset)
+                    })
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 if (file.mimeType.startsWith("image/")) {

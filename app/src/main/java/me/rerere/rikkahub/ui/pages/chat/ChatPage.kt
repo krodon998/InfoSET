@@ -7,7 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
@@ -59,6 +62,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -135,6 +140,7 @@ import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.utils.base64Decode
@@ -265,7 +271,7 @@ fun ChatPage(
         )
     }
     rename?.let { value ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { rename = null },
             title = { Text("更改分支名") },
             text = {
@@ -588,27 +594,11 @@ private fun ChatPageContent(
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
     val sharedStateRepository: SharedStateRepository = koinInject()
     val assistantActorId = assistant.id.toString()
-    val assistantStateRows by remember(sharedStateRepository, assistantActorId) {
-        sharedStateRepository.observeHistory(assistantActorId, limit = 20)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var sharedStateNow by remember { mutableStateOf(System.currentTimeMillis()) }
-    fun activeAssistantState(kind: String) = assistantStateRows.firstOrNull {
-        it.kind == kind &&
-            it.endedAt == null &&
-            it.expectedEndAt > sharedStateNow &&
-            it.visibleToPartner
-    }
-    val aireMoodEvent = activeAssistantState(SharedStateKinds.MOOD)
-    val aireMomentEvent = activeAssistantState(SharedStateKinds.MOMENT)
-    val nextSharedStateExpiry = listOfNotNull(
-        aireMoodEvent?.expectedEndAt,
-        aireMomentEvent?.expectedEndAt,
-    ).minOrNull()
-    LaunchedEffect(nextSharedStateExpiry) {
-        val target = nextSharedStateExpiry ?: return@LaunchedEffect
-        delay((target - System.currentTimeMillis()).coerceAtLeast(1L))
-        sharedStateNow = System.currentTimeMillis()
-    }
+    val liveStatus by remember(sharedStateRepository, assistantActorId) {
+        sharedStateRepository.observeCurrent(assistantActorId, true)
+    }.collectAsStateWithLifecycle(null)
+    val aireMoodEvent = liveStatus?.mood
+    val aireMomentEvent = liveStatus?.moment
     val aireMood = aireMoodEvent?.let { state ->
         listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
     }?.takeIf { it.isNotBlank() }
@@ -1232,11 +1222,22 @@ private fun TopBar(
     if (sharedStateOpen) {
         AlertDialog(
             onDismissRequest = { sharedStateOpen = false },
-            title = { Text(assistant.name.ifBlank { "Aire" } + " · 此刻") },
+            shape = RoundedCornerShape(32.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .97f),
+            title = { Text(assistant.name.ifBlank { "Aire" } + "  ·  此刻") },
             text = {
-                Column {
-                    Text(aireMood?.let { "Mood · $it" } ?: "Mood · 暂无")
-                    Text(aireMoment?.let { "Moment · $it" } ?: "Moment · 暂无")
+                val light = MaterialTheme.colorScheme.primary
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 385.dp).verticalScroll(rememberScrollState())
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(light.copy(.13f), light.copy(.02f))))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    Text("心情   /   Mood", style = MaterialTheme.typography.labelSmall, color = light)
+                    Text(aireMood ?: "未设置", style = MaterialTheme.typography.titleMedium)
+                    Text("此刻   /   Moment", style = MaterialTheme.typography.labelSmall, color = light)
+                    Text(aireMoment ?: "未设置", style = MaterialTheme.typography.bodyLarge)
                 }
             },
             confirmButton = {
@@ -1256,7 +1257,11 @@ private fun TopBar(
         modifier = Modifier.testTag("chat.topbar"),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
-            Column(Modifier.clickable { sharedStateOpen = true }) {
+            Column(
+                Modifier.clip(
+                    RoundedCornerShape(16.dp)
+                ).clickable { sharedStateOpen = true }.padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
                 Text(
                     text = assistant.name.ifBlank { "Aire" },
                     maxLines = 1,
@@ -1276,7 +1281,8 @@ private fun TopBar(
                         .joinToString(" · ")
                 }
                 val status = when {
-                    LocalSoftwareSurface.current -> sharedState.ifBlank { "查看此刻状态" }
+                    LocalSoftwareSurface.current -> (aireMood ?: if (aireMoment == null) "查看此刻状态" else "此刻") +
+                        if (aireMoment == null) "" else " …"
                     running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"
                     running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
                     running.isNotEmpty() -> running

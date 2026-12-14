@@ -4,8 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,10 +34,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilterChip
@@ -50,13 +49,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -81,7 +80,6 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import coil3.compose.AsyncImage
-import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,9 +107,11 @@ import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.utils.ImageUtils
 import me.rerere.ui.components.FormItem
 import me.rerere.ui.components.OutlinedNumberInput
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import java.io.File
@@ -202,7 +202,7 @@ private fun CancelDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.imggen_page_cancel_generation_title)) },
         text = { Text(stringResource(R.string.imggen_page_cancel_generation_message)) },
@@ -578,7 +578,7 @@ private fun ImageGalleryScreen(
     }
 
     if (showDeleteDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text(stringResource(R.string.imggen_page_delete_images_title)) },
             text = { Text(stringResource(R.string.imggen_page_delete_images_message, selectedImages.size)) },
@@ -593,12 +593,15 @@ private fun ImageGalleryScreen(
                             selectedImages = failed.associateBy { it.id }
                             selectionMode = failed.isNotEmpty()
                             toaster.show(
-                                message = if (failed.isEmpty()) context.getString(R.string.imggen_page_delete_images_success, images.size)
-                                else context.getString(
-                                    R.string.imggen_page_delete_images_failed,
-                                    images.size - failed.size,
-                                    failed.size
-                                ),
+                                message = if (failed.isEmpty()) {
+                                    context.getString(R.string.imggen_page_delete_images_success, images.size)
+                                } else {
+                                    context.getString(
+                                        R.string.imggen_page_delete_images_failed,
+                                        images.size - failed.size,
+                                        failed.size
+                                    )
+                                },
                                 type = if (failed.isEmpty()) ToastType.Success else ToastType.Error
                             )
                         } finally {
@@ -624,8 +627,11 @@ private fun ImageGalleryScreen(
                     Text(stringResource(R.string.imggen_page_cancel))
                 }
                 Text(
-                    if (isDeleting) stringResource(R.string.imggen_page_deleting)
-                    else stringResource(R.string.imggen_page_selected_count, selectedImages.size)
+                    if (isDeleting) {
+                        stringResource(R.string.imggen_page_deleting)
+                    } else {
+                        stringResource(R.string.imggen_page_selected_count, selectedImages.size)
+                    }
                 )
                 TextButton(
                     onClick = { showDeleteDialog = true },
@@ -694,7 +700,9 @@ private fun ImageGalleryScreen(
                                 ),
                                 border = if (it.id in selectedImages) {
                                     BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-                                } else null
+                                } else {
+                                    null
+                                }
                             ) {
                                 Column {
                                     Box {
@@ -736,63 +744,72 @@ private fun ImageGalleryScreen(
                                             )
                                         }
 
-                                        if (!selectionMode) Row {
-                                            IconButton(
-                                                onClick = {
-                                                    clipboardManager.setText(AnnotatedString(it.prompt))
-                                                    toaster.show(
-                                                        message = "Prompt copied to clipboard",
-                                                        type = ToastType.Success
+                                        if (!selectionMode) {
+                                            Row {
+                                                IconButton(
+                                                    onClick = {
+                                                        clipboardManager.setText(AnnotatedString(it.prompt))
+                                                        toaster.show(
+                                                            message = "Prompt copied to clipboard",
+                                                            type = ToastType.Success
+                                                        )
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = HugeIcons.Copy01,
+                                                        contentDescription = "Copy prompt",
+                                                        modifier = Modifier.size(16.dp)
                                                     )
-                                                },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = HugeIcons.Copy01,
-                                                    contentDescription = "Copy prompt",
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                                }
 
-                                            IconButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        try {
-                                                            filesManager.saveMessageImage(context, "file://${it.filePath}")
-                                                            toaster.show(
-                                                                message = context.getString(R.string.imggen_page_image_saved_success),
-                                                                type = ToastType.Success
-                                                            )
-                                                        } catch (e: Exception) {
-                                                            toaster.show(
-                                                                message = context.getString(
-                                                                    R.string.imggen_page_save_failed,
-                                                                    e.message
-                                                                ),
-                                                                type = ToastType.Error
-                                                            )
+                                                IconButton(
+                                                    onClick = {
+                                                        scope.launch {
+                                                            try {
+                                                                filesManager.saveMessageImage(
+                                                                    context,
+                                                                    "file://${it.filePath}"
+                                                                )
+                                                                toaster.show(
+                                                                    message = context.getString(
+                                                                        R.string.imggen_page_image_saved_success
+                                                                    ),
+                                                                    type = ToastType.Success
+                                                                )
+                                                            } catch (e: Exception) {
+                                                                toaster.show(
+                                                                    message = context.getString(
+                                                                        R.string.imggen_page_save_failed,
+                                                                        e.message
+                                                                    ),
+                                                                    type = ToastType.Error
+                                                                )
+                                                            }
                                                         }
-                                                    }
-                                                },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = HugeIcons.FloppyDisk,
-                                                    contentDescription = stringResource(R.string.imggen_page_save),
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                                    },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = HugeIcons.FloppyDisk,
+                                                        contentDescription = stringResource(R.string.imggen_page_save),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
 
-                                            IconButton(
-                                                onClick = { vm.deleteImage(it) },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = HugeIcons.Delete01,
-                                                    contentDescription = stringResource(R.string.imggen_page_delete),
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.error
-                                                )
+                                                IconButton(
+                                                    onClick = { vm.deleteImage(it) },
+                                                    modifier = Modifier.size(32.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = HugeIcons.Delete01,
+                                                        contentDescription = stringResource(
+                                                            R.string.imggen_page_delete
+                                                        ),
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
                                             }
                                         }
                                     }

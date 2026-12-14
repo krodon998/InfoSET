@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,6 +19,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 
 @Composable
 fun DeepSeekWindowSelectionDialog(
@@ -31,7 +31,7 @@ fun DeepSeekWindowSelectionDialog(
 ) {
     val allIds = scan.windows.mapTo(linkedSetOf()) { it.sourceConversationId }
     val allSelected = selectedIds.size == allIds.size && selectedIds.containsAll(allIds)
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.backup_page_import_deepseek_preview_title)) },
         text = {
@@ -77,8 +77,11 @@ fun DeepSeekWindowSelectionDialog(
                                 checked = checked,
                                 onCheckedChange = { selected ->
                                     onSelectedIdsChange(
-                                        if (selected) selectedIds + window.sourceConversationId
-                                        else selectedIds - window.sourceConversationId
+                                        if (selected) {
+                                            selectedIds + window.sourceConversationId
+                                        } else {
+                                            selectedIds - window.sourceConversationId
+                                        }
                                     )
                                 },
                             )

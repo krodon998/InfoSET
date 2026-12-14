@@ -33,7 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -111,6 +110,7 @@ import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeCard
 import me.rerere.rikkahub.ui.pages.software.visual.EnvelopeLook
@@ -584,7 +584,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
         }
     }
     if (readingId != null) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { readingId = null },
             containerColor = Infoset.palette.paper,
             title = { IText("已寄未来信", Infoset.type.title) },

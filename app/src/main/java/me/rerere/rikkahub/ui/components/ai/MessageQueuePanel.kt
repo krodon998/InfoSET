@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,19 +26,24 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlin.uuid.Uuid
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.service.InboxState
 import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.service.QueuedNotice
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import kotlin.uuid.Uuid
 
 @Composable
 internal fun MessageQueuePanel(
@@ -58,18 +63,41 @@ internal fun MessageQueuePanel(
     }
     if (pending && (!paper || state.paused || showQueue)) {
         Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(26.dp),
+            color = if (paper) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (paper) {
+                        Modifier.hairlineGlass(
+                            RoundedCornerShape(26.dp),
+                            Infoset.palette,
+                            .82f,
+                            5.dp
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
                 .testTag("chat_message_queue"),
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (paper) {
+                        Icon(
+                            HugeIcons.Clock01,
+                            null,
+                            Modifier.padding(end = 8.dp).size(18.dp),
+                            tint = Infoset.palette.accent
+                        )
+                    }
                     Text(
                         text = stringResource(
-                            if (state.paused) R.string.chat_page_queue_paused_count
-                            else R.string.chat_page_queue_pending_count,
+                            if (state.paused) {
+                                R.string.chat_page_queue_paused_count
+                            } else {
+                                R.string.chat_page_queue_pending_count
+                            },
                             state.items.size,
                         ),
                         style = MaterialTheme.typography.labelMedium,
@@ -85,7 +113,8 @@ internal fun MessageQueuePanel(
                 LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
                     itemsIndexed(
                         state.items,
-                        key = { _, item -> item.id }) { index, item ->
+                        key = { _, item -> item.id }
+                    ) { index, item ->
                         // 通知不能编辑，删除就是不再发给模型
                         if (item is QueuedNotice) {
                             Row(
@@ -141,7 +170,17 @@ internal fun MessageQueuePanel(
                             TextButton(
                                 enabled = !message.isEditing,
                                 onClick = { editing = onBeginEdit(message.id) },
-                            ) { Text(if (message.isEditing) stringResource(R.string.chat_page_queue_editing) else stringResource(R.string.edit)) }
+                            ) {
+                                Text(
+                                    if (message.isEditing) {
+                                        stringResource(
+                                            R.string.chat_page_queue_editing
+                                        )
+                                    } else {
+                                        stringResource(R.string.edit)
+                                    }
+                                )
+                            }
                             TextButton(
                                 enabled = !message.isEditing,
                                 onClick = { onRemove(message.id) },
@@ -165,7 +204,7 @@ internal fun MessageQueuePanel(
         DisposableEffect(message.id) {
             onDispose { finishEdit(message.id, null) }
         }
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(stringResource(R.string.chat_page_queue_edit_title)) },
             text = {

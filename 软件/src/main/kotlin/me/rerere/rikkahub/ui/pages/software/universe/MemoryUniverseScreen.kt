@@ -1143,7 +1143,12 @@ fun MemoryUniverseScreen(
             }
             val dockEdge = with(LocalDensity.current) { bottomInset.roundToPx() }
             val controlsInset = Modifier.windowInsetsPadding(WindowInsets(bottom = bottomInset))
-            val ground = if ((sky || transfer != null) && selected == null) palette.base else archiveGround
+            val ground = when {
+                governanceEntry != null -> archivePaper(palette).sheet
+                selected != null -> archiveGround
+                sky || transfer != null -> palette.base
+                else -> archiveGround
+            }
             Box(
                 modifier.fillMaxSize().background(ground).recalculateWindowInsets()
                     .windowInsetsPadding(
@@ -1353,7 +1358,6 @@ fun MemoryUniverseScreen(
                                     .then(if (sky) Modifier else capture)
                                     .then(fallbackTransition)
                                     .background(archivePaper(Infoset.palette).sheet)
-                                    .then(controlsInset)
                                     .imePadding()
                                     .pointerInput(Unit) {
                                         awaitEachGesture {
@@ -1365,6 +1369,7 @@ fun MemoryUniverseScreen(
                                 ArchiveScreen(
                                     state = archiveState,
                                     hostedToolbar = true,
+                                    dockClearance = bottomInset,
                                     toolbarInset = topInset,
                                     firstGalaxyId = firstGalaxy,
                                     listState = archiveList,
@@ -1641,7 +1646,7 @@ fun MemoryUniverseScreen(
                                 onOpenInspectorForAtom = { atomId ->
                                     governanceEntry = GovernanceEntry(atomId = atomId)
                                 },
-                                modifier = Modifier.fillMaxSize().then(controlsInset),
+                                modifier = Modifier.fillMaxSize().cataloguePaper(Infoset.palette).then(controlsInset),
                             )
                             specimen?.let { current ->
                                 SpecimenOverlay(current) {
@@ -1662,7 +1667,7 @@ fun MemoryUniverseScreen(
                                     editingId = null
                                     selectedId = it.id
                                 },
-                                modifier = Modifier.fillMaxSize().then(controlsInset),
+                                modifier = Modifier.fillMaxSize().cataloguePaper(Infoset.palette).then(controlsInset),
                                 service = atomEditService,
                             )
                         }
@@ -1900,7 +1905,7 @@ fun MemoryUniverseScreen(
                 }
 
                 governanceEntry?.let { entry ->
-                    Box(Modifier.fillMaxSize().then(controlsInset)) {
+                    Box(Modifier.fillMaxSize().cataloguePaper(palette).then(controlsInset)) {
                         GovernanceOverlayHost(
                             memoryId = memoryId,
                             snapshot = snapshot,

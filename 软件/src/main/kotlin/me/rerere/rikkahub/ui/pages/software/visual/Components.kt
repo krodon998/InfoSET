@@ -156,8 +156,9 @@ private fun ToolFace(
                 )
                 val stroke = Stroke(.82.dp.toPx())
                 onDrawBehind {
-                    drawCircle(pane)
                     val depth = lift.value.coerceIn(0f, 1f)
+                    if (depth <= .001f) return@onDrawBehind
+                    drawCircle(pane, alpha = depth)
                     drawCircle(glow, alpha = depth)
                     val turn = 36f * depth
                     drawArc(
@@ -165,7 +166,7 @@ private fun ToolFace(
                         138f + turn,
                         49f,
                         false,
-                        alpha = .53f + .37f * depth,
+                        alpha = .9f * depth,
                         style = Stroke(2.6.dp.toPx()),
                     )
                     drawArc(
@@ -173,11 +174,16 @@ private fun ToolFace(
                         316f + turn,
                         42f,
                         false,
-                        alpha = .5f + .32f * depth,
+                        alpha = .82f * depth,
                         style = Stroke(2.3.dp.toPx()),
                     )
-                    lensHighlights(size.width * (.43f + depth * .15f), .58f + .39f * depth)
-                    drawCircle(edge, radius = size.minDimension * .5f - stroke.width / 2f, style = stroke)
+                    lensHighlights(size.width * (.43f + depth * .15f), .97f * depth)
+                    drawCircle(
+                        edge,
+                        radius = size.minDimension * .5f - stroke.width / 2f,
+                        style = stroke,
+                        alpha = depth
+                    )
                 }
             },
         contentAlignment = Alignment.Center

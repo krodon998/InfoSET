@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +29,7 @@ import me.rerere.rikkahub.data.memory.universe.events.EventRunResult
 import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -231,7 +231,7 @@ private fun CalibrationSummaryDialog(
     summary: CalibrationSummary?,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("校准小结") },
         text = {
@@ -266,7 +266,7 @@ private fun DefaultSeedsDialog(
     onOpenHistory: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("恢复默认星系") },
         text = {

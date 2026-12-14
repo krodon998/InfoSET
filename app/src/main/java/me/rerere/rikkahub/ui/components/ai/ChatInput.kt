@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -13,6 +14,7 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -147,8 +149,10 @@ import me.rerere.rikkahub.ui.pages.chat.VoicePhase
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.aireCore
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
@@ -241,6 +245,16 @@ fun ChatInput(
     val scrimColor = MaterialTheme.colorScheme.background
     val imeInsets = WindowInsets.ime
     var fieldFocused by remember(state) { mutableStateOf(state.composerFocused) }
+    val composerInset by animateDpAsState(
+        if (paper && !fieldFocused) 16.dp else 0.dp,
+        if (paper &&
+            !Infoset.env.reducedMotion) {
+            androidx.compose.animation.core.spring(.85f, 500f)
+        } else {
+            androidx.compose.animation.core.snap()
+        },
+        label = "Composer width",
+    )
     val edgeColor by animateColorAsState(
         if (paper && fieldFocused) {
             MaterialTheme.colorScheme.primary.copy(alpha = .54f)
@@ -296,7 +310,7 @@ fun ChatInput(
             )
             Surface(
                 modifier = Modifier
-                    .padding(horizontal = if (paper) 16.dp else 0.dp)
+                    .padding(horizontal = composerInset)
                     .fillMaxWidth()
                     .composerLight(paper)
                     .clip(containerShape)
@@ -392,7 +406,7 @@ fun ChatInput(
                             modifier = Modifier.weight(1f),
                         )
                         if (paper) {
-                            ActionIconButton(onClick = onMoreClick) {
+                            ActionIconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
                                 Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
                             }
                         } else {
@@ -605,7 +619,15 @@ private fun ModelHoldPickerButton(
                 }
             },
     ) {
-        Box(Modifier.size(buttonSize).setPressFeedback(pressSource), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(
+                buttonSize
+            ).indication(
+                pressSource,
+                GlassPress(Infoset.env.reducedMotion, MaterialTheme.colorScheme.primary, lift = false)
+            ),
+            contentAlignment = Alignment.Center
+        ) {
             if (LocalSoftwareSurface.current) {
                 val palette = Infoset.palette
                 Canvas(Modifier.size(28.dp)) {
@@ -659,8 +681,8 @@ private fun ModelHoldPickerButton(
                 Surface(
                     modifier = Modifier.widthIn(min = ReasoningHoldPopupWidth, max = ReasoningHoldPopupWidth),
                     shape = MaterialTheme.shapes.large,
-                    tonalElevation = 6.dp,
-                    shadowElevation = 6.dp,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     Column {
@@ -812,7 +834,15 @@ private fun SendButton(
             }
     ) {
         // Keep the 48 dp hit box and queue origin stationary when the glass responds.
-        Box(Modifier.size(buttonSize).setPressFeedback(pressSource), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(
+                buttonSize
+            ).indication(
+                pressSource,
+                GlassPress(Infoset.env.reducedMotion, MaterialTheme.colorScheme.primary, lift = false)
+            ),
+            contentAlignment = Alignment.Center
+        ) {
             Surface(
                 modifier = Modifier.size(38.dp),
                 shape = CircleShape,
@@ -843,21 +873,23 @@ private fun SendButton(
                     dismissOnClickOutside = false,
                 ),
             ) {
+                val picked = selectedTarget == SendHoldTarget.QUEUE
                 Surface(
-                    modifier = Modifier.size(buttonSize),
+                    modifier = Modifier.size(buttonSize)
+                        .hairlineGlass(CircleShape, Infoset.palette, tint = .84f, elevation = 0.dp),
                     shape = CircleShape,
-                    color = if (selectedTarget == SendHoldTarget.QUEUE) {
+                    color = if (picked) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
+                        Color.Transparent
                     },
                     contentColor = if (selectedTarget == SendHoldTarget.QUEUE) {
                         MaterialTheme.colorScheme.onPrimary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    tonalElevation = 6.dp,
-                    shadowElevation = 6.dp,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1135,7 +1167,7 @@ private fun TextInputRow(
             null
         } else {
             {
-                IconButton(onClick = { isFullScreen = true }) {
+                IconButton(onClick = { isFullScreen = true }, modifier = Modifier.size(38.dp)) {
                     Icon(HugeIcons.ArrowUp01, "展开详细编辑")
                 }
             }
@@ -1146,7 +1178,7 @@ private fun TextInputRow(
             stringResource(R.string.chat_input_placeholder)
         }
         if (LocalSoftwareSurface.current) {
-            val textStyle = MaterialTheme.typography.bodyLarge
+            val textStyle = MaterialTheme.typography.bodyMedium
             BasicTextField(
                 state = state.textContent,
                 modifier = fieldModifier,
@@ -1162,7 +1194,7 @@ private fun TextInputRow(
                     ) {
                         quickAction?.invoke()
                         Box(
-                            Modifier.weight(1f).padding(horizontal = 6.dp, vertical = 6.dp),
+                            Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.textContent.text.isEmpty()) {

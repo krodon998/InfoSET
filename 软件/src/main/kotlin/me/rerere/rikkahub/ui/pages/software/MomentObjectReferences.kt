@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.software
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +70,7 @@ internal fun MomentObjectReferencePicker(
     )
     if (!open) return
 
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { open = false },
         title = { IText("选择跨 App 附件", Infoset.type.title) },

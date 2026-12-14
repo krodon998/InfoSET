@@ -218,9 +218,11 @@ fun ChatMessage(
     var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val contact = remember(message.id) { OrbitContact() }
     val actionMenu: @Composable () -> Unit = {
         actionTarget?.let { target ->
             ChatMessageContextMenu(
+                contact = contact,
                 isFavorite = isFavorite,
                 onCopy = {
                     context.writeClipboardText(
@@ -248,7 +250,11 @@ fun ChatMessage(
                 onDelete = onDelete,
                 onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
                 readOnly = readOnly,
-                onDismissRequest = { actionTarget = null },
+                onDismissRequest = {
+                    contact.active = false
+                    contact.finger = null
+                    actionTarget = null
+                },
             )
         }
     }
@@ -257,7 +263,7 @@ fun ChatMessage(
         assistant = assistant,
         model = model,
         loading = loading,
-        modifier = modifier,
+        modifier = if (LocalSoftwareSurface.current && !readOnly) modifier.observeOrbit(contact) else modifier,
         onTapAssistant = onTapAssistant,
     ) {
         CompositionLocalProvider(
@@ -280,7 +286,10 @@ fun ChatMessage(
                 onToolAnswer = onToolAnswer,
                 menuTarget = actionTarget,
                 menuContent = actionMenu,
-                onBubbleLongPress = { target -> actionTarget = target },
+                onBubbleLongPress = { target ->
+                    contact.open()
+                    actionTarget = target
+                },
                 onBubbleDoubleClick = { target -> previewTarget = target },
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )

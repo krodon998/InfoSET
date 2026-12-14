@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.pages.software
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,9 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
@@ -73,7 +72,7 @@ internal fun MemoryGalaxyHeader(
     }
 
     if (managerOpen) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { managerOpen = false },
             containerColor = Infoset.palette.paper,
             title = { IText("记忆星系", Infoset.type.title) },
@@ -96,7 +95,7 @@ internal fun MemoryGalaxyHeader(
     }
 
     if (editorOpen) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { editorOpen = false },
             containerColor = Infoset.palette.paper,
             title = { IText("编辑星系", Infoset.type.title) },
@@ -176,9 +175,13 @@ internal fun MemoryGalaxyMembershipEditor(
         selectableGalaxies.filter { atom.id in it.atomIds }.mapTo(linkedSetOf()) { it.id }
     }
     val preservedIds = remember(galaxies, selectableIds, atom.id, primaryOnly) {
-        if (!primaryOnly) emptySet() else galaxies
-            .filter { it.id !in selectableIds && atom.id in it.atomIds }
-            .mapTo(linkedSetOf()) { it.id }
+        if (!primaryOnly) {
+            emptySet()
+        } else {
+            galaxies
+                .filter { it.id !in selectableIds && atom.id in it.atomIds }
+                .mapTo(linkedSetOf()) { it.id }
+        }
     }
     val currentNames = remember(selectableGalaxies, currentIds) {
         selectableGalaxies.filter { it.id in currentIds }.map { it.name }
@@ -199,7 +202,7 @@ internal fun MemoryGalaxyMembershipEditor(
     )
 
     if (open) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { open = false },
             containerColor = Infoset.palette.paper,
             title = { IText("星系归属", Infoset.type.title) },

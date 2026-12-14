@@ -19,9 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -39,6 +43,8 @@ import androidx.compose.ui.window.PopupProperties
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.aireCore
+import me.rerere.rikkahub.ui.pages.software.visual.fourStar
+import me.rerere.rikkahub.ui.pages.software.visual.halo
 import me.rerere.rikkahub.ui.pages.software.visual.lensHighlights
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import kotlin.math.cos
@@ -177,6 +183,26 @@ internal fun OrbitPicker(
                         drawCircle(color, width * .24f, at, alpha = strength * (1f - k / 13f))
                     }
                     twinkle(bead, color, width, strength)
+                    for (tick in 1 until 48) {
+                        val theta = -1.57f + tick * .0327f
+                        val radial = Offset(cos(theta), sin(theta))
+                        val tip = if (tick % 6 == 0) 4.dp.toPx() else 1.5.dp.toPx()
+                        drawLine(
+                            color,
+                            anchor + radial * (radius - tip),
+                            anchor + radial * (radius + tip),
+                            .54.dp.toPx(),
+                            alpha = (.24f + .34f * depth) * appear
+                        )
+                        if (tick % 12 == 0) {
+                            fourStar(
+                                anchor + radial * (radius + orbit.step * .26f),
+                                (2f + depth * 2f).dp.toPx(),
+                                color,
+                                appear * .72f
+                            )
+                        }
+                    }
                     for (dot in 1..28) {
                         val theta = -1.57f + dot * .054f
                         val direction = Offset(cos(theta), sin(theta))
@@ -289,7 +315,15 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
     var point by remember { mutableStateOf(Offset.Zero) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val pull = animateFloatAsState(
-        if (pressed && !still) (point.y - origin.y).coerceIn(-22f * LocalDensity.current.density, 22f * LocalDensity.current.density) else 0f,
+        if (pressed &&
+            !still) {
+            (point.y - origin.y).coerceIn(
+                -22f * LocalDensity.current.density,
+                22f * LocalDensity.current.density
+            )
+        } else {
+            0f
+        },
         if (pressed) spring(.92f, 1350f) else spring(.68f, 440f),
         label = "Composer pull",
     )
@@ -298,6 +332,7 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
         if (still) snap() else spring(.73f, 480f),
         label = "Composer light"
     )
+    val time = rememberAmbientSeconds(paused = !pressed || still)
     return pointerInput(Unit) {
         try {
             awaitPointerEventScope {
@@ -313,38 +348,39 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
             pressed = false
         }
     }.drawWithCache {
-        val border = Stroke(1.4.dp.toPx())
+        val path = Path().apply {
+            addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f))))
+        }
+        val rim = PathMeasure().apply { setPath(path, true) }
         onDrawWithContent {
             val amount = lift.value.coerceIn(0f, 1f)
             if (amount <= .001f) {
                 drawContent()
             } else {
                 val glow = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
-                val light = Brush.radialGradient(
-                    listOf(p.glow.copy(alpha = .46f), Color.Transparent),
-                    glow,
-                    76.dp.toPx()
-                )
-                drawCircle(light, 76.dp.toPx(), glow, alpha = amount)
                 val force = if (still) 0f else amount
-                // Draw only. Do not move the field layout, IME anchors or drag-to-queue hit box.
-                val dy = pull.value * .16f
+                // Transform the clipped body and its optical border together. All pointer hit boxes stay still.
                 withTransform({
-                    translate(0f, dy)
-                    scale(1f + force * .009f, 1f + force * .04f, glow)
+                    translate(0f, pull.value * .13f)
+                    scale(1f + force * .008f, 1f + force * .032f, glow)
                 }) {
                     this@onDrawWithContent.drawContent()
-                    lensHighlights(glow.x, amount)
+                    val progress = time.value * .32f + glow.x / size.width * .38f + glow.y / size.height * .12f
+                    if (rim.length > 0f) {
+                        for (side in 0..1) {
+                            val phase = (progress + side * .5f) % 1f
+                            val at = rim.getPosition(phase * rim.length)
+                            val ink = if (side == 0) p.glow else p.gold
+                            halo(at, 20.dp.toPx(), ink, .6f * amount)
+                            for (i in 1..9) {
+                                val tail = rim.getPosition(((phase + 1f - i * .003f) % 1f) * rim.length)
+                                drawCircle(ink, (1.6f - i * .13f).dp.toPx(), tail, alpha = amount * (10 - i) / 12f)
+                            }
+                            drawCircle(Color.White, 2.dp.toPx(), at, alpha = amount)
+                            fourStar(at, 5.dp.toPx(), Color.White, amount, ink)
+                        }
+                    }
                 }
-                val inset = if (still) 0f else 3.dp.toPx() * amount
-                drawRoundRect(
-                    Brush.radialGradient(listOf(Color.White, p.accent, Color.Transparent), glow, 91.dp.toPx()),
-                    Offset(-inset, dy - inset),
-                    Size(size.width + inset * 2, size.height + inset * 2),
-                    CornerRadius(24.dp.toPx() + inset),
-                    alpha = amount,
-                    style = border,
-                )
             }
         }
     }

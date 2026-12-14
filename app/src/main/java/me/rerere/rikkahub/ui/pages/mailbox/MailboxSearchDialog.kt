@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -81,7 +81,7 @@ internal fun MailboxSearchDialog(
     }
 
     selectedSent?.let { letter ->
-        AlertDialog(
+        SoftwareAlertDialog(
             containerColor = Infoset.palette.paper,
             onDismissRequest = { selectedSent = null },
             title = { IText("已寄原文", Infoset.type.title) },
@@ -119,7 +119,7 @@ internal fun MailboxSearchDialog(
     }
 
     val context = LocalContext.current
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = onDismiss,
         title = { IText("搜索信箱", Infoset.type.title) },

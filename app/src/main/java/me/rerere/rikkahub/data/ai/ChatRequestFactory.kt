@@ -113,6 +113,7 @@ class ChatTurnContext(
     val recallQuery: String,
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
+    val windowTokenBudget: Int? = null,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -252,6 +253,7 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 runtimeTaskId = runtimeTaskId,
+                projectId = projectContext?.projectId,
                 hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
                 workspaceCwd = conversation.workspaceCwd,
             ),
@@ -263,6 +265,7 @@ class ChatRequestFactory(
             recallQuery = recallQuery?.toText().orEmpty(),
             contextSegmentId = conversation.config?.activeSegmentId ?: conversation.id.toString(),
             contextMode = conversation.config?.contextMode ?: ConversationContextMode.FLOWING,
+            windowTokenBudget = conversation.config?.windowTokenBudget,
         )
     }
 
@@ -561,7 +564,15 @@ class ChatRequestFactory(
             val reserve = replyLimit?.takeIf { it > 0 } ?: minOf(4096, turn.model.contextLength / 8)
             (turn.model.contextLength - reserve).coerceAtLeast(1)
         } else {
-            assistant.copy(maxTokens = replyLimit).contextBudgetFor(turn.model)
+            assistant.copy(
+                maxTokens = replyLimit,
+                contextTokenBudgetOverride = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
+                    // Unknown provider limit: no local assistant cap.
+                    Int.MAX_VALUE / 16
+                } else {
+                    turn.windowTokenBudget ?: assistant.contextTokenBudgetOverride
+                },
+            ).contextBudgetFor(turn.model)
         }
         val totalBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
             hardBudget

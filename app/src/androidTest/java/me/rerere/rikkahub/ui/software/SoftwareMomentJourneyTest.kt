@@ -392,7 +392,7 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
             compose.onNodeWithText("回复").performClick()
             compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")
-            compose.onNodeWithText("发送").performClick()
+            compose.onNodeWithTag("software.comment.send").performClick()
             compose.waitUntil(10_000) {
                 runBlocking { posts.observePublishedRows().first().single { it.post.id == "p5" }.commentCount == 2 }
             }

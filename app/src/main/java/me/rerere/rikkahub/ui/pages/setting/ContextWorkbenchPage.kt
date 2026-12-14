@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -65,6 +64,7 @@ import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.model.InjectionPosition
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -243,7 +243,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     selectedSlotId?.let { id ->
         val slot = draft.slots.find { it.id == id }
         if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
-            AlertDialog(
+            SoftwareAlertDialog(
                 onDismissRequest = { selectedSlotId = null },
                 title = { Text("本轮用户消息") },
                 text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。") },
@@ -295,7 +295,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showPreset) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showPreset = false },
             title = { Text("保存 Context Preset") },
             text = {
@@ -422,7 +422,7 @@ private fun ContextSlotEditor(
     var scopeKind by remember(original) { mutableStateOf(original.scope.kind()) }
     var scopeValue by remember(original) { mutableStateOf(original.scope.target().orEmpty()) }
     var activationValue by remember(original) { mutableStateOf(original.activationCondition.value.orEmpty()) }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(original.name) },
         text = {
@@ -577,7 +577,7 @@ private fun ContextSlotEditor(
 private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建自定义 Prompt Slot") },
         text = {

@@ -175,24 +175,20 @@ fun InfosetHomeScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         composer.archive()
-                                        PrimaryCapsule(action, composer.onToggle)
+                                        MomentInkButton(action, composer.onToggle)
                                     }
                                 }
                             } else {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     PlateTitle("此刻", "Moments", Modifier.weight(1f), compact = true)
                                     composer.archive()
-                                    PrimaryCapsule(action, composer.onToggle)
+                                    MomentInkButton(action, composer.onToggle)
                                 }
                             }
                         }
                     } else {
                         SectionHead("此刻", "", script = "Moments") {
-                            QuietAction(
-                                label = action,
-                                onClick = composer.onToggle,
-                                leading = { GlyphIcon(Glyph.Pen, p.accent, size = 15.dp) },
-                            )
+                            MomentInkButton(action, composer.onToggle)
                         }
                     }
                     composer.sharedState()

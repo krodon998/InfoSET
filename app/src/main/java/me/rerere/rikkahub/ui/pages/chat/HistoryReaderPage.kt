@@ -104,6 +104,7 @@ import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.conversationDisplayTitle
+import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
@@ -121,6 +122,7 @@ import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
@@ -239,16 +241,21 @@ internal fun WindowBrowser(
 
     val single = selected.singleOrNull()?.let { id -> visibleWindows.firstOrNull { it.id.toString() == id } }
     val primaryTitle = conversationDisplayTitle("", assistantName)
-    fun toggleMode(window: Conversation?) {
-        val mode = window?.config?.contextMode ?: ConversationContextMode.FLOWING
-        val next = if (mode == ConversationContextMode.FLOWING) {
-            ConversationContextMode.UNLIMITED
-        } else {
-            ConversationContextMode.FLOWING
-        }
-        scope.launch {
-            chatService.setConversationContextMode(window?.id ?: primary, next)
-            selected = arrayListOf()
+    var editingBudget by remember { mutableStateOf<Uuid?>(null) }
+    editingBudget?.let { id ->
+        val config = windows.firstOrNull { it.id == id }?.config
+        TokenBudgetDialog(
+            config?.windowTokenBudget,
+            { editingBudget = null },
+            settings.assistants.firstOrNull { it.id == owner }?.effectiveContextTokenBudget() ?: 48_000,
+            config?.contextMode == ConversationContextMode.UNLIMITED,
+        ) { tokens, unlimited ->
+            scope.launch {
+                val mode = if (unlimited) ConversationContextMode.UNLIMITED else ConversationContextMode.FLOWING
+                chatService.setConversationContextMode(id, mode, tokens)
+                editingBudget = null
+                selected = arrayListOf()
+            }
         }
     }
     fun leaveSelection() {
@@ -365,7 +372,7 @@ internal fun WindowBrowser(
         val index = band.indexOf(single.id.toString()) + 1
         var place by remember(single.id, band) { mutableStateOf(index.toString()) }
         val target = place.toIntOrNull() ?: 0
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { sorting = false },
             title = { Text(if (single.isPinned) "置顶窗口排序" else "窗口排序") },
             text = {
@@ -402,9 +409,7 @@ internal fun WindowBrowser(
                             "搜索窗口",
                             ::back,
                             active = searching && !selecting,
-                            extra = {
-                                WindowAction("搜索消息", HugeIcons.Search01) { nav.navigate(Screen.MessageSearch) }
-                            },
+                            submit = { nav.navigate(Screen.MessageSearch) },
                         )
                     }
                 } else {
@@ -425,12 +430,6 @@ internal fun WindowBrowser(
                         },
                         actions = {
                             if (selecting) {
-                                if (single != null) {
-                                    val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
-                                    TextButton(enabled = !changing, onClick = { toggleMode(single) }) {
-                                        Text(if (flowing) "忆脉流动" else "无限制", maxLines = 1)
-                                    }
-                                }
                                 TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
                                     Text(if (allSelected) "取消全选" else "全选")
                                 }
@@ -503,10 +502,10 @@ internal fun WindowBrowser(
                             ) {
                                 val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
                                 DropdownMenuItem(
-                                    text = { Text(if (flowing) "切换为无限制" else "切换为忆脉流动") },
+                                    text = { Text(if (flowing) "忆脉流动 · 调整长度" else "无限制 · 调整上下文") },
                                     onClick = {
                                         more = false
-                                        toggleMode(single)
+                                        editingBudget = single.id
                                     }
                                 )
                                 DropdownMenuItem(
@@ -584,6 +583,11 @@ internal fun WindowBrowser(
                     onDelete = { deletingFolder = it },
                 )
             }
+            if (searching && !selecting) {
+                item(key = "search-messages") {
+                    TextButton(onClick = { nav.navigate(Screen.MessageSearch) }) { Text("搜索消息正文") }
+                }
+            }
             val main = windows.find { it.id == primary }
             if (!selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
                 item(key = "primary-window") {
@@ -592,7 +596,7 @@ internal fun WindowBrowser(
                         subtitle = "主时间线",
                         selected = currentConversationId == primary.toString(),
                         mode = main?.config?.contextMode ?: ConversationContextMode.FLOWING,
-                        onMode = { toggleMode(main) },
+                        onMode = { editingBudget = primary },
                         onClick = {
                             if (onSelect != null) {
                                 onSelect(primary.toString())
@@ -677,7 +681,7 @@ internal fun WindowBrowser(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除选中的 " + selected.size + " 个窗口？") },
             text = { Text("这些窗口及其中的聊天记录会一起删除。") },
@@ -710,7 +714,7 @@ internal fun WindowBrowser(
     }
 
     renameId?.let { id ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { renameId = null },
             title = { Text("重命名窗口") },
             text = {

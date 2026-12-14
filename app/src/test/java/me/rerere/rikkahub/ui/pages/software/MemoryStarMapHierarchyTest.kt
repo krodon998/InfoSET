@@ -120,8 +120,10 @@ class MemoryStarMapHierarchyTest {
     }
 
     @Test
-    fun `vertical drag keeps the camera inside the supported hemisphere range`() {
-        assertEquals(1.15f, memoryPitchAfterVerticalDrag(1f, 10_000f), 0.0001f)
-        assertEquals(-1.15f, memoryPitchAfterVerticalDrag(-1f, -10_000f), 0.0001f)
+    fun `overview can pass either pole and complete a turn`() {
+        val turn = 2f * kotlin.math.PI.toFloat()
+        assertTrue(memoryPitchAfterVerticalDrag(1f, 420f) > 1.57f)
+        assertTrue(memoryPitchAfterVerticalDrag(-1f, -420f) < -1.57f)
+        assertEquals(.5f, memoryPitchAfterVerticalDrag(.5f, turn * 420f), .0001f)
     }
 }

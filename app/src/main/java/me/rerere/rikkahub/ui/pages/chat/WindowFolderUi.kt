@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import kotlin.uuid.Uuid
 
 internal const val WINDOW_FOLDER_ALL = "__all__"
@@ -170,7 +170,7 @@ internal fun WindowFolderNameDialog(
     onConfirm: (String) -> Unit,
 ) {
     var value by remember(title, initialValue) { mutableStateOf(initialValue) }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -198,7 +198,7 @@ internal fun WindowFolderDeleteDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("删除文件夹“" + folder.name + "”？") },
         text = { Text("窗口会移回未归类，聊天记录不会删除。") },
@@ -217,7 +217,7 @@ internal fun WindowMoveFolderDialog(
     onDismiss: () -> Unit,
     onMove: (Uuid?) -> Unit,
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

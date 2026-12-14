@@ -1,8 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
 import androidx.room.withTransaction
-import java.io.File
-import java.util.UUID
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
@@ -13,6 +11,8 @@ import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import me.rerere.rikkahub.utils.JsonInstant
+import java.io.File
+import java.util.UUID
 
 @Serializable
 internal data class MergeAtomState(val revision: AtomRevision, val memberships: List<MemoryGalaxyMembershipEntity>)
@@ -43,10 +43,14 @@ internal class AtomMergeService(
         }
         val inputs = (listOf(target) + donors).toSet()
         val all = atoms.getAtoms(memoryId)
-        val linked = all.filter { atom -> atom.id !in inputs && atom.state != MemoryAtomState.TOMBSTONED && atom.relations.any { it in donors } }
+        val linked = all.filter { atom ->
+            atom.id !in inputs && atom.state != MemoryAtomState.TOMBSTONED &&
+                atom.relations.any { it in donors }
+        }
         val before = capture(memoryId, inputs + linked.map { it.id })
         require(before.values.none {
-            it.revision.atom.state == MemoryAtomState.TOMBSTONED || it.revision.atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE
+            it.revision.atom.state == MemoryAtomState.TOMBSTONED ||
+                it.revision.atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE
         }) { "Merge requires editable atoms and relations" }
         val original = before.getValue(target).revision
         val revisions = inputs.map { before.getValue(it).revision }
@@ -60,21 +64,26 @@ internal class AtomMergeService(
         )
         atoms.validateRelations(memoryId, target, merged.relations)
         recordChange(memoryId, target, "memory_atom_merge", donors, before) { operationId ->
-            atoms.replaceRevision(AtomRevision(merged, revisions.flatMap { it.sources }.toSet(), original.scope), original)
+            atoms.replaceRevision(
+                AtomRevision(merged, revisions.flatMap { it.sources }.toSet(), original.scope),
+                original
+            )
             linked.forEach { atom ->
-                atoms.upsert(atom.copy(relations = atom.relations.map { if (it in donors) target else it }.distinct(),
-                    updatedAt = maxOf(System.currentTimeMillis(), atom.updatedAt + 1)))
+                atoms.upsert(atom.copy(
+                    relations = atom.relations.map { if (it in donors) target else it }.distinct(),
+                    updatedAt = maxOf(System.currentTimeMillis(), atom.updatedAt + 1)
+                ))
             }
             galaxyService.moveMembershipsForAtomOperation(
                 library = memoryId,
                 operations =
-                    donors.map { id ->
-                        AtomMembershipBridgeOperation.Copy(
-                            sourceAtomId = id,
-                            targetAtomId = target,
-                            removeSource = true,
-                        )
-                    },
+                donors.map { id ->
+                    AtomMembershipBridgeOperation.Copy(
+                        sourceAtomId = id,
+                        targetAtomId = target,
+                        removeSource = true,
+                    )
+                },
                 actor = UniverseActor.Aire(DADDY_ACTOR_ID),
                 atomOperationId = operationId,
             )
@@ -88,10 +97,15 @@ internal class AtomMergeService(
         val before = capture(memoryId, listOf(target))
         val original = before.getValue(target)
         val parent = original.revision.atom
-        require(parent.state != MemoryAtomState.TOMBSTONED && parent.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE)
+        require(
+            parent.state != MemoryAtomState.TOMBSTONED && parent.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE
+        )
         val children = statements.drop(1).map { UUID.randomUUID().toString() }
         recordChange(memoryId, target, "memory_atom_split", children, before) { operationId ->
-            atoms.replaceRevision(original.revision.copy(atom = parent.copy(statement = statements.first().trim())), original.revision)
+            atoms.replaceRevision(
+                original.revision.copy(atom = parent.copy(statement = statements.first().trim())),
+                original.revision
+            )
             children.zip(statements.drop(1)).forEach { (id, statement) ->
                 val now = System.currentTimeMillis()
                 val child = parent.copy(id = id, statement = statement.trim(), createdAt = now, updatedAt = now,
@@ -106,12 +120,12 @@ internal class AtomMergeService(
             galaxyService.moveMembershipsForAtomOperation(
                 library = memoryId,
                 operations =
-                    children.map { id ->
-                        AtomMembershipBridgeOperation.Copy(
-                            sourceAtomId = target,
-                            targetAtomId = id,
-                        )
-                    },
+                children.map { id ->
+                    AtomMembershipBridgeOperation.Copy(
+                        sourceAtomId = target,
+                        targetAtomId = id,
+                    )
+                },
                 actor = UniverseActor.Aire(DADDY_ACTOR_ID),
                 atomOperationId = operationId,
             )
@@ -127,14 +141,20 @@ internal class AtomMergeService(
     }
 
     suspend fun importSelection(
-        memoryId: String, rows: List<AtomRevision>, validateSource: suspend (String, String) -> Unit,
+        memoryId: String,
+        rows: List<AtomRevision>,
+        validateSource: suspend (String, String) -> Unit,
     ): Pair<String?, Int> = database.withTransaction {
         val ids = rows.map { it.atom.id }
         require(ids.size in 1..500 && ids.distinct() == ids)
         val new = rows.filter { row ->
             val atom = row.atom
-            require(atom.memoryId == memoryId && atom.state != MemoryAtomState.TOMBSTONED && atom.statement.isNotBlank())
-            require(atom.id.isNotBlank() && atom.activation in 0.0..1.0 && atom.importance?.let { it in 0.0..1.0 } != false)
+            require(
+                atom.memoryId == memoryId && atom.state != MemoryAtomState.TOMBSTONED && atom.statement.isNotBlank()
+            )
+            require(
+                atom.id.isNotBlank() && atom.activation in 0.0..1.0 && atom.importance?.let { it in 0.0..1.0 } != false
+            )
             val existing = database.memoryAtomDao().getAtom(atom.id)
             if (existing == null) {
                 require(!atom.id.startsWith("md_") && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
@@ -166,8 +186,12 @@ internal class AtomMergeService(
     }
 
     suspend fun changeProvenance(
-        library: String, versions: Map<String, Long>, scope: String?, primary: Pair<String, String>?,
-        remove: Set<Pair<String, String>>, validate: suspend (String, String) -> Unit,
+        library: String,
+        versions: Map<String, Long>,
+        scope: String?,
+        primary: Pair<String, String>?,
+        remove: Set<Pair<String, String>>,
+        validate: suspend (String, String) -> Unit,
     ): String = database.withTransaction {
         require(versions.size in 1..500 && (scope != null || primary != null || remove.isNotEmpty()))
         val before = capture(library, versions.keys)
@@ -185,8 +209,14 @@ internal class AtomMergeService(
                 val chosen = primary ?: (atom.sourceKind to atom.sourceRef).let { pair ->
                     sources.firstOrNull { it.first == pair.first && it.second == pair.second } ?: sources.firstOrNull()
                 }
-                val edited = atom.copy(sourceKind = chosen?.first, sourceRef = chosen?.second,
-                    sourceExcerpt = atom.sourceExcerpt.takeIf { atom.sourceRef == chosen?.second && atom.sourceKind == chosen?.first })
+                val edited = atom.copy(
+                    sourceKind = chosen?.first,
+                    sourceRef = chosen?.second,
+                    sourceExcerpt = atom.sourceExcerpt.takeIf {
+                        atom.sourceRef == chosen?.second &&
+                            atom.sourceKind == chosen?.first
+                    }
+                )
                 atoms.replaceRevision(AtomRevision(edited, sources, scope ?: prior.scope), prior)
             }
             versions.keys
@@ -194,7 +224,9 @@ internal class AtomMergeService(
     }
 
     suspend fun editSelection(
-        memoryId: String, ids: List<String>, edit: suspend (String) -> Unit,
+        memoryId: String,
+        ids: List<String>,
+        edit: suspend (String) -> Unit,
     ): String = database.withTransaction {
         require(ids.size in 1..500 && ids.distinct() == ids)
         val before = capture(memoryId, ids)
@@ -208,11 +240,84 @@ internal class AtomMergeService(
         }
     }
 
+    /** A merge folds fresh evidence into an existing fact, preserving all earlier source edges. */
+    suspend fun commitCandidates(
+        library: String,
+        rows: List<AtomCandidate>,
+        key: String,
+        validate: suspend (AtomCandidate) -> Unit,
+    ): String = database.withTransaction {
+        require(rows.size in 1..200 && key.length in 1..200)
+        val fingerprint = atomDigest(JsonInstant.encodeToString(rows))
+        val operation = UUID.nameUUIDFromBytes("candidate/$library/$key".toByteArray())
+        audit.atomOperationReceipt(library, DADDY_ACTOR_ID, operation.toString())?.let {
+            check(it.action == "memory_atom_batch" && it.targetRef == fingerprint) { "批次键已用于其他操作" }
+            return@withTransaction operation.toString()
+        }
+        val existing = rows.mapNotNull { it.target }.distinct()
+        val before = capture(library, existing)
+        for (row in rows) {
+            require(row.statement.isNotBlank() && row.statement.length <= 2000)
+            require(me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent(row.statement) == null)
+            require(row.action in setOf("create", "merge", "update"))
+            require((row.action == "create") == (row.target == null))
+            row.target?.let { id ->
+                val original = before.getValue(id).revision
+                require(original.atom.updatedAt == row.version && original.atom.state != MemoryAtomState.TOMBSTONED)
+                require(
+                    original.atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE && original.scope == "library"
+                )
+            }
+            validate(row)
+        }
+        require(
+            rows.filter { it.action == "update" }.map { it.target }.distinct().size ==
+                rows.count { it.action == "update" }
+        )
+        val created = rows.filter { it.action == "create" }
+        require(created.distinctBy { it.statement.trim() }.size == created.size)
+        recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
+            val now = System.currentTimeMillis()
+            val result = existing.toMutableSet()
+            for ((index, row) in rows.withIndex()) {
+                val evidence = AtomicMemoryRepository.CHAT_SOURCE to row.source
+                if (row.target == null) {
+                    val id = UUID.nameUUIDFromBytes("$operation/$index".toByteArray()).toString()
+                    val atom = me.rerere.rikkahub.data.model.MemoryAtom(
+                        id = id,
+                        memoryId = library,
+                        statement = row.statement.trim(),
+                        sourceKind = evidence.first,
+                        sourceRef = evidence.second,
+                        createdAt = now,
+                        updatedAt = now,
+                    )
+                    atoms.insertRevision(AtomRevision(atom, setOf(evidence)))
+                    result += id
+                } else {
+                    val current = atoms.revision(library, row.target)
+                    val edited = if (row.action ==
+                        "update") {
+                        current.atom.copy(statement = row.statement.trim())
+                    } else {
+                        current.atom
+                    }
+                    atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + evidence), current)
+                }
+            }
+            result
+        }
+    }
+
     private suspend fun recordChange(
-        memoryId: String, target: String, action: String, related: List<String>, before: Map<String, MergeAtomState>,
+        memoryId: String,
+        target: String,
+        action: String,
+        related: List<String>,
+        before: Map<String, MergeAtomState>,
+        operation: UUID = UUID.randomUUID(),
         apply: suspend (operationId: String) -> Collection<String>,
     ): String {
-        val operation = UUID.randomUUID()
         val baseline = AtomMergeSnapshot(before)
         try {
             snapshots.write(operation, baseline)
@@ -233,9 +338,25 @@ internal class AtomMergeService(
         }
     }
 
-    suspend fun undo(memoryId: String, reference: String, expectedAction: String, validateSource: (suspend (String, String) -> Unit)? = null): String = database.withTransaction {
+    suspend fun undo(
+        memoryId: String,
+        reference: String,
+        expectedAction: String,
+        validateSource: (
+            suspend (String, String) -> Unit
+        )? = null
+    ): String = database.withTransaction {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
-        require(expectedAction in setOf("memory_atom_merge", "memory_atom_split", "memory_atom_batch", "memory_atom_import", "memory_atom_provenance"))
+        require(
+            expectedAction in
+                setOf(
+                    "memory_atom_merge",
+                    "memory_atom_split",
+                    "memory_atom_batch",
+                    "memory_atom_import",
+                    "memory_atom_provenance"
+                )
+        )
         require(receipt.action == expectedAction && receipt.result == "SUCCEEDED")
         val undoAction = expectedAction.replace("memory_atom_", "memory_atom_undo_")
         audit.restoredAtomChange(memoryId, DADDY_ACTOR_ID, reference, undoAction)?.let { return@withTransaction it }
@@ -243,14 +364,19 @@ internal class AtomMergeService(
         check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))
         val current = capture(memoryId, snapshot.after.keys)
         check(current == snapshot.after) { "Atoms, sources or galaxy membership changed since merge" }
-        if (expectedAction == "memory_atom_provenance") for ((id, saved) in snapshot.before) {
-            for ((kind, ref) in saved.revision.sources - current.getValue(id).revision.sources)
-                requireNotNull(validateSource).invoke(kind, ref)
+        if (expectedAction == "memory_atom_provenance") {
+            for ((id, saved) in snapshot.before) {
+                for ((kind, ref) in saved.revision.sources - current.getValue(id).revision.sources) {
+                    requireNotNull(validateSource).invoke(kind, ref)
+                }
+            }
         }
         val children = snapshot.after.keys - snapshot.before.keys
         if (children.isNotEmpty()) {
             check(children.chunked(400).none { database.objectReferenceDao().referencesMemoryAtoms(it) })
-            check(atoms.getAtoms(memoryId).none { atom -> atom.id !in children && atom.relations.any { it in children } }) {
+            check(
+                atoms.getAtoms(memoryId).none { atom -> atom.id !in children && atom.relations.any { it in children } }
+            ) {
                 "A retained atom references a split result"
             }
         }
@@ -263,10 +389,10 @@ internal class AtomMergeService(
         galaxyService.moveMembershipsForAtomOperation(
             library = memoryId,
             operations =
-                children.map { AtomMembershipBridgeOperation.Clear(it) } +
-                    snapshot.before.map { (id, prior) ->
-                        AtomMembershipBridgeOperation.Replace(id, prior.memberships)
-                    },
+            children.map { AtomMembershipBridgeOperation.Clear(it) } +
+                snapshot.before.map { (id, prior) ->
+                    AtomMembershipBridgeOperation.Replace(id, prior.memberships)
+                },
             actor = UniverseActor.Aire(DADDY_ACTOR_ID),
             atomOperationId = operation,
         )

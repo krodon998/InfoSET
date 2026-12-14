@@ -21,13 +21,22 @@ internal fun MomentTaskPicker(selected: String?, enabled: Boolean, select: (Stri
     if (picking) {
         val repo = koinInject<MomentTaskReferences>()
         val choices by remember(repo) { repo.choices() }.collectAsStateWithLifecycle(initialValue = null)
-        AlertDialog(onDismissRequest = { picking = false }, title = { Text("选择待办") },
-            text = { LazyColumn {
-                if (choices.isNullOrEmpty()) item { Text(if (choices == null) "读取中…" else "暂无可引用的待办") }
-                items(choices.orEmpty(), key = { it.id }) { row ->
-                    TextButton(onClick = { select(row.id); picking = false }) { Text(row.title) }
+        SoftwareAlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text("选择待办") },
+            text = {
+                LazyColumn {
+                    if (choices.isNullOrEmpty()) item { Text(if (choices == null) "读取中…" else "暂无可引用的待办") }
+                    items(choices.orEmpty(), key = { it.id }) { row ->
+                        TextButton(onClick = {
+                            select(row.id)
+                            picking = false
+                        }) { Text(row.title) }
+                    }
                 }
-            } }, confirmButton = { TextButton(onClick = { picking = false }) { Text("取消") } })
+            },
+            confirmButton = { TextButton(onClick = { picking = false }) { Text("取消") } }
+        )
     }
 }
 

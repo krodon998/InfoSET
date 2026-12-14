@@ -6,7 +6,6 @@ import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +47,7 @@ internal fun MomentScheduleBox(
     )
 
     if (!open) return
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!vm.scheduleBusy) open = false },
         title = { IText("定时发布", Infoset.type.title) },

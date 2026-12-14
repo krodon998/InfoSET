@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -236,7 +237,9 @@ internal fun FilesPicker(
                 var itemIndex = 0
                 if (LocalSoftwareSurface.current) PickerSectionTitle("快捷配置")
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap
+                    ),
                 ) {
                     ChatPickerSettingRow(
                         onClick = {
@@ -386,9 +389,15 @@ internal fun FilesPicker(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Column(horizontalAlignment = Alignment.End) {
-                                        if (conversation.messageNodes.isNotEmpty()) {
+                                        val liveCount = remember(conversation.messageNodes) {
+                                            conversation.messageNodes.count {
+                                                !it.currentMessage.isPermanentlyDeleted &&
+                                                    !it.currentMessage.isContextCheckpoint
+                                            }
+                                        }
+                                        if (liveCount > 0) {
                                             Text(
-                                                text = stringResource(R.string.chat_page_message_count, conversation.messageNodes.size),
+                                                text = stringResource(R.string.chat_page_message_count, liveCount),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -652,9 +661,16 @@ private fun AttachmentTile(
             border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Icon(action.icon, null, modifier = Modifier.size(20.dp))
-                Text(stringResource(action.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    stringResource(action.label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
         return

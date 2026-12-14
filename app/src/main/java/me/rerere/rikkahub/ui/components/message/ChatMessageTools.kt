@@ -1,9 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.combinedClickable
-import me.rerere.rikkahub.data.ai.tools.NowToolNames
-import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
-import me.rerere.ai.core.isPrivateVaultTool
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -25,9 +21,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,6 +46,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireDraftOrNull
@@ -61,6 +58,9 @@ import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.tools.NowToolNames
+import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
+import me.rerere.rikkahub.data.ai.tools.grantTarget
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.message.tools.DefaultToolPreview
@@ -69,6 +69,7 @@ import me.rerere.rikkahub.ui.components.message.tools.ToolUIRegistry
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThoughtScope
 import me.rerere.rikkahub.ui.modifier.shimmer
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.ui.components.DotLoading
 import kotlin.time.Clock
@@ -147,7 +148,10 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     onQuestionnaireLongPress: (() -> Unit)? = null,
 ) {
     if (isPrivateVaultTool(tool.toolName)) {
-        ChainOfThoughtStep(icon = { Icon(HugeIcons.Tools, null) }, label = { Text(me.rerere.ai.core.safeVaultStatus(tool)) })
+        ChainOfThoughtStep(
+            icon = { Icon(HugeIcons.Tools, null) },
+            label = { Text(me.rerere.ai.core.safeVaultStatus(tool)) }
+        )
         return
     }
     // ask_user 是交互式问答流程, 不走注册式渲染框架
@@ -157,9 +161,15 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     }
 
     if (tool.toolName == QuestionnaireToolNames.PRESENT && tool.isExecuted) {
-        val cardGesture = if (onQuestionnaireLongPress == null) Modifier else Modifier.combinedClickable(
-            onClick = {}, onLongClickLabel = "消息操作", onLongClick = onQuestionnaireLongPress,
-        )
+        val cardGesture = if (onQuestionnaireLongPress == null) {
+            Modifier
+        } else {
+            Modifier.combinedClickable(
+                onClick = {},
+                onLongClickLabel = "消息操作",
+                onLongClick = onQuestionnaireLongPress,
+            )
+        }
         val questionnaire = remember(tool) {
             tool.output
                 .filterIsInstance<UIMessagePart.Notice>()
@@ -215,6 +225,27 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
+    var grantDialog by remember(tool.toolCallId) { mutableStateOf(false) }
+    val grant = remember(tool.toolName, tool.input) { grantTarget(tool.toolName, tool.inputAsJson()) }
+    if (grantDialog && tool.isPending && grant != null && onToolApproval != null) {
+        SoftwareAlertDialog(
+            onDismissRequest = { grantDialog = false },
+            title = { Text("允许这项操作") },
+            text = {
+                Column {
+                    Text(grant.tool + " · " + grant.action)
+                    Text("仅当前助手和项目 · " + grant.scope)
+                    listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach { (label, duration) ->
+                        TextButton(onClick = {
+                            grantDialog = false
+                            onToolApproval(tool.toolCallId, true, duration)
+                        }) { Text(label) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { grantDialog = false }) { Text("返回") } },
+        )
+    }
     var expanded by remember { mutableStateOf(true) }
     val isPending = tool.isPending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
@@ -270,7 +301,14 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                         )
                     }
                     FilledTonalIconButton(
-                        onClick = { onToolApproval(tool.toolCallId, true, "") },
+                        onClick = {
+                            if (grant !=
+                                null) {
+                                grantDialog = true
+                            } else {
+                                onToolApproval(tool.toolCallId, true, "")
+                            }
+                        },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -485,10 +523,14 @@ private fun ChainOfThoughtScope.AskUserToolStep(
         },
         label = {
             Text(
-                text = if (questions.size <= 1) firstQuestion else stringResource(
-                    R.string.chat_message_tool_ask_questions,
-                    questions.size
-                ),
+                text = if (questions.size <= 1) {
+                    firstQuestion
+                } else {
+                    stringResource(
+                        R.string.chat_message_tool_ask_questions,
+                        questions.size
+                    )
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
@@ -630,7 +672,7 @@ private fun ToolDenyReasonDialog(
 ) {
     var reason by remember { mutableStateOf("") }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(stringResource(R.string.chat_message_tool_deny_dialog_title))

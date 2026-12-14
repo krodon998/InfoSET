@@ -7,6 +7,10 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| MEM-002/003/009/010/019 | 记忆管理 → 窗口与审阅。目录 memory_atom_commit 的 commit / undo | 用户控制本地 WorkManager。工具检查执行、记忆写及提交时的归档读权限。AtomMergeService 使用原库、来源、版本、批次键与单一回执。跨模式观察原表 | [软件 63](software-63-complete.md) · Software63PolicyTest 和 MessageFtsManagerTest。设备回放待验 |
+| CHAT-028、DADDY-007/018/036 | 白名单按动作批准。本会话、始终允许、撤销及审计由用户操作 | ToolGrants 用助手、项目、记忆库、工具、动作与目标区分授权。目录委托同一目标审批。私密写入沿用独立规则 | Software63PolicyTest。真实授权和切换项目待验 |
+| DADDY-009/012 | github_project_files 增加 create_branch、create_pr、merge_pr、delete_branch、undo_branch_step | 仓库绑定、能力检查和显式批准。提交流程复用 apply / rollback。校验版本与临时分支，回执存设备密文。撤销合并另开分支 | Software63PolicyTest。真实仓库联调待验 |
+| MEM-011/012/013、NOW-011/012/020/023、SYS-048 | 窗口预算、助手设置、此刻状态和评论沿用现有业务。普通弹窗在软件模式统一切角 | ChatService、SettingsStore、SharedStateRepository、原动态 ID 和评论回调。助手默认预算可用原设置工具。单窗覆盖仅用户修改。其他模式共享数据、各自验收样式 | Software63PolicyTest、SoftwareMomentJourneyTest。键盘与实机交互待验 |
 | VAULT-006/008/009/012/013/020、DADDY-018/036 | 叙说授权卡与星核权限页，共用 `infoset_tool_directory` 的 search、describe 和 execute。追加工具 `infoset_vault_append` 只接收 kind、use_authorized_record 和可选 requestId | DaddyHome 的全局追加与活动授权、独立私密模型、用户批准、Vault 短期凭证逐层检查。长期授权仅覆盖当前助手的 journal 且不引用记录。服务端保留加密记录，本机加密保存请求回执 | 软件63 [实现与复测](software-63-chat-vault.md)。VaultWriteEngineTest、ToolArgumentValidationTest、AgentLoopTest、VaultMessageBoundaryTest。真机回调与断网待验 |
 | CHAT-001/004/024/027/037 | 叙说输入、排队、立即打断、回前台定位 | ConversationInbox、ChatService、AgentLoop 和 ConversationRepository 沿用原消息及分支 ID。打断以当前任务为准，迟到结果丢弃。OS 和软件共用。其他入口沿用同一会话，按各自界面补测 | ConversationInboxTest、ConversationMessagesTest、ChatTimelineJourneyTest。设备与跨模式切换待验 |
 | DADDY-009/011/012/018/036；GitHub | `github_repository_bindings`；`github_project_files` branches/list/search/read/history/compare/duplicates/apply/rollback；绑定、分页、正文搜索、行范围、历史版本、树差异、原子 put/move/delete、受保护回滚 | GitHubHomeGateway → 已绑定仓库 Git commit/tree；TOOL_EXECUTE、仓库读写 capability、路径边界、apply/rollback 原确认；工具发现不授权 | 81da699e / 0fb9c2ed；GitHubSnapshotDiscoveryTest；本轮纯 Kotlin 6 项断言通过。树差异不等于文本 diff；超大二进制文件及外部账号枚举、部分旧版本恢复独立动作待补。 |

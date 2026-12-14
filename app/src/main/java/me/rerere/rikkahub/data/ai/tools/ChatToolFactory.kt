@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.data.ai.tools
 
-import me.rerere.ai.ui.isPermanentlyDeleted
-import me.rerere.ai.ui.isHiddenFromTimeline
 import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.jsonObject
@@ -10,35 +8,37 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.ai.mcp.McpManager
-import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
-import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.ModelOperation
-import me.rerere.rikkahub.data.datastore.enabledModelCandidates
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.enabledModelCandidates
 import me.rerere.rikkahub.data.files.FileFolders
-import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
-import me.rerere.rikkahub.data.repository.GalaxyTransferService
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomMergeService
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.data.repository.GalaxyTransferService
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.MailboxDraftService
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
-import me.rerere.rikkahub.data.repository.MailboxDraftService
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
-import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
 import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.workspace.WorkspaceShellStatus
@@ -102,10 +102,20 @@ class ChatToolFactory internal constructor(
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
 ) {
-    private val segments = me.rerere.rikkahub.data.repository.MemorySegmentService(memoryRepository, atomicMemoryRepository,
-        database, File(context.noBackupFilesDir, "segment-revisions"))
-    private val domainSnapshots = me.rerere.rikkahub.data.sync.DomainSnapshots(File(context.noBackupFilesDir, "domain-snapshots"), backupManager)
-    private val historicalImports = me.rerere.rikkahub.data.repository.HistoricalImportService(database, File(context.noBackupFilesDir, "historical-imports"))
+    private val segments = me.rerere.rikkahub.data.repository.MemorySegmentService(
+        memoryRepository,
+        atomicMemoryRepository,
+        database,
+        File(context.noBackupFilesDir, "segment-revisions")
+    )
+    private val domainSnapshots = me.rerere.rikkahub.data.sync.DomainSnapshots(
+        File(context.noBackupFilesDir, "domain-snapshots"),
+        backupManager
+    )
+    private val historicalImports = me.rerere.rikkahub.data.repository.HistoricalImportService(
+        database,
+        File(context.noBackupFilesDir, "historical-imports")
+    )
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
 
     suspend fun createTools(
@@ -116,6 +126,7 @@ class ChatToolFactory internal constructor(
         hasRelatedBranches: Boolean,
         workspaceCwd: String? = null,
         runtimeTaskId: String? = null,
+        projectId: String? = null,
     ): ChatToolRegistry {
         if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry()
         val workspaceTools =
@@ -124,7 +135,9 @@ class ChatToolFactory internal constructor(
         val questionnaireTools = buildQuestionnaireTools(settings, assistant, conversationRepository, conversationId)
         val joinTools = if (hasRelatedBranches) {
             listOf(branchJoinTool(conversationRepository, assistant.id, conversationId))
-        } else emptyList()
+        } else {
+            emptyList()
+        }
         val memoryChatSourceRef = if (assistant.enableMemory) {
             conversationRepository.getConversationById(conversationId)
                 ?.currentMessages
@@ -140,25 +153,76 @@ class ChatToolFactory internal constructor(
         }
         val tools = buildList {
             if (assistant.enableMemory) {
-                add(regenerateSegmentTool(assistant.memoryId, assistant.id, conversationId, segments, runtimeModels, settingsStore, daddyHome))
+                add(
+                    regenerateSegmentTool(
+                        assistant.memoryId,
+                        assistant.id,
+                        conversationId,
+                        segments,
+                        runtimeModels,
+                        settingsStore,
+                        daddyHome
+                    )
+                )
                 add(recallSettingsTool(assistant.id, settingsStore, daddyHome))
                 add(memorySegmentTool(assistant.memoryId, segments, daddyHome))
-                add(graphEdgeTool(assistant, atomicMemoryRepository, settingsStore, daddyHome, File(context.noBackupFilesDir, "graph-edge-revisions")))
+                add(
+                    graphEdgeTool(
+                        assistant,
+                        atomicMemoryRepository,
+                        settingsStore,
+                        daddyHome,
+                        File(context.noBackupFilesDir, "graph-edge-revisions")
+                    )
+                )
                 add(graphProjectionTool(assistant.memoryId, atomicMemoryRepository, memoryGalaxyRepository, daddyHome))
                 add(galaxyTransferTool(assistant, memoryGalaxyService, galaxyTransfers, daddyHome))
-                add(memoryUniverseProposalsTool(assistant, database, memoryGalaxyService, universeAnalysisRunner, daddyHome))
+                add(
+                    memoryUniverseProposalsTool(
+                        assistant,
+                        database,
+                        memoryGalaxyService,
+                        universeAnalysisRunner,
+                        daddyHome
+                    )
+                )
                 add(memoryUniverseHistoryTool(assistant, database, memoryGalaxyService, daddyHome))
                 add(atomSplitTool(assistant.memoryId, atomMerges, daddyHome))
                 add(atomProvenanceTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome))
-                add(atomExchangeTool(assistant, atomMerges, conversationRepository, memoryRepository, daddyHome, conversationId,
-                    File(context.filesDir, FileFolders.UPLOAD), filesManager))
-                add(atomBatchTool(assistant.memoryId, memoryChatSourceRef, atomicMemoryRepository, atomMerges, daddyHome))
+                add(atomExchangeTool(
+                    assistant,
+                    atomMerges,
+                    conversationRepository,
+                    memoryRepository,
+                    daddyHome,
+                    conversationId,
+                    File(context.filesDir, FileFolders.UPLOAD),
+                    filesManager
+                ))
+                add(atomCommitTool(assistant, atomMerges, conversationRepository, daddyHome))
+                add(
+                    atomBatchTool(
+                        assistant.memoryId,
+                        memoryChatSourceRef,
+                        atomicMemoryRepository,
+                        atomMerges,
+                        daddyHome
+                    )
+                )
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
-                if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) add(vectorRecall.tool(assistant) {
-                    val project = conversationRepository.getConversationById(conversationId)?.config?.projectContext?.projectId
-                    setOfNotNull("assistant:" + assistant.id, "conversation:$conversationId", project?.let { "project:$it" })
-                })
+                if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) {
+                    add(vectorRecall.tool(assistant) {
+                        val project = conversationRepository.getConversationById(
+                            conversationId
+                        )?.config?.projectContext?.projectId
+                        setOfNotNull(
+                            "assistant:" + assistant.id,
+                            "conversation:$conversationId",
+                            project?.let { "project:$it" }
+                        )
+                    })
+                }
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
                 addAll(
                     buildAtomicMemoryTools(
@@ -186,9 +250,14 @@ class ChatToolFactory internal constructor(
                         assistantId = assistant.id,
                         currentConversationId = conversationId,
                         database = database, home = daddyHome,
-                        recallPreferences = { settingsStore.awaitLoaded().assistants.first { it.id == assistant.id }.recallPolicy.current },
+                        recallPreferences = {
+                            settingsStore.awaitLoaded().assistants.first { it.id == assistant.id }.recallPolicy.current
+                        },
                         recallBudget = {
-                            settingsStore.awaitLoaded().assistants.firstOrNull { it.id == assistant.id }?.contextRecallTokenBudget ?: 0
+                            settingsStore.awaitLoaded().assistants.firstOrNull {
+                                it.id == assistant.id
+                            }?.contextRecallTokenBudget
+                                ?: 0
                         },
                     )
                 )
@@ -210,18 +279,31 @@ class ChatToolFactory internal constructor(
                 add(workspaceImportTool(workspaceId, approval, assistant, workspaceRepository, settingsStore,
                     conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository, mailboxDraftService))
             }
-            if (settings.webDavConfig.url.isNotBlank()) add(webDavHistoryTool(
-                assistant, settingsStore, sourceHttpClient, daddyHome, conversationRepository,
-                historicalImports, recoverySchedulerRepository, mailboxDraftService,
-            ))
+            if (settings.webDavConfig.url.isNotBlank()) {
+                add(webDavHistoryTool(
+                    assistant,
+                    settingsStore,
+                    sourceHttpClient,
+                    daddyHome,
+                    conversationRepository,
+                    historicalImports,
+                    recoverySchedulerRepository,
+                    mailboxDraftService,
+                ))
+            }
             add(archiveAttachmentTool(
                 assistant, conversationId, File(context.filesDir, FileFolders.UPLOAD), settingsStore,
                 conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository,
                 chatGptMigrator, mailboxDraftService,
             ))
             add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
-            add(githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository))
-            if (runtimeTaskId != null) add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
+            add(
+                githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository)
+            )
+            if (runtimeTaskId !=
+                null) {
+                add(taskProfileTool(runtimeTaskId, conversationId, runtimeModels, settingsStore, daddyHome))
+            }
             add(windowRemoveTool(assistant.id, conversationId, lazyChatService, daddyHome))
             add(windowTimelineTool(assistant.id, settingsStore, conversationRepository, daddyHome))
             add(conversationMessageManageTool(assistant.id, lazyChatService, daddyHome))
@@ -237,13 +319,26 @@ class ChatToolFactory internal constructor(
                 daddyHome,
                 File(context.noBackupFilesDir, "github-binding-revisions/" + assistant.id),
             ))
-            add(githubFilesTool(assistant.id.toString(), github, daddyHome, File(context.noBackupFilesDir, "github-file-revisions")))
+            add(
+                githubFilesTool(
+                    assistant.id.toString(),
+                    github,
+                    daddyHome,
+                    File(context.noBackupFilesDir, "github-file-revisions")
+                )
+            )
             add(githubArchiveTool(assistant, settingsStore, conversationRepository, github, daddyHome))
             if (assistant.localTools.contains(LocalToolOption.Mailbox)) {
                 add(mailboxDraftTool(
                     assistant,
                     mailboxDraftService,
-                    liveMailboxDraftSourceResolver(assistant, github, workspaceRepository, daddyHome, mailboxDraftService),
+                    liveMailboxDraftSourceResolver(
+                        assistant,
+                        github,
+                        workspaceRepository,
+                        daddyHome,
+                        mailboxDraftService
+                    ),
                     daddyHome,
                 ))
             }
@@ -268,7 +363,11 @@ class ChatToolFactory internal constructor(
             addAll(buildHabitatMaintenanceTools(assistant.id.toString(), crossAppOperationRepository, daddyHome))
             addAll(buildContextWorkbenchTools(assistant, settingsStore, daddyHome) {
                 lazyChatService.value.getConversation(conversationId)?.takeIf { it.assistantId == assistant.id }
-                    ?.currentMessages?.asReversed()?.firstOrNull { it.contextBlocks.isNotEmpty() && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }
+                    ?.currentMessages?.asReversed()?.firstOrNull {
+                        it.contextBlocks.isNotEmpty() &&
+                            !it.isPermanentlyDeleted &&
+                            !it.isHiddenFromTimeline
+                    }
                     ?.contextBlocks.orEmpty()
             })
             addAll(buildObjectReferenceTools(
@@ -319,27 +418,37 @@ class ChatToolFactory internal constructor(
                 androidContext = context,
             ))
             add(vaultSourcesTool(daddyHome, vaultBrain, me.rerere.rikkahub.data.vault.VaultSourceRelations(
-                File(context.noBackupFilesDir, "vault-source-links")), userRequest = {
+                File(context.noBackupFilesDir, "vault-source-links")
+            ), userRequest = {
                 conversationRepository.getConversationById(conversationId)?.takeIf { it.assistantId == assistant.id }
-                    ?.currentMessages?.lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isPermanentlyDeleted }
+                    ?.currentMessages?.lastOrNull {
+                        it.role == me.rerere.ai.core.MessageRole.USER &&
+                            !it.isPermanentlyDeleted
+                    }
                     ?.parts?.filterIsInstance<UIMessagePart.Text>()?.joinToString("\n") { it.text }.orEmpty()
             }) { source ->
                 val chat = conversationRepository.getConversationById(Uuid.parse(source.substringBefore('#')))
                 val message = Uuid.parse(source.substringAfter('#'))
-                chat != null && chat.assistantId == assistant.id && chat.getMessageNodeByMessageId(message)?.messages?.any {
-                    it.id == message && !it.isPermanentlyDeleted
-                } == true
+                chat != null && chat.assistantId == assistant.id &&
+                    chat.getMessageNodeByMessageId(message)?.messages?.any {
+                        it.id == message && !it.isPermanentlyDeleted
+                    } == true
             })
-            addAll(vaultActorTools(daddyHome, vaultBrain, context = {
-                val conversation = checkNotNull(conversationRepository.getConversationById(conversationId))
-                check(conversation.assistantId == assistant.id)
-                conversation.currentMessages.takeLast(6).flatMap { message ->
-                    message.parts.filterIsInstance<UIMessagePart.Text>().map { part ->
-                        message.role.name + ": " + part.text.take(1500)
-                    }
-                }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
-            }, written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) },
-                androidContext = context))
+            addAll(vaultActorTools(
+                daddyHome,
+                vaultBrain,
+                context = {
+                    val conversation = checkNotNull(conversationRepository.getConversationById(conversationId))
+                    check(conversation.assistantId == assistant.id)
+                    conversation.currentMessages.takeLast(6).flatMap { message ->
+                        message.parts.filterIsInstance<UIMessagePart.Text>().map { part ->
+                            message.role.name + ": " + part.text.take(1500)
+                        }
+                    }.joinToString("\n").takeLast(6000).also { check(it.isNotBlank()) }
+                },
+                written = { ref -> me.rerere.rikkahub.data.vault.VaultObjectLink(context).bind(ref) },
+                androidContext = context
+            ))
             addAll(buildBackupScopeTools(assistant))
             add(operationAuditTool(assistant.id.toString(), daddyHome))
             add(activityJournalTool(
@@ -348,12 +457,41 @@ class ChatToolFactory internal constructor(
                 daddyHome,
                 File(context.noBackupFilesDir, "activity-policy-revisions/" + assistant.id),
             ))
-            add(projectContextTool(assistant.id, conversationId, lazyChatService, daddyHome, File(context.noBackupFilesDir, "project-revisions")))
-            add(modelRoutingTool(assistant.id, settingsStore, daddyHome, File(context.noBackupFilesDir, "routing-revisions")))
-            add(domainTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
-                domainSnapshots, filesManager, daddyHome))
-            add(configurationTransferTool(assistant, conversationId, conversationRepository, File(context.filesDir, FileFolders.UPLOAD),
-                filesManager, daddyHome, toList()))
+            add(
+                projectContextTool(
+                    assistant.id,
+                    conversationId,
+                    lazyChatService,
+                    daddyHome,
+                    File(context.noBackupFilesDir, "project-revisions")
+                )
+            )
+            add(
+                modelRoutingTool(
+                    assistant.id,
+                    settingsStore,
+                    daddyHome,
+                    File(context.noBackupFilesDir, "routing-revisions")
+                )
+            )
+            add(domainTransferTool(
+                assistant,
+                conversationId,
+                conversationRepository,
+                File(context.filesDir, FileFolders.UPLOAD),
+                domainSnapshots,
+                filesManager,
+                daddyHome
+            ))
+            add(configurationTransferTool(
+                assistant,
+                conversationId,
+                conversationRepository,
+                File(context.filesDir, FileFolders.UPLOAD),
+                filesManager,
+                daddyHome,
+                toList()
+            ))
             add(domainSnapshotTool(assistant.id, domainSnapshots, daddyHome))
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
@@ -398,13 +536,16 @@ class ChatToolFactory internal constructor(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        val authorizedTools = if (canReadToolOutputs) tools.map(::withOutputTruncation) else tools
+        val authorizedTools = tools.map { original ->
+            val secured = ToolGrants.protect(context, assistant, projectId, conversationId.toString(), original)
+            if (canReadToolOutputs) withOutputTruncation(secured) else secured
+        }
         // Keep only tiny, immediate interaction capabilities directly visible to the Provider.
         // The complete authorized registry remains local and is searched/described/executed through Tool Directory.
         val directNames = (
             enabledLocalTools.filterNot { it.name.startsWith("mailbox_") } +
                 questionnaireTools + joinTools
-        ).mapTo(linkedSetOf()) { it.name }
+            ).mapTo(linkedSetOf()) { it.name }
         val directTools = authorizedTools.filter { it.name in directNames }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }
         val directory = toolDirectoryTool(hiddenTools, model)

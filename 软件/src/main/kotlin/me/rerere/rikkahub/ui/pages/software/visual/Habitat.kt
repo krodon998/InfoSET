@@ -551,16 +551,6 @@ private fun CollectionFloor(
                         )
                     }
                 }
-                drawLine(
-                    Brush.linearGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent),
-                        cab.topLeft,
-                        cab.bottomRight
-                    ),
-                    Offset(cab.left + cab.width * .1f, cab.bottom),
-                    Offset(cab.left + cab.width * .35f, cab.top),
-                    6.dp.toPx(),
-                )
             }
             Column(
                 Modifier
@@ -634,7 +624,8 @@ private fun MachineFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val clock by rememberAmbientSeconds(0f, paused = runtime.runningCount == 0 || Infoset.env.lowGpu || Infoset.env.thermalSevere)
+    val clock by rememberAmbientSeconds(0f, paused =
+        runtime.runningCount == 0 || Infoset.env.lowGpu || Infoset.env.thermalSevere)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Column(Modifier.fillMaxWidth().background(p.base).padding(top = 18.dp)) {

@@ -37,12 +37,16 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -64,31 +68,41 @@ internal fun SearchHeader(
         content(active)
         return
     }
-    val p = Infoset.palette
     val aperture = animateFloatAsState(
         if (active) 1f else 0f,
-        tween(if (active) InfosetMotion.SHORT else 220),
-        label = "Search aperture"
+        tween(if (active) 310 else 240, easing = InfosetMotion.Std),
+        label = "Search aperture",
     )
+    // Keep both toolbars at their final width. Only the glass aperture changes.
     AnimatedContent(
         targetState = active,
-        modifier = Modifier.fillMaxWidth().drawWithContent {
-            drawContent()
-            eclipseRim(aperture.value, p)
-        },
+        modifier = Modifier.fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd,
         transitionSpec = {
             if (targetState) {
-                (expandHorizontally(tween(InfosetMotion.SHORT, easing = InfosetMotion.Std), Alignment.End) +
-                    fadeIn(tween(145))) togetherWith fadeOut(tween(90))
+                fadeIn(tween(85)) togetherWith fadeOut(tween(130))
             } else {
-                fadeIn(tween(165, delayMillis = 75)) togetherWith
-                    (shrinkHorizontally(tween(220, easing = InfosetMotion.Std), Alignment.End) +
-                        fadeOut(tween(150, delayMillis = 40)))
+                fadeIn(tween(115, delayMillis = 120)) togetherWith fadeOut(tween(75, delayMillis = 165))
             }
         },
         label = "Header search",
-    ) { open -> content(open) }
+    ) { open ->
+        if (!open) {
+            content(false)
+        } else {
+            Box(Modifier.fillMaxWidth().drawWithContent {
+                val t = aperture.value.coerceIn(0f, 1f)
+                val h = minOf(size.height, 44.dp.toPx())
+                val y = (size.height - h) * (1f - t)
+                val inset = 16.dp.toPx() * (1f - t)
+                val left = (size.width - h - 16.dp.toPx()).coerceAtLeast(0f) * (1f - t)
+                val edge = Path().apply {
+                    addRoundRect(RoundRect(left, y, size.width - inset, size.height, CornerRadius(h / 2f)))
+                }
+                clipPath(edge) { this@drawWithContent.drawContent() }
+            }) { content(true) }
+        }
+    }
 }
 
 @Composable

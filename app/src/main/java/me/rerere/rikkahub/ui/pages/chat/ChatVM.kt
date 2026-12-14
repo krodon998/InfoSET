@@ -524,7 +524,13 @@ class ChatVM(
         reason: String = ""
     ) {
         analytics.logEvent("ai_tool_approval", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
+        chatService.handleToolApproval(
+            _conversationId,
+            toolCallId,
+            approved,
+            if (approved) "" else reason,
+            grantDuration = reason.takeIf { approved && it in setOf("session", "always") }
+        )
     }
 
     fun handleToolAnswer(

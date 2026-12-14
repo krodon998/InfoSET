@@ -89,7 +89,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         }
     }
     childParent?.let { parent ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { if (!busy) childParent = null },
             title = { Text("添加子项") },
             text = { OutlinedTextField(childTitle, { childTitle = it }, singleLine = true, label = { Text("子项名称") }) },
@@ -107,7 +107,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
     }
     retireId?.let { id ->
         val action = if (deleting) "删除" else "归档"
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { if (!busy) retireId = null },
             title = { Text("确认" + action + "这项待办？") },
             confirmButton = {
@@ -122,7 +122,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         )
     }
     editing?.let { id ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { if (!busy) editing = null },
             title = { Text("编辑待办") },
             text = {

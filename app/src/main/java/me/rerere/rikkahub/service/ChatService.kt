@@ -60,10 +60,14 @@ import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt
+import me.rerere.rikkahub.data.ai.tools.GrantKey
 import me.rerere.rikkahub.data.ai.tools.InvalidMcpServerNamesException
+import me.rerere.rikkahub.data.ai.tools.ToolGrants
+import me.rerere.rikkahub.data.ai.tools.grantTarget
 import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -102,9 +106,11 @@ import me.rerere.rikkahub.data.model.withToolApproval
 import me.rerere.rikkahub.data.model.withTranslation
 import me.rerere.rikkahub.data.model.withoutConversationFields
 import me.rerere.rikkahub.data.model.withoutUnresumableToolCalls
+import me.rerere.rikkahub.data.repository.AtomQueue
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
@@ -202,7 +208,10 @@ class ChatService(
             Conversation.ofId(id, assistantId = settingsStore.settingsFlow.value.getCurrentAssistant().id)
         },
         onGenerationFinished = ::onSessionGenerationFinished,
-        onSessionRemoved = memoryConsolidationScheduler::onConversationLeft,
+        onSessionRemoved = { id ->
+            ToolGrants.endSession(id.toString())
+            memoryConsolidationScheduler.onConversationLeft(id)
+        },
     )
 
     // App-wide diagnostic state; chat keeps this compatibility surface for existing callers.
@@ -393,7 +402,13 @@ class ChatService(
         sessionManager.acquire(conversationId)
     }
 
+    private fun queueAtoms(chat: Conversation, flush: Boolean) {
+        val actor = settingsStore.settingsFlow.value.getAssistantById(chat.assistantId) ?: return
+        if (actor.enableMemory && actor.atomizationEnabled) AtomQueue.enqueue(context, chat.id, flush)
+    }
+
     fun removeConversationReference(conversationId: Uuid) {
+        sessionManager.get(conversationId)?.state?.value?.let { queueAtoms(it, true) }
         sessionManager.release(conversationId)
     }
 
@@ -402,11 +417,17 @@ class ChatService(
 
     fun getSessionInitializedFlow(id: Uuid): StateFlow<Boolean> = sessionManager.getOrCreate(id).initialized
 
-    suspend fun setConversationContextMode(conversationId: Uuid, mode: ConversationContextMode) {
+    suspend fun setConversationContextMode(conversationId: Uuid, mode: ConversationContextMode, tokens: Int? = null) {
+        require(tokens == null || tokens in 1_000..16_000_000)
         val settings = settingsStore.awaitLoaded()
         mutate(conversationId) { current ->
             val bound = current.bindConfig(settings)
-            bound.copy(config = requireNotNull(bound.config).copy(contextMode = mode))
+            bound.copy(config = requireNotNull(bound.config).copy(contextMode = mode, windowTokenBudget = if (mode ==
+                ConversationContextMode.UNLIMITED) {
+                bound.config?.windowTokenBudget
+            } else {
+                tokens
+            }))
         }
     }
 
@@ -952,6 +973,7 @@ class ChatService(
         approved: Boolean,
         reason: String = "",
         answer: String? = null,
+        grantDuration: String? = null,
     ) {
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
@@ -974,6 +996,29 @@ class ChatService(
                             else -> ToolApprovalState.Denied(reason)
                         }
 
+                        val chat = session.state.value
+                        val pending = chat.currentMessages.flatMap { it.getTools() }.singleOrNull {
+                            it.isPending &&
+                                it.toolCallId == toolCallId
+                        }
+                        val grant = pending?.let { grantTarget(it.toolName, it.inputAsJson()) }
+                        if (grant != null) {
+                            val actor = requireNotNull(settingsStore.awaitLoaded().getAssistantById(chat.assistantId))
+                            val scope =
+                                GrantKey(
+                                    actor.id.toString(),
+                                    chat.config?.projectContext?.projectId,
+                                    actor.memoryId,
+                                    grant,
+                                    if (grantDuration == "session") conversationId.toString() else null
+                                )
+                            val event = when {
+                                !approved -> "拒绝"
+                                grantDuration == "session" || grantDuration == "always" -> "批准"
+                                else -> "仅本次"
+                            }
+                            ToolGrants.record(context, scope, event)
+                        }
                         val updated = session.tryUpdate { it.withToolApproval(toolCallId, newApprovalState) }
                             ?: return@afterPreviousGeneration
                         session.flush()
@@ -1084,7 +1129,10 @@ class ChatService(
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
                         pauseAfterTools = pause@{ message ->
-                            if (!canCompress || compressionUseless) return@pause false
+                            if (!canCompress || compressionUseless ||
+                                session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
+                                return@pause false
+                            }
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
                             if (!reachesAutoCompressThreshold(
@@ -1185,7 +1233,11 @@ class ChatService(
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
-                if (turn.assistant.enableMemory) memoryConsolidationScheduler.onTurnFinished(session.state.value)
+                if (turn.assistant.atomizationEnabled) {
+                    queueAtoms(session.state.value, false)
+                } else if (turn.assistant.enableMemory) {
+                    memoryConsolidationScheduler.onTurnFinished(session.state.value)
+                }
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
@@ -1445,7 +1497,10 @@ class ChatService(
     private fun launchAutoCompressIfNeeded(session: ConversationSession): Job? {
         synchronized(session) {
             val settings = settingsStore.settingsFlow.value
-            if (!settings.enableAutoCompress || !session.isInitialized) return null
+            if (!settings.enableAutoCompress || !session.isInitialized ||
+                session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
+                return null
+            }
             if (!session.canStartNextTurn || session.inbox.state.value.paused) return null
             val conversation = session.state.value
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
@@ -1539,7 +1594,8 @@ class ChatService(
             ?.let { (it * settings.autoCompressThreshold).toInt() }
         val economicThreshold = settings.autoCompressTokenThreshold.takeIf { it > 0 }
         val threshold = listOfNotNull(windowThreshold, economicThreshold).minOrNull() ?: return false
-        return (contextTokens ?: 0) >= threshold || ContextComposer.estimateTokens(rawMessages) >= threshold
+        return (contextTokens ?: 0) >= threshold ||
+            ContextComposer.estimateTokens(rawMessages.withoutPermanentlyDeleted()) >= threshold
     }
 
     /**
@@ -1641,6 +1697,13 @@ class ChatService(
                 // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
                 // Runtime 才会提交这一步。
                 session.update { latest ->
+                    if ((midTurn || !clearSuggestions) &&
+                        latest.config?.contextMode == ConversationContextMode.UNLIMITED) {
+                        return@update latest
+                    }
+                    if (latest.messageNodes.take(endIndex) != nodes.take(endIndex)) {
+                        error(context.getString(R.string.chat_page_compress_conversation_changed))
+                    }
                     val updated = latest.insertContextCheckpoint(
                         afterNodeId = boundaryNodeId,
                         summary = summary,
@@ -1650,6 +1713,7 @@ class ChatService(
                     if (clearSuggestions) updated.copy(chatSuggestions = emptyList()) else updated
                 }
                 session.flush()
+                queueAtoms(session.state.value, true)
             },
         )
     }
@@ -1940,6 +2004,9 @@ class ChatService(
                     )
                 } else {
                     conversationRepo.deleteConversation(window)
+                    settingsStore.settingsFlow.value.getAssistantById(window.assistantId)?.let {
+                        AtomQueue.invalidate(context, it, conversationId.toString())
+                    }
                 }
                 val owner = window.assistantId.toString()
                 settingsStore.update { settings ->
@@ -2330,6 +2397,7 @@ class ChatService(
             conversation.deleteMessage(messageId)
                 ?: if (failIfMissing) throw NotFoundException("Message not found") else conversation
         }
+        clearPendingAtoms(conversationId, listOf(messageId))
         val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
         val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
         conversationRepo.invalidateReplySnapshots(
@@ -2367,6 +2435,7 @@ class ChatService(
         mutate(conversationId) { conversation ->
             conversation.deleteMessages(targets) ?: conversation
         }
+        clearPendingAtoms(conversationId, targets)
         val hotSessions = sessionManager.snapshot().filter { it.isInitialized }
         val hotIds = hotSessions.mapTo(linkedSetOf()) { it.id } + conversationId
         targets.forEach { messageId ->
@@ -2390,6 +2459,13 @@ class ChatService(
                 }
                 if (changed != null) session.flush()
             }
+    }
+
+    private suspend fun clearPendingAtoms(window: Uuid, targets: List<Uuid>) {
+        val owner = sessionManager.get(window)?.state?.value?.assistantId
+            ?: conversationRepo.getConversationById(window)?.assistantId ?: return
+        val actor = settingsStore.settingsFlow.value.getAssistantById(owner) ?: return
+        AtomQueue.invalidate(context, actor, window.toString(), targets.mapTo(mutableSetOf()) { it.toString() })
     }
 
     private class UserStoppedGeneration : CancellationException("Generation stopped by user")

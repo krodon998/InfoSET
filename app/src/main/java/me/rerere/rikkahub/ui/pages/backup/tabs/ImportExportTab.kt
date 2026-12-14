@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.FileExport
@@ -30,12 +28,12 @@ import me.rerere.hugeicons.stroke.FileImport
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.sync.BackupCategory
 import me.rerere.rikkahub.data.sync.InfoSetBackupApp
+import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
+import me.rerere.rikkahub.data.sync.importer.ChatGptImportScan
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportResult
 import me.rerere.rikkahub.data.sync.importer.DeepSeekImportScan
 import me.rerere.rikkahub.data.sync.importer.RikkaHubImportResult
 import me.rerere.rikkahub.data.sync.importer.RikkaHubImportScan
-import me.rerere.rikkahub.data.sync.importer.ChatGptImportScan
-import me.rerere.rikkahub.data.sync.importer.ChatGptImportResult
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.backup.BackupVM
@@ -44,6 +42,8 @@ import me.rerere.rikkahub.ui.pages.backup.components.ChatGptWindowSelectionDialo
 import me.rerere.rikkahub.ui.pages.backup.components.DeepSeekWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.RikkaHubWindowSelectionDialog
 import me.rerere.rikkahub.ui.pages.backup.components.backupContentItem
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import me.rerere.ui.toast.ToastType
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -252,7 +252,9 @@ fun ImportExportTab(
                             .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
                         createDocumentLauncher.launch("infoset_backup_$timestamp.zip")
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_local_backup_export)) },
                 supportingContent = {
                     Text(
@@ -271,7 +273,9 @@ fun ImportExportTab(
                     {
                         showImportConfirmDialog = true
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_local_backup_import)) },
                 supportingContent = {
                     Text(
@@ -297,7 +301,9 @@ fun ImportExportTab(
                         importType = "chatgpt"
                         openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_import_from_chatgpt)) },
                 supportingContent = { Text(stringResource(R.string.backup_page_import_chatgpt_desc)) },
                 leadingContent = {
@@ -311,7 +317,9 @@ fun ImportExportTab(
                         importType = "deepseek"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_import_from_deepseek)) },
                 supportingContent = {
                     Text(stringResource(R.string.backup_page_import_deepseek_desc))
@@ -327,7 +335,9 @@ fun ImportExportTab(
                         importType = "rikkahub"
                         openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed"))
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_import_from_rikkahub)) },
                 supportingContent = { Text(stringResource(R.string.backup_page_import_rikkahub_desc)) },
                 leadingContent = {
@@ -341,7 +351,9 @@ fun ImportExportTab(
                         importType = "chatbox"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_import_from_chatbox)) },
                 supportingContent = { Text(stringResource(R.string.backup_page_import_chatbox_desc)) },
                 leadingContent = {
@@ -355,7 +367,9 @@ fun ImportExportTab(
                         importType = "cherry"
                         openDocumentLauncher.launch(arrayOf("application/zip"))
                     }
-                } else null,
+                } else {
+                    null
+                },
                 headlineContent = { Text(stringResource(R.string.backup_page_import_from_cherry_studio)) },
                 supportingContent = { Text(stringResource(R.string.backup_page_import_cherry_studio_desc)) },
                 leadingContent = {
@@ -396,7 +410,7 @@ fun ImportExportTab(
     }
 
     rikkaHubImportResult?.let { result ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { rikkaHubImportResult = null },
             title = { Text(stringResource(R.string.backup_page_import_rikkahub_complete)) },
             text = {
@@ -453,7 +467,7 @@ fun ImportExportTab(
     }
 
     deepSeekImportResult?.let { result ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { deepSeekImportResult = null },
             title = { Text(stringResource(R.string.backup_page_import_deepseek_complete)) },
             text = {
@@ -506,7 +520,7 @@ fun ImportExportTab(
     }
 
     chatGptImportResult?.let { result ->
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { chatGptImportResult = null },
             title = { Text(stringResource(R.string.backup_page_import_chatgpt_complete)) },
             text = {
@@ -537,7 +551,7 @@ fun ImportExportTab(
             },
         )
         if (showChatGptDetails) {
-            AlertDialog(
+            SoftwareAlertDialog(
                 onDismissRequest = { showChatGptDetails = false },
                 title = { Text(stringResource(R.string.backup_page_import_chatgpt_details)) },
                 text = {
@@ -561,7 +575,7 @@ fun ImportExportTab(
     }
 
     if (showImportConfirmDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showImportConfirmDialog = false },
             title = { Text(stringResource(R.string.backup_page_local_backup_import)) },
             text = { Text(stringResource(R.string.backup_page_import_overwrite_confirm)) },

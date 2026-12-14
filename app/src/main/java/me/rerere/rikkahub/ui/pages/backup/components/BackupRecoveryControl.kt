@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,6 +18,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import me.rerere.rikkahub.data.sync.BackupRecoveryCode
 import me.rerere.rikkahub.data.sync.BackupRecoveryKeyStore
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 
 private enum class CodeAction { CHOOSE, SAVE_NEW, ENTER_EXISTING, VIEW }
 
@@ -27,16 +27,30 @@ internal fun BackupRecoveryControl(promptWhenMissing: Boolean = true) {
     val context = LocalContext.current
     val keys = remember(context) { BackupRecoveryKeyStore(context) }
     var configured by remember(keys) { mutableStateOf(keys.exists()) }
-    var action by remember { mutableStateOf<CodeAction?>(if (!configured && promptWhenMissing) CodeAction.CHOOSE else null) }
+    var action by remember {
+        mutableStateOf<CodeAction?>(if (!configured &&
+            promptWhenMissing) {
+            CodeAction.CHOOSE
+        } else {
+            null
+        })
+    }
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
-    fun close() { code = ""; error = false; action = null }
+    fun close() {
+        code = ""
+        error = false
+        action = null
+    }
 
-    TextButton(onClick = { error = false; action = CodeAction.CHOOSE }) {
+    TextButton(onClick = {
+        error = false
+        action = CodeAction.CHOOSE
+    }) {
         Text(if (configured) "管理备份恢复码" else "设置备份恢复码")
     }
     if (action == null) return
-    AlertDialog(
+    SoftwareAlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         onDismissRequest = ::close,
         title = { Text("备份恢复码") },
@@ -49,18 +63,32 @@ internal fun BackupRecoveryControl(promptWhenMissing: Boolean = true) {
                             try {
                                 code = if (configured) keys.read() else BackupRecoveryCode.generate()
                                 action = if (configured) CodeAction.VIEW else CodeAction.SAVE_NEW
-                            } catch (_: Exception) { error = true }
+                            } catch (_: Exception) {
+                                error = true
+                            }
                         }) { Text(if (configured) "查看本机恢复码" else "生成恢复码") }
-                        TextButton(onClick = { code = ""; error = false; action = CodeAction.ENTER_EXISTING }) {
+                        TextButton(onClick = {
+                            code = ""
+                            error = false
+                            action = CodeAction.ENTER_EXISTING
+                        }) {
                             Text("输入已有恢复码")
                         }
                     }
                     CodeAction.ENTER_EXISTING -> {
-                        Text(if (configured) "保存前请先留好原恢复码。原来的备份仍需要原码。"
-                            else "输入旧手机生成的完整恢复码，然后导入备份。")
+                        Text(if (configured) {
+                            "保存前请先留好原恢复码。原来的备份仍需要原码。"
+                        } else {
+                            "输入旧手机生成的完整恢复码，然后导入备份。"
+                        })
                         OutlinedTextField(
-                            value = code, onValueChange = { code = it.trim(); error = false },
-                            singleLine = true, label = { Text("恢复码") },
+                            value = code,
+                            onValueChange = {
+                                code = it.trim()
+                                error = false
+                            },
+                            singleLine = true,
+                            label = { Text("恢复码") },
                             visualTransformation = PasswordVisualTransformation(),
                         )
                     }
@@ -87,7 +115,9 @@ internal fun BackupRecoveryControl(promptWhenMissing: Boolean = true) {
                         keys.save(code)
                         configured = true
                         close()
-                    } catch (_: Exception) { error = true }
+                    } catch (_: Exception) {
+                        error = true
+                    }
                 }) { Text(if (action == CodeAction.SAVE_NEW) "我已单独保存" else "使用此恢复码") }
             } else {
                 TextButton(onClick = ::close) { Text("关闭") }

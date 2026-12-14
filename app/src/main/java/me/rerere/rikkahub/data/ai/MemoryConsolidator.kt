@@ -117,7 +117,7 @@ class MemoryConsolidator(
                     conversationId = conversation.id,
                     memoryId = assistant.memoryId,
                     turns = pending.totalTurns,
-                    automatic = assistant.autoConsolidateMemory,
+                    automatic = assistant.autoConsolidateMemory && !assistant.atomizationEnabled,
                 )
             }
         }

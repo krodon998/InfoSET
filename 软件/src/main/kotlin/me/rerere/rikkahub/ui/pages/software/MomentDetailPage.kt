@@ -121,7 +121,7 @@ fun MomentDetailPage(
     }
     SoftwareVisualHost {
         deleteTarget?.let { target ->
-            androidx.compose.material3.AlertDialog(
+            SoftwareAlertDialog(
                 containerColor = Infoset.palette.paper,
                 onDismissRequest = { if (!vm.changing) deleteTarget = null },
                 title = { IText("删除这条评论？", Infoset.type.title) },

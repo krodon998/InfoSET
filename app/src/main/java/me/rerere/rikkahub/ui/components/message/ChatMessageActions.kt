@@ -314,6 +314,7 @@ internal fun UIMessage.textForBubbleTarget(
 /** Compact context menu used by the QQ-style timeline. */
 @Composable
 internal fun ChatMessageContextMenu(
+    contact: OrbitContact? = null,
     isFavorite: Boolean,
     onCopy: () -> Unit,
     onToggleFavorite: (() -> Unit)?,
@@ -382,6 +383,7 @@ internal fun ChatMessageContextMenu(
     if (paper && !readOnly && window.screenWidthDp >= 340 && window.screenHeightDp >= 475 &&
         LocalDensity.current.fontScale <= 1.16f && window.locales[0].language == "zh") {
         OrbitMenu(
+            contact = contact,
             core = OrbitAction(HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
             satellites = listOfNotNull(
                 OrbitAction(HugeIcons.MessageAdd01, "引用", onReply),

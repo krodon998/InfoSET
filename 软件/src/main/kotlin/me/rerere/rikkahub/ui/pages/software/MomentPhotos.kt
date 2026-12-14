@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,7 +90,7 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
     var deleteFailed by remember { mutableStateOf(false) }
     val pending = deleting
     if (pending != null) {
-        AlertDialog(
+        SoftwareAlertDialog(
             containerColor = Infoset.palette.paper,
             onDismissRequest = { deleting = null },
             title = { IText("从此刻图库删除原图？", Infoset.type.title) },
@@ -117,7 +116,7 @@ internal fun MomentPhotoPicker(files: FilesManager, path: String?, enabled: Bool
         return
     }
     val painter = LocalPhotoPainter.current
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!importing) open = false },
         title = { IText("选择一张图片", Infoset.type.title) },

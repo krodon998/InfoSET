@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,12 +35,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -323,7 +327,23 @@ fun MomentComposerFullScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .background(p.base)
+            .background(Brush.verticalGradient(listOf(p.accent.copy(.085f), Color.Transparent, p.gold.copy(.045f))))
+            .drawBehind {
+                val pole = Offset(size.width * .78f, 54.dp.toPx())
+                halo(pole, size.width * .62f, p.accent, .12f)
+                for (n in 0..2) {
+                    drawCircle(
+                        p.lineFaint,
+                        size.width * (.45f + n * .024f),
+                        pole,
+                        style = Stroke(.6.dp.toPx())
+                    )
+                }
+                for (n in 1..38) {
+                    val point = Offset(size.width * (n * 23 % 41) / 41f, (n * 43 % 204).dp.toPx())
+                    fourStar(point, (if (n % 9 == 0) 3f else 1f).dp.toPx(), p.accent, .4f)
+                }
+            }
             .paperGrain(.045f, p.night)
             .testTag("moment.composer.fullscreen")
             .padding(top = statusInset),
@@ -333,8 +353,9 @@ fun MomentComposerFullScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RoundBack(onBack, label = "返回此刻")
+            IText("此刻", t.section)
             Spacer(Modifier.weight(1f))
-            PrimaryCapsule(
+            MomentInkButton(
                 if (publishing) "记下中…" else "记下此刻",
                 onPublish,
                 enabled = !publishing && (draft.isNotBlank() || hasAttachment),
@@ -355,7 +376,9 @@ fun MomentComposerFullScreen(
                 textStyle = t.bodyLong,
                 cursorBrush = SolidColor(p.accent),
                 interactionSource = bodyInput,
-                modifier = fieldModifier.fillMaxWidth().heightIn(min = 180.dp).testTag("moment.composer.body"),
+                modifier = fieldModifier.fillMaxWidth()
+                    .hairlineGlass(RoundedCornerShape(28.dp), p, if (p.night) .45f else .68f, 5.dp)
+                    .padding(20.dp).heightIn(min = 196.dp).testTag("moment.composer.body"),
                 decorationBox = { field ->
                     Box(Modifier.fillMaxWidth()) {
                         if (draft.isEmpty() && !bodyFocused) {
@@ -369,7 +392,7 @@ fun MomentComposerFullScreen(
                 if (hasAttachment) "已添加附件" else "选择附件",
                 { attachmentsOpen.value = true },
                 modifier = Modifier.testTag("moment.composer.addAttachment")
-                    .background(p.lineFaint, RoundedCornerShape(16.dp)).padding(horizontal = 6.dp),
+                    .hairlineGlass(RoundedCornerShape(24.dp), p, elevation = 2.dp).padding(horizontal = 8.dp),
                 enabled = !publishing,
                 leading = { GlyphIcon(if (hasAttachment) Glyph.Book else Glyph.Import, p.accent) },
             )
@@ -380,7 +403,7 @@ fun MomentComposerFullScreen(
     }
 
     if (attachmentsOpen.value) {
-        androidx.compose.material3.AlertDialog(
+        SoftwareAlertDialog(
             containerColor = p.paper,
             onDismissRequest = { attachmentsOpen.value = false },
             title = { IText("添加附件", t.title) },
@@ -412,3 +435,34 @@ internal fun HomeHorizon(modifier: Modifier = Modifier, clearance: Dp = 0.dp) {
 }
 
 internal val HorizonHeight = 18.dp
+
+@Composable
+internal fun MomentInkButton(label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val p = Infoset.palette
+    val src = remember { MutableInteractionSource() }
+    val held by src.collectIsPressedAsState()
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val phase = rememberAmbientSeconds(paused = still || !enabled)
+    val depth by animateFloatAsState(if (held) 1f else 0f, label = "Moment nib")
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.heightIn(min = 48.dp).hairlineGlass(shape, p, if (p.night) .65f else .74f, 3.dp)
+            .clip(shape).clickable(src, GlassPress(still, p.accent), enabled, role = Role.Button, onClick = onClick)
+            .drawBehind {
+                val x = 22.dp.toPx()
+                val at = Offset(x, center.y)
+                halo(at, x * (1.4f + depth), p.accent, if (enabled) .26f else .08f)
+                val r = (10f + 3f * depth).dp.toPx()
+                drawCircle(p.line2, r, at, style = Stroke(.75.dp.toPx()))
+                val a = phase.value * .85f
+                fourStar(
+                    at + Offset(kotlin.math.cos(a), kotlin.math.sin(a)) * r,
+                    3.dp.toPx(),
+                    p.gold,
+                    if (enabled) 1f else .4f
+                )
+                fourStar(at, 7.dp.toPx(), if (enabled) p.accent else p.ink3, .95f, p.glow)
+            }.padding(start = 39.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { IText(label, Infoset.type.label, color = if (enabled) p.accent else p.ink3) }
+}

@@ -110,6 +110,7 @@ internal fun ArchiveScreen(
     onReviewVisible: (Boolean) -> Unit = {},
     hostedToolbar: Boolean = false,
     toolbarInset: Dp = 0.dp,
+    dockClearance: Dp = 0.dp,
     firstGalaxyId: String? = null,
     openChapters: MutableState<List<String>> = rememberOpenChapters(state.memoryId),
 ) {
@@ -177,7 +178,7 @@ internal fun ArchiveScreen(
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
     var barHeight by remember { mutableIntStateOf(0) }
-    val bottom = with(density) { if (selectionMode) barHeight.toDp() + 18.dp else 26.dp }
+    val bottom = dockClearance + with(density) { if (selectionMode) barHeight.toDp() + 18.dp else 26.dp }
     val openRow: (ArchiveAtomRow) -> Unit = { row ->
         if (selectionMode) {
             onToggleSelection(row)
@@ -260,6 +261,7 @@ internal fun ArchiveScreen(
                         key = { "search-${it.atom.id}" },
                     ) { row ->
                         ArchiveAtomRowView(
+                            list = listState,
                             row = row,
                             restoreRow = restoreRow,
                             selected = row.atom.id in state.selectedAtomIds,
@@ -288,6 +290,7 @@ internal fun ArchiveScreen(
                                 key = { _, row -> "atom-$id-${row.atom.id}" },
                             ) { index, row ->
                                 ArchiveAtomRowView(
+                                    list = listState,
                                     row = row,
                                     restoreRow = restoreRow,
                                     selected = row.atom.id in state.selectedAtomIds,
@@ -332,6 +335,7 @@ internal fun ArchiveScreen(
                             key = { "drifting-${it.atom.id}" },
                         ) { row ->
                             ArchiveAtomRowView(
+                                list = listState,
                                 row = row,
                                 restoreRow = restoreRow,
                                 selected = row.atom.id in state.selectedAtomIds,
@@ -407,7 +411,10 @@ internal fun ArchiveScreen(
             onDelete = { deleteConfirmOpen = true },
             onSelectAll = { onSelectAllVisible(state.readableIds(opened)) },
             onExit = onClearSelection,
-            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeight = it.height },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockClearance).onSizeChanged {
+                barHeight =
+                    it.height
+            },
         )
     }
 
@@ -584,6 +591,7 @@ private fun ChapterArrow(expanded: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveAtomRowView(
+    list: LazyListState,
     row: ArchiveAtomRow,
     restoreRow: AtlasAddress?,
     selected: Boolean,
@@ -612,8 +620,36 @@ private fun ArchiveAtomRowView(
         if (selectionMode) add(if (selected) "已选" else "未选")
         if (row.groupGalaxyId != null) add(if (row.anchorInGroup) "主归属" else "次归属")
     }.joinToString("，")
+    val flow = Infoset.env.atlasMotion
+    val itemKey = when {
+        row.groupGalaxyId == null -> "drifting-${row.atom.id}"
+        else -> "atom-${row.groupGalaxyId}-${row.atom.id}"
+    }
     Row(
         Modifier.fillMaxWidth()
+            .then(if (!flow) {
+                Modifier
+            } else {
+                Modifier.graphicsLayer {
+                    val view = list.layoutInfo
+                    val visible = view.visibleItemsInfo.firstOrNull {
+                        it.key == itemKey || it.key == "search-${row.atom.id}"
+                    }
+                    val height = (view.viewportEndOffset - view.viewportStartOffset).coerceAtLeast(1)
+                    val position = if (visible ==
+                        null) {
+                        .5f
+                    } else {
+                        (visible.offset + visible.size * .5f - view.viewportStartOffset) / height
+                    }
+                    val edge = ((kotlin.math.abs(position - .5f) - .32f) / .24f).coerceIn(0f, 1f)
+                    val ease = edge * edge * (3f - 2f * edge)
+                    scaleX = 1f - ease * .035f
+                    scaleY = scaleX
+                    alpha = 1f - ease * .30f
+                    translationY = (if (position > .5f) 1f else -1f) * ease * 7.dp.toPx()
+                }
+            })
             .chapterHeight(motion, index)
             .background(if (selected) p.accent.copy(alpha = .09f) else Color.Transparent)
             .focusRing(focused && keyboard)

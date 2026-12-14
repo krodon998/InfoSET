@@ -1,10 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
-import java.io.File
-import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
-import kotlin.uuid.Uuid
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
@@ -16,6 +13,9 @@ import me.rerere.rikkahub.data.model.SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+import java.io.File
+import java.util.UUID
+import kotlin.uuid.Uuid
 
 @Serializable
 internal data class SafeSettingsChange(
@@ -86,7 +86,13 @@ internal fun infosetSettingsTool(
                 put("action", buildJsonObject {
                     put("type", "string")
                     put("enum", JsonArray(listOf(
-                        "search", "read", "catalog", "export", "update", "import", "rollback"
+                        "search",
+                        "read",
+                        "catalog",
+                        "export",
+                        "update",
+                        "import",
+                        "rollback"
                     ).map(::JsonPrimitive)))
                 })
                 put("query", buildJsonObject { put("type", "string") })
@@ -112,12 +118,20 @@ internal fun infosetSettingsTool(
                 ?: error("Current assistant is missing from settings")
 
         fun nullableFloat(value: JsonElement, key: String): Float? =
-            if (value == JsonNull) null else value.jsonPrimitive.doubleOrNull?.toFloat()
-                ?: error("$key must be a number or null")
+            if (value == JsonNull) {
+                null
+            } else {
+                value.jsonPrimitive.doubleOrNull?.toFloat()
+                    ?: error("$key must be a number or null")
+            }
 
         fun nullableInt(value: JsonElement, key: String): Int? =
-            if (value == JsonNull) null else value.jsonPrimitive.intOrNull
-                ?: error("$key must be an integer or null")
+            if (value == JsonNull) {
+                null
+            } else {
+                value.jsonPrimitive.intOrNull
+                    ?: error("$key must be an integer or null")
+            }
 
         fun snapshot(settings: Settings): JsonObject {
             val a = assistant(settings)
@@ -136,7 +150,10 @@ internal fun infosetSettingsTool(
                 put("assistant.temperature", a.temperature?.let(::JsonPrimitive) ?: JsonNull)
                 put("assistant.topP", a.topP?.let(::JsonPrimitive) ?: JsonNull)
                 put("assistant.contextMessageLimit", a.contextMessageLimit)
-                put("assistant.contextTokenBudgetOverride", a.contextTokenBudgetOverride?.let(::JsonPrimitive) ?: JsonNull)
+                put(
+                    "assistant.contextTokenBudgetOverride",
+                    a.contextTokenBudgetOverride?.let(::JsonPrimitive) ?: JsonNull
+                )
                 put("assistant.contextRecallTokenBudget", a.contextRecallTokenBudget)
                 put("assistant.contextMinimumRecentTurns", a.contextMinimumRecentTurns)
                 put("assistant.streamOutput", a.streamOutput)
@@ -152,8 +169,14 @@ internal fun infosetSettingsTool(
                 put("assistant.enableTimeReminder", a.enableTimeReminder)
                 put("assistant.timeReminderIntervalMinutes", a.timeReminderIntervalMinutes)
                 put("assistant.allowConversationSystemPrompt", a.allowConversationSystemPrompt)
-                put("assistant.modeInjectionIds", JsonArray(a.modeInjectionIds.map { JsonPrimitive(it.toString()) }.sortedBy { it.content }))
-                put("assistant.lorebookIds", JsonArray(a.lorebookIds.map { JsonPrimitive(it.toString()) }.sortedBy { it.content }))
+                put(
+                    "assistant.modeInjectionIds",
+                    JsonArray(a.modeInjectionIds.map { JsonPrimitive(it.toString()) }.sortedBy { it.content })
+                )
+                put(
+                    "assistant.lorebookIds",
+                    JsonArray(a.lorebookIds.map { JsonPrimitive(it.toString()) }.sortedBy { it.content })
+                )
             }
         }
 
@@ -190,7 +213,7 @@ internal fun infosetSettingsTool(
             }
             patch["assistant.contextTokenBudgetOverride"]?.let { element ->
                 val value = nullableInt(element, "assistant.contextTokenBudgetOverride")
-                require(value == null || value in SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES)
+                require(value == null || value in 1_000..16_000_000)
             }
             patch["assistant.contextRecallTokenBudget"]?.jsonPrimitive?.intOrNull?.let {
                 require(it in 0..100_000) { "assistant.contextRecallTokenBudget is out of range" }
@@ -249,34 +272,51 @@ internal fun infosetSettingsTool(
                 useAssistantAvatar = bool("assistant.useAssistantAvatar", current.useAssistantAvatar),
                 temperature = if ("assistant.temperature" in patch) {
                     nullableFloat(patch.getValue("assistant.temperature"), "assistant.temperature")
-                } else current.temperature,
+                } else {
+                    current.temperature
+                },
                 topP = if ("assistant.topP" in patch) {
                     nullableFloat(patch.getValue("assistant.topP"), "assistant.topP")
-                } else current.topP,
+                } else {
+                    current.topP
+                },
                 contextMessageLimit = int("assistant.contextMessageLimit", current.contextMessageLimit),
                 contextTokenBudgetOverride = if ("assistant.contextTokenBudgetOverride" in patch) {
                     nullableInt(
                         patch.getValue("assistant.contextTokenBudgetOverride"),
                         "assistant.contextTokenBudgetOverride",
                     )
-                } else current.contextTokenBudgetOverride,
+                } else {
+                    current.contextTokenBudgetOverride
+                },
                 contextRecallTokenBudget = int("assistant.contextRecallTokenBudget", current.contextRecallTokenBudget),
-                contextMinimumRecentTurns = int("assistant.contextMinimumRecentTurns", current.contextMinimumRecentTurns),
+                contextMinimumRecentTurns = int(
+                    "assistant.contextMinimumRecentTurns",
+                    current.contextMinimumRecentTurns
+                ),
                 streamOutput = bool("assistant.streamOutput", current.streamOutput),
                 enableMemory = bool("assistant.enableMemory", current.enableMemory),
                 useGlobalMemory = bool("assistant.useGlobalMemory", current.useGlobalMemory),
                 autoConsolidateMemory = bool("assistant.autoConsolidateMemory", current.autoConsolidateMemory),
-                enableRecentChatsReference = bool("assistant.enableRecentChatsReference", current.enableRecentChatsReference),
+                enableRecentChatsReference = bool(
+                    "assistant.enableRecentChatsReference",
+                    current.enableRecentChatsReference
+                ),
                 reasoningLevel = patch["assistant.reasoningLevel"]?.jsonPrimitive?.contentOrNull
                     ?.let { ReasoningLevel.valueOf(it) } ?: current.reasoningLevel,
                 maxTokens = if ("assistant.maxTokens" in patch) {
                     nullableInt(patch.getValue("assistant.maxTokens"), "assistant.maxTokens")
-                } else current.maxTokens,
+                } else {
+                    current.maxTokens
+                },
                 enableWebSearch = bool("assistant.enableWebSearch", current.enableWebSearch),
                 useGradientBackground = bool("assistant.useGradientBackground", current.useGradientBackground),
                 backgroundOpacity = float("assistant.backgroundOpacity", current.backgroundOpacity),
                 enableTimeReminder = bool("assistant.enableTimeReminder", current.enableTimeReminder),
-                timeReminderIntervalMinutes = int("assistant.timeReminderIntervalMinutes", current.timeReminderIntervalMinutes),
+                timeReminderIntervalMinutes = int(
+                    "assistant.timeReminderIntervalMinutes",
+                    current.timeReminderIntervalMinutes
+                ),
                 allowConversationSystemPrompt = bool(
                     "assistant.allowConversationSystemPrompt",
                     current.allowConversationSystemPrompt,

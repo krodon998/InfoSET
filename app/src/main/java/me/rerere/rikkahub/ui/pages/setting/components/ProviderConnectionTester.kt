@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,9 +40,11 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
 import org.koin.compose.koinInject
@@ -76,7 +76,7 @@ fun ProviderConnectionTestDialog(
         streamingText = ""
     }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismissRequest,
         title = {
             Text(stringResource(R.string.setting_provider_page_test_connection))
@@ -172,7 +172,9 @@ fun ProviderConnectionTestDialog(
                                         streamingText += chunk.text
                                     }
                                 }
-                                check(streamingText.isNotBlank()) { "Provider streaming test returned an empty response" }
+                                check(
+                                    streamingText.isNotBlank()
+                                ) { "Provider streaming test returned an empty response" }
                                 streamingState = UiState.Success("")
                             }.onFailure {
                                 streamingState = UiState.Error(it)
@@ -296,7 +298,11 @@ private fun TestResultItem(
     }
 
     if (showErrorSheet && state is UiState.Error) {
-        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+        val sheetState =
+            rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
         val stackTrace = remember(state.error) {
             state.error.stackTraceToString()
         }

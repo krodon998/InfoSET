@@ -50,8 +50,11 @@ import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 
 /** The cut edge of a printed leaf. One terminal aligns with the 20 dp catalogue gutter. */
 @Composable
-internal fun FolioRule(modifier: Modifier = Modifier) {
-    val p = Infoset.palette
+internal fun FolioRule(
+    modifier: Modifier = Modifier,
+    palette: me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette = Infoset.palette
+) {
+    val p = palette
     Canvas(modifier.fillMaxWidth().height(9.dp).clearAndSetSemantics {}) {
         val hair = .75.dp.toPx()
         val y = center.y

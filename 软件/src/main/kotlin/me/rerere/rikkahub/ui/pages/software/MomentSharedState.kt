@@ -29,7 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -37,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
@@ -128,7 +133,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
         }
     }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { if (!saving) open = false },
         title = { IText("我的 Mood + Moment", Infoset.type.title) },
@@ -226,7 +231,7 @@ private fun SharedStateHistoryDialog(
     }.collectAsStateWithLifecycle(initialValue = null)
     val visibleRows = rows?.filter { !partnerView || it.visibleToPartner }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = onDismiss,
         title = { IText(title, Infoset.type.title) },
@@ -272,50 +277,46 @@ internal fun MomentSharedStateSummary(
 ) {
     val repo = koinInject<SharedStateRepository>()
     val settings = LocalSettings.current
-    val assistantId = settings.assistantId.toString()
-    val assistantLabel =
-        settings.assistants.firstOrNull { it.id == settings.assistantId }?.name?.ifBlank { "Aire" } ?: "Aire"
+    val assistant = settings.getCurrentAssistant()
+    val assistantId = assistant.id.toString()
+    val assistantLabel = assistant.name.ifBlank { "Aire" }
     val userRows by remember(repo) {
         repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     val assistantRows by remember(repo, assistantId) {
         repo.observeHistory(assistantId, limit = 100)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var open by rememberSaveable { mutableStateOf(false) }
-
-    fun active(rows: List<SharedStateEventEntity>, kind: String, partnerView: Boolean): SharedStateEventEntity? =
-        rows.firstOrNull {
-            it.kind == kind &&
-                it.endedAt == null &&
-                it.expectedEndAt > now &&
-                (!partnerView || it.visibleToPartner)
-        }
-
-    val userMood = active(userRows, SharedStateKinds.MOOD, partnerView = false)
-    val userMoment = active(userRows, SharedStateKinds.MOMENT, partnerView = false)
-    val aireMood = active(assistantRows, SharedStateKinds.MOOD, partnerView = true)
-    val aireMoment = active(assistantRows, SharedStateKinds.MOMENT, partnerView = true)
-    val nextExpiry = listOfNotNull(
-        userMood?.expectedEndAt,
-        userMoment?.expectedEndAt,
-        aireMood?.expectedEndAt,
-        aireMoment?.expectedEndAt,
-    ).minOrNull()
-
-    LaunchedEffect(nextExpiry) {
-        val target = nextExpiry ?: return@LaunchedEffect
-        delay((target - System.currentTimeMillis()).coerceAtLeast(1L))
-        now = System.currentTimeMillis()
-    }
-
+    val mine by remember(repo) { repo.observeCurrent(INFOSET_USER_ACTOR_ID, false) }.collectAsStateWithLifecycle(null)
+    val theirs by remember(
+        repo,
+        assistantId
+    ) { repo.observeCurrent(assistantId, true) }.collectAsStateWithLifecycle(null)
+    val userMood = mine?.mood
+    val userMoment = mine?.moment
+    val aireMood = theirs?.mood
+    val aireMoment = theirs?.moment
+    var open by rememberSaveable(assistantId) { mutableStateOf(false) }
+    val p = Infoset.palette
     Column(
         Modifier
             .fillMaxWidth()
             .testTag("moment.sharedState")
             .clip(RoundedCornerShape(20.dp))
-            .background(Infoset.palette.sheet)
-            .border(.75.dp, Infoset.palette.lineFaint, RoundedCornerShape(20.dp))
+            .background(Brush.linearGradient(listOf(p.sheet, p.accent.copy(alpha = .07f), p.sheet)))
+            .drawBehind {
+                for (index in 0..1) {
+                    val at = Offset(size.width * (.24f + index * .52f), size.height * 1.52f)
+                    for (i in 0..2) {
+                        drawCircle(
+                            p.accent.copy(alpha = .10f - i * .023f),
+                            size.height * (.78f + i * .18f),
+                            at,
+                            style = Stroke(.8.dp.toPx())
+                        )
+                    }
+                }
+            }
+            .border(.75.dp, p.lineFaint, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "查看和编辑状态") { open = true }
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
@@ -343,8 +344,10 @@ internal fun MomentSharedStateSummary(
         }
     }
 
-    if (open) {
+    if (open && mine != null && theirs != null) {
         SharedStateOverviewDialog(
+            assistantMood = aireMood,
+            assistantMoment = aireMoment,
             repo = repo,
             authorLabel = userLabel.ifBlank { "我" },
             assistantLabel = assistantLabel,
@@ -359,6 +362,8 @@ internal fun MomentSharedStateSummary(
 
 @Composable
 private fun SharedStateOverviewDialog(
+    assistantMood: SharedStateEventEntity?,
+    assistantMoment: SharedStateEventEntity?,
     repo: SharedStateRepository,
     authorLabel: String,
     assistantLabel: String,
@@ -440,6 +445,9 @@ private fun SharedStateOverviewDialog(
                 Modifier.heightIn(max = 520.dp).fadingScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Mono(assistantLabel, micro = true)
+                assistantMood?.let { IText(listOfNotNull(it.emoji, it.value).joinToString(" "), Infoset.type.title) }
+                assistantMoment?.let { IText(it.value.orEmpty(), Infoset.type.body) }
                 IText("我的状态", Infoset.type.section.copy(fontSize = Infoset.type.section.fontSize * .78f))
                 CompactStateField(
                     value = mood,
@@ -515,7 +523,7 @@ private fun SharedStateOverviewDialog(
         val amount = customDurationValue.toLongOrNull()
         val multiplier = if (customDurationHours) 60L * 60_000L else 60_000L
         val valid = amount != null && amount > 0L && amount <= Long.MAX_VALUE / multiplier
-        AlertDialog(
+        SoftwareAlertDialog(
             containerColor = Infoset.palette.paper,
             onDismissRequest = { customDurationOpen = false },
             title = { IText("自填时间", Infoset.type.title) },
@@ -587,8 +595,15 @@ private fun SharedStateSummaryActor(
             IText(label, Infoset.type.title, maxLines = 1)
         }
         val moodLabel = mood?.let { listOfNotNull(it.emoji, it.value).joinToString(" ").trim() }.orEmpty()
-        if (moodLabel.isNotBlank()) IText(moodLabel, Infoset.type.bodySmall, maxLines = 1)
-        if (moment != null) IText(moment.value.orEmpty(), Infoset.type.bodySmall, maxLines = 2)
-        if (moodLabel.isBlank() && moment == null) IText("暂无状态", Infoset.type.bodySmall)
+        val summary = if (moodLabel.isNotBlank()) {
+            moodLabel + if (moment == null) "" else " …"
+        } else if (moment != null) {
+            "此刻 …"
+        } else if (aire) {
+            "查看近况"
+        } else {
+            "设置我的状态"
+        }
+        IText(summary, Infoset.type.bodySmall, maxLines = 1)
     }
 }

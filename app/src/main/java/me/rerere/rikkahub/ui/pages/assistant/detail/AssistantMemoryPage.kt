@@ -23,7 +23,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -82,6 +81,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.RecallPolicy
+import me.rerere.rikkahub.data.model.budgetText
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -96,9 +96,11 @@ import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.chat.TokenBudgetDialog
 import me.rerere.rikkahub.ui.pages.memory.resultText
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
 import me.rerere.rikkahub.ui.pages.software.universe.GovernanceEntry
@@ -255,7 +257,7 @@ fun AssistantMemoryPage(
     }
 
     if (showInfo) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showInfo = false },
             title = { Text("关于忆脉") },
             text = {
@@ -369,6 +371,7 @@ fun AssistantMemoryPage(
                     onUpdateAssistant = { vm.update(it) },
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
                     management = {
+                        AtomQueueSettings(assistant) { vm.update(it) }
                         SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
                         }
@@ -462,7 +465,7 @@ private fun MemorySettingsTab(
 
     if (showTimeReminderIntervalDialog) {
         val interval = timeReminderIntervalInput.toIntOrNull()?.takeIf { it > 0 }
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showTimeReminderIntervalDialog = false },
             title = { Text(stringResource(R.string.assistant_page_time_reminder_interval)) },
             text = {
@@ -608,23 +611,19 @@ private fun MemorySettingsTab(
         }
 
         CardGroup {
-            val budgetOptions = listOf<Int?>(null, 32_000, 48_000, 64_000)
             item(
                 headlineContent = { Text("请求上下文总预算") },
-                supportingContent = {
-                    Text("当前消息、最近原文、被动浮现、主动召回工具结果与必要系统上下文共同受此预算约束")
-                },
+                supportingContent = { Text("窗口可单独设置。跟随助手的窗口会一起更新。") },
                 trailingContent = {
+                    val open = remember { mutableStateOf(false) }
                     TextButton(
-                        onClick = {
-                            val current = assistant.contextTokenBudgetOverride
-                            val next = budgetOptions[(budgetOptions.indexOf(current).takeIf { it >= 0 } ?: 0).let {
-                                (it + 1) % budgetOptions.size
-                            }]
-                            onUpdateAssistant(assistant.copy(contextTokenBudgetOverride = next))
-                        },
-                    ) {
-                        Text(assistant.contextTokenBudgetOverride?.let { "${it / 1_000}K" } ?: "Auto")
+                        onClick = { open.value = true }
+                    ) { Text(assistant.contextTokenBudgetOverride?.budgetText() ?: "自动") }
+                    if (open.value) {
+                        TokenBudgetDialog(assistant.contextTokenBudgetOverride, { open.value = false }) { tokens, _ ->
+                            onUpdateAssistant(assistant.copy(contextTokenBudgetOverride = tokens))
+                            open.value = false
+                        }
                     }
                 },
             )

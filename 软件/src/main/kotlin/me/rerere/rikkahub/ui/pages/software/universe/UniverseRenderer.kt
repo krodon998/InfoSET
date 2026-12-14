@@ -28,6 +28,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaStaticMarke
 import me.rerere.rikkahub.ui.pages.software.universe.events.drawExtinguish
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
 import me.rerere.rikkahub.ui.pages.software.visual.ShaderFactory
+import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import kotlin.collections.AbstractList
 import kotlin.math.PI
 import kotlin.math.abs
@@ -191,6 +192,9 @@ fun Modifier.universeRenderer(
             )
             val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
             starlight.drawSky(this, skyCamera.sky, zoom, seconds)
+            if (!lowGpu && scene.mode == UniverseSceneMode.OVERVIEW) {
+                drawCelestialMeridian(palette, yaw, pitch, seconds)
+            }
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
             }
@@ -1403,3 +1407,43 @@ private val STAR_ALPHA_LEVELS = floatArrayOf(.36f, .60f, .88f)
 private val P9_COOLING = Color(0xFFE0A05B)
 private val P9_DORMANT = Color(0xFF8D3E43)
 private val P9_WHITE_DWARF = Color(0xFFDDEBFF)
+
+// Faint, continuous dust lanes. They never enter the projection or hit index.
+private fun DrawScope.drawCelestialMeridian(palette: UniverseRenderPalette, yaw: Float, pitch: Float, seconds: Float) {
+    val span = size.maxDimension * .70f
+    val unit = size.minDimension
+    rotate(-28f + sin(yaw) * 17f) {
+        for (i in 0 until 340) {
+            val phase = i * 2.39996f
+            val u = sin(phase * .57f + yaw * .19f)
+            val drift = sin(phase * 13.2f + seconds * .025f) * cos(phase * 3.1f)
+            val motion = sin(u * 2.8f + pitch + phase * .003f)
+            val at = center + Offset(span * u, unit * (motion * .11f + drift * .19f + cos(pitch) * .17f))
+            val ink = when (i % 7) {
+                0 -> palette.gold
+                1, 2 -> palette.steel
+                else -> palette.accent
+            }
+            val light = .17f + .09f * sin(seconds * 1.2f + phase)
+            if (i % 29 == 0) {
+                fourStar(at, (2.2f + light * 5f).dp.toPx(), ink, light * 1.65f)
+            } else {
+                drawCircle(ink, (.44f + .45f * cos(phase) * cos(phase)).dp.toPx(), at, alpha = light)
+            }
+        }
+        for (ring in 0..2) {
+            val radius = unit * (.64f + .017f * ring)
+            val origin = center + Offset(0f, cos(pitch) * unit * .29f)
+            drawArc(
+                palette.steel,
+                174f + sin(yaw) * 30f + ring * 5f,
+                118f,
+                false,
+                origin - Offset(radius, radius),
+                Size(radius * 2, radius * 2),
+                alpha = .13f,
+                style = Stroke(.52.dp.toPx())
+            )
+        }
+    }
+}
