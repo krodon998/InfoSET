@@ -16,7 +16,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
     needsApproval={false},
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
-            put("action",buildJsonObject{put("type","string");put("enum",JsonArray(listOf("list_items","sync_imported_sources","list_sections","read_section","search","set_favorite","create_group","add_to_group","remove_from_group","set_progress","add_annotation","reply","create_series","add_to_series").map(::JsonPrimitive)))})
+            put("action",buildJsonObject{put("type","string");put("enum",JsonArray(listOf("list_items","sync_imported_sources","import_known_aire_memory","list_sections","read_section","search","set_favorite","create_group","add_to_group","remove_from_group","set_progress","add_annotation","reply","create_series","add_to_series").map(::JsonPrimitive)))})
             for(k in listOf("item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
             put("progress",buildJsonObject{put("type","number")});put("favorite",buildJsonObject{put("type","boolean")})
@@ -28,6 +28,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         val result=when(action){
             "list_items"->buildJsonObject{put("items",buildJsonArray{repository.allItems().forEach{i->add(buildJsonObject{put("item_id",i.readingItemId);put("source_ref",i.sourceRef);put("document_version",i.documentVersion);put("title",i.title);i.author?.let{put("author",it)};i.seriesId?.let{put("series_id",it)};put("favorite",i.favorite)})}})}
             "sync_imported_sources"->{val s=repository.syncImportedSources();buildJsonObject{put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped)}}
+            "import_known_aire_memory"->{val s=repository.importKnownAireMemoryWorks();buildJsonObject{put("discovered",s.discovered);put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped);put("failed",s.failedPaths.size)}}
             "list_sections"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("sections",buildJsonArray{d.sections.forEach{s->add(buildJsonObject{put("section_id",s.id);s.title?.let{put("title",it)};put("char_count",s.text.length)})}})}}
             "read_section"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);val s=d.sections.firstOrNull{it.id==req("section_id")}?:error("Reading section not found");buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("section_id",s.id);s.title?.let{put("title",it)};put("text",s.text)}}
             "search"->buildJsonObject{put("hits",buildJsonArray{repository.search(req("query")).forEach{h->add(buildJsonObject{put("item_id",h.item.readingItemId);put("title",h.item.title);h.sectionId?.let{put("section_id",it)};h.excerpt?.let{put("excerpt",it)}})}})}

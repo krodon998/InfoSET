@@ -17,6 +17,20 @@ data class ReadingSection(val id: String, val title: String?, val text: String, 
 data class ReadingDocument(val item: ReadingItemEntity, val documentVersion: Int, val sections: List<ReadingSection>)
 data class ReadingSearchHit(val item: ReadingItemEntity, val sectionId: String?, val excerpt: String?)
 data class ReadingSyncResult(val imported: Int, val updated: Int, val skipped: Int)
+data class ReadingMigrationResult(
+    val discovered: Int,
+    val imported: Int,
+    val updated: Int,
+    val skipped: Int,
+    val failedPaths: List<String>,
+)
+
+private val KnownReadingMigrationRoots = listOf(
+    "档案馆/成人创作/隐秘许可/",
+    "档案馆/成人创作/待回收原文/",
+    "档案馆/5.6Sol留存/待迁入生活内容/小说/",
+    "档案馆/文游/",
+)
 
 private data class ReadingSeriesRule(val id: String, val title: String, val pathMarker: String)
 private val BuiltInReadingSeries = listOf(
@@ -31,8 +45,10 @@ fun readingItemRef(itemId: String): ObjectRef =
 class ReadingRepository(
     private val context: Context,
     private val db: AppDatabase,
-    private val sourceMigration: SourceMigrationRepository,
+    private val sourceMigration: SourceMigrationRepository?,
 ) {
+    internal constructor(context: Context, db: AppDatabase) : this(context, db, null)
+
     private val dao = db.readingDao()
     private val sourceDao = db.sourceMigrationDao()
 
@@ -125,8 +141,77 @@ class ReadingRepository(
     }
 
     suspend fun importLocal(sourceLocator: String, relativePath: String, bytes: ByteArray, objectId: String? = null): ReadingItemEntity {
-        val imported = sourceMigration.importLocalDocument(sourceLocator = sourceLocator, relativePath = relativePath, bytes = bytes, objectId = objectId, targetKind = "reading")
+        val migration = requireNotNull(sourceMigration) { "Source migration service is unavailable" }
+        val imported = migration.importLocalDocument(
+            sourceLocator = sourceLocator,
+            relativePath = relativePath,
+            bytes = bytes,
+            objectId = objectId,
+            targetKind = "reading",
+        )
         return materializeSourceObject(imported.objectId)
+    }
+
+    suspend fun importKnownAireMemoryWorks(): ReadingMigrationResult {
+        val migration = requireNotNull(sourceMigration) { "Source migration service is unavailable" }
+        val binding = migration.sourceBindings().firstOrNull { it.label == "krodon998/Aire-memory" }
+            ?: error("Aire-memory source is not bound")
+        val entries = linkedMapOf<String, SourceTreeEntry>()
+        for (root in KnownReadingMigrationRoots) {
+            var after = ""
+            do {
+                val page = migration.listSourceTree(
+                    bindingId = binding.id,
+                    revisionOrBranch = binding.defaultBranch,
+                    query = root,
+                    after = after,
+                    limit = 500,
+                )
+                page.entries
+                    .filter { it.path.startsWith(root) }
+                    .filter { it.path.substringAfterLast('/').lowercase() != "readme.md" }
+                    .filter { sourceKindForPath(it.path) in setOf("markdown", "text", "epub", "pdf") }
+                    .forEach { entries[it.path] = it }
+                after = page.next.orEmpty()
+            } while (after.isNotEmpty())
+        }
+
+        var importedCount = 0
+        var updatedCount = 0
+        var skippedCount = 0
+        val failed = mutableListOf<String>()
+        for ((path, entry) in entries) {
+            val prior = sourceDao.objectAtPath(binding.id, path)
+            val result = runCatching {
+                migration.importDocument(
+                    bindingId = binding.id,
+                    path = path,
+                    revisionOrBranch = binding.defaultBranch,
+                    expectedBlobSha = entry.blobSha,
+                    targetKind = "reading",
+                )
+            }.getOrElse {
+                failed += path
+                continue
+            }
+            runCatching { materializeSourceObject(result.objectId) }
+                .onFailure { failed += path }
+                .onSuccess {
+                    when {
+                        prior == null -> importedCount++
+                        result.inserted -> updatedCount++
+                        else -> skippedCount++
+                    }
+                }
+        }
+        syncImportedSources()
+        return ReadingMigrationResult(
+            discovered = entries.size,
+            imported = importedCount,
+            updated = updatedCount,
+            skipped = skippedCount,
+            failedPaths = failed.distinct(),
+        )
     }
 
     suspend fun openDocument(itemId: String, version: Int? = null, markOpened: Boolean = true, now: Long = System.currentTimeMillis()): ReadingDocument =

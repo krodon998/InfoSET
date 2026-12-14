@@ -127,11 +127,14 @@ fun ReadingShelfPage(
                             Button(onClick={picker.launch(arrayOf("text/*","application/pdf","application/epub+zip","application/octet-stream"))}){Text("导入文件")}
                             OutlinedButton(onClick={
                                 scope.launch{
-                                    notice="正在整理已迁入来源…"
-                                    val r=withContext(Dispatchers.IO){repository.syncImportedSources()}
-                                    notice="新增 "+r.imported+" · 更新 "+r.updated+" · 跳过 "+r.skipped
+                                    notice="正在从 Aire-memory 搬旧作品…"
+                                    val result=runCatching{withContext(Dispatchers.IO){repository.importKnownAireMemoryWorks()}}
+                                    notice=result.fold(
+                                        {"发现 "+it.discovered+" · 新增 "+it.imported+" · 更新 "+it.updated+" · 失败 "+it.failedPaths.size},
+                                        {"迁入失败 · "+(it.message?:"未知错误")}
+                                    )
                                 }
-                            }){Text("同步迁入作品")}
+                            }){Text("迁入旧作品")}
                         }
                         notice?.let{Text(it,style=MaterialTheme.typography.labelMedium)}
                     }
