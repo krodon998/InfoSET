@@ -182,7 +182,7 @@ class ReadingRepository(
         val failed = mutableListOf<String>()
         for ((path, entry) in entries) {
             val prior = sourceDao.objectAtPath(binding.id, path)
-            val result = runCatching {
+            val result = try {
                 migration.importDocument(
                     bindingId = binding.id,
                     path = path,
@@ -190,7 +190,7 @@ class ReadingRepository(
                     expectedBlobSha = entry.blobSha,
                     targetKind = "reading",
                 )
-            }.getOrElse {
+            } catch (_: Exception) {
                 failed += path
                 continue
             }
