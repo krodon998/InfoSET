@@ -149,6 +149,7 @@ val appModule = module {
             habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             sourceMigrationRepository = get(),
+            readingRepository = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
             recoverySchedulerRepository = get(),

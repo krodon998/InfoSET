@@ -5,23 +5,23 @@ import me.rerere.document.pdf.PdfTextExtractor
 import java.io.File
 
 object PdfParser {
-    fun parserPdf(file: File): String {
+    fun parsePages(file: File): List<String> {
         val pdf = PdfFile(file.readBytes())
         val extractor = PdfTextExtractor(pdf)
         val pages = pdf.pages()
         if (pages.isEmpty()) throw IllegalStateException("No pages found in PDF")
-        val result = StringBuilder()
-        pages.forEachIndexed { i, page ->
-            result.append("---")
-            result.append("Page ${i + 1}:\n")
-            val text = try {
-                extractor.extract(page)
-            } catch (e: Exception) {
-                "[Failed to extract text from this page: ${e.message}]"
-            }
-            result.append(text)
-            result.appendLine()
+        return pages.map { page ->
+            try { extractor.extract(page) }
+            catch (e: Exception) { "[Failed to extract text from this page: ${e.message}]" }
         }
-        return result.toString()
+    }
+
+    fun parserPdf(file: File): String = buildString {
+        parsePages(file).forEachIndexed { i, text ->
+            append("---")
+            append("Page ${i + 1}:\n")
+            append(text)
+            appendLine()
+        }
     }
 }

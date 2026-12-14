@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.repository
 
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.ReadingDAO
 import me.rerere.rikkahub.data.db.dao.SourceMigrationDAO
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 
@@ -14,6 +15,8 @@ object InfoSetObjectTypes {
     const val MAILBOX_LETTER = "letter"
     const val SOURCE_APP = "infoset.source"
     const val SOURCE_DOCUMENT = "document"
+    const val READING_APP = "infoset.reading"
+    const val READING_ITEM = "item"
 }
 
 class DynamicPostObjectResolver(
@@ -106,6 +109,30 @@ class SourceDocumentObjectResolver(
             title = row.currentPath.substringAfterLast('/'),
             summary = "已迁入 v" + row.documentVersion + " · 来源状态 " + row.state,
             updatedAt = row.updatedAt,
+        )
+    }
+}
+
+
+class ReadingItemObjectResolver(
+    private val dao: ReadingDAO,
+) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.READING_APP
+    override val objectType = InfoSetObjectTypes.READING_ITEM
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val item = dao.getItem(ref.objectId) ?: return null
+        return ObjectResolution(
+            ref = ref,
+            availability = ObjectAvailability.AVAILABLE,
+            title = item.title,
+            summary = buildString {
+                item.author?.let { append(it); append(" · ") }
+                append(item.sourceKind.uppercase())
+                append(" · v")
+                append(item.documentVersion)
+            },
+            updatedAt = item.updatedAt,
         )
     }
 }

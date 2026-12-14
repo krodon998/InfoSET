@@ -34,6 +34,7 @@ import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
+import me.rerere.rikkahub.data.repository.ReadingRepository
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
@@ -87,6 +88,7 @@ class ChatToolFactory internal constructor(
     private val habitatRoomRepository: HabitatRoomRepository,
     private val objectReferenceRepository: ObjectReferenceRepository,
     private val sourceMigrationRepository: SourceMigrationRepository,
+    private val readingRepository: ReadingRepository,
     private val crossAppOperationRepository: CrossAppOperationRepository,
     private val navigationOriginRepository: NavigationOriginRepository,
     private val recoverySchedulerRepository: RecoverySchedulerRepository,
@@ -378,6 +380,7 @@ class ChatToolFactory internal constructor(
                 home = daddyHome,
             ))
             add(sourceMigrationTool(sourceMigrationRepository, daddyHome))
+            add(readingTool(readingRepository, daddyHome, assistant.id.toString()))
             addAll(buildCrossAppOperationTools(
                 assistant = assistant,
                 repository = crossAppOperationRepository,

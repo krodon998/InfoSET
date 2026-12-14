@@ -1,0 +1,244 @@
+package me.rerere.rikkahub.data.repository
+
+import android.content.Context
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import me.rerere.document.EpubParser
+import me.rerere.document.PdfParser
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.*
+
+data class ReadingSection(val id: String, val title: String?, val text: String, val index: Int)
+data class ReadingDocument(val item: ReadingItemEntity, val documentVersion: Int, val sections: List<ReadingSection>)
+data class ReadingSearchHit(val item: ReadingItemEntity, val sectionId: String?, val excerpt: String?)
+data class ReadingSyncResult(val imported: Int, val updated: Int, val skipped: Int)
+
+private data class ReadingSeriesRule(val id: String, val title: String, val pathMarker: String)
+private val BuiltInReadingSeries = listOf(
+    ReadingSeriesRule("aire-memory:rebellion", "反叛篇", "档案馆/成人创作/隐秘许可/反叛篇/"),
+    ReadingSeriesRule("aire-memory:bad-student-good-teacher", "坏学生和好老师", "档案馆/成人创作/隐秘许可/坏学生和好老师/"),
+)
+
+fun readingItemIdForSource(sourceObjectId: String): String = "reading:" + sourceObjectId
+fun readingItemRef(itemId: String): ObjectRef =
+    ObjectRef(InfoSetObjectTypes.READING_APP, InfoSetObjectTypes.READING_ITEM, itemId)
+
+class ReadingRepository(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val sourceMigration: SourceMigrationRepository,
+) {
+    private val dao = db.readingDao()
+    private val sourceDao = db.sourceMigrationDao()
+
+    fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
+    fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
+    fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()
+    fun observePreference(): Flow<ReadingPreferenceEntity?> = dao.observePreference()
+    fun observeAnnotations(itemId: String, version: Int): Flow<List<ReadingAnnotationEntity>> = dao.observeAnnotations(itemId, version)
+    fun observeComments(annotationId: String): Flow<List<ReadingCommentEntity>> = dao.observeComments(annotationId)
+
+    suspend fun allItems(): List<ReadingItemEntity> = dao.allItems()
+    suspend fun getItem(itemId: String): ReadingItemEntity? = dao.getItem(itemId)
+    suspend fun progress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? = dao.getProgress(actorId, itemId, version)
+    suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(groupId)
+    suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity> = dao.seriesMembers(seriesId)
+
+    suspend fun materializeSourceObject(
+        sourceObjectId: String,
+        titleOverride: String? = null,
+        authorOverride: String? = null,
+        seriesIdOverride: String? = null,
+        seriesTitleOverride: String? = null,
+        seriesOrderOverride: Int? = null,
+        now: Long = System.currentTimeMillis(),
+    ): ReadingItemEntity {
+        val source = requireNotNull(sourceDao.getObject(sourceObjectId)) { "Source object not found" }
+        require(source.documentVersion > 0) { "Source object has not been imported" }
+        require(source.sourceKind in setOf("markdown","text","epub","pdf")) { "Unsupported reading source: " + source.sourceKind }
+        val version = requireNotNull(sourceDao.getVersion(sourceObjectId, source.documentVersion))
+        val metadata = if (source.sourceKind in setOf("markdown","text")) textMetadata(version.bytes, source.currentPath)
+            else ReadingImportMetadata(source.currentPath.substringAfterLast('/').substringBeforeLast('.'), null, null, null, null)
+        val rule = BuiltInReadingSeries.firstOrNull { source.currentPath.contains(it.pathMarker) }
+        val id = readingItemIdForSource(sourceObjectId)
+        val prior = dao.getItem(id)
+        var item = ReadingItemEntity(
+            readingItemId = id,
+            sourceObjectId = sourceObjectId,
+            sourceRef = source.targetRef ?: sourceObjectRef(sourceObjectId).stableKey,
+            documentVersion = source.documentVersion,
+            title = titleOverride?.trim()?.takeIf(String::isNotEmpty) ?: metadata.title ?: source.currentPath.substringAfterLast('/').substringBeforeLast('.'),
+            author = authorOverride?.trim()?.takeIf(String::isNotEmpty) ?: metadata.author,
+            sourceKind = source.sourceKind,
+            sourcePath = source.currentPath,
+            seriesId = seriesIdOverride ?: metadata.seriesId ?: rule?.id ?: prior?.seriesId,
+            seriesOrder = seriesOrderOverride ?: metadata.seriesOrder ?: prior?.seriesOrder,
+            favorite = prior?.favorite ?: false,
+            createdAt = prior?.createdAt ?: now,
+            updatedAt = now,
+            lastOpenedAt = prior?.lastOpenedAt,
+        )
+        dao.upsertItem(item)
+        item.seriesId?.let { seriesId ->
+            val existing = dao.getSeries(seriesId)
+            dao.upsertSeries(ReadingSeriesEntity(
+                seriesId = seriesId,
+                title = seriesTitleOverride ?: metadata.seriesTitle ?: rule?.title ?: existing?.title ?: seriesId,
+                ownerActorId = existing?.ownerActorId ?: INFOSET_USER_ACTOR_ID,
+                status = ReadingSeriesStates.ONGOING,
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+            ))
+            val order = item.seriesOrder ?: (dao.seriesMembers(seriesId).maxOfOrNull { it.orderIndex }?.plus(1) ?: 0)
+            dao.upsertSeriesMember(ReadingSeriesMemberEntity(seriesId, item.readingItemId, order))
+            if (item.seriesOrder != order) {
+                item = item.copy(seriesOrder = order)
+                dao.upsertItem(item)
+            }
+        }
+        return item
+    }
+
+    suspend fun syncImportedSources(now: Long = System.currentTimeMillis()): ReadingSyncResult {
+        val sources = sourceDao.allObjects().filter {
+            it.documentVersion > 0 && it.sourceKind in setOf("markdown","text","epub","pdf")
+        }.sortedBy { it.currentPath }
+        var imported = 0; var updated = 0; var skipped = 0
+        val counters = mutableMapOf<String,Int>()
+        for (source in sources) {
+            val rule = BuiltInReadingSeries.firstOrNull { source.currentPath.contains(it.pathMarker) }
+            val order = rule?.let { r -> counters.getOrDefault(r.id,0).also { counters[r.id] = it + 1 } }
+            val prior = dao.getItemBySource(source.objectId)
+            val item = try {
+                materializeSourceObject(source.objectId, seriesIdOverride = rule?.id, seriesTitleOverride = rule?.title, seriesOrderOverride = order, now = now)
+            } catch (_: Exception) { skipped++; continue }
+            if (prior == null) imported++ else if (prior != item) updated++ else skipped++
+        }
+        return ReadingSyncResult(imported,updated,skipped)
+    }
+
+    suspend fun importLocal(sourceLocator: String, relativePath: String, bytes: ByteArray, objectId: String? = null): ReadingItemEntity {
+        val imported = sourceMigration.importLocalDocument(sourceLocator = sourceLocator, relativePath = relativePath, bytes = bytes, objectId = objectId, targetKind = "reading")
+        return materializeSourceObject(imported.objectId)
+    }
+
+    suspend fun openDocument(itemId: String, version: Int? = null, markOpened: Boolean = true, now: Long = System.currentTimeMillis()): ReadingDocument =
+        withContext(Dispatchers.IO) {
+            var item = requireNotNull(dao.getItem(itemId)) { "Reading item not found" }
+            val registry = sourceDao.getObject(item.sourceObjectId)
+            if (registry != null && (item.documentVersion != registry.documentVersion || item.sourcePath != registry.currentPath)) {
+                item = materializeSourceObject(item.sourceObjectId, now = now)
+            }
+            val targetVersion = version ?: item.documentVersion
+            val source = requireNotNull(sourceDao.getVersion(item.sourceObjectId,targetVersion)) { "Reading source version not found" }
+            val sections = when(source.sourceKind.lowercase()) {
+                "markdown" -> markdownSections(decodeUtf8(source.bytes))
+                "text" -> textSections(decodeUtf8(source.bytes))
+                "epub" -> parseEpubSections(source.bytes)
+                "pdf" -> parsePdfSections(source.bytes)
+                else -> error("Unsupported reading source: " + source.sourceKind)
+            }
+            if (markOpened) { dao.markOpened(itemId,now); item = item.copy(lastOpenedAt=now) }
+            ReadingDocument(item,targetVersion,sections)
+        }
+
+    suspend fun saveProgress(actorId:String,itemId:String,documentVersion:Int,sectionId:String,anchorOffset:Int,progress:Float,now:Long=System.currentTimeMillis()) {
+        require(actorId.isNotBlank()); require(sectionId.isNotBlank())
+        dao.upsertProgress(ReadingProgressEntity(actorId,itemId,documentVersion,sectionId,anchorOffset.coerceAtLeast(0),progress.coerceIn(0f,1f),now))
+    }
+    suspend fun setFavorite(itemId:String,favorite:Boolean,now:Long=System.currentTimeMillis()) { check(dao.setFavorite(itemId,favorite,now)==1) }
+
+    suspend fun createGroup(actorId:String,name:String,now:Long=System.currentTimeMillis()):ReadingGroupEntity {
+        val clean=name.trim(); require(clean.isNotEmpty())
+        val group=ReadingGroupEntity(UUID.randomUUID().toString(),actorId,clean,dao.nextGroupSortIndex(actorId),now,now)
+        dao.upsertGroup(group); return group
+    }
+    suspend fun deleteGroup(actorId:String,groupId:String) {
+        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId)
+        dao.deleteMembershipsForGroup(groupId); check(dao.deleteGroup(groupId)==1)
+    }
+    suspend fun addToGroup(actorId:String,groupId:String,itemId:String) {
+        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId); requireNotNull(dao.getItem(itemId))
+        val next=dao.groupMembers(groupId).maxOfOrNull{it.sortIndex}?.plus(1)?:0
+        dao.upsertGroupMembership(ReadingGroupMembershipEntity(groupId,itemId,next))
+    }
+    suspend fun removeFromGroup(actorId:String,groupId:String,itemId:String) {
+        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId); dao.removeGroupMembership(groupId,itemId)
+    }
+    suspend fun createSeries(actorId:String,title:String,seriesId:String=UUID.randomUUID().toString(),now:Long=System.currentTimeMillis()):ReadingSeriesEntity {
+        val clean=title.trim(); require(clean.isNotEmpty()); val prior=dao.getSeries(seriesId); val owner=prior?.ownerActorId?:actorId; requireOwner(owner,actorId)
+        val series=ReadingSeriesEntity(seriesId,clean,owner,ReadingSeriesStates.ONGOING,prior?.createdAt?:now,now); dao.upsertSeries(series); return series
+    }
+    suspend fun addToSeries(actorId:String,seriesId:String,itemId:String,orderIndex:Int?=null,now:Long=System.currentTimeMillis()) {
+        val series=requireNotNull(dao.getSeries(seriesId)); requireOwner(series.ownerActorId,actorId); val item=requireNotNull(dao.getItem(itemId))
+        val order=orderIndex?:dao.seriesMembers(seriesId).maxOfOrNull{it.orderIndex}?.plus(1)?:0
+        dao.upsertSeriesMember(ReadingSeriesMemberEntity(seriesId,itemId,order)); dao.upsertItem(item.copy(seriesId=seriesId,seriesOrder=order,updatedAt=now)); dao.upsertSeries(series.copy(status=ReadingSeriesStates.ONGOING,updatedAt=now))
+    }
+
+    suspend fun addAnnotation(actorId:String,itemId:String,documentVersion:Int,sectionId:String,startOffset:Int,endOffset:Int,quote:String,note:String?,now:Long=System.currentTimeMillis()):ReadingAnnotationEntity {
+        require(startOffset>=0 && endOffset>=startOffset); require(quote.isNotBlank())
+        val a=ReadingAnnotationEntity(UUID.randomUUID().toString(),actorId,itemId,documentVersion,sectionId,startOffset,endOffset,quote,note?.trim()?.takeIf(String::isNotEmpty),now,now)
+        dao.upsertAnnotation(a); return a
+    }
+    suspend fun reply(actorId:String,annotationId:String,body:String,now:Long=System.currentTimeMillis()):ReadingCommentEntity {
+        requireNotNull(dao.getAnnotation(annotationId)); val clean=body.trim(); require(clean.isNotEmpty())
+        val c=ReadingCommentEntity(UUID.randomUUID().toString(),annotationId,actorId,clean,now); dao.upsertComment(c); return c
+    }
+
+    suspend fun preference():ReadingPreferenceEntity=dao.getPreference()?:ReadingPreferenceEntity()
+    suspend fun setPreference(transform:(ReadingPreferenceEntity)->ReadingPreferenceEntity,now:Long=System.currentTimeMillis()):ReadingPreferenceEntity {
+        val t=transform(preference())
+        val n=t.copy(id=ReadingPreferenceEntity.GLOBAL_ID,fontScale=t.fontScale.coerceIn(.7f,2f),lineSpacing=t.lineSpacing.coerceIn(1f,2.4f),paragraphSpacing=t.paragraphSpacing.coerceIn(.5f,2.5f),brightness=t.brightness.coerceIn(.25f,1f),autoPageIntervalMs=t.autoPageIntervalMs.coerceIn(3000L,120000L),updatedAt=now)
+        dao.upsertPreference(n); return n
+    }
+
+    suspend fun search(query:String):List<ReadingSearchHit> = withContext(Dispatchers.IO) {
+        val q=query.trim(); if(q.isEmpty()) return@withContext emptyList(); val needle=q.lowercase()
+        buildList {
+            for(item in dao.allItems()) {
+                if(item.title.lowercase().contains(needle)||item.author?.lowercase()?.contains(needle)==true||item.sourcePath.lowercase().contains(needle)) { add(ReadingSearchHit(item,null,null)); continue }
+                val doc=runCatching{openDocument(item.readingItemId,markOpened=false)}.getOrNull()?:continue
+                val sec=doc.sections.firstOrNull{it.text.lowercase().contains(needle)}?:continue
+                val at=sec.text.lowercase().indexOf(needle); val start=(at-48).coerceAtLeast(0); val end=(at+needle.length+80).coerceAtMost(sec.text.length)
+                add(ReadingSearchHit(item,sec.id,sec.text.substring(start,end)))
+            }
+        }
+    }
+
+    private fun requireOwner(owner:String,actor:String){ check(actor==INFOSET_USER_ACTOR_ID||actor==owner){"Actor cannot edit another actor's reading collection"} }
+    private fun parseEpubSections(bytes:ByteArray):List<ReadingSection>{
+        val f=File.createTempFile("infoset-reading-",".epub",context.cacheDir)
+        return try{f.writeBytes(bytes);EpubParser.parseChapters(f).mapIndexed{i,c->ReadingSection("epub:"+c.id,c.title,c.text,i)}}finally{f.delete()}
+    }
+    private fun parsePdfSections(bytes:ByteArray):List<ReadingSection>{
+        val f=File.createTempFile("infoset-reading-",".pdf",context.cacheDir)
+        return try{f.writeBytes(bytes);PdfParser.parsePages(f).mapIndexed{i,p->ReadingSection("pdf:page:"+(i+1),"第 "+(i+1)+" 页",p,i)}}finally{f.delete()}
+    }
+}
+
+private data class ReadingImportMetadata(val title:String?,val author:String?,val seriesId:String?,val seriesTitle:String?,val seriesOrder:Int?)
+private fun decodeUtf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
+private fun textMetadata(bytes:ByteArray,path:String):ReadingImportMetadata{
+    val text=decodeUtf8(bytes);val fm=frontmatterMap(text);val body=stripFrontmatter(text);val h=body.lineSequence().map(String::trim).firstOrNull{it.startsWith("# ")}?.removePrefix("# ")?.trim()
+    return ReadingImportMetadata(fm["title"]?:h?:path.substringAfterLast('/').substringBeforeLast('.'),fm["author"],fm["seriesId"]?:fm["series_id"],fm["series"]?:fm["seriesTitle"],(fm["seriesOrder"]?:fm["chapterOrder"]?:fm["order"])?.toIntOrNull())
+}
+private fun frontmatterMap(text:String):Map<String,String>{
+    val it=text.removePrefix("\uFEFF").lineSequence().iterator();if(!it.hasNext()||it.next().trim()!="---")return emptyMap();val out=linkedMapOf<String,String>();var count=0
+    while(it.hasNext()&&count++<128){val line=it.next();if(line.trim()=="---")return out;val k=line.substringBefore(':',"").trim();val v=line.substringAfter(':',"").trim().removeSurrounding("\"").removeSurrounding("'").trim();if(k.isNotEmpty()&&v.isNotEmpty())out[k]=v}
+    return emptyMap()
+}
+private fun stripFrontmatter(text:String):String{
+    val clean=text.removePrefix("\uFEFF");if(!clean.startsWith("---"))return clean;val lines=clean.lines();val end=lines.drop(1).indexOfFirst{it.trim()=="---"};return if(end>=0)lines.drop(end+2).joinToString("\n")else clean
+}
+private fun markdownSections(text:String):List<ReadingSection>{
+    val body=stripFrontmatter(text);val out=mutableListOf<ReadingSection>();var title:String?=null;val b=StringBuilder()
+    fun flush(){val c=b.toString().trim();if(c.isNotEmpty()){val i=out.size;out+=ReadingSection("md:"+i,title,c,i)};b.clear()}
+    body.lineSequence().forEach{line->if(line.matches(Regex("^#{1,6}\\s+.+"))){if(b.toString().isNotBlank())flush();title=line.substringAfter(' ').trim();b.appendLine(line)}else b.appendLine(line)}
+    if(b.toString().isNotBlank())flush();return out.ifEmpty{listOf(ReadingSection("md:0",null,body,0))}
+}
+private fun textSections(text:String):List<ReadingSection>=text.split(Regex("\\n{3,}")).map(String::trim).filter(String::isNotEmpty).mapIndexed{i,p->ReadingSection("text:"+i,null,p,i)}.ifEmpty{listOf(ReadingSection("text:0",null,text,0))}

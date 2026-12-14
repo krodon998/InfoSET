@@ -65,6 +65,21 @@ enum class InfoSetBackupApp(
             "source_import_receipt",
         ),
     ),
+    READING(
+        "infoset.reading",
+        "共读",
+        listOf(
+            "reading_item",
+            "reading_series",
+            "reading_series_member",
+            "reading_group",
+            "reading_group_membership",
+            "reading_progress",
+            "reading_annotation",
+            "reading_comment",
+            "reading_preference",
+        ),
+    ),
     HABITAT(
         "infoset.habitat",
         "栖所",
@@ -151,7 +166,12 @@ data class InfoSetBackupManifest(
     internal fun restoresWholeDatabase(requested: BackupSelection): Boolean {
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
-        val preHabitatIds = InfoSetBackupApp.allIds.toSet() - InfoSetBackupApp.HABITAT.appId
+        val currentIds = InfoSetBackupApp.allIds.toSet()
+        val preReadingIds = currentIds - InfoSetBackupApp.READING.appId
+        if (databaseSchemaVersion != null && databaseSchemaVersion in 52..54 &&
+            selection.appIds.toSet() == preReadingIds
+        ) return true
+        val preHabitatIds = preReadingIds - InfoSetBackupApp.HABITAT.appId
         return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 &&
             selection.appIds.toSet() == preHabitatIds
     }

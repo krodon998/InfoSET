@@ -43,6 +43,8 @@ import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import me.rerere.rikkahub.data.repository.ReadingItemObjectResolver
+import me.rerere.rikkahub.data.repository.ReadingRepository
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
@@ -256,6 +258,7 @@ val repositoryModule = module {
                 DynamicPostObjectResolver(get()),
                 MailboxLetterObjectResolver(get()),
                 SourceDocumentObjectResolver(get<AppDatabase>().sourceMigrationDao()),
+                ReadingItemObjectResolver(get<AppDatabase>().readingDao()),
                 me.rerere.rikkahub.data.repository.TaskObjectResolver(get<AppDatabase>().taskDao()),
             )
         )
@@ -271,6 +274,14 @@ val repositoryModule = module {
             github = get(),
             home = get(),
             references = get(),
+        )
+    }
+
+    single {
+        ReadingRepository(
+            context = get(),
+            db = get<AppDatabase>(),
+            sourceMigration = get(),
         )
     }
 
