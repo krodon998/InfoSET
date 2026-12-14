@@ -6,12 +6,28 @@ import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
 import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.ui.pages.software.universe.readableIds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArchiveFiltersTest {
+    @Test
+    fun selectCurrentSkipsFoldedChaptersAndOnlyCountsEachSearchHitOnce() {
+        val snapshot = fixture()
+        val state = buildArchiveUiState(snapshot, ArchiveControls(currentFilter = ArchiveFilter.BY_GALAXY), NOW)
+        assertTrue(state.readableIds(emptyList()).isEmpty())
+        assertEquals(listOf("multi"), state.readableIds(listOf("g-b")))
+        val both = state.readableIds(listOf("g-a", "g-b"))
+        assertEquals(2, both.size)
+        assertEquals(setOf("multi", "dormant"), both.toSet())
+        val results = buildArchiveUiState(snapshot, ArchiveControls(searchQuery = "multi memory"), NOW)
+        assertEquals(listOf("multi"), results.readableIds(emptyList()))
+        val direct = buildArchiveUiState(snapshot, ArchiveControls(scopeGalaxyId = "g-b"), NOW)
+        assertEquals(listOf("multi"), direct.readableIds(emptyList()))
+    }
+
     @Test
     fun multiMembershipAppearsInEveryActiveGroupWithAnchorAndSecondaryDots() {
         val state =

@@ -12,14 +12,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
@@ -90,6 +95,7 @@ internal class AtlasTransfer(
         val coordinates: LayoutCoordinates,
         val marks: List<AtlasAddress>,
         val ink: Color,
+        val pitch: Float,
     )
 
     private val ribbons = mutableMapOf<String, Ribbon>()
@@ -135,8 +141,8 @@ internal class AtlasTransfer(
         links = null
     }
 
-    fun ribbon(key: String, node: LayoutCoordinates?, ids: List<AtlasAddress>, ink: Color) {
-        if (node == null) ribbons.remove(key) else ribbons[key] = Ribbon(node, ids, ink)
+    fun ribbon(key: String, node: LayoutCoordinates?, ids: List<AtlasAddress>, ink: Color, pitch: Float) {
+        if (node == null) ribbons.remove(key) else ribbons[key] = Ribbon(node, ids, ink, pitch)
         links = null
     }
 
@@ -189,7 +195,7 @@ internal class AtlasTransfer(
         }
         // Rows win. The remaining projected atoms can use a real, visible halftone cell
         // in their own section, even when the list virtualizes all but the first few rows.
-        for ((node, ids, color) in ribbons.values) {
+        for ((node, ids, color, pitch) in ribbons.values) {
             if (!node.isAttached) continue
             val bounds = frame.localBoundingBoxOf(node, clipBounds = true)
             for (index in ids.indices) {
@@ -200,7 +206,7 @@ internal class AtlasTransfer(
                 val x = projection.starX[star]
                 val y = projection.starY[star]
                 if (x !in 0f..width.toFloat() || y !in skyTop.toFloat()..(height - skyBottom).toFloat()) continue
-                val cell = cellCenter(index, node.size.width.toFloat(), node.size.height.toFloat()) ?: break
+                val cell = cellCenter(index, node.size.width.toFloat(), node.size.height.toFloat(), pitch) ?: break
                 val end = frame.localPositionOf(node, cell)
                 if (!bounds.contains(end)) continue
                 atoms[id] = Link(mark, Offset(x, y), end, projection.starDepth[star], color)
@@ -304,29 +310,47 @@ internal fun AtlasTransferInk(transfer: AtlasTransfer) {
 }
 
 // A cell is a location, not a synthetic star or an independent hit target.
-internal fun cellCenter(index: Int, width: Float, height: Float): Offset? {
-    if (height <= 0f || width <= 0f) return null
-    val pitch = height * .5f
+internal fun cellCenter(index: Int, width: Float, height: Float, pitch: Float = height * .5f): Offset? {
+    if (height <= 0f || width <= 0f || pitch <= 0f || index < 0) return null
     val columns = floor(width / pitch).toInt()
-    if (columns < 1 || index !in 0 until columns * 2) return null
+    if (columns < 1 || (index / columns + 1) * pitch > height) return null
     return Offset((index % columns + .5f) * pitch, (index / columns + .5f) * pitch)
 }
 
+internal fun ribbonRows(count: Int, width: Int, pitch: Int): Int {
+    if (count <= 0 || pitch <= 0) return 0
+    return 1 + (count - 1) / (width / pitch).coerceAtLeast(1)
+}
+
 @Composable
-internal fun AtlasRibbon(key: String, ids: List<AtlasAddress>) {
+internal fun AtlasRibbon(key: String, ids: List<AtlasAddress>, motion: ChapterMotion? = null) {
     val ink = Infoset.palette.accent
     val transfer = LocalAtlasTransfer.current
-    DisposableEffect(transfer, key) {
-        onDispose { transfer?.ribbon(key, null, emptyList(), ink) }
+    val pitch = with(LocalDensity.current) { 6.dp.roundToPx().coerceAtLeast(1) }
+    DisposableEffect(transfer, key, pitch) {
+        onDispose { transfer?.ribbon(key, null, emptyList(), ink, pitch.toFloat()) }
     }
     Canvas(
-        Modifier.fillMaxWidth().height(12.dp).onGloballyPositioned { transfer?.ribbon(key, it, ids, ink) }
-            .clearAndSetSemantics {}
+        Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+            val width = constraints.maxWidth
+            val height = ribbonRows(ids.size, width, pitch) * pitch
+            val child = measurable.measure(Constraints.fixed(width, height))
+            val space = 1f - window(motion?.progress ?: 0f, .34f, 1f)
+            layout(width, (height * space).roundToInt()) { child.place(0, 0) }
+        }.onGloballyPositioned {
+            if (motion != null) {
+                motion.origin = it.positionInRoot()
+                motion.width = it.size.width.toFloat()
+            }
+            transfer?.ribbon(key, it, ids, ink, pitch.toFloat())
+        }.clearAndSetSemantics {}
     ) {
         val reveal = transfer?.let { window(it.progress.value, .87f, 1f) } ?: 1f
         for (i in ids.indices) {
-            val center = cellCenter(i, size.width, size.height) ?: break
-            drawCircle(ink, 1.15.dp.toPx(), center, if (ids[i].primary) .64f * reveal else .34f * reveal)
+            val center = cellCenter(i, size.width, size.height, pitch.toFloat()) ?: break
+            val remaining = if (motion == null) 1f else 1f - window(chapterTime(motion.progress, i), 0f, .14f)
+            val weight = if (ids[i].primary) .64f else .34f
+            if (remaining > 0f) drawCircle(ink, 1.15.dp.toPx(), center, weight * reveal * remaining)
         }
     }
 }

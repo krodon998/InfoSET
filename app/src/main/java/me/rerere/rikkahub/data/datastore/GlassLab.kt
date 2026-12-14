@@ -55,7 +55,7 @@ data class GlassLab(
     val rail: GlassRecipe = GlassRecipe(),
     val composer: GlassRecipe? = null,
     val message: GlassRecipe = GlassRecipe(tint = .075f, blur = 2.6f, rim = 9f, displacement = 11f),
-    val lens: GlassRecipe = GlassRecipe(.026f, .25f, 7f, 8.5f, .92f, .12f, .78f, .105f),
+    val lens: GlassRecipe = GlassRecipe(.016f, .1f, 6f, 12f, .98f, .17f, .9f, .153f),
     val menu: GlassRecipe? = null,
     val matchComposer: Boolean = true,
 ) {

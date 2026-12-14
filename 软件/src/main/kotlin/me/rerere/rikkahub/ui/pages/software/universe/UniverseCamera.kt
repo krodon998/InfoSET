@@ -17,6 +17,8 @@ class UniverseCamera(
     initialPitch: Float = 0.56f,
     initialZoom: Float = 1f,
 ) {
+    internal val sky = SkyBearing(initialYaw, initialPitch)
+
     var yaw by mutableFloatStateOf(initialYaw)
         private set
     var pitch by mutableFloatStateOf(initialPitch)
@@ -42,12 +44,14 @@ class UniverseCamera(
             // through either pole, without changing the projection's centre.
             val turn = PI.toFloat() * 2f
             val radiansPerPixel = if (viewportPx > 0f) turn / viewportPx else 1f / 380f
+            sky.turn(dragX * radiansPerPixel * .21f, dragY * radiansPerPixel * .21f)
             yaw = (yaw + dragX * radiansPerPixel) % turn
             pitch = (pitch - dragY * radiansPerPixel) % turn
             return
         }
         val orbitX = memoryGalaxyDragComponent(dragX, focused)
         val orbitY = memoryGalaxyDragComponent(dragY, focused)
+        sky.turn(orbitX * (.34f / 360f), orbitY * (.34f / 420f))
         yaw =
             memoryYawAfterHorizontalDrag(yaw, orbitX) +
             rotationDegrees * (PI.toFloat() / 180f) * 0.35f
@@ -60,7 +64,9 @@ class UniverseCamera(
         zoom = (zoom * factor).coerceIn(minOf(zoom, .58f), maxOf(zoom, 2.4f))
     }
 
-    internal fun shiftBearing(dx: Float, dy: Float) {
+    internal fun shiftBearing(dx: Float, dy: Float, focused: Boolean) {
+        val factor = if (focused) .21f else -.34f
+        sky.turn(dx * factor, -dy * factor)
         yaw += dx
         pitch += dy
     }
@@ -79,6 +85,7 @@ class UniverseCamera(
     ) {
         if (viewportMinPx <= 0f) return
         val worldPerPx = 1f / (viewportMinPx * 0.43f * zoom.coerceAtLeast(0.58f))
+        sky.turn(panX * .12f / viewportMinPx, panY * .12f / viewportMinPx)
         // Convert screen-space pan through the inverse camera rotation, including after orbit.
         val dx = panX * worldPerPx
         val dy = panY * worldPerPx

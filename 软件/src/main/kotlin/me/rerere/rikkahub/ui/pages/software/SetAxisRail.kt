@@ -109,7 +109,12 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             return@BoxWithConstraints
         }
         val rail = Modifier.fillMaxWidth()
-            .glassSelection(drag, count, vertical = true) { activate(SetAxis.entries[it]) }
+            .glassSelection(
+                drag,
+                count,
+                vertical = true,
+                scrubbing = travel.scrubbing
+            ) { activate(SetAxis.entries[it]) }
             .selectableGroup().hairlineGlass(shape, p, tint = if (p.night) .56f else .62f, elevation = 0.dp)
         val sheen = Modifier.drawBehind {
             if (size.minDimension <= 0f) return@drawBehind

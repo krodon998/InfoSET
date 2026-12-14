@@ -5,6 +5,44 @@ import org.junit.Test
 
 class UniverseCameraTest {
     @Test
+    fun skyFollowsTheFingerAtBothScalesAndBeyondThePoles() {
+        for (focused in listOf(false, true)) {
+            for (pitch in listOf(0f, 1.58f, -2.8f)) {
+                val camera = UniverseCamera(.36f, pitch)
+                val start = camera.sky.matrix.copyOf()
+
+                // The direction at the centre of the *far* hemisphere in world coordinates.
+                fun projected(row: Int): Float {
+                    val m = camera.sky.matrix
+                    return -(m[row] * start[6] + m[row + 1] * start[7] + m[row + 2] * start[8])
+                }
+                camera.orbit(75f, 50f, focused, viewportPx = 720f)
+                assertTrue(projected(0) > 0f && projected(3) > 0f && projected(6) < 0f)
+                camera.orbit(-75f, -50f, focused, viewportPx = 720f)
+                org.junit.Assert.assertArrayEquals(start, camera.sky.matrix, .00001f)
+            }
+        }
+    }
+
+    @Test
+    fun distantFieldStaysOrthonormalThroughManyTurnsAndTemporaryCameraPoses() {
+        val camera = UniverseCamera()
+        repeat(14_000) { i ->
+            camera.orbit((i % 13 - 4).toFloat(), (i % 11 - 3).toFloat(), true, viewportPx = 900f)
+        }
+        val m = camera.sky.matrix.copyOf()
+        for (axis in 0..2) {
+            for (other in 0..2) {
+                var dot = 0f
+                for (k in 0..2) dot += m[3 * axis + k] * m[3 * other + k]
+                org.junit.Assert.assertEquals(if (axis == other) 1f else 0f, dot, .00001f)
+            }
+        }
+        camera.applyPose(UniverseCamera().pose())
+        org.junit.Assert.assertArrayEquals(m, camera.sky.matrix, 0f)
+    }
+
+    @Test
     fun cameraKeepsLegacyDragDirections() {
         val overview = UniverseCamera(initialYaw = 0f, initialPitch = 0f)
         overview.orbit(dragX = 180f, dragY = 210f, focused = false)

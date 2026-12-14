@@ -337,6 +337,8 @@ class SoftwareVisualSettingsTest {
             if (shard == 0) {
                 compose.onNode(list).performScrollToKey("infoOsDisplaySettings")
                 openSearch()
+                compose.onNode(hasTestTag("settings.recent")).assertIsDisplayed()
+                compose.onNode(hasText(context.getString(R.string.infoos_settings_local_profile))).assertDoesNotExist()
                 compose.onNode(field).performTextReplacement("zz-no-such-setting-zz")
                 waitFor(hasText(context.getString(R.string.setting_search_no_results)))
                 captureJourneyWindow("settings-no-results.png")

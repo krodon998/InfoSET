@@ -187,6 +187,7 @@ fun MemoryUniverseScreen(
             val density = LocalDensity.current.density
             val camera = rememberUniverseCamera(memoryId)
             val archiveList = rememberLazyListState()
+            val openChapters = rememberOpenChapters(memoryId)
             var firstGalaxy by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var archivePose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             val focusManager = LocalFocusManager.current
@@ -890,7 +891,7 @@ fun MemoryUniverseScreen(
             val animateSky = sky && clearSky && env.atlasMotion && !jank.degraded &&
                 selected == null && activeEventId == null && !motion.moving && !searchOpen
             val starlightClock = rememberSkyLight(animateSky)
-            SkyTilt(camera, animateSky && settings.displaySetting.skyParallax)
+            SkyTilt(camera, animateSky && settings.displaySetting.skyParallax, focused != null)
             UniverseAmbientRotationEffect(
                 enabled = sky && clearSky && selected == null && activeEventId == null,
                 moving = motion.moving,
@@ -1227,6 +1228,7 @@ fun MemoryUniverseScreen(
                                 neighbours = currentNeighbours,
                                 galaxyPassage = outgoing,
                                 lightClock = starlightClock,
+                                skyCamera = camera,
                                 camera = specimen?.camera ?: transfer?.camera ?: camera,
                                 carriedStar = specimen?.index ?: -1,
                                 frameTopPx = 0,
@@ -1363,6 +1365,7 @@ fun MemoryUniverseScreen(
                                     toolbarInset = topInset,
                                     firstGalaxyId = firstGalaxy,
                                     listState = archiveList,
+                                    openChapters = openChapters,
                                     restoreRow = archiveOrigin,
                                     onReviewVisible = { reviewVisible = it },
                                     onSearchQueryChange = vm::updateArchiveSearchQuery,
@@ -1381,7 +1384,7 @@ fun MemoryUniverseScreen(
                                         }
                                         vm.toggleArchiveSelection(row.atom.id)
                                     },
-                                    onSelectAllVisible = vm::selectAllVisibleArchiveAtoms,
+                                    onSelectAllVisible = vm::replaceArchiveSelection,
                                     onClearSelection = vm::clearArchiveSelection,
                                     onAssignSelection = { galaxyId ->
                                         val ids = archiveState.selectedAtomIds.toList()

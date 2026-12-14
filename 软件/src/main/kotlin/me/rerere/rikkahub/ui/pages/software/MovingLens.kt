@@ -16,21 +16,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -50,6 +59,7 @@ import kotlin.math.roundToInt
 @Stable
 internal class LensTravel(
     val finger: MutableFloatState,
+    val scrubbing: MutableState<Boolean>,
     val position: State<Float>,
     val pressure: State<Float>,
     val trailing: State<Float>,
@@ -63,6 +73,7 @@ internal fun lensStretch(leading: Float, trailing: Float): Float =
 @Composable
 internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
     val finger = remember { mutableFloatStateOf(Float.NaN) }
+    val scrubbing = remember { mutableStateOf(false) }
     val down = finger.floatValue.isFinite()
     val goal = if (down) finger.floatValue else index.toFloat()
     // Keep one animated position for down, movement, cancel, release and programmatic selection.
@@ -71,14 +82,15 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
         goal,
         when {
             still -> snap()
-            down -> spring(.89f, 1450f, .0008f)
-            else -> spring(.78f, 390f, .0008f)
+            scrubbing.value -> spring(.89f, 1450f, .0008f)
+            // A tap should still cross the intervening slots after a quick finger-up.
+            else -> spring(.76f, 218f, .0008f)
         },
         label = "Glass centre",
     )
     val trailing = animateFloatAsState(
         goal,
-        if (still) snap() else spring(.96f, if (down) 480f else 175f, .001f),
+        if (still) snap() else spring(.96f, if (scrubbing.value) 480f else 108f, .001f),
         label = "Glass trailing edge",
     )
     val pressure = animateFloatAsState(
@@ -86,7 +98,12 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
         if (still) snap() else spring(.76f, 530f),
         label = "Glass lift",
     )
-    return remember(finger, position, pressure, trailing) { LensTravel(finger, position, pressure, trailing) }
+    return remember(
+        finger,
+        position,
+        pressure,
+        trailing
+    ) { LensTravel(finger, scrubbing, position, pressure, trailing) }
 }
 
 /** The rail samples the page. The raised lens samples the rendered rail AND its single real
@@ -110,9 +127,17 @@ internal fun GlassTabTrack(
     val lab = draft ?: if (live) LocalSettings.current.displaySetting.glassLab else null
     val optics = lab?.resolve(GlassSurface.Lens)
     val down = travel.finger.floatValue.isFinite()
+    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val pad = 3.dp
     CompositionLocalProvider(LocalDarkMode provides palette.night) {
-        Box(modifier.selectableGroup().glassSelection(travel.finger, count, onRelease = onRelease)) {
+        Box(
+            modifier.selectableGroup().glassSelection(
+                travel.finger,
+                count,
+                scrubbing = travel.scrubbing,
+                onRelease = onRelease
+            )
+        ) {
             Box(
                 Modifier.fillMaxWidth()
                     .then(if (live) Modifier.hazeSource(ink) else Modifier)
@@ -143,11 +168,9 @@ internal fun GlassTabTrack(
             BoxWithConstraints(Modifier.matchParentSize().padding(horizontal = pad)) {
                 val stride = constraints.maxWidth.toFloat() / count
                 val lens = if (live) {
-                    // A very frosted custom recipe must leave the original labels readable.
                     val recipe = checkNotNull(optics)
-                    Modifier.graphicsLayer {
-                        alpha = if (recipe.blur <= 1f) 1f else (1f / recipe.blur).coerceAtLeast(.25f)
-                    }.chatSurfaceGlass(ink, palette.sheet, shape, GlassSurface.Lens, recipe, lensPressed = down)
+                    Modifier.clearLensCentre(recipe.rim)
+                        .chatSurfaceGlass(ink, palette.sheet, shape, GlassSurface.Lens, recipe, lensPressed = down)
                 } else {
                     Modifier
                 }
@@ -162,8 +185,11 @@ internal fun GlassTabTrack(
                         .graphicsLayer {
                             val lift = (travel.pressure.value + pulse()).coerceIn(0f, 1.12f)
                             val speed = travel.stretch()
-                            scaleX = 1f + .09f * lift + .23f * speed
-                            scaleY = 1f + .16f * lift - .08f * speed
+                            // Let the rear surface linger. Anchor the advancing edge as it stretches.
+                            val lag = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
+                            translationX = -direction * lag * size.width * .13f
+                            scaleX = 1f + .10f * lift + .42f * speed
+                            scaleY = 1f + .16f * lift - .13f * speed
                         }
                         .shadow(
                             if (optics == null || palette.night) 0.dp else (optics.edgeShadow * 30f).dp,
@@ -171,7 +197,6 @@ internal fun GlassTabTrack(
                             clip = false
                         )
                         .clip(shape)
-                        .then(lens)
                         .drawWithCache {
                             val rim = Brush.linearGradient(
                                 0f to Color.White.copy(alpha = .90f),
@@ -187,17 +212,28 @@ internal fun GlassTabTrack(
                                     palette.glow.copy(alpha = .18f)
                                 )
                             )
+                            val gleamRadius = (size.width * .32f).coerceAtLeast(1f)
+                            val caustic = Brush.radialGradient(
+                                listOf(palette.glow, Color.Transparent),
+                                center = Offset.Zero,
+                                radius = gleamRadius
+                            )
                             val luminance = optics?.light ?: .78f
-                            val edge = Stroke(1.5.dp.toPx())
+                            val edge = Stroke(1.9.dp.toPx())
                             val r = androidx.compose.ui.geometry.CornerRadius(size.minDimension * .5f)
-                            onDrawBehind {
+                            onDrawWithContent {
+                                drawContent()
                                 val held = travel.pressure.value.coerceIn(0f, 1f)
                                 drawRect(palette.accent, alpha =
-                                    (if (palette.night) .16f else .09f) * (1f - .58f * held))
+                                    (if (palette.night) .15f else .075f) * (1f - .58f * held))
                                 drawRect(innerLight, alpha = (.48f + .50f * held) * luminance)
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
                                 val sweep = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
                                 val x = size.width * (.36f + .23f * sweep)
+                                val flare = (.18f + .48f * held + .26f * abs(sweep)) * luminance
+                                translate(size.width - x, size.height) {
+                                    drawCircle(caustic, radius = gleamRadius, center = Offset.Zero, alpha = flare)
+                                }
                                 val y = 1.dp.toPx()
                                 drawLine(
                                     Color.White,
@@ -208,8 +244,36 @@ internal fun GlassTabTrack(
                                 )
                             }
                         }
+                        .then(lens)
                 )
             }
         }
     }
 }
+
+// The underlying row is the only ink. Composite the optical copy only over the curved
+// edge, even when the selected lab recipe deliberately frosts the entire sampled layer.
+internal fun clearInset(rim: Float, shortSide: Float): Float =
+    minOf(rim, shortSide * .105f).coerceAtLeast(0f)
+
+private fun Modifier.clearLensCentre(rimDp: Float): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithCache {
+            val limit = clearInset(rimDp.dp.toPx(), size.minDimension)
+            onDrawWithContent {
+                drawContent()
+                // Feather only the inner boundary. Never erase the original rail or its text.
+                for (i in 1..3) {
+                    val inset = limit * (.4f + .2f * i)
+                    val r = (size.minDimension * .5f - inset).coerceAtLeast(0f)
+                    drawRoundRect(
+                        Color.Black,
+                        topLeft = Offset(inset, inset),
+                        size = Size(size.width - inset * 2, size.height - inset * 2),
+                        cornerRadius = CornerRadius(r),
+                        alpha = i / 3f,
+                        blendMode = BlendMode.DstOut,
+                    )
+                }
+            }
+        }

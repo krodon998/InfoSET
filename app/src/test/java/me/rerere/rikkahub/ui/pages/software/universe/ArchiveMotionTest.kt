@@ -8,6 +8,48 @@ import kotlin.math.abs
 
 class ArchiveMotionTest {
     @Test
+    fun gridWrapsEveryRealPointEvenFarPastTheSecondRow() {
+        for (width in listOf(132, 257, 680, 1120)) {
+            val pitch = 7
+            val rows = ribbonRows(5000, width, pitch)
+            val slots = mutableSetOf<Offset>()
+            for (i in 0 until 5000) {
+                val point = requireNotNull(cellCenter(i, width.toFloat(), (rows * pitch).toFloat(), pitch.toFloat()))
+                assertTrue(point.x in 0f..width.toFloat())
+                assertTrue(point.y < rows * pitch)
+                assertTrue(slots.add(point))
+            }
+            assertNull(cellCenter(4999, width.toFloat(), ((rows - 1) * pitch).toFloat(), pitch.toFloat()))
+        }
+    }
+
+    @Test
+    fun chapterDotsLeadTheInkAndLongChaptersFinishTogether() {
+        assertTrue(chapterTime(.3f, 0) > chapterTime(.3f, 4))
+        for (i in listOf(0, 1, 9, 26, 4999)) {
+            assertEquals(0f, chapterTime(0f, i), 0f)
+            assertEquals(1f, chapterTime(1f, i, true), 0f)
+            for (ms in 0..520) {
+                val t = ms / 520f
+                assertTrue(chapterTime(t, i) >= chapterTime(t, i, true))
+            }
+        }
+    }
+
+    @Test
+    fun projectedCloudsBreatheIndependentlyAndStayWithinDrawAlpha() {
+        var different = false
+        for (step in 0..3000) {
+            val seconds = step * .016f
+            val near = cloudLuminance(seconds, 1.5f, .22f)
+            val far = cloudLuminance(seconds, .61f, .76f)
+            assertTrue(near in 0f..1f && far in 0f..1f)
+            if (abs(near - far) > .2f) different = true
+        }
+        assertTrue(different)
+    }
+
+    @Test
     fun starsLeavePrintedCellsAtDistinctTimesAndLandExactly() {
         val delays = (0..99).map { inkDelay("memory-$it") }
         assertTrue(delays.distinct().size > 90)

@@ -68,6 +68,12 @@ class MemoryUniverseP10ArchiveComposeTest {
         }
 
         compose.onNodeWithTag("memory.archive.list").fetchSemanticsNode()
+        val copies = compose.onAllNodesWithTag("memory.archive.atom/multi")
+        assertTrue(copies.fetchSemanticsNodes().isEmpty())
+        for (id in listOf("g-a", "g-b")) {
+            compose.onNodeWithTag("memory.archive.dots/$id", useUnmergedTree = true).fetchSemanticsNode()
+            compose.onNodeWithTag("memory.archive.galaxy/$id").performClick()
+        }
         assertEquals(
             2,
             compose
@@ -75,6 +81,10 @@ class MemoryUniverseP10ArchiveComposeTest {
                 .fetchSemanticsNodes()
                 .size,
         )
+        compose.onNodeWithTag("memory.archive.galaxy/g-a").performClick()
+        assertEquals(1, copies.fetchSemanticsNodes().size)
+        compose.onNodeWithTag("memory.archive.galaxy/g-b").performClick()
+        assertTrue(copies.fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("memory.archive.review/g-review").fetchSemanticsNode()
 
         assertTrue(

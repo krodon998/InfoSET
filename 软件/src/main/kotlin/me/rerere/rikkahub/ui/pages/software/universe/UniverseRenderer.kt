@@ -83,6 +83,7 @@ fun Modifier.universeRenderer(
     neighbours: List<SkyNeighbour> = emptyList(),
     galaxyPassage: GalaxyPassage? = null,
     lightClock: State<Float>? = null,
+    skyCamera: UniverseCamera = camera,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
@@ -112,6 +113,7 @@ fun Modifier.universeRenderer(
                 radius = 1f,
             )
         }
+        val clouds = SpiralClouds()
         val armRadius = FloatArray(ARM_STEPS + 1)
         val armCos = Array(2) { FloatArray(ARM_STEPS + 1) }
         val armSin = Array(2) { FloatArray(ARM_STEPS + 1) }
@@ -188,7 +190,7 @@ fun Modifier.universeRenderer(
                 showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selectedAtomId() == null,
             )
             val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
-            starlight.drawSky(this, camera, seconds)
+            starlight.drawSky(this, skyCamera.sky, zoom, seconds)
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
             }
@@ -211,6 +213,7 @@ fun Modifier.universeRenderer(
             drawGalaxies(
                 seconds = seconds,
                 phases = galaxyPhases,
+                clouds = clouds,
                 scene = scene,
                 projection = projection,
                 palette = palette,
@@ -238,6 +241,7 @@ fun Modifier.universeRenderer(
                 worldScratch = worldScratch,
             )
             drawTidalBridges(
+                seconds = seconds,
                 scene = scene,
                 projection = projection,
                 palette = palette,
@@ -409,6 +413,7 @@ private fun DrawScope.drawUniverseBackground(
 
 private fun DrawScope.drawGalaxies(
     seconds: Float,
+    clouds: SpiralClouds,
     phases: FloatArray,
     scene: Scene,
     projection: ProjectionBuffer,
@@ -467,6 +472,7 @@ private fun DrawScope.drawGalaxies(
         val heartbeat = if (luminous) sin(seconds * (.73f + phase * .44f) + phase * 6.2831855f) else 0f
         val extentPx = size.minDimension * .43f * extent * zoom * projection.galaxyDepthScale[galaxyIndex]
         val glow = (extentPx * .32f).coerceIn(4.dp.toPx(), size.minDimension.coerceAtLeast(24.dp.toPx()) * .17f)
+        var opening = 0f
         if (populated && !lowGpu) {
             // Project the normal of the same inclined plane used by the arms. A face-on disc
             // rounds out, an edge-on disc keeps a narrow luminous seam through the bulge.
@@ -477,7 +483,8 @@ private fun DrawScope.drawGalaxies(
             val nz = worldScratch.y * sin(pitch) + z * cos(pitch)
             val angle = atan2(-nx, ny) * (180f / PI.toFloat())
             val major = (extentPx * .94f).coerceIn(1f, size.minDimension.coerceAtLeast(1f))
-            val minor = major * abs(nz).coerceIn(.13f, 1f)
+            opening = abs(nz).coerceIn(.13f, 1f)
+            val minor = major * opening
             withTransform({
                 translate(nucleus.x, nucleus.y)
                 rotate(angle, Offset.Zero)
@@ -549,6 +556,16 @@ private fun DrawScope.drawGalaxies(
                         path.moveTo(at.x, at.y)
                     } else {
                         path.lineTo(at.x, at.y)
+                        // The same projected tangent carries gas, an inner dust lane and
+                        // a few warmer emission knots. Edge-on clouds flatten into a seam.
+                        if (!lowGpu && extentPx >= 32.dp.toPx() &&
+                            step % (if (focused) 4 else 12) == 0 && step < ARM_STEPS
+                        ) {
+                            clouds.draw(
+                                this, previous, at, nucleus, extentPx, opening, layerAlpha,
+                                step, arm, phase, if (luminous) seconds else 0f, focused,
+                            )
+                        }
                         val power = spiralLight(wave, step)
                         if (power > 0f) {
                             val light = layerAlpha * power
@@ -735,6 +752,7 @@ private fun DrawScope.drawGalaxies(
 }
 
 private fun DrawScope.drawTidalBridges(
+    seconds: Float,
     scene: Scene,
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
@@ -763,6 +781,21 @@ private fun DrawScope.drawTidalBridges(
                 end = end,
                 strokeWidth = strokeWidth * 4.2f,
             )
+        }
+        if (!lowGpu && seconds > 0f && (end - start).getDistance() > 32.dp.toPx()) {
+            // Light breathes out from both ends of actual bridges. A one-way pulse
+            // would imply a direction of recall that the relationship does not have.
+            val cycle = (seconds * (.11f + .045f * strength) + bridgeIndex * .381966f) % 1f
+            val glow = sin(PI.toFloat() * cycle).coerceIn(0f, 1f)
+            val delta = (end - start) * .5f
+            for (side in 0..1) {
+                val origin = if (side == 0) start else end
+                val span = if (side == 0) delta else -delta
+                val head = origin + span * cycle
+                val tail = origin + span * (cycle - .22f).coerceAtLeast(0f)
+                drawLine(palette.accent, tail, head, strokeWidth * 3.4f, alpha = .15f * glow, cap = StrokeCap.Round)
+                drawLine(palette.ink, tail, head, strokeWidth, alpha = .4f * glow, cap = StrokeCap.Round)
+            }
         }
         drawLine(
             color = palette.ink2.copy(alpha = .12f + strength * .18f),

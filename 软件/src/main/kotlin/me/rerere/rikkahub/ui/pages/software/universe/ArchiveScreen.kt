@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,16 +23,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,17 +48,20 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveAtomRow
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveFilter
@@ -60,6 +70,8 @@ import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveMembershipDot
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveUiState
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -76,7 +88,7 @@ internal fun ArchiveScreen(
     onFilterChange: (ArchiveFilter) -> Unit,
     onSelectAtom: (ArchiveAtomRow) -> Unit,
     onToggleSelection: (ArchiveAtomRow) -> Unit,
-    onSelectAllVisible: () -> Unit,
+    onSelectAllVisible: (List<String>) -> Unit,
     onClearSelection: () -> Unit,
     onAssignSelection: (String) -> Unit,
     onUnassignSelection: () -> Unit,
@@ -96,6 +108,7 @@ internal fun ArchiveScreen(
     hostedToolbar: Boolean = false,
     toolbarInset: Dp = 0.dp,
     firstGalaxyId: String? = null,
+    openChapters: MutableState<List<String>> = rememberOpenChapters(state.memoryId),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -138,6 +151,24 @@ internal fun ArchiveScreen(
         state.preparedGroups.active.filter {
             state.currentFilter != ArchiveFilter.ALL || it.rows.isNotEmpty() || it.galaxy.id == firstGalaxyId
         }.sortedByDescending { it.galaxy.id == firstGalaxyId }
+    }
+    val moving = remember(state.memoryId) { mutableStateMapOf<String, ChapterMotion>() }
+    val scope = rememberCoroutineScope()
+    val animate = Infoset.env.atlasMotion
+    var opened by openChapters
+    fun toggle(id: String) {
+        val wasOpen = id in opened
+        opened = if (wasOpen) opened - id else opened + id
+        if (!animate) {
+            moving.remove(id)
+            return
+        }
+        val motion = moving.getOrPut(id) { ChapterMotion(wasOpen) }
+        scope.launch {
+            motion.move(!wasOpen)
+            // A reversal cancels its predecessor. Only the last arrival can retire the clock.
+            if (moving[id] === motion && (id in opened) != wasOpen) moving.remove(id)
+        }
     }
     val selectionMode = state.selectedAtomIds.isNotEmpty()
     val focus = LocalFocusManager.current
@@ -236,21 +267,34 @@ internal fun ArchiveScreen(
                     }
                 } else {
                     chapters.forEach { group ->
-                        item("active-header-${group.galaxy.id}") {
-                            ActiveGalaxyHeader(group)
-                        }
-                        items(
-                            items = group.rows,
-                            key = { "atom-${group.galaxy.id}-${it.atom.id}" },
-                        ) { row ->
-                            ArchiveAtomRowView(
-                                row = row,
-                                restoreRow = restoreRow,
-                                selected = row.atom.id in state.selectedAtomIds,
-                                selectionMode = selectionMode,
-                                onClick = { openRow(row) },
-                                onLongClick = { onToggleSelection(row) },
+                        val id = group.galaxy.id
+                        val foldable = state.foldable && group.rows.isNotEmpty()
+                        val expanded = !foldable || id in opened
+                        val motion = if (foldable && animate) moving[id] else null
+                        item("active-header-$id") {
+                            ActiveGalaxyHeader(
+                                group,
+                                expanded,
+                                motion,
+                                if (foldable) ({ toggle(id) }) else null,
                             )
+                        }
+                        if (expanded || motion != null) {
+                            itemsIndexed(
+                                items = group.rows,
+                                key = { _, row -> "atom-$id-${row.atom.id}" },
+                            ) { index, row ->
+                                ArchiveAtomRowView(
+                                    row = row,
+                                    restoreRow = restoreRow,
+                                    selected = row.atom.id in state.selectedAtomIds,
+                                    selectionMode = selectionMode,
+                                    onClick = { openRow(row) },
+                                    onLongClick = { onToggleSelection(row) },
+                                    index = index,
+                                    motion = motion,
+                                )
+                            }
                         }
                     }
 
@@ -304,9 +348,10 @@ internal fun ArchiveScreen(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable {
+                                    .clickable(enabled = state.currentFilter != ArchiveFilter.ARCHIVED_GALAXIES) {
                                         archivedExpanded = !archivedExpanded
                                     }
+                                    .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
                                     .testTag("memory.archive.archived.toggle")
                                     .padding(vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -318,10 +363,11 @@ internal fun ArchiveScreen(
                                     color = p.ink,
                                 )
                                 Mono(
-                                    "${state.preparedGroups.archived.size} · ${if (expanded) "收起" else "展开"}",
+                                    "${state.preparedGroups.archived.size} 个",
                                     color = p.ink2,
                                     micro = true,
                                 )
+                                if (state.currentFilter != ArchiveFilter.ARCHIVED_GALAXIES) ChapterArrow(expanded)
                             }
                             HorizontalDivider(color = p.lineFaint)
                         }
@@ -356,7 +402,7 @@ internal fun ArchiveScreen(
             onCreateGalaxy = { createGalaxyOpen = true },
             onPin = onPinSelection,
             onDelete = { deleteConfirmOpen = true },
-            onSelectAll = onSelectAllVisible,
+            onSelectAll = { onSelectAllVisible(state.readableIds(opened)) },
             onExit = onClearSelection,
             modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { barHeight = it.height },
         )
@@ -436,14 +482,22 @@ internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     }
 
 @Composable
-private fun ActiveGalaxyHeader(group: ArchiveGalaxyGroup) {
+private fun ActiveGalaxyHeader(
+    group: ArchiveGalaxyGroup,
+    expanded: Boolean,
+    motion: ChapterMotion?,
+    toggle: (() -> Unit)?,
+) {
     val meta = if (group.galaxy.lockLevel != "OPEN") "锁定 · " else ""
     ArchiveSectionHeader(
         group.galaxy.name,
         "$meta${group.memberCount} 颗",
         Modifier.testTag("memory.archive.galaxy/${group.galaxy.id}"),
         galaxyId = group.galaxy.id,
-        stars = group.rows,
+        stars = if (!expanded || motion != null) group.rows else emptyList(),
+        expanded = expanded,
+        toggle = toggle,
+        motion = motion,
     )
 }
 
@@ -454,13 +508,23 @@ private fun ArchiveSectionHeader(
     modifier: Modifier = Modifier,
     galaxyId: String? = null,
     stars: List<ArchiveAtomRow> = emptyList(),
+    expanded: Boolean = false,
+    toggle: (() -> Unit)? = null,
+    motion: ChapterMotion? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val large = Infoset.env.fontScale > 1.3f
-    Column(modifier.fillMaxWidth().padding(top = 10.dp)) {
+    val action = if (toggle == null) {
+        Modifier
+    } else {
+        Modifier
+            .clickable(role = Role.Button, onClickLabel = if (expanded) "收起星系" else "展开星系", onClick = toggle)
+            .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+    }
+    Column(modifier.fillMaxWidth().then(action)) {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -474,15 +538,28 @@ private fun ArchiveSectionHeader(
                 if (large) IText(meta, t.mono, color = p.ink2)
             }
             if (!large) IText(meta, t.mono, color = p.ink2)
+            if (toggle != null) ChapterArrow(expanded)
         }
         if (stars.isNotEmpty()) {
             val stamps = remember(stars) {
-                stars.take(160).map { AtlasAddress(it.atom.id, it.groupGalaxyId, it.anchorInGroup, ribbon = true) }
+                stars.map { AtlasAddress(it.atom.id, it.groupGalaxyId, it.anchorInGroup, ribbon = true) }
             }
-            AtlasRibbon(galaxyId ?: "drift", stamps)
+            Box(Modifier.padding(bottom = 6.dp).testTag("memory.archive.dots/${galaxyId ?: "drift"}")) {
+                AtlasRibbon(galaxyId ?: "drift", stamps, motion)
+            }
         }
         HorizontalDivider(thickness = .75.dp, color = p.lineFaint)
     }
+}
+
+@Composable
+private fun ChapterArrow(expanded: Boolean) {
+    val angle by animateFloatAsState(
+        if (expanded) 90f else -90f,
+        if (Infoset.env.atlasMotion) spring(.82f, 340f) else snap(),
+        label = "Archive chapter",
+    )
+    GlyphIcon(Glyph.Back, Infoset.palette.accent, Modifier.graphicsLayer { rotationZ = angle }, size = 18.dp)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -494,6 +571,8 @@ private fun ArchiveAtomRowView(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    index: Int = 0,
+    motion: ChapterMotion? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -516,6 +595,7 @@ private fun ArchiveAtomRowView(
     }.joinToString("，")
     Row(
         Modifier.fillMaxWidth()
+            .chapterHeight(motion, index)
             .background(if (selected) p.accent.copy(alpha = .09f) else Color.Transparent)
             .focusRing(focused && keyboard)
             .then(restore)
@@ -530,8 +610,8 @@ private fun ArchiveAtomRowView(
             .padding(vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CatalogueMark(mark, address = address, selected = selected)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ChapterStar(mark, address, selected, index, motion)
+        Column(Modifier.weight(1f).chapterInk(motion, index), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val title = atomDetailTitle(row.atom)
             val separateTitle = title != row.atom.statement.trim()
             if (separateTitle) IText(title, t.title, color = p.ink, maxLines = 2)
@@ -556,7 +636,11 @@ private fun ArchiveAtomRowView(
             }
         }
     }
-    HorizontalDivider(Modifier.padding(start = 28.dp), thickness = .75.dp, color = p.lineFaint)
+    HorizontalDivider(
+        Modifier.padding(start = 28.dp).chapterInk(motion, index),
+        thickness = .75.dp,
+        color = p.lineFaint
+    )
 }
 
 @Composable

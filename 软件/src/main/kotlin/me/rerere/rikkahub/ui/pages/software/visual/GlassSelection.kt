@@ -4,6 +4,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ internal fun Modifier.glassSelection(
     preview: MutableFloatState,
     count: Int,
     vertical: Boolean = false,
+    scrubbing: MutableState<Boolean>? = null,
     onRelease: (Int) -> Unit,
 ): Modifier {
     val latest by rememberUpdatedState(onRelease)
@@ -53,6 +55,7 @@ internal fun Modifier.glassSelection(
                     }
                     if (!cancelled && stop.roundToInt() != first) owned = true
                     if (owned || cancelled) change.consume()
+                    scrubbing?.value = owned && !cancelled
                     preview.floatValue = when {
                         cancelled -> Float.NaN
                         owned -> stop
@@ -64,6 +67,7 @@ internal fun Modifier.glassSelection(
                     }
                 }
             } finally {
+                scrubbing?.value = false
                 preview.floatValue = Float.NaN
             }
         }

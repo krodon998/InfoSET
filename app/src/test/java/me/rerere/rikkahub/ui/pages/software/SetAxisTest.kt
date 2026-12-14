@@ -6,6 +6,17 @@ import org.junit.Test
 
 class SetAxisTest {
     @Test
+    fun frostCanOnlyCoverTheOuterBandOfBothLenses() {
+        for (height in listOf(42f, 54f, 108f, 162f)) {
+            for (rim in listOf(0f, 1f, 6f, 28f, 84f)) {
+                val clear = height - 2f * clearInset(rim, height)
+                org.junit.Assert.assertTrue(clear >= height * .789f)
+            }
+        }
+        assertEquals(0f, clearInset(0f, 42f), 0f)
+    }
+
+    @Test
     fun `bottom axis keeps the visible one to five order`() {
         assertEquals(
             listOf("此间", "叙说", "记忆之宇", "栖所", "万象"),

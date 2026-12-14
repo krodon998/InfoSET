@@ -83,12 +83,8 @@ class MemoryUniverseP10LargeDataTest {
                                     ?: row.groupGalaxyId,
                             )
                     },
-                    onSelectAllVisible = {
-                        val visible =
-                            buildArchiveUiState(snapshot, controls, NOW)
-                                .visibleAtomIds
-                                .toSet()
-                        controls = controls.copy(selectedAtomIds = visible)
+                    onSelectAllVisible = { visible ->
+                        controls = controls.copy(selectedAtomIds = visible.toSet())
                     },
                     onClearSelection = {
                         controls =

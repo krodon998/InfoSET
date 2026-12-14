@@ -12,6 +12,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,10 +28,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -61,7 +66,9 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
@@ -171,13 +178,19 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         } else {
             Modifier.background(palette.base)
         }
+        val clearance = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(
+            WindowInsets(bottom = LocalSoftwareDockInset.current)
+        ).union(WindowInsets.ime)
+        val coreBottom = if (tab == SetAxis.CORE) {
+            Modifier.padding(bottom = 24.dp).windowInsetsPadding(clearance)
+        } else {
+            Modifier
+        }
         Column(
             Modifier.fillMaxSize().then(ground).statusBarsPadding()
                 .then(if (tab == SetAxis.CORE) Modifier.fadingScroll(rememberScrollState()) else Modifier)
-                .padding(24.dp)
-                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(
-                    WindowInsets(bottom = LocalSoftwareDockInset.current)
-                ).union(WindowInsets.ime)),
+                .padding(start = 24.dp, end = 24.dp, top = 24.dp)
+                .then(coreBottom),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (tab == SetAxis.CORE) {
@@ -224,34 +237,34 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 val writes = koinInject<AppScope>()
                 var query by rememberSaveable { mutableStateOf("") }
                 var searching by rememberSaveable { mutableStateOf(false) }
+                val focusManager = LocalFocusManager.current
                 fun closeSearch() {
+                    focusManager.clearFocus()
                     searching = false
                     query = ""
                 }
                 BackHandler(enabled = searching) { closeSearch() }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
-                    if (searching) {
-                        RoundBack(::closeSearch, "收起搜索", Modifier.testTag("software.armillary.searchToggle"))
+                SearchHeader(searching, Infoset.env.reducedMotion || Infoset.env.lowGpu) { openSearch ->
+                    if (openSearch) {
+                        ArmillarySearch(query, { query = it }, searching, ::closeSearch)
                     } else {
-                        RoundSearch("搜索万象", Modifier.testTag("software.armillary.searchToggle")) { searching = true }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
+                            RoundSearch(
+                                "搜索万象",
+                                Modifier.testTag("software.armillary.searchToggle")
+                            ) { searching = true }
+                        }
                     }
                 }
                 if (searching) {
-                    val focus = remember { FocusRequester() }
-                    androidx.compose.material3.OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        placeholder = { IText("搜索功能入口", Infoset.type.bodySmall) },
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("software.armillary.search"),
-                    )
-                    LaunchedEffect(Unit) { focus.requestFocus() }
                     val projection = rememberArmillaryProjection()
                     val destinations = armillaryDestinations(open, switch, ::closeSearch)
                     val matches = destinations.filter { query.isBlank() || it.matches(query) }
-                    Column(Modifier.fillMaxWidth().weight(1f).fadingScroll(rememberScrollState())) {
+                    // Keep the scrolling viewport under the floating dock. Only the final
+                    // item needs enough trailing space to clear both the dock and IME.
+                    Column(Modifier.fillMaxWidth().weight(1f).fadingScroll(rememberScrollState())
+                        .windowInsetsPadding(clearance).padding(bottom = 24.dp)) {
                         if (matches.isEmpty()) IText("没有匹配的功能入口。", Infoset.type.bodySmall)
                         matches.forEach { destination ->
                             DirectoryAction(destination.name, projection.statusFor(destination.key)) {
@@ -261,7 +274,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         }
                     }
                 } else {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(clearance).padding(bottom = 24.dp)) {
                         ArmillaryInstrument(expanded, { next ->
                             chosen = true
                             expanded = next
@@ -277,6 +290,40 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArmillarySearch(value: String, edit: (String) -> Unit, active: Boolean, close: () -> Unit) {
+    val p = Infoset.palette
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    LaunchedEffect(active) { if (active) focus.requestFocus() }
+    Row(
+        Modifier.fillMaxWidth().hairlineGlass(CircleShape, p, elevation = 3.dp)
+            .padding(start = 18.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        GlyphIcon(Glyph.Search, p.accent, size = 19.dp)
+        BasicTextField(
+            value = value,
+            onValueChange = edit,
+            textStyle = Infoset.type.title.copy(color = p.ink),
+            cursorBrush = SolidColor(p.accent),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { manager.clearFocus() }),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(focus)
+                .testTag("software.armillary.search").semantics { contentDescription = "搜索功能入口" },
+            decorationBox = { field ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) IText("搜索功能入口", Infoset.type.bodySmall, color = p.ink2, maxLines = 1)
+                    field()
+                }
+            },
+        )
+        RoundBack(close, "收起搜索", Modifier.testTag("software.armillary.searchToggle"))
     }
 }
 

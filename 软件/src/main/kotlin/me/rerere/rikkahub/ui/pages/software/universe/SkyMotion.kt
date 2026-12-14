@@ -80,10 +80,10 @@ internal class SkyAxis {
 }
 
 @Composable
-internal fun SkyTilt(camera: UniverseCamera, enabled: Boolean) {
+internal fun SkyTilt(camera: UniverseCamera, enabled: Boolean, focused: Boolean) {
     val context = LocalContext.current
     val view = LocalView.current
-    LaunchedEffect(camera, enabled, context, view) {
+    LaunchedEffect(camera, enabled, context, view, focused) {
         if (!enabled) return@LaunchedEffect
         val sensors = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return@LaunchedEffect
         val gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) ?: return@LaunchedEffect
@@ -125,7 +125,7 @@ internal fun SkyTilt(camera: UniverseCamera, enabled: Boolean) {
                     val elapsed = SystemClock.elapsedRealtimeNanos()
                     val dx = x.advance(dt, elapsed)
                     val dy = y.advance(dt, elapsed)
-                    if (dx != 0f || dy != 0f) camera.shiftBearing(dx, dy)
+                    if (dx != 0f || dy != 0f) camera.shiftBearing(dx, dy, focused)
                 }
             }
         } finally {

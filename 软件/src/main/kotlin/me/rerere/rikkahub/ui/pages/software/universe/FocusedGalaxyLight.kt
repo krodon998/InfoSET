@@ -24,52 +24,59 @@ internal class FocusedGalaxyLight(
     private val points = FloatArray(SKY_COUNT * 2)
 
     // A celestial sphere has no touch targets and no planar seams at either pole.
-    fun drawSky(scope: DrawScope, camera: UniverseCamera, seconds: Float = 0f) {
-        val cy = cos(camera.yaw)
-        val sy = sin(camera.yaw)
-        val cp = cos(camera.pitch)
-        val sp = sin(camera.pitch)
+    fun drawSky(scope: DrawScope, orientation: SkyBearing, zoomLevel: Float, seconds: Float = 0f) {
+        val m = orientation.matrix
         val halfWidth = scope.size.width * .5f
         val halfHeight = scope.size.height * .5f
-        val zoom = scope.size.minDimension * (.74f + camera.zoom.coerceIn(.58f, 2.4f) * .012f)
+        val zoom = scope.size.minDimension * (.74f + zoomLevel.coerceIn(.58f, 2.4f) * .012f)
         val field = directions
         scope.drawIntoCanvas { canvas ->
+            // Split only the brighter stars into phase groups. Each direction is
+            // projected once. The entire field must not blink in unison.
             for (band in 0..2) {
-                var used = 0
-                val start = when (band) {
-                    0 -> 0
-                    1 -> 4_800
-                    else -> 6_100
+                val groups = if (economical || band == 0) 1 else 7
+                val start = if (band == 0) {
+                    0
+                } else if (band == 1) {
+                    4_800
+                } else {
+                    6_100
                 }
-                val end = when (band) {
-                    0 -> 4_800
-                    1 -> 6_100
-                    else -> SKY_COUNT
+                val end = if (band == 0) {
+                    4_800
+                } else if (band == 1) {
+                    6_100
+                } else {
+                    SKY_COUNT
                 }
-                for (i in start until end step if (economical) 3 else 1) {
-                    val x = field[3 * i]
-                    val y = field[3 * i + 1]
-                    val z = field[3 * i + 2]
-                    val depth = z * cy - x * sy
-                    val distance = -(y * sp + depth * cp)
-                    if (distance <= .1f) continue
-                    val px = halfWidth + (x * cy + z * sy) * zoom / distance
-                    val py = halfHeight + (y * cp - depth * sp) * zoom / distance
-                    if (px < 0f || px > scope.size.width || py < 0f || py > scope.size.height) continue
-                    points[used++] = px
-                    points[used++] = py
-                }
-                skyPaint.color = when (band) {
+                val color = when (band) {
                     0 -> 0x528CABEA
-                    1 -> 0x92B7CEFF.toInt()
-                    else -> 0xA0FFE3C1.toInt()
-                }
-                if (!economical && band > 0) {
-                    skyPaint.alpha =
-                        (skyPaint.alpha * (.87f + .13f * sin(seconds * (.63f + band * .2f) + band))).toInt()
+                    1 -> 0xABB7CEFF.toInt()
+                    else -> 0xBBFFE3C1.toInt()
                 }
                 skyPaint.strokeWidth = (.66f + .36f * band) * scope.density
-                if (used > 0) canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
+                for (phase in 0 until groups) {
+                    var used = 0
+                    for (i in start + phase until end step if (economical) 3 else groups) {
+                        val x = field[3 * i]
+                        val y = field[3 * i + 1]
+                        val z = field[3 * i + 2]
+                        val distance = -(x * m[6] + y * m[7] + z * m[8])
+                        if (distance <= .1f) continue
+                        val px = halfWidth + (x * m[0] + y * m[1] + z * m[2]) * zoom / distance
+                        val py = halfHeight + (x * m[3] + y * m[4] + z * m[5]) * zoom / distance
+                        if (px < 0f || px > scope.size.width || py < 0f || py > scope.size.height) continue
+                        points[used++] = px
+                        points[used++] = py
+                    }
+                    if (used == 0) continue
+                    skyPaint.color = color
+                    if (groups > 1) {
+                        val pulse = starPulse(seconds, phase * 2.4f + band)
+                        skyPaint.alpha = ((color ushr 24) * pulse).toInt()
+                    }
+                    canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
+                }
             }
         }
     }

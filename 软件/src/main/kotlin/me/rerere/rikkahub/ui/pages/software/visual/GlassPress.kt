@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -128,9 +129,18 @@ private class GlassPressNode(
             minOf(size.minDimension * .048f, 2.4.dp.toPx()) *
                 lift
         }
+        val row = !compact && style.lift && size.width > size.height * 2f
+        // Adjacent settings surfaces paint over anything outside the item. Reserve the
+        // stroke and the entire pull inside the row while the light follows the finger.
+        val room = if (row) minOf(size.minDimension * .10f, 2.dp.toPx()) else 0f
+        val shiftX = if (row) dx * .22f else dx
+        val shiftY = if (row) dy * .19f else dy
+        val insetX = room + if (row) abs(shiftX) else 0f
+        val insetY = room + if (row) abs(shiftY) else 0f
+        val face = Size(size.width - 2f * insetX, size.height - 2f * insetY)
         withTransform({
-            translate(dx, dy)
-            scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
+            translate(shiftX, shiftY)
+            if (!row) scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
         }) {
             this@draw.drawContent()
             // Small controls own their silhouette. A 48dp indication must not paint
@@ -143,6 +153,8 @@ private class GlassPressNode(
                     style.tint.copy(alpha = .12f),
                     style.tint.copy(alpha = .035f)
                 ), light, radius),
+                topLeft = Offset(insetX, insetY),
+                size = face,
                 cornerRadius = round,
                 alpha = amount,
             )
@@ -153,6 +165,8 @@ private class GlassPressNode(
                         light,
                         radius
                     ),
+                    topLeft = Offset(insetX, insetY),
+                    size = face,
                     cornerRadius = round,
                     alpha = amount,
                     style = Stroke(.9.dp.toPx()),

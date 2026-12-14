@@ -273,6 +273,7 @@ fun ChatInput(
             )
             Surface(
                 modifier = Modifier
+                    .padding(horizontal = if (paper) 16.dp else 0.dp)
                     .fillMaxWidth()
                     .clip(containerShape)
                     .then(

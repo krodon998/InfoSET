@@ -115,6 +115,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -180,77 +181,79 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         topBar = {
             // The search field lives outside the scrolling list. There is only one focus target,
             // even when the list was far below the first row before the search began.
-            if (searchActive) {
-                LaunchedEffect(Unit) { searchFocusRequester.requestFocus() }
-                Row(
-                    Modifier.fillMaxWidth().background(CustomColors.topBarColors.containerColor)
-                        .windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                        .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { closeSearch() }) {
-                        Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.cancel))
+            SearchHeader(searchActive) { openSearch ->
+                if (openSearch) {
+                    LaunchedEffect(searchActive) { if (searchActive) searchFocusRequester.requestFocus() }
+                    Row(
+                        Modifier.fillMaxWidth().background(CustomColors.topBarColors.containerColor)
+                            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
+                            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { closeSearch() }) {
+                            Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.cancel))
+                        }
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = {
+                                if (searchQuery != it) searchList.requestScrollToItem(0)
+                                searchQuery = it
+                            },
+                            modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
+                                .hairlineGlass(CircleShape, palette, elevation = 4.dp),
+                            placeholder = { Text(stringResource(R.string.setting_search_placeholder), maxLines = 1) },
+                            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = {
+                                        searchQuery = ""
+                                        searchList.requestScrollToItem(0)
+                                        searchFocusRequester.requestFocus()
+                                    }) {
+                                        Icon(
+                                            HugeIcons.Cancel01,
+                                            contentDescription = stringResource(R.string.setting_search_clear)
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                            shape = CircleShape,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = colors.primary.copy(alpha = .42f),
+                                unfocusedBorderColor = Color.Transparent,
+                            ),
+                        )
                     }
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = {
-                            if (searchQuery != it) searchList.requestScrollToItem(0)
-                            searchQuery = it
+                } else {
+                    TopAppBar(
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (paper) GlyphIcon(Glyph.Core, colors.primary, size = 22.dp)
+                                Text(stringResource(R.string.settings))
+                            }
                         },
-                        modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
-                            .hairlineGlass(CircleShape, palette, elevation = 4.dp),
-                        placeholder = { Text(stringResource(R.string.setting_search_placeholder), maxLines = 1) },
-                        leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-                        trailingIcon = if (searchQuery.isNotEmpty()) {
-                            {
-                                IconButton(onClick = {
-                                    searchQuery = ""
+                        navigationIcon = { BackButton() },
+                        actions = {
+                            SoftwareVisualHost {
+                                RoundSearch(stringResource(R.string.setting_search_placeholder)) {
                                     searchList.requestScrollToItem(0)
-                                    searchFocusRequester.requestFocus()
-                                }) {
-                                    Icon(
-                                        HugeIcons.Cancel01,
-                                        contentDescription = stringResource(R.string.setting_search_clear)
-                                    )
+                                    searchActive = true
                                 }
                             }
-                        } else {
-                            null
                         },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                        shape = CircleShape,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = colors.primary.copy(alpha = .42f),
-                            unfocusedBorderColor = Color.Transparent,
-                        ),
+                        scrollBehavior = scrollBehavior,
+                        colors = CustomColors.topBarColors,
                     )
                 }
-            } else {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (paper) GlyphIcon(Glyph.Core, colors.primary, size = 22.dp)
-                            Text(stringResource(R.string.settings))
-                        }
-                    },
-                    navigationIcon = { BackButton() },
-                    actions = {
-                        SoftwareVisualHost {
-                            RoundSearch(stringResource(R.string.setting_search_placeholder)) {
-                                searchList.requestScrollToItem(0)
-                                searchActive = true
-                            }
-                        }
-                    },
-                    scrollBehavior = scrollBehavior,
-                    colors = CustomColors.topBarColors,
-                )
             }
         },
         modifier = Modifier.testTag("settings.root").nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -262,9 +265,9 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             contentPadding = innerPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (searchQuery.isBlank()) 16.dp else 8.dp),
         ) {
-            if (searchActive && searchQuery.isBlank() && recentSearchEntries.isNotEmpty()) {
+            if (searchActive && searchQuery.isBlank()) {
                 item("settingsRecentSearches") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.testTag("settings.recent"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = "最近搜索",
                             style = MaterialTheme.typography.titleSmall,
@@ -343,7 +346,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            if (searchQuery.isBlank()) {
+            if (!searchActive) {
                 if (settings.isNotConfigured()) {
                     item {
                         ProviderConfigWarningCard(

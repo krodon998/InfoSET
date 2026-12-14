@@ -125,6 +125,40 @@ class SettingsControlsTest {
     }
 
     @Test
+    fun tappingDistantDockSlotCarriesOneLensAcrossOnlyOneNavigation() {
+        var selected by mutableStateOf(SetAxis.HOME)
+        val visits = mutableListOf<SetAxis>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, 1f),
+                LocalLayoutDirection provides LayoutDirection.Ltr
+            ) {
+                Box(Modifier.width(320.dp)) {
+                    AxisRail(selected, {
+                        selected = it
+                        visits.add(it)
+                    }, wide = false)
+                }
+            }
+        }
+        fun centre(tag: String) = compose.onNodeWithTag("software.axis.$tag").fetchSemanticsNode().boundsInRoot.center.x
+        val origin = centre("lens")
+        val target = centre("armillary")
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNodeWithTag("software.axis.armillary").performClick()
+            compose.mainClock.advanceTimeBy(112L)
+            val inFlight = centre("lens")
+            assertTrue(inFlight > origin + 4f && inFlight < target - 4f)
+            compose.mainClock.advanceTimeBy(850L)
+            assertEquals(target, centre("lens"), 1.5f)
+            assertEquals(listOf(SetAxis.ARMILLARY), visits)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun thumbAndLabelEachToggleOnceAndRespectDisabledState() {
         var checked by mutableStateOf(false)
         var enabled by mutableStateOf(true)

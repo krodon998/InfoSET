@@ -315,7 +315,7 @@ class ConverterJourneyTest {
             val node = compose.onNode(matcher).assertIsDisplayed().fetchSemanticsNode()
             android.util.Log.i("MemorySource", "journey $stage bounds=${node.boundsInRoot}")
         }
-        fun openFile(owner: String, body: String) {
+        fun openFile(owner: String, body: String, chapterId: String? = null) {
             // Identify the fixture by its persisted provenance; all navigation is through the UI.
             val atom = runBlocking {
                 atoms.getAtoms(owner).single { it.sourceKind == "MARKDOWN" && it.sourceRef == normalizedPath }
@@ -334,6 +334,12 @@ class ConverterJourneyTest {
             }
             trace("archive list owner=$owner", list)
             val row = hasTestTag("memory.archive.atom/${atom.id}") and hasClickAction()
+            if (chapterId != null) {
+                val header = hasTestTag("memory.archive.galaxy/$chapterId")
+                awaitNode(header)
+                compose.onNode(row).assertDoesNotExist()
+                compose.onNode(header).performClick()
+            }
             compose.onNode(list).performScrollToNode(row)
             awaitNode(row)
             trace("atom owner=$owner id=${atom.id}", row)
@@ -403,15 +409,16 @@ class ConverterJourneyTest {
                     val canvas = hasTestTag("memory.galaxy.canvas")
                     awaitNode(canvas)
                     awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 1))
-                    runBlocking {
+                    val chapter = runBlocking {
                         val owner = first.id.toString()
                         val atom = atoms.getAtoms(owner).single()
                         galaxies.ensurePrimaryGalaxies(owner)
                         val galaxy = galaxies.observe(owner).first().first { it.name == "关于隐" }
                         galaxies.addAtomToGalaxy(atom.id, galaxy.id, owner)
+                        galaxy.id
                     }
                     awaitNode(hasUniverseOverviewCounts(galaxies = 6, drifting = 0))
-                    openFile(first.id.toString(), "Body A")
+                    openFile(first.id.toString(), "Body A", chapter)
                     runBlocking { store.selectAssistant(second.id) }
                     verifyReturnedToLibrary(first.id.toString(), "Body A")
                     openFile(second.id.toString(), "Body B")

@@ -61,6 +61,7 @@ class MemoryUniverseP10JourneyTest {
         val assistant = Assistant(name = "P10 archive journey", useGlobalMemory = false)
         val owner = assistant.id.toString()
 
+        val chapterIds = mutableListOf<String>()
         var multiId = ""
         var dormantId = ""
         var reviewAtomId = ""
@@ -80,6 +81,7 @@ class MemoryUniverseP10JourneyTest {
                 val active = galaxyRepository.observe(owner).first()
                 val first = active.first { it.seedKey == "about_yin" }
                 val second = active.first { it.seedKey == "about_aire" }
+                chapterIds.addAll(listOf(first.id, second.id))
                 val archivedSeed = active.first { it.seedKey == "long_arcs" }
                 archivedSeedId = archivedSeed.id
 
@@ -222,6 +224,11 @@ class MemoryUniverseP10JourneyTest {
                 awaitNode(hasTestTag("memory.galaxy.canvas"))
                 compose.onNodeWithTag("memory.mode.archive").performClick()
                 awaitNode(hasTestTag("memory.archive.list"))
+                for (id in chapterIds) {
+                    val chapter = hasTestTag("memory.archive.galaxy/$id")
+                    awaitNode(chapter)
+                    compose.onNode(chapter).performClick()
+                }
 
                 compose.waitUntil(15_000) {
                     compose
