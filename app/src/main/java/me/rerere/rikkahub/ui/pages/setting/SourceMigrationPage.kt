@@ -57,6 +57,7 @@ import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.data.repository.SourceBinding
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
 import me.rerere.rikkahub.data.repository.SourceTreeEntry
+import me.rerere.rikkahub.data.repository.isLivingMigrationCandidate
 import me.rerere.rikkahub.data.repository.lifeTargetLabel
 import me.rerere.rikkahub.data.repository.localSourceBindingId
 import me.rerere.rikkahub.data.repository.suggestLifeTarget
@@ -286,7 +287,7 @@ fun SourceMigrationPage(
     val livingEntries = remember(state.tree, state.targetOverrides) {
         state.tree.filter { entry ->
             val target = state.targetOverrides[entry.path] ?: suggestLifeTarget(entry.targetKind, entry.path)
-            target != LifeMigrationTargets.DOCUMENT
+            isLivingMigrationCandidate(target, entry.path)
         }
     }
     val pendingCount = selectedRegistry.count { it.state == SourceObjectStates.REGISTERED } +

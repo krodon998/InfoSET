@@ -85,6 +85,22 @@ fun suggestLifeTarget(explicitKind: String?, path: String): String {
     }
 }
 
+fun isLivingMigrationCandidate(target: String, path: String): Boolean {
+    val fileName = path.substringAfterLast('/').lowercase()
+    if (fileName == "readme.md" || fileName.startsWith("manifest.")) return false
+    val sourceKind = sourceKindForPath(path)
+    return when (target) {
+        LifeMigrationTargets.READING -> sourceKind in setOf("markdown", "text", "epub", "pdf")
+        LifeMigrationTargets.MAILBOX,
+        LifeMigrationTargets.NOW,
+        LifeMigrationTargets.NOTE,
+        LifeMigrationTargets.LOTTERY,
+        LifeMigrationTargets.REWARD,
+        LifeMigrationTargets.ADULT -> sourceKind in setOf("markdown", "text")
+        else -> false
+    }
+}
+
 data class RandomPoolCandidate(val poolId: String, val sourceObjectId: String)
 
 internal fun filterRandomCandidates(
@@ -201,10 +217,16 @@ private fun lifeTitle(bytes: ByteArray, fallback: String): String {
 
 class LifeRandomRepository(
     private val db: AppDatabase,
-    private val migration: SourceMigrationRepository,
-    private val reading: ReadingRepository,
+    private val migration: SourceMigrationRepository?,
+    private val reading: ReadingRepository?,
     private val mailbox: MailboxRepository,
 ) {
+    internal constructor(db: AppDatabase) : this(
+        db = db,
+        migration = null,
+        reading = null,
+        mailbox = MailboxRepository(db.mailboxLetterDao()),
+    )
     private val dao = db.lifeRandomDao()
     private val sourceDao = db.sourceMigrationDao()
     private val dynamicDao = db.dynamicPostDao()
@@ -232,9 +254,10 @@ class LifeRandomRepository(
         manualTarget: String? = null,
     ): LifeRouteResult {
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
-        val inspection = migration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
+        val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
         val suggested = manualTarget ?: suggestLifeTarget(inspection.frontmatter?.kind, inspection.path)
-        val imported = migration.importDocument(
+        val imported = sourceMigration.importDocument(
             bindingId = bindingId,
             path = inspection.path,
             revisionOrBranch = inspection.revision,
@@ -254,7 +277,8 @@ class LifeRandomRepository(
     ): LifeRouteResult {
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
         val target = manualTarget ?: suggestLifeTarget(parseSourceFrontmatter(bytes)?.kind, relativePath)
-        val imported = migration.importLocalDocument(
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
+        val imported = sourceMigration.importLocalDocument(
             sourceLocator = sourceLocator,
             sourceBindingId = sourceBindingId,
             relativePath = relativePath,
@@ -271,7 +295,8 @@ class LifeRandomRepository(
         val target = manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
         val targetRef = when (target) {
             LifeMigrationTargets.READING -> {
-                val item = reading.materializeSourceObject(objectId)
+                val readingRepository = requireNotNull(reading) { "Reading service is unavailable" }
+                val item = readingRepository.materializeSourceObject(objectId)
                 readingItemRef(item.readingItemId).stableKey
             }
             LifeMigrationTargets.MAILBOX -> materializeMailbox(source.objectId)
@@ -290,12 +315,13 @@ class LifeRandomRepository(
         bindingId: String,
         revisionOrBranch: String? = null,
     ): LifeMigrationSyncResult {
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         var after = ""
         var scanned = 0
         var routed = 0
         var failed = 0
         do {
-            val page = migration.listSourceTree(
+            val page = sourceMigration.listSourceTree(
                 bindingId = bindingId,
                 revisionOrBranch = revisionOrBranch,
                 after = after,
@@ -303,7 +329,7 @@ class LifeRandomRepository(
             )
             for (entry in page.entries) {
                 val target = suggestLifeTarget(entry.targetKind, entry.path)
-                if (target == LifeMigrationTargets.DOCUMENT) continue
+                if (!isLivingMigrationCandidate(target, entry.path)) continue
                 scanned++
                 runCatching {
                     importAndRoute(
