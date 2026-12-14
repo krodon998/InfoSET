@@ -51,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -152,6 +153,7 @@ fun ChatExportSheet(
     onDelete: (List<UIMessage>) -> Unit,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val toaster = LocalToaster.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -176,12 +178,12 @@ fun ChatExportSheet(
                 }
             }.onSuccess {
                 toaster.show(
-                    context.getString(R.string.chat_page_export_success, uri.displayName(context) ?: source.name),
+                    resources.getString(R.string.chat_page_export_success, uri.displayName(context) ?: source.name),
                     type = ToastType.Success,
                 )
             }.onFailure {
                 toaster.show(
-                    context.getString(R.string.chat_page_export_failed, it.javaClass.simpleName),
+                    resources.getString(R.string.chat_page_export_failed, it.javaClass.simpleName),
                     type = ToastType.Error
                 )
             }
@@ -236,7 +238,7 @@ fun ChatExportSheet(
             }.onFailure {
                 if (it is CancellationException) throw it
                 toaster.show(
-                    context.getString(R.string.chat_page_export_failed, it.javaClass.simpleName),
+                    resources.getString(R.string.chat_page_export_failed, it.javaClass.simpleName),
                     type = ToastType.Error
                 )
             }
