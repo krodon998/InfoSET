@@ -27,6 +27,7 @@ class CameraFlight(
     val end: CameraPose,
     val durationMs: Long = InfosetMotion.LONG.toLong(),
     private val reducedMotion: Boolean = false,
+    private val sweep: Float = 0f,
 ) {
     private var frozenPose: CameraPose? = null
 
@@ -68,6 +69,7 @@ class CameraFlight(
             end = start,
             durationMs = durationMs,
             reducedMotion = reducedMotion,
+            sweep = sweep,
         )
 
     private fun interpolate(
@@ -76,8 +78,10 @@ class CameraFlight(
         t: Float,
     ): CameraPose =
         CameraPose(
-            yaw = turn(from.yaw, to.yaw, t),
-            pitch = turn(from.pitch, to.pitch, t),
+            // A shallow orbit around the actual nucleus, with zero displacement and
+            // velocity at both ends. Reversal traces the same three-dimensional arc.
+            yaw = turn(from.yaw, to.yaw, t) + sweep * 4f * t * (1f - t),
+            pitch = turn(from.pitch, to.pitch, t) - sweep * 1.6f * t * (1f - t),
             zoom = if (from.zoom > 0f && to.zoom > 0f) {
                 from.zoom * (to.zoom / from.zoom).pow(t)
             } else {

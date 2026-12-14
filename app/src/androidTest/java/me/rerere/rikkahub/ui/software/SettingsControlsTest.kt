@@ -130,4 +130,43 @@ class SettingsControlsTest {
         compose.runOnIdle { assertEquals(listOf(SetAxis.ARMILLARY), visits) }
         assertEquals(before, origin.fetchSemanticsNode().boundsInRoot)
     }
+
+    @Test
+    fun choiceScrubReversesAndCancelsWithoutIntermediateWrites() {
+        val labels = listOf("关闭", "前端自动", "Aire 主动")
+        var choice by mutableStateOf(labels.first())
+        val writes = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, 1f),
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                MaterialTheme {
+                    Box(Modifier.width(270.dp).testTag("choices")) {
+                        ConnectedChoiceButtons(labels, choice, onSelect = {
+                            choice = it
+                            writes.add(it)
+                        }) { option, _ -> Text(option) }
+                    }
+                }
+            }
+        }
+        val group = compose.onNodeWithTag("choices")
+        group.performTouchInput {
+            down(Offset(45f, center.y))
+            moveTo(Offset(224f, center.y))
+            moveTo(Offset(130f, center.y))
+        }
+        compose.runOnIdle { assertTrue(writes.isEmpty()) }
+        group.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(listOf(labels[1]), writes) }
+        group.performTouchInput {
+            down(Offset(130f, center.y))
+            moveTo(Offset(225f, center.y))
+            moveTo(Offset(310f, center.y))
+            up()
+        }
+        compose.onNodeWithText(labels[1]).assertIsSelected()
+        compose.runOnIdle { assertEquals(1, writes.size) }
+    }
 }

@@ -120,9 +120,9 @@ private class GlassPressNode(
         }
         val light = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
         val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else amount
-        val dx = glassPull(point.x - origin.x, 4.dp.toPx()) * lift
-        val dy = glassPull(point.y - origin.y, 3.dp.toPx()) * lift
-        val growth = minOf(size.minDimension * .032f, 1.7.dp.toPx()) * lift
+        val dx = glassPull(point.x - origin.x, 8.dp.toPx()) * lift
+        val dy = glassPull(point.y - origin.y, 6.dp.toPx()) * lift
+        val growth = minOf(size.minDimension * .048f, 2.4.dp.toPx()) * lift
         withTransform({
             translate(dx, dy)
             scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
@@ -138,10 +138,10 @@ private class GlassPressNode(
                 cornerRadius = round,
                 alpha = amount,
             )
-            if (style.lift) {
+            if (style.lift || size.height <= 64.dp.toPx()) {
                 drawRoundRect(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = .85f), style.tint.copy(alpha = .17f)),
+                        listOf(Color.White.copy(alpha = .93f), style.tint.copy(alpha = .20f)),
                         light,
                         radius
                     ),

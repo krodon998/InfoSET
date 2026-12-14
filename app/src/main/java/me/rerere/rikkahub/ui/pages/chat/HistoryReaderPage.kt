@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -47,6 +48,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
@@ -64,6 +66,9 @@ import androidx.paging.LoadState
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import androidx.paging.filter
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -104,6 +109,8 @@ import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.orderedWindows
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatBubbleText
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
@@ -113,6 +120,8 @@ import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
+import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
@@ -271,8 +280,20 @@ internal fun WindowBrowser(
         folderFilter.takeUnless { it == WINDOW_FOLDER_ALL || it == WINDOW_FOLDER_UNFILED }
             ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
 
+    val windowGlass = if ((selecting || creating) && Build.VERSION.SDK_INT >= 33 &&
+        !systemReducedMotion() && !dockPowerLimited()) {
+        rememberHazeState()
+    } else {
+        null
+    }
     if (creating) {
         AlertDialog(
+            modifier = Modifier.windowMenuGlass(windowGlass, 30),
+            shape = RoundedCornerShape(30.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+                alpha = if (windowGlass != null) .46f else .97f
+            ),
+            tonalElevation = 0.dp,
             onDismissRequest = { creating = false },
             title = { Text("创建新窗口") },
             text = {
@@ -413,7 +434,7 @@ internal fun WindowBrowser(
         },
         bottomBar = {
             if (selecting) {
-                WindowFloatingActions {
+                WindowFloatingActions(windowGlass) {
                     WindowAction("归类", HugeIcons.Folder01, !changing) {
                         movingWindowIds =
                             selected.map { Uuid.parse(it) }
@@ -440,7 +461,16 @@ internal fun WindowBrowser(
                         ) {
                             if (canHide && canRestore) menu = true else applyVisibility(canHide)
                         }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenu(
+                            expanded = menu,
+                            onDismissRequest = { menu = false },
+                            modifier = Modifier.windowMenuGlass(windowGlass, 22),
+                            shape = RoundedCornerShape(22.dp),
+                            border = BorderStroke(.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                alpha = if (windowGlass != null) .38f else .91f
+                            ),
+                        ) {
                             DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
                             DropdownMenuItem(text = { Text("恢复") }, onClick = { applyVisibility(false) })
                         }
@@ -448,7 +478,19 @@ internal fun WindowBrowser(
                     if (single != null) {
                         Box {
                             WindowAction("更多操作", HugeIcons.MoreVertical, !changing) { more = true }
-                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                            DropdownMenu(
+                                expanded = more,
+                                onDismissRequest = { more = false },
+                                modifier = Modifier.windowMenuGlass(windowGlass, 22),
+                                shape = RoundedCornerShape(22.dp),
+                                border = BorderStroke(
+                                    .8.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)
+                                ),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                    alpha = if (windowGlass != null) .38f else .91f
+                                ),
+                            ) {
                                 val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
                                 DropdownMenuItem(
                                     text = { Text(if (flowing) "切换为无限制" else "切换为忆脉流动") },
@@ -482,7 +524,7 @@ internal fun WindowBrowser(
                 top = padding.calculateTopPadding(),
                 start = padding.calculateStartPadding(direction),
                 end = padding.calculateEndPadding(direction)
-            ),
+            ).then(if (windowGlass != null) Modifier.hazeSource(windowGlass) else Modifier),
             bottomSpace = padding.calculateBottomPadding(),
             windows = visibleWindows,
             folder = folderWindows,
@@ -495,7 +537,8 @@ internal fun WindowBrowser(
                 WindowChoiceRow(
                     title = title,
                     subtitle = folders.firstOrNull { it.id == window.folderId }?.name ?: "未归类",
-                    selected = lifted || (if (selecting) id in selected else id == currentConversationId),
+                    selected = if (selecting) id in selected else id == currentConversationId,
+                    lifted = lifted,
                     selecting = selecting,
                     pinned = window.isPinned,
                     timelineHidden = id in hidden,
@@ -675,18 +718,29 @@ internal fun WindowBrowser(
     }
 }
 
+// Menus and the new-window dialog have separate roots. Use the list as their
+// explicit source, never the menu's own content or a screen capture.
+@Composable
+private fun Modifier.windowMenuGlass(backdrop: HazeState?, radius: Int): Modifier {
+    if (backdrop == null) return this
+    val shape = RoundedCornerShape(radius.dp)
+    return clip(shape).chatSurfaceGlass(backdrop, MaterialTheme.colorScheme.surface, shape, GlassSurface.Menu)
+}
+
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun WindowFloatingActions(actions: @Composable () -> Unit) {
+private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
+        val shape = RoundedCornerShape(32.dp)
         Surface(
             modifier = Modifier.widthIn(max = 368.dp),
-            color = colors.surfaceContainerHigh.copy(alpha = .83f),
-            shape = RoundedCornerShape(32.dp),
+            color = colors.surfaceContainerHigh.copy(alpha = if (backdrop != null) .13f else .78f),
+            shape = shape,
+            contentColor = colors.onSurface,
             shadowElevation = 9.dp,
             border = BorderStroke(
                 1.dp,
@@ -695,10 +749,15 @@ private fun WindowFloatingActions(actions: @Composable () -> Unit) {
                 )
             )
         ) {
+            val glass = Modifier.windowMenuGlass(backdrop, 32)
             FlowRow(
-                modifier = Modifier.background(
+                modifier = glass.background(
                     Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = .12f), Color.Transparent, colors.primary.copy(alpha = .065f))
+                        listOf(
+                            Color.White.copy(alpha = .17f),
+                            colors.surface.copy(alpha = .18f),
+                            colors.primary.copy(alpha = .065f)
+                        )
                     )
                 ).padding(horizontal = 6.dp, vertical = 5.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,

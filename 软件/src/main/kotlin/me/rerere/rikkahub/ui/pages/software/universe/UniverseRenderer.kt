@@ -80,9 +80,10 @@ fun Modifier.universeRenderer(
     frameBottomPx: Int = 0,
     carriedStar: Int = -1,
     neighbours: List<SkyNeighbour> = emptyList(),
+    galaxyPassage: GalaxyPassage? = null,
 ): Modifier =
     drawWithCache {
-        val frameProjector = UniverseFrameProjector(scene, hitIndex)
+        val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
         val sprites = StarSprites.create(palette.accent, palette.ink)
         val starBuckets =
             Array(COLOR_BUCKETS * SIZE_BUCKETS * ALPHA_BUCKETS) {
@@ -264,6 +265,14 @@ fun Modifier.universeRenderer(
                     strokeWidth = relationStroke,
                     maxLines = budget.maxLines,
                 )
+            }
+            if (galaxyPassage != null && galaxyPassage.incoming === scene && !lowGpu) {
+                galaxyPassage.forEachTrail { x0, y0, x1, y1, intensity ->
+                    val a = Offset(x0, y0)
+                    val b = Offset(x1, y1)
+                    drawLine(palette.accent, a, b, 2.dp.toPx(), alpha = intensity * .16f)
+                    drawLine(palette.ink, a, b, .65.dp.toPx(), alpha = intensity * .54f)
+                }
             }
             drawStars(
                 carriedStar = carriedStar, scene = scene,

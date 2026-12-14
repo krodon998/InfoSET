@@ -400,52 +400,16 @@ fun MomentComposerFullScreen(
     }
 }
 
-/** Bottom of 此间: the horizon and the chat capsule standing on it. */
+/** Keep the meridians behind the floating rail and leave the live cards clear. */
 @Composable
-fun HorizonDock(onOpenChat: () -> Unit, modifier: Modifier = Modifier, shimmer: Float = 0f, clearance: Dp = 0.dp) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(30.dp)
-    val height = HorizonHeight + clearance
-    Box(modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
-        Ornament(Modifier.fillMaxWidth().height(height)) {
-            horizon(
-                androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height + 40.dp.toPx()),
-                p,
-                shimmer = shimmer
-            )
-        }
-        Row(
-            Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = clearance + 9.dp)
-                .heightIn(min = 52.dp)
-                .pressSink(source)
-                .focusRing(focused, shape)
-                .hairlineGlass(shape, p, tint = if (p.night) .55f else .86f, elevation = 12.dp)
-                .clip(shape)
-                .clickable(source, indication = null, role = Role.Button, onClickLabel = "打开叙说", onClick = onOpenChat)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(11.dp),
-        ) {
-            Ornament(Modifier.width(18.dp).height(18.dp)) {
-                aireCore(
-                    Offset(size.width / 2, size.height / 2),
-                    size.minDimension * .36f,
-                    p,
-                    spin = .5f,
-                    starAlpha = .9f,
-                    detail = .5f
-                )
-            }
-            IText("对 Aire 说…", t.body.copy(color = p.ink2), Modifier.weight(1f))
-            GlyphIcon(Glyph.Arrow, p.accent, size = 16.dp)
-        }
+internal fun HomeHorizon(modifier: Modifier = Modifier, clearance: Dp = 0.dp) {
+    val palette = Infoset.palette
+    Ornament(modifier.fillMaxWidth().height(HorizonHeight + clearance)) {
+        horizon(
+            androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height + 40.dp.toPx()),
+            palette,
+        )
     }
 }
 
-val HorizonHeight = 84.dp
+internal val HorizonHeight = 18.dp

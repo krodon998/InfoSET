@@ -68,7 +68,7 @@ internal class AtlasTransfer(
     val camera = UniverseCamera().also { it.applyPose(pose) }
     val progress = Animatable(if (fromSky) 0f else 1f)
     private val projection = ProjectionBuffer()
-    private val visible = BooleanArray(scene.starAtomIds.size)
+    private val projectedStars = HashMap<String, Int>()
     private val marks = linkedMapOf<AtlasAddress, Pair<LayoutCoordinates, Color>>()
     private var root: LayoutCoordinates? = null
     private var links: List<Link>? = null
@@ -90,7 +90,7 @@ internal class AtlasTransfer(
         for (i in projection.starOrder) {
             if (remaining <= 0) break
             if (projection.starVisible[i].toInt() != 0) {
-                visible[i] = true
+                projectedStars[scene.starAtomIds[i]] = i
                 remaining--
             }
         }
@@ -134,8 +134,7 @@ internal class AtlasTransfer(
                     ink,
                 )
             } else {
-                val star = scene.starAtomIds.indexOf(atomId)
-                if (star < 0 || !visible[star]) continue
+                val star = projectedStars[atomId] ?: continue
                 Link(
                     address,
                     Offset(projection.starX[star], projection.starY[star]),
@@ -204,10 +203,19 @@ internal class AtlasTransfer(
 /** An outgoing surface remains visible underneath, with no accessible or clickable overlay. */
 internal fun Modifier.atlasLayer(transfer: AtlasTransfer?, paper: Boolean, active: Boolean): Modifier {
     if (transfer == null) return this
-    if (!active) return zIndex(-1f).clearAndSetSemantics {}
-    return graphicsLayer {
-        val paperAlpha = window(transfer.progress.value, .12f, .88f)
-        alpha = if (paper) paperAlpha else 1f - paperAlpha
+    val order = if (active) this else zIndex(-1f).clearAndSetSemantics {}
+    return order.graphicsLayer {
+        // Keep the sky under the sheet through a reversal. The papers slide up into
+        // their places even when the current filter contains no stars to pair.
+        val amount = window(transfer.progress.value, .01f, .99f)
+        if (paper) {
+            alpha = amount
+            translationY = (1f - amount) * 26.dp.toPx()
+        } else {
+            scaleX = 1f + .065f * amount
+            scaleY = scaleX
+            alpha = 1f - amount
+        }
     }
 }
 
@@ -229,7 +237,7 @@ internal fun Modifier.atlasMark(address: AtlasAddress?, color: Color): Modifier 
 internal fun AtlasTransferOverlay(transfer: AtlasTransfer, toPaper: Boolean, onFinish: () -> Unit) {
     LaunchedEffect(transfer, toPaper) {
         val target = if (toPaper) 1f else 0f
-        val duration = (abs(target - transfer.progress.value) * InfosetMotion.LONG).roundToInt()
+        val duration = (abs(target - transfer.progress.value) * 320f).roundToInt()
         // The depth, light and paper windows each apply smoothstep. A linear playhead
         // gives exactly the same positions in both directions, including a mid-flight reversal.
         transfer.progress.animateTo(target, tween(duration, easing = LinearEasing))

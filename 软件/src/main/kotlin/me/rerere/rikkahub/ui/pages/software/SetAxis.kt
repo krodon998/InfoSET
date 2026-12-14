@@ -398,7 +398,20 @@ private fun ArmillaryInstrument(
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion
     val clock = rememberAmbientSeconds()
-    val progress by animateFloatAsState(if (expanded) 1f else 0f, tween(if (reduced) 0 else 320), label = "万象四环")
+    val pull = remember { mutableFloatStateOf(Float.NaN) }
+    val destination by rememberUpdatedState(setExpanded)
+    val currentExpanded by rememberUpdatedState(expanded)
+    val progress by animateFloatAsState(
+        if (pull.floatValue.isFinite()) {
+            pull.floatValue
+        } else if (expanded) {
+            1f
+        } else {
+            0f
+        },
+        if (reduced || pull.floatValue.isFinite()) snap() else tween(265, easing = InfosetMotion.Std),
+        label = "万象四环"
+    )
     BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
             contentDescription = "万象四环"
@@ -413,20 +426,34 @@ private fun ArmillaryInstrument(
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (down.position.x < edge || down.position.x > size.width - edge) return@awaitEachGesture
-                do {
-                    val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    val point = event.changes.singleOrNull() ?: break
-                    if (point.id != down.id || point.isConsumed) break
-                    val delta = point.position - down.position
-                    val dx = kotlin.math.abs(delta.x)
-                    val dy = kotlin.math.abs(delta.y)
-                    if (dx >= threshold && dx >= dy) break
-                    if (dy >= threshold && dy > dx * 1.5f) {
-                        point.consume()
-                        setExpanded(delta.y < 0)
-                        break
+                val start = currentExpanded
+                var grabbed = false
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val point = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (event.changes.size != 1 || point.isConsumed) {
+                            if (grabbed) point.consume()
+                            break
+                        }
+                        val delta = point.position - down.position
+                        val dx = kotlin.math.abs(delta.x)
+                        val dy = kotlin.math.abs(delta.y)
+                        if (!grabbed && dx >= threshold && dx >= dy) break
+                        if (!grabbed && dy > viewConfiguration.touchSlop && dy > dx * 1.5f) grabbed = true
+                        if (grabbed) {
+                            point.consume()
+                            val shift = -delta.y / (2f * threshold)
+                            if (!reduced) pull.floatValue = ((if (start) 1f else 0f) + shift).coerceIn(0f, 1f)
+                            if (!point.pressed && dy >= threshold && dy > dx && (delta.y < 0f) != start) {
+                                destination(delta.y < 0f)
+                            }
+                        }
+                        if (!point.pressed) break
                     }
-                } while (point.pressed)
+                } finally {
+                    pull.floatValue = Float.NaN
+                }
             }
         }) {
         val width = maxWidth
@@ -674,14 +701,9 @@ private fun ArmillaryInstrument(
                 Box(
                     Modifier.zIndex(1f).offset(x, y - rowStep / 2).width(labelWidth).height(rowStep)
                         .clickable(role = Role.Button, onClick = node.activate),
-                    contentAlignment = if (progress <
-                        .5f) {
-                        Alignment.Center
-                    } else if (right) {
-                        Alignment.CenterStart
-                    } else {
-                        Alignment.CenterEnd
-                    }
+                    // One centre for the painted label, its glass highlight and the hit target.
+                    // The leader still lands on the near edge for each alternating column.
+                    contentAlignment = Alignment.Center
                 ) {
                     IText(node.name, Infoset.type.body, color = palette.ink)
                 }

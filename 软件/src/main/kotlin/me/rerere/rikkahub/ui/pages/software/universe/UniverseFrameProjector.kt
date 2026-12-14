@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 internal class UniverseFrameProjector(
     scene: Scene,
     private val hitIndex: HitIndex,
+    private val passage: GalaxyPassage? = null,
 ) {
     private val projection =
         ProjectionBuffer(
@@ -35,6 +36,7 @@ internal class UniverseFrameProjector(
             targetZ = targetZ,
             out = projection,
         )
+        passage?.project(scene, width, height, projection)
         hitIndex.rebuild(
             width = width,
             height = height,

@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -58,6 +59,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
@@ -73,6 +75,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.thickSheet
 
@@ -210,6 +213,7 @@ private fun AtlasModeTabs(
     val t = Infoset.type
     val sky = mode == MemoryDisplayMode.SKY
     val transfer = LocalAtlasTransfer.current
+    val preview = remember { mutableFloatStateOf(Float.NaN) }
     val position by animateFloatAsState(
         if (sky) 1f else 0f,
         animationSpec = if (Infoset.env.atlasMotion) tween(InfosetMotion.MICRO, easing = InfosetMotion.Std) else snap(),
@@ -221,10 +225,15 @@ private fun AtlasModeTabs(
             .background(p.base.copy(alpha = .52f), shape)
             .hairlineGlass(shape, p, tint = if (p.night) .27f else .64f, elevation = 4.dp)
             .padding(horizontal = 3.dp)
+            .glassSelection(preview, 2) {
+                val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
+                if (mode != next) changeMode(next)
+            }
             .drawBehind {
-                // Read the existing reversible transition only during drawing.
-                val fraction = transfer?.let { 1f - it.progress.value } ?: position
-                val inset = 4.dp.toPx()
+                val held = preview.floatValue
+                val logical = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
+                val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - logical else logical
+                val inset = if (held.isFinite()) 2.dp.toPx() else 4.dp.toPx()
                 val w = size.width / 2f
                 val origin = Offset(w * fraction, inset)
                 val lens = Size(w, (size.height - 2f * inset).coerceAtLeast(0f))
@@ -264,7 +273,7 @@ private fun AtlasModeTabs(
                     role = Role.Tab
                 }
             } else {
-                Modifier.focusRing(focused).setPressFeedback(source)
+                Modifier.focusRing(focused, shape)
                     .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
             }
             Box(

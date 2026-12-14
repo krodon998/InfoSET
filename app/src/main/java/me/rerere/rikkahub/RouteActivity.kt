@@ -189,6 +189,7 @@ import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
 import me.rerere.rikkahub.ui.pages.software.MomentPage
 import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
+import me.rerere.rikkahub.ui.pages.software.ObservationRoute
 import me.rerere.rikkahub.ui.pages.software.SetAxis
 import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
 import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
@@ -198,6 +199,7 @@ import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
@@ -600,7 +602,7 @@ class RouteActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .semantics { testTagsAsResourceId = true }
-                            .background(MaterialTheme.colorScheme.background)
+                            .background(if (lowerFloor) NightPalette.base else MaterialTheme.colorScheme.background)
                     ) {
                         val provider = entryProvider<NavKey> {
                             entry<Screen.LockScreen>(
@@ -925,7 +927,7 @@ class RouteActivity : ComponentActivity() {
                             }
                             // Legacy SetCore route now lands on the real 星核 / Daddy Home surface.
                             entry<Screen.SetCore> {
-                                me.rerere.rikkahub.ui.pages.home.DaddyHomePage()
+                                ObservationRoute(inSet) { DaddyHomePage() }
                             }
                             entry<Screen.SetArmillary> {
                                 SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
@@ -1150,7 +1152,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.DaddyHome> {
-                                DaddyHomePage()
+                                ObservationRoute(inSet) { DaddyHomePage() }
                             }
 
                             entry<Screen.AssistantActivity> { route ->

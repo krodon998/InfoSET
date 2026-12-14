@@ -138,6 +138,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.chat.VoicePhase
 import me.rerere.rikkahub.ui.pages.chat.VoiceSessionState
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.aireCore
@@ -223,6 +224,8 @@ fun ChatInput(
     }
 
     // 底部渐变遮罩：从输入区顶部一直过渡到屏幕底部（键盘弹出时到键盘上沿），避免消息透到系统导航栏
+    // This surface ends above the floating Dock. An opaque gradient here cuts the wallpaper in two.
+    val floating = LocalSoftwareDockInset.current > 0.dp
     val scrimColor = MaterialTheme.colorScheme.background
     val imeInsets = WindowInsets.ime
     var fieldFocused by remember(state) { mutableStateOf(state.composerFocused) }
@@ -239,7 +242,11 @@ fun ChatInput(
         color = Color.Transparent,
         modifier = Modifier.drawWithCache {
             val brush = Brush.verticalGradient(
-                colors = listOf(scrimColor.copy(alpha = 0f), scrimColor),
+                colors = if (floating) {
+                    listOf(Color.Transparent, scrimColor.copy(alpha = .18f), Color.Transparent)
+                } else {
+                    listOf(scrimColor.copy(alpha = 0f), scrimColor)
+                },
                 startY = 0f,
                 endY = (size.height - imeInsets.getBottom(this)).coerceAtLeast(1f),
             )

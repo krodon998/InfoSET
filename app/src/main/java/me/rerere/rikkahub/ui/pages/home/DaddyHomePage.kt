@@ -32,6 +32,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -82,6 +83,7 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas
 import me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -207,7 +209,14 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+            val preview = remember(selectedTab) { mutableFloatStateOf(Float.NaN) }
+            val lit = preview.floatValue.takeIf { it.isFinite() }?.roundToInt() ?: selectedTab.ordinal
+            PrimaryTabRow(
+                selectedTabIndex = lit,
+                modifier = Modifier.glassSelection(preview, DaddyHomeTab.entries.size) { index ->
+                    selectedTab = DaddyHomeTab.entries[index]
+                }
+            ) {
                 DaddyHomeTab.entries.forEach { tab ->
                     Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
                 }

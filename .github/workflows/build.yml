@@ -1436,7 +1436,11 @@ jobs:
           matrix.journey == 'memory-p11-governance'
         run: |
           set -euo pipefail
-          Xvfb :97 -screen 0 1280x1600x24 -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
+          # Preallocate the largest surface before the activity starts. The journey
+          # still tests a live 720x1560 to 2000x1560 configuration change.
+          screen=1280x1600x24
+          if [[ "${{ matrix.journey }}" == wanxiang ]]; then screen=2048x1600x24; fi
+          Xvfb :97 -screen 0 "$screen" -nolisten tcp > "$RUNNER_TEMP/journey-xvfb.log" 2>&1 &
           display_pid=$!
           for attempt in {1..30}; do
             kill -0 "$display_pid" || { cat "$RUNNER_TEMP/journey-xvfb.log"; exit 1; }
@@ -1460,7 +1464,7 @@ jobs:
           cores: 2
           ram-size: 4096
           disable-animations: ${{ !startsWith(matrix.journey, 'branch-') }}
-          emulator-options: -no-snapshot -no-window -memory 4096 -skin 720x1560 -gpu ${{ env.JOURNEY_GPU || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
+          emulator-options: -no-snapshot -no-window -memory 4096 -skin ${{ matrix.journey == 'wanxiang' && '2000x1560' || '720x1560' }} -gpu ${{ env.JOURNEY_GPU || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none -camera-front none -feature -Vulkan
           script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
       - uses: actions/upload-artifact@v4
         if: always()

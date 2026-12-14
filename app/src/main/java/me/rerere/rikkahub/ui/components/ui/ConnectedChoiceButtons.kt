@@ -37,6 +37,7 @@ import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,9 +61,11 @@ import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import kotlin.math.abs
 import kotlin.math.round
+import kotlin.math.roundToInt
 
 // 单选用同一枚滑动透镜。点击目标保持等宽，文字和图标不随动效挤压。
 @Composable
@@ -89,9 +92,11 @@ fun <T> ConnectedChoiceButtons(
     ) {
         val stack = maxWidth < 60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f) * options.size
         val target = options.indexOf(selected)
+        val preview = remember(options, stack, selected) { mutableFloatStateOf(Float.NaN) }
+        val held = preview.floatValue
         val position = animateFloatAsState(
-            target.coerceAtLeast(0).toFloat(),
-            animationSpec = if (still) snap() else tween(190),
+            if (held.isFinite()) held else target.coerceAtLeast(0).toFloat(),
+            animationSpec = if (still || held.isFinite()) snap() else tween(165),
             label = "selection",
         )
         val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
@@ -115,6 +120,7 @@ fun <T> ConnectedChoiceButtons(
         }
         val cell: @Composable (T, Modifier) -> Unit = { option, bounds ->
             val active = option == selected
+            val lit = if (held.isFinite()) option == options[held.roundToInt()] else active
             val press = remember { MutableInteractionSource() }
             Row(
                 modifier = bounds
@@ -135,18 +141,23 @@ fun <T> ConnectedChoiceButtons(
             ) {
                 val ink = when {
                     stack && active -> colors.onPrimaryContainer
-                    active -> colors.primary
+                    lit -> colors.primary
                     else -> colors.onSurface
                 }
                 CompositionLocalProvider(LocalContentColor provides ink) {
-                    ProvideTextStyle(MaterialTheme.typography.labelLarge) { content(option, active) }
+                    ProvideTextStyle(MaterialTheme.typography.labelLarge) { content(option, lit) }
                 }
             }
         }
         if (stack) {
             Column { options.forEach { cell(it, Modifier.fillMaxWidth()) } }
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().glassSelection(preview, options.size) { index ->
+                    if (index != target) onSelect(options[index])
+                },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 options.forEach { cell(it, Modifier.weight(1f)) }
             }
         }

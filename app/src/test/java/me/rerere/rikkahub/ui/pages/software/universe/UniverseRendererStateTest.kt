@@ -110,6 +110,51 @@ class UniverseRendererStateTest {
         assertEquals(Offset(160f, 240f), overview.project())
     }
 
+    @Test
+    fun bothLayersAndHitIndexFollowOneAtomUntilTheLastFrameInBothDirections() {
+        val far = tinyScene().copy(starWorldX = floatArrayOf(-.41f), starDepthBias = floatArrayOf(.08f))
+        val near = far.copy(
+            localDisc = true,
+            mode = UniverseSceneMode.FOCUSED,
+            focusedGalaxyId = "g",
+            starWorldX = floatArrayOf(.36f),
+            starWorldY = floatArrayOf(.25f),
+            starDepthBias = floatArrayOf(0f),
+        )
+        for ((from, to) in listOf(far to near, near to far)) {
+            val a = UniverseCamera(0f, 0f)
+            val b = UniverseCamera(0f, 0f)
+            val bridge = GalaxyPassage(from, to, a, b, economical = false)
+            val hits = HitIndex()
+            val before = UniverseFrameProjector(from, HitIndex(), bridge)
+            val after = UniverseFrameProjector(to, hits, bridge)
+            var last = Float.NaN
+            repeat(101) { frame ->
+                bridge.progress = frame / 100f
+                val x = before.project(from, 320f, 480f, 48f, 0f, 0f, 1f, 0f, 0f, 0f)
+                val y = after.project(to, 320f, 480f, 48f, 0f, 0f, 1f, 0f, 0f, 0f)
+                assertEquals(x.starX[0], y.starX[0], .0001f)
+                assertEquals(x.starY[0], y.starY[0], .0001f)
+                assertEquals(0, hits.hitStar(y.starX[0], y.starY[0]))
+                if (frame == 100) assertEquals(last, y.starX[0], .15f)
+                last = y.starX[0]
+            }
+            assertEquals(0f, bridge.opacity, 0f)
+        }
+    }
+
+    @Test
+    fun missingOrReplacedAtomsDoNotInheritAPreviousPosition() {
+        val from = tinyScene()
+        for (to in listOf(from.copy(sourceVersion = 2L), from.copy(starAtomIds = arrayOf("b")))) {
+            val bridge = GalaxyPassage(from, to, UniverseCamera(), UniverseCamera(), economical = true)
+            val buffer = ProjectionBuffer(1)
+            buffer.starX[0] = 23f
+            bridge.project(to, 320f, 480f, buffer)
+            assertEquals(23f, buffer.starX[0], 0f)
+        }
+    }
+
     private fun tinyScene() =
         Scene(
             sourceVersion = 1L,

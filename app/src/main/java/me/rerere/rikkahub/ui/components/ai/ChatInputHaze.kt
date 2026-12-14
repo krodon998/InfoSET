@@ -12,9 +12,11 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.material3.Material3
 import dev.chrisbanes.haze.glass.GlassDefaults
+import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.GlassStyleScope
 import dev.chrisbanes.haze.glass.OpticalSizeValue
+import dev.chrisbanes.haze.glass.RefractionProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
@@ -46,27 +48,50 @@ internal fun Modifier.chatInputHaze(
     }
 }
 
+/** The composer fronts moving text. A lens or bubble only needs diffusion close to its rim. */
+internal enum class GlassSurface(val tint: Float, val diffusion: Float, val rim: Float, val displacement: Float) {
+    Composer(.30f, 16f, 0f, 0f),
+    Rail(.105f, 5.5f, 12f, 19f),
+    Lens(.045f, 1.6f, 10f, 25f),
+    Message(.085f, 3.8f, 8f, 13f),
+    Menu(.16f, 10f, 14f, 22f),
+}
+
 @Composable
 internal fun Modifier.chatSurfaceGlass(
     hazeState: HazeState,
     containerColor: Color,
     shape: RoundedCornerShape,
+    surface: GlassSurface = GlassSurface.Composer,
 ): Modifier {
     val darkMode = LocalDarkMode.current
-    val baseStyle = GlassStyle.material3(
+    val isInput = surface == GlassSurface.Composer
+    val baseStyle = (if (isInput) GlassStyle.regular else GlassStyle.clear).material3(
         containerColor = containerColor,
-        tint = containerColor.copy(alpha = 0.3f),
+        tint = containerColor.copy(alpha = surface.tint),
     )
     // 2.1.0 起样式按实例比较，记住它，避免每次重组都换一个新样式
-    val style = remember(baseStyle, darkMode, shape) {
+    val style = remember(baseStyle, darkMode, shape, surface) {
         baseStyle.then {
             appearanceResponse(dark = darkMode)
-            // Keep background text from competing with the input text.
-            optics {
-                copy(
-                    blurRadius = OpticalSizeValue.Fixed(16.dp),
-                    depth = OpticalSizeValue.Fixed(0.5f),
+            if (isInput) {
+                optics {
+                    copy(blurRadius = OpticalSizeValue.Fixed(16.dp), depth = OpticalSizeValue.Fixed(.5f))
+                }
+            } else {
+                optics(
+                    GlassOptics.clear.copy(
+                        blurRadius = OpticalSizeValue.Fixed(surface.diffusion.dp),
+                        refractionProfile = RefractionProfile.Edge(surface.rim.dp),
+                        refractionDisplacement = surface.displacement.dp,
+                        refractionStrength = if (surface == GlassSurface.Lens) .98f else .84f,
+                        refractionFoldStrength = if (surface == GlassSurface.Lens) .24f else .09f,
+                    )
                 )
+                specularIntensity(if (darkMode) .49f else .61f)
+                whitePoint(if (darkMode) -.16f else .075f)
+                ambientResponse(if (darkMode) .13f else .24f)
+                chromaticAberrationStrength(if (surface == GlassSurface.Lens) .06f else .028f)
             }
             shape(shape)
         }

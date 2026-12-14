@@ -150,9 +150,11 @@ fun HabitatScreen(
         }
     }
     val chrome = LocalHabitatNight.current
-    val below = depth > .5f
-    SideEffect { chrome?.value = below }
-    val ground = lerp(day.base, NightPalette.base, depth)
+    // The restored list has no measured items for the first composition of a back transition.
+    val measured by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.isNotEmpty() } }
+    val below = if (measured) depth > .5f else chrome?.value == true
+    SideEffect { if (measured) chrome?.value = below }
+    val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
     Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
         LazyColumn(Modifier.fillMaxSize().testTag(
             "software.habitat.floors"

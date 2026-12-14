@@ -599,8 +599,30 @@ class ConverterJourneyTest {
                 awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
                 activity.recreate()
                 awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
-                android.util.Log.i("ConverterJourney", "resize to navigation rail")
-                shell("wm size 2000x1560")
+                // The first semantic node can appear before the recreated window has focus.
+                compose.waitUntil(20_000) {
+                    var ready = false
+                    activity.onActivity { host ->
+                        val view = host.window.decorView
+                        ready = view.hasWindowFocus() && view.width == 720 && view.isLaidOut
+                    }
+                    ready
+                }
+                compose.waitForIdle()
+                val initialSize = shell("wm size")
+                android.util.Log.i("ConverterJourney", "resize to navigation rail from $initialSize")
+                val nativeWide = initialSize.lineSequence().any { it.trim() == "Physical size: 2000x1560" }
+                shell(if (nativeWide) "wm size reset" else "wm size 2000x1560")
+                android.util.Log.i("ConverterJourney", "display configured " + shell("wm size"))
+                compose.waitUntil(30_000) {
+                    var wide = false
+                    activity.onActivity { host ->
+                        val view = host.window.decorView
+                        wide = view.hasWindowFocus() && view.width == 2000 && view.isLaidOut
+                    }
+                    wide
+                }
+                android.util.Log.i("ConverterJourney", "wide decor focused")
                 awaitNode(hasTestTag("software.axis.rail"))
                 awaitNode(androidx.compose.ui.test.hasStateDescription("分离圆环"))
                 capture("wide-wanxiang-separated")

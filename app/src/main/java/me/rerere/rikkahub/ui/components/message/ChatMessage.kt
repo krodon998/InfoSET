@@ -122,6 +122,7 @@ import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
@@ -1011,11 +1012,11 @@ internal fun Modifier.liquidBubble(
     val accent = colors.primary
     val opacity = fill.alpha.coerceIn(0f, 1f)
     val backdrop = LocalBubbleBackdrop.current
+    var compact by remember { mutableStateOf(false) }
     val base = if (backdrop != null) {
-        var compact by remember { mutableStateOf(false) }
         val heightLimit = with(LocalDensity.current) { 320.dp.roundToPx() }
         val observed = onSizeChanged { compact = it.height in 1..heightLimit }
-        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape) else observed
+        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape, GlassSurface.Message) else observed
     } else {
         this
     }
@@ -1028,19 +1029,24 @@ internal fun Modifier.liquidBubble(
             1f to Color(0xFF7197F5).copy(alpha = .59f * opacity),
         )
     }
+    val veil = when {
+        backdrop != null && compact -> if (night) .29f else .22f
+        night -> .60f
+        else -> .46f
+    }
     return base
-        .background(fill.copy(alpha = opacity * if (night) .75f else .62f))
+        .background(fill.copy(alpha = opacity * veil))
         .drawWithCache {
             val height = size.height.coerceAtLeast(1f)
-            val rimDepth = minOf(18.dp.toPx(), height * .38f)
+            val rimDepth = minOf(9.dp.toPx(), height * .25f)
             val mist = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (night) .14f else .62f),
-                rimDepth / height to Color.White.copy(alpha = if (night) .025f else .10f),
+                0f to Color.White.copy(alpha = if (night) .19f else .49f),
+                rimDepth / height to Color.White.copy(alpha = if (night) .016f else .034f),
                 1f - rimDepth / height to accent.copy(alpha = .02f),
                 1f to accent.copy(alpha = .12f),
             )
             val glow = Brush.radialGradient(
-                listOf(Color(0xFF8EAFFF).copy(alpha = if (outgoing) .25f else .13f), Color.Transparent),
+                listOf(Color(0xFF8EAFFF).copy(alpha = if (outgoing) .19f else .085f), Color.Transparent),
                 center = Offset(if (outgoing) size.width else 0f, size.height),
                 radius = minOf(88.dp.toPx(), size.width.coerceAtLeast(1f)),
             )

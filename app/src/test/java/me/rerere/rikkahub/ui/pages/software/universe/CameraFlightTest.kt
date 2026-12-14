@@ -141,4 +141,20 @@ class CameraFlightTest {
         assertTrue(half.pose.yaw > 6.2f)
         assertTrue(half.pose.pitch < -6.2f)
     }
+
+    @Test
+    fun orbitalSweepRetracesTheSamePathAndStopsAtTheExactPose() {
+        val flight = CameraFlight(start, end, durationMs = 520, sweep = .115f)
+        val reverse = flight.reversed()
+        for (frame in 0..52) {
+            val a = flight.sample(frame * 10L).pose
+            val b = reverse.sample(520L - frame * 10L).pose
+            assertEquals(a.zoom, b.zoom, .0001f)
+            assertEquals(kotlin.math.sin(a.yaw), kotlin.math.sin(b.yaw), .0001f)
+            assertEquals(kotlin.math.cos(a.pitch), kotlin.math.cos(b.pitch), .0001f)
+        }
+        assertEquals(end, flight.sample(520L).pose)
+        assertEquals(start, reverse.sample(520L).pose)
+        assertEquals(end.zoom, flight.sample(519L).pose.zoom, .0001f)
+    }
 }

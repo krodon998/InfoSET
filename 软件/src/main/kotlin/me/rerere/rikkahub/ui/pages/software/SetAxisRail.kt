@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -50,6 +51,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.axisLensIndex
 import me.rerere.rikkahub.ui.pages.software.visual.dockPreview
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.math.abs
@@ -81,7 +83,6 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
         }
         select(tab)
     }
-    val commit by rememberUpdatedState<(SetAxis) -> Unit> { activate(it) }
     val frame = if (wide) {
         Modifier.testTag("software.axis.rail").width(128.dp).fillMaxHeight()
             .background(p.base).statusBarsPadding().navigationBarsPadding().padding(horizontal = 8.dp)
@@ -93,55 +94,17 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
         val step = if (wide) minOf(76.dp, maxHeight / count) else 60.dp
         val shape = RoundedCornerShape(if (wide) 28.dp else 30.dp)
         val mirrored = rtl && !wide
-        val gesture = if (wide) {
-            Modifier
-        } else {
-            Modifier.pointerInput(rtl, selected) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val first = axisLensIndex(down.position.x, size.width.toFloat(), count, rtl).roundToInt()
-                    var moved = false
-                    var cancelled = false
-                    drag.floatValue = first.toFloat()
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val point = change.position
-                            val delta = point - down.position
-                            val preview =
-                                dockPreview(point.x, point.y, size.width.toFloat(), size.height.toFloat(), count, rtl)
-                            if (event.changes.size > 1 || change.isConsumed || !preview.isFinite()) {
-                                cancelled = true
-                            }
-                            if (!moved && delta.getDistance() > viewConfiguration.touchSlop) {
-                                moved = true
-                                if (abs(delta.y) > abs(delta.x)) cancelled = true
-                            }
-                            // Let the accessible selectable handle normal taps. A scrub owns its
-                            // release, including when the user leaves the rail and comes back.
-                            if (moved || cancelled) change.consume()
-                            drag.floatValue = when {
-                                cancelled -> Float.NaN
-                                moved -> preview
-                                else -> first.toFloat()
-                            }
-                            if (!change.pressed) {
-                                if (moved && !cancelled) commit(SetAxis.entries[preview.roundToInt()])
-                                break
-                            }
-                        }
-                    } finally {
-                        drag.floatValue = Float.NaN
-                    }
-                }
-            }
-        }
+        val gesture = Modifier.glassSelection(drag, count, vertical = wide) { activate(SetAxis.entries[it]) }
+        val optical = !still && !wide && backdrop != null
         val rail = Modifier.fillMaxWidth().then(gesture).selectableGroup()
             .hairlineGlass(
                 shape,
                 p,
-                tint = if (p.night) .68f else .74f,
+                tint = when {
+                    optical -> if (p.night) .10f else .14f
+                    p.night -> .56f
+                    else -> .62f
+                },
                 elevation = if (still) 0.dp else 10.dp,
             )
         val sheen = Modifier.drawBehind {
@@ -151,9 +114,9 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             val w = if (wide) size.width else size.width / count
             val h = if (wide) size.height / count else size.height
             val surge = if (still) 0f else abs(at - at.roundToInt()) * 2f
-            val pad = 4.dp.toPx() - (held.value + pulse.value) * 2.5.dp.toPx()
-            val insetX = pad - if (wide) 0f else surge * 5.dp.toPx()
-            val insetY = pad - if (!wide) 0f else surge * 5.dp.toPx()
+            val pad = 3.dp.toPx() - (held.value + pulse.value) * 1.75.dp.toPx()
+            val insetX = pad - if (wide) 0f else surge * 4.dp.toPx()
+            val insetY = pad - if (!wide) 0f else surge * 4.dp.toPx()
             val lens = Size(w - 2f * insetX, h - 2f * insetY)
             if (lens.minDimension <= 0f) return@drawBehind
             val origin = if (wide) Offset(insetX, h * slot + insetY) else Offset(w * slot + insetX, insetY)
@@ -161,9 +124,9 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             val edge = origin + Offset(lens.width, lens.height)
             drawRoundRect(
                 Brush.linearGradient(listOf(
-                    p.accent.copy(alpha = if (p.night) .33f else .16f),
-                    p.glow.copy(alpha = if (p.night) .14f else .39f),
-                    p.accent.copy(alpha = .22f)
+                    p.accent.copy(alpha = if (p.night) .24f else .105f),
+                    p.glow.copy(alpha = if (p.night) .08f else .16f),
+                    p.accent.copy(alpha = .155f)
                 ), origin, edge),
                 origin,
                 lens,
@@ -227,18 +190,23 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             val slotWidth = maxWidth / count
             Box(rail.height(step)) {
                 if (backdrop != null && !still) {
-                    // This is a sibling of the five targets. It samples only the page behind
-                    // the Dock, never the labels, and moves in layout space to update sampling.
+                    // Both siblings sample the page directly. Sampling a blurred rail again
+                    // would erase detail in the moving lens and ghost the labels.
                     CompositionLocalProvider(LocalDarkMode provides p.night) {
+                        Box(
+                            Modifier.matchParentSize().clip(shape)
+                                .chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Rail)
+                        )
                         Box(
                             Modifier.offset {
                                 val at = position.value.coerceIn(0f, count - 1f)
                                 IntOffset((slotWidth.toPx() * at).roundToInt(), 0)
                             }.width(slotWidth).height(step).padding(3.dp).graphicsLayer {
                                 val travel = abs(position.value - position.value.roundToInt()) * 2f
-                                scaleX = 1f + .065f * held.value + .13f * travel
-                                scaleY = 1f + .065f * held.value - .04f * travel
-                            }.clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape)
+                                val push = (held.value + pulse.value) * 1.75.dp.toPx()
+                                scaleX = 1f + (push + 4.dp.toPx() * travel) * 2f / size.width.coerceAtLeast(1f)
+                                scaleY = 1f + push * 2f / size.height.coerceAtLeast(1f)
+                            }.clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
                         )
                     }
                 }
@@ -264,6 +232,9 @@ private fun AxisItem(
 ) {
     val p = if (selected == SetAxis.CORE && LocalHabitatNight.current?.value == true) NightPalette else Infoset.palette
     val current = selected == tab
+    val highlighted by remember(position, tab) {
+        derivedStateOf { position.value.roundToInt() == tab.ordinal }
+    }
     val glyph = when (tab) {
         SetAxis.HOME -> Glyph.Core
         SetAxis.CHAT -> Glyph.River
@@ -272,7 +243,7 @@ private fun AxisItem(
         SetAxis.ARMILLARY -> Glyph.Star
     }
     val label = if (compact && tab == SetAxis.MEMORY) "记忆" else tab.label
-    val color = if (current) p.accent else p.ink2
+    val color = if (highlighted) p.accent else p.ink2
     val large = Infoset.env.fontScale > 1.5f
     Column(
         modifier.testTag("software.axis." + tab.name.lowercase())
@@ -293,7 +264,7 @@ private fun AxisItem(
                 scaleX = 1f + emphasis * .12f
                 scaleY = scaleX
                 translationY = -emphasis * .75.dp.toPx()
-            }, size = 21.dp, filled = current)
+            }, size = 21.dp, filled = highlighted)
         }
         IText(
             label,
@@ -301,7 +272,7 @@ private fun AxisItem(
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
                 letterSpacing = 0.sp,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
                 textAlign = TextAlign.Center,
             ),
             color = color,

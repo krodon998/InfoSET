@@ -164,16 +164,17 @@ internal fun CatalogueFilter(
     )
     Box(
         Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-            .pressSink(source).focusRing(focus, RoundedCornerShape(50))
             .selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
             .testTag("memory.archive.filter/${filter.name.lowercase()}")
+            // Reserve the full 48 dp target. Focus, press and selection share the inset capsule.
+            .padding(vertical = 5.dp)
+            .pressSink(source).focusRing(focus, RoundedCornerShape(50))
             .drawBehind {
                 if (fill > 0f) {
-                    val y = 5.dp.toPx()
-                    val height = size.height - y * 2
+                    val height = size.height
                     val edge = CornerRadius(height * .5f)
                     val bounds = Size(size.width, height)
-                    val pos = Offset(0f, y)
+                    val pos = Offset.Zero
                     drawRoundRect(p.accent.copy(alpha = if (p.night) .18f else .09f), pos, bounds, edge, alpha = fill)
                     drawRoundRect(
                         p.accent.copy(alpha = .22f),
@@ -184,7 +185,7 @@ internal fun CatalogueFilter(
                         style = Stroke(.75.dp.toPx())
                     )
                 }
-            }.padding(horizontal = 12.dp, vertical = 9.dp),
+            }.padding(horizontal = 12.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         IText(archiveFilterLabel(filter), Infoset.type.label, color = if (selected) p.accent else p.ink2)

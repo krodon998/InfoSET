@@ -3,7 +3,9 @@
 package me.rerere.rikkahub.ui.pages.home
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,8 +38,8 @@ import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
-import me.rerere.rikkahub.ui.pages.software.visual.PrimaryCapsule
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import org.koin.compose.koinInject
 
 /**
@@ -344,27 +348,34 @@ internal fun ProtectedVaultReader(
                 val palette = Infoset.palette
                 val type = Infoset.type
                 Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = palette.sheet,
+                    shape = RoundedCornerShape(32.dp),
+                    color = palette.paper,
                     border = BorderStroke(
                         1.dp,
-                        Brush.linearGradient(listOf(palette.gold.copy(alpha = .60f), palette.lineFaint, palette.line2)),
+                        Brush.linearGradient(listOf(
+                            palette.ink.copy(alpha = .40f),
+                            palette.ink.copy(alpha = .06f),
+                            palette.gold.copy(alpha = .26f)
+                        )),
                     ),
                 ) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(max = 580.dp)
-                            .background(Brush.verticalGradient(listOf(palette.ice.copy(alpha = .45f), palette.paper)))
-                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                            .background(Brush.verticalGradient(listOf(
+                                Color(0xFF1D2028),
+                                Color(0xFF101218),
+                                Color(0xFF090B10)
+                            )))
+                            .padding(horizontal = 22.dp, vertical = 12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            IText("Vault", type.script, color = palette.gold)
+                            IText("Vault", type.script, color = palette.ink2)
                             QuietAction("返回", onClose, color = palette.ink)
                         }
-                        HorizontalDivider(color = palette.line)
                         Column(
                             Modifier.weight(1f, fill = false).fillMaxWidth()
                                 .verticalScroll(rememberScrollState()).padding(vertical = 18.dp),
@@ -372,7 +383,17 @@ internal fun ProtectedVaultReader(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             if (!reading) {
-                                GlyphIcon(Glyph.Seal, palette.gold, size = 36.dp)
+                                Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
+                                    Canvas(Modifier.fillMaxSize()) {
+                                        drawCircle(
+                                            Brush.radialGradient(listOf(palette.gold.copy(.17f), Color.Transparent))
+                                        )
+                                        val radius = size.minDimension * .42f
+                                        drawCircle(palette.gold.copy(.37f), radius, style = Stroke(.75.dp.toPx()))
+                                        drawCircle(palette.gold.copy(.14f), radius * .82f, style = Stroke(.6.dp.toPx()))
+                                    }
+                                    GlyphIcon(Glyph.Seal, palette.gold, size = 26.dp)
+                                }
                                 IText("Aire 的私密记录", type.section.copy(textAlign = TextAlign.Center))
                             }
                             when {
@@ -403,7 +424,7 @@ internal fun ProtectedVaultReader(
                                 }
                                 validGrant != null -> {
                                     IText(if (failed) "读取失败，请重试。" else "已获准阅读一条记录", type.bodySmall)
-                                    PrimaryCapsule(
+                                    VaultAction(
                                         label = "阅读获准的记录",
                                         onClick = {
                                             failed = false
@@ -417,10 +438,10 @@ internal fun ProtectedVaultReader(
                                         busy -> "请在授权页确认本次阅读。"
                                         failed -> "未获得授权，可重新申请。"
                                         grant != null -> "本次授权已到期，请重新申请。"
-                                        else -> "本次只申请一条，获准后再打开正文。"
+                                        else -> "获准后，你可以打开这一条记录。"
                                     }
-                                    IText(hint, type.bodySmall.copy(textAlign = TextAlign.Center))
-                                    PrimaryCapsule(
+                                    IText(hint, type.bodySmall.copy(textAlign = TextAlign.Center), color = palette.ink2)
+                                    VaultAction(
                                         label = if (busy) "等待授权…" else "申请阅读一条记录",
                                         enabled = !busy,
                                         modifier = Modifier.fillMaxWidth(),
@@ -479,3 +500,40 @@ internal fun vaultWindowPolicy(
     } else {
         SecureFlagPolicy.SecureOn
     }
+
+@Composable
+private fun VaultAction(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val palette = Infoset.palette
+    val press = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(26.dp)
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = press,
+        modifier = modifier.padding(top = 8.dp).pressSink(press),
+        color = Color.Transparent,
+        contentColor = palette.ink,
+        shape = shape,
+        border = BorderStroke(
+            .9.dp,
+            Brush.linearGradient(listOf(palette.gold.copy(.66f), palette.ink.copy(.16f), palette.gold.copy(.32f)))
+        )
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                .background(Brush.verticalGradient(listOf(palette.gold.copy(.14f), palette.gold.copy(.045f))))
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+        ) {
+            if (!enabled) CircularProgressIndicator(Modifier.size(16.dp), color = palette.gold, strokeWidth = 1.4.dp)
+            IText(label, Infoset.type.action, Modifier.weight(1f, fill = false), color = palette.ink)
+            if (enabled) GlyphIcon(Glyph.Arrow, palette.gold, size = 16.dp)
+        }
+    }
+}

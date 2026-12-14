@@ -276,7 +276,7 @@ fun InfosetHomeScreen(
             }
         }
         if (showHorizon) {
-            HorizonDock(onOpenChat, Modifier.align(Alignment.BottomCenter), clearance = bottomInset)
+            HomeHorizon(Modifier.align(Alignment.BottomCenter), clearance = bottomInset)
         }
         if (composer.composing) {
             MomentComposerFullScreen(

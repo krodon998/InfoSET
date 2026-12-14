@@ -124,11 +124,24 @@ internal fun SoftwareRouteTheme(
             motionScheme = if (enabled) MotionScheme.standard() else MaterialTheme.motionScheme,
         ) {
             val indication = if (enabled) {
-                GlassPress(systemReducedMotion(), palette.accent, lift = false)
+                GlassPress(systemReducedMotion() || dockPowerLimited(), palette.accent)
             } else {
                 LocalIndication.current
             }
             CompositionLocalProvider(LocalIndication provides indication, content = content)
         }
+    }
+}
+
+/** The departing core stays dark while its parent already owns the next route's theme and bars. */
+@Composable
+internal fun ObservationRoute(enabled: Boolean, content: @Composable () -> Unit) {
+    if (enabled) {
+        val colors = remember { NightPalette.controlColors() }
+        CompositionLocalProvider(LocalDarkMode provides true) {
+            MaterialTheme(colorScheme = colors, content = content)
+        }
+    } else {
+        content()
     }
 }
