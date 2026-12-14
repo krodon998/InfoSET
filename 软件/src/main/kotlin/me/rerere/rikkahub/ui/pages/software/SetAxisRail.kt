@@ -219,7 +219,13 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                                 val push = (held.value + pulse.value) * 1.75.dp.toPx()
                                 scaleX = 1f + (push + 4.dp.toPx() * travel) * 2f / size.width.coerceAtLeast(1f)
                                 scaleY = 1f + push * 2f / size.height.coerceAtLeast(1f)
-                            }.clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
+                            }.clip(shape).chatSurfaceGlass(
+                                backdrop,
+                                p.sheet,
+                                shape,
+                                GlassSurface.Lens,
+                                lensPressed = dragging
+                            )
                         )
                     }
                 }

@@ -3,6 +3,8 @@ package me.rerere.rikkahub.ui.pages.setting
 import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,22 +23,32 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
 import me.rerere.rikkahub.data.datastore.DisplaySetting
-import me.rerere.rikkahub.data.datastore.GlassLab
 import me.rerere.rikkahub.data.datastore.GlassRecipe
 import me.rerere.rikkahub.data.datastore.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.message.LocalBubbleBackdrop
+import me.rerere.rikkahub.ui.components.message.branchBubbleFill
+import me.rerere.rikkahub.ui.components.message.chatBubbleShape
 import me.rerere.rikkahub.ui.components.message.liquidBubble
+import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.math.roundToInt
 
 private val GlassSurface.label: String
@@ -59,6 +71,7 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
     var lab by remember { mutableStateOf(display.glassLab) }
     var surface by remember { mutableStateOf(GlassSurface.Message) }
     var menu by remember { mutableStateOf(false) }
+    var outgoing by remember { mutableStateOf(false) }
     val recipe = lab.resolve(surface)
     val optical = Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()
     Dialog(onDismissRequest = { open = false }) {
@@ -79,10 +92,25 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
                     }
                 }
                 val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 440
-                LabSample(surface, recipe, optical, display.bubbleOpacity, short)
+                key(surface) { LabSample(surface, recipe, optical, display.bubbleOpacity, short, outgoing) }
                 key(surface) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        if (!optical) Text("当前预览显示静态光边", style = MaterialTheme.typography.labelMedium)
+                        if (surface == GlassSurface.Message) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (optical) "拖动气泡看折射" else "拖动气泡看光边",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                TextButton(
+                                    modifier = Modifier.testTag("settings.glass.speaker"),
+                                    onClick = { outgoing = !outgoing },
+                                ) { Text(if (outgoing) "预览对方" else "预览自己") }
+                            }
+                        }
+                        if (!optical) {
+                            Text("当前预览显示静态光边", style = MaterialTheme.typography.labelMedium)
+                        }
                         if (surface == GlassSurface.Composer || surface == GlassSurface.Menu) {
                             val linked = if (surface == GlassSurface.Composer) lab.matchComposer else lab.menu == null
                             TextButton(onClick = {
@@ -107,6 +135,12 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
                         LabDial("边缘回折", recipe.fold) { adjust(recipe.copy(fold = it)) }
                         LabDial("高光", recipe.light) { adjust(recipe.copy(light = it)) }
                         LabDial("色散", recipe.dispersion, .22f) { adjust(recipe.copy(dispersion = it)) }
+                        LabDial("饱和度", recipe.saturation, 2f) { adjust(recipe.copy(saturation = it)) }
+                        if (LocalDarkMode.current) {
+                            Text("深色下隐藏边缘阴影，保留浅色设置", style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            LabDial("边缘阴影", recipe.edgeShadow, .5f) { adjust(recipe.copy(edgeShadow = it)) }
+                        }
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -156,12 +190,45 @@ private fun LabSample(
     optical: Boolean,
     opacity: Float,
     short: Boolean,
+    outgoing: Boolean,
 ) {
     val background = rememberHazeState()
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(if (surface == GlassSurface.Message) 20.dp else 32.dp)
+    val message = surface == GlassSurface.Message
+    val role = if (outgoing) MessageRole.USER else MessageRole.ASSISTANT
+    val shape = if (message) chatBubbleShape(role, restingBubbleCorner()) else RoundedCornerShape(50)
+    var frame by remember { mutableStateOf(IntSize.Zero) }
+    var piece by remember { mutableStateOf(IntSize.Zero) }
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    var held by remember { mutableStateOf(false) }
+
+    // Clamp again during placement when font, preview role or window size changes.
+    fun clamp(at: Offset): Offset {
+        val dx = (frame.width - piece.width).coerceAtLeast(0) * .5f
+        val dy = (frame.height - piece.height).coerceAtLeast(0) * .5f
+        return Offset(at.x.coerceIn(-dx, dx), at.y.coerceIn(-dy, dy))
+    }
     Box(
-        Modifier.fillMaxWidth().height(if (short) 64.dp else 112.dp).clip(RoundedCornerShape(18.dp)),
+        Modifier.fillMaxWidth().height(if (short) 64.dp else 128.dp).clip(RoundedCornerShape(18.dp))
+            .testTag("settings.glass.preview")
+            .onSizeChanged { frame = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val finger = awaitFirstDown()
+                    held = true
+                    try {
+                        while (true) {
+                            val touches = awaitPointerEvent().changes
+                            val change = touches.singleOrNull() ?: break
+                            if (change.id != finger.id || !change.pressed || change.isConsumed) break
+                            drag = clamp(clamp(drag) + change.positionChange())
+                            change.consume()
+                        }
+                    } finally {
+                        held = false
+                    }
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.matchParentSize().then(if (optical) Modifier.hazeSource(background) else Modifier)) {
@@ -177,14 +244,31 @@ private fun LabSample(
         }
         CompositionLocalProvider(LocalBubbleBackdrop provides if (optical) background else null) {
             val body = when {
-                surface == GlassSurface.Message ->
-                    Modifier.liquidBubble(shape, colors.surface.copy(alpha = opacity), false, recipe)
-                optical -> Modifier.chatSurfaceGlass(background, colors.surface, shape, surface, recipe)
+                message -> Modifier.liquidBubble(shape, branchBubbleFill(role, opacity), outgoing, recipe)
+                optical -> Modifier.chatSurfaceGlass(
+                    background,
+                    colors.surface,
+                    shape,
+                    surface,
+                    recipe,
+                    lensPressed = held
+                )
                 else -> Modifier.background(colors.surface.copy(alpha = .35f + recipe.tint * .7f), shape)
             }
+            val sample = when {
+                !message -> "按住拖动"
+                outgoing -> "一起看星星吧。"
+                else -> "今晚的星星很亮。"
+            }
             Text(
-                if (surface == GlassSurface.Message) "今晚的星星很亮。" else surface.label,
-                Modifier.clip(shape).then(body).padding(horizontal = 22.dp, vertical = 12.dp),
+                sample,
+                Modifier.onSizeChanged { piece = it }.absoluteOffset {
+                    val point = clamp(drag)
+                    IntOffset(point.x.roundToInt(), point.y.roundToInt())
+                }.testTag("settings.glass.piece")
+                    .clip(shape).then(body).padding(horizontal = 16.dp, vertical = 10.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 color = colors.onSurface,
             )
         }

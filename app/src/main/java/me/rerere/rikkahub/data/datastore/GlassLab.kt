@@ -13,6 +13,8 @@ data class GlassRecipe(
     val fold: Float = .075f,
     val light: Float = .56f,
     val dispersion: Float = .024f,
+    val saturation: Float = 1.3f,
+    val edgeShadow: Float = .1f,
 ) {
     fun bounded() = copy(
         tint = tint.limit(.7f),
@@ -23,7 +25,25 @@ data class GlassRecipe(
         fold = fold.limit(1f),
         light = light.limit(1f),
         dispersion = dispersion.limit(.22f),
+        saturation = saturation.limit(2f),
+        edgeShadow = edgeShadow.limit(.5f),
     )
+
+    // A held lens bends more of the same backdrop. Zeroed controls stay off.
+    // The transient values never enter DisplaySetting.
+    internal fun pressedLens(pressure: Float): GlassRecipe {
+        val t = pressure.limit(1f)
+        if (t == 0f) return this
+        return copy(
+            tint = tint * (1f - .38f * t),
+            blur = blur * (1f - .55f * t),
+            displacement = displacement * (1f + .32f * t),
+            light = light * (1f + .24f * t),
+            dispersion = dispersion * (1f + .36f * t),
+        ).bounded()
+    }
+
+    internal fun shadowFor(dark: Boolean): Float = if (dark) 0f else edgeShadow
 
     private fun Float.limit(high: Float, low: Float = 0f) = if (isFinite()) coerceIn(low, high) else low
 }

@@ -23,3 +23,16 @@
 - 光学和控件参考 [Liquid Glass Room](https://github.com/Vuslat-Y/liquid-glass-room/tree/56c16c52) 与 [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass/tree/ce60ac15)。使用现有 Compose 和 Haze，沿用应用的显示设置保存外观。没有增加外部服务、后台采集或网络依赖。
 - 叙说和设置的共用组件也由 InfoOS 复测。软件手机壳的输入框跟随以浮动底栏为条件。排序仍用原窗口顺序，档案范围为读取限制，既有授权、工具、原文、星系成员、回忆和备份协议保持不变。
 - 本地使用隔离的 Kotlin / Compose 编译及 50 项 JVM 检查，包含跨星系成员、筛选、光学参数、手势、镜头、星点投影和命中。新设备旅程另验单星系往返、更多菜单和折叠筛选。完整 Android 构建、模拟器和真机结果分别记录。
+
+## .1173 发布后的改动，留到下一版复测
+
+[.1173 的签名包](https://github.com/krodon998/InfoSET/releases/tag/v0.1.0-preview.1173-rc.1)对应 [566d9cb7](https://github.com/krodon998/InfoSET/commit/566d9cb767e1add53cab040ab5c85296a8732e5e)。[签名 #22 和模拟器覆盖升级](https://github.com/krodon998/InfoSET/actions/runs/49232428111)通过。[源码 #1173](https://github.com/krodon998/InfoSET/actions/runs/49232260866) 的记忆模块设备测试通过，聊天抽屉的资源读取未通过 Android Lint。下表的改动仅在后续提交中，.1173 仍为八项参数。
+
+| 位置 | 操作 | 预期 |
+| --- | --- | --- |
+| 玻璃实验室 · 叙说气泡 | 把预览气泡拖过条纹和彩色圆，点「预览自己」再切回对方。先试柔雾并取消，再试清透并应用 | 拖动和换人仅改变预览。双方使用各自的颜色与圆角。取消再进保持原设置，应用一次后两侧共用所调材质。长消息仍保留静态光边 |
+| 玻璃实验室 · 五种材质 | 在原八项基础上调饱和度和边缘阴影，切深色再切回。用有纹路的壁纸对照底栏、输入框和菜单 | 玻璃中部和边缘看到同一层模糊后的背景。深色下暂停边缘阴影，切回浅色恢复。输入框和菜单默认跟随底栏 |
+| 透镜 · 底栏、档案与星图 | 按住透镜，来回滑过几个目标，再松手或拖出 | 按下时底图更清晰、边缘弯折增强，松开恢复原参数。关闭的光效保持关闭。减动效和节电仍可选中 |
+| 聊天抽屉 · 文件夹 | 文件夹有正在生成的对话时尝试删除，再切换应用语言核对提示 | 仍拒绝删除，警告随当前语言显示 |
+
+玻璃实验室参考 [Cleos 的可拖动标本](https://github.com/jqzhang921-sudo/cleos/blob/70b8f717cb0a9f04c1cdc22650ddf19eb84847ce/app/src/main/java/com/cleo/cleos/ui/lab/GlassLabScreen.kt)和[材质、透镜响应](https://github.com/jqzhang921-sudo/cleos/tree/70b8f717cb0a9f04c1cdc22650ddf19eb84847ce/app/src/main/java/com/cleo/cleos/glass)。沿用 InfoSET 的 Compose、Haze 和 DisplaySetting。InfoOS 一起复测共用气泡、设置与文件夹提示。视觉偏好留在设备本地，文件夹删除仍走原服务与生成保护，Aire 工具和授权范围不变。

@@ -23,17 +23,21 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.pages.setting.GlassLabEntry
 import me.rerere.rikkahub.ui.pages.software.AxisRail
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.SetAxis
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -42,6 +46,41 @@ import org.junit.Test
 class SettingsControlsTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun glassSampleMovesAndChangesSpeakerWithoutSavingUntilApply() {
+        val original = DisplaySetting(liquidGlassBubbles = false)
+        val saved = mutableListOf<DisplaySetting>()
+        compose.setContent {
+            CompositionLocalProvider(LocalDarkMode provides false, LocalSoftwareSurface provides true) {
+                MaterialTheme { GlassLabEntry(original) { saved.add(it) } }
+            }
+        }
+        val entry = compose.onNodeWithTag("settings.glass.lab")
+        entry.performClick()
+        val piece = compose.onNodeWithTag("settings.glass.piece")
+        val start = piece.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val frame = compose.onNodeWithTag("settings.glass.preview")
+        frame.performTouchInput { swipe(center, Offset(width - 1f, center.y), 270L) }
+        val moved = piece.fetchSemanticsNode().boundsInRoot
+        assertTrue(moved.left > start.left)
+        assertTrue(moved.right <= frame.fetchSemanticsNode().boundsInRoot.right + 1f)
+        compose.onNodeWithTag("settings.glass.speaker").performScrollTo().performClick()
+        compose.onNodeWithText("一起看星星吧。").assertIsDisplayed()
+        compose.onNodeWithText("柔雾").performScrollTo().performClick()
+        compose.onNodeWithText("取消").performClick()
+        compose.runOnIdle { assertTrue(saved.isEmpty()) }
+        entry.performClick()
+        compose.onNodeWithText("应用").assertIsNotEnabled()
+        compose.onNodeWithText("清透").performScrollTo().performClick()
+        compose.onNodeWithText("应用").performClick()
+        compose.runOnIdle {
+            val updated = saved.single()
+            assertTrue(updated.liquidGlassBubbles)
+            assertEquals(original.glassLab.rail, updated.glassLab.rail)
+            assertEquals(1.5f, updated.glassLab.message.blur, 0f)
+        }
+    }
 
     @Test
     fun thumbAndLabelEachToggleOnceAndRespectDisabledState() {

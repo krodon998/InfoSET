@@ -1018,7 +1018,17 @@ internal fun Modifier.liquidBubble(
     val base = if (backdrop != null) {
         val heightLimit = with(LocalDensity.current) { 320.dp.roundToPx() }
         val observed = onSizeChanged { compact = it.height in 1..heightLimit }
-        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape, GlassSurface.Message, recipe) else observed
+        if (compact) {
+            observed.chatSurfaceGlass(
+                backdrop,
+                fill,
+                shape,
+                GlassSurface.Message,
+                recipe.copy(tint = recipe.tint * opacity),
+            )
+        } else {
+            observed
+        }
     } else {
         this
     }
@@ -1026,13 +1036,14 @@ internal fun Modifier.liquidBubble(
     val rim = remember(glint, opacity, accent) {
         Brush.linearGradient(
             0f to Color.White.copy(alpha = glint * opacity),
-            .30f to accent.copy(alpha = .16f * opacity),
-            .56f to Color.White.copy(alpha = glint * .8f * opacity),
-            1f to Color(0xFF7197F5).copy(alpha = .59f * opacity),
+            .30f to accent.copy(alpha = glint * .12f * opacity),
+            .62f to Color.White.copy(alpha = glint * .21f * opacity),
+            1f to accent.copy(alpha = glint * .61f * opacity),
         )
     }
     val veil = if (backdrop != null && compact) {
-        recipe.tint * .58f
+        // The optical layer already applied the chosen tint.
+        0f
     } else {
         (recipe.tint + if (night) .34f else .25f).coerceAtMost(.88f)
     }
@@ -1042,7 +1053,7 @@ internal fun Modifier.liquidBubble(
             val height = size.height.coerceAtLeast(1f)
             val rimDepth = minOf(recipe.rim.dp.toPx(), height * .32f)
             val mist = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (night) .19f else .49f),
+                0f to Color.White.copy(alpha = if (night) .12f else .24f),
                 rimDepth / height to Color.White.copy(alpha = if (night) .016f else .034f),
                 1f - rimDepth / height to accent.copy(alpha = .02f),
                 1f to accent.copy(alpha = .12f),

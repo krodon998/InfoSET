@@ -259,7 +259,13 @@ private fun AtlasModeTabs(
                     }.fillMaxHeight().width(
                         tabWidth
                     ).padding(vertical = if (preview.floatValue.isFinite()) 2.dp else 4.dp)
-                        .clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
+                        .clip(shape).chatSurfaceGlass(
+                            backdrop,
+                            p.sheet,
+                            shape,
+                            GlassSurface.Lens,
+                            lensPressed = preview.floatValue.isFinite() && Infoset.env.atlasMotion,
+                        )
                 )
             }
         }

@@ -1,8 +1,12 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -14,7 +18,6 @@ import dev.chrisbanes.haze.blur.material3.Material3
 import dev.chrisbanes.haze.glass.GlassDefaults
 import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.GlassStyleScope
 import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.RefractionProfile
 import dev.chrisbanes.haze.glass.hazeGlass
@@ -59,32 +62,46 @@ internal fun Modifier.chatSurfaceGlass(
     shape: RoundedCornerShape,
     surface: GlassSurface = GlassSurface.Composer,
     recipe: GlassRecipe = LocalSettings.current.displaySetting.glassLab.resolve(surface),
+    lensPressed: Boolean = false,
 ): Modifier {
     val darkMode = LocalDarkMode.current
+    val glass = if (surface == GlassSurface.Lens) {
+        val pressure by animateFloatAsState(
+            if (lensPressed) 1f else 0f,
+            animationSpec = tween(if (lensPressed) 105 else 185),
+            label = "Glass lens pressure",
+        )
+        recipe.pressedLens(pressure)
+    } else {
+        recipe
+    }
     val baseStyle = GlassStyle.clear.material3(
         containerColor = containerColor,
-        tint = containerColor.copy(alpha = recipe.tint),
+        tint = containerColor.copy(alpha = glass.tint),
     )
-    val style = remember(baseStyle, darkMode, shape, recipe) {
+    val style = remember(baseStyle, darkMode, shape, glass) {
         baseStyle.then {
-            appearanceResponse(dark = darkMode)
-            // Refract a single diffused source. Fade the sharp secondary pass out as
-            // diffusion increases so the edge never cuts a clear hole in a frosted pane.
+            // One diffused source for the centre and rim prevents a sharp band
+            // around a blurred pane. Preserve the light theme's shadow dial at night.
+            contrast(if (darkMode) .08f else GlassDefaults.contrast)
+            chromaMultiplier(glass.saturation)
+            edgeShadow(Color.Black.copy(alpha = glass.shadowFor(darkMode)))
+            lightPosition(Alignment.TopStart)
             optics(
                 GlassOptics.clear.copy(
-                    blurRadius = OpticalSizeValue.Fixed(recipe.blur.dp),
-                    refractionProfile = RefractionProfile.Edge(recipe.rim.dp),
-                    refractionDisplacement = recipe.displacement.dp,
-                    refractionStrength = recipe.refraction,
-                    refractionFoldStrength = recipe.fold,
-                    refractionDetailIntensity = .28f / (1f + recipe.blur),
+                    blurRadius = OpticalSizeValue.Fixed(glass.blur.dp),
+                    refractionProfile = RefractionProfile.Edge(glass.rim.dp),
+                    refractionDisplacement = glass.displacement.dp,
+                    refractionStrength = glass.refraction,
+                    refractionFoldStrength = glass.fold,
+                    refractionDetailIntensity = 0f,
                 )
             )
-            edgeSoftness(1.4.dp)
-            specularIntensity(recipe.light * if (darkMode) .86f else 1f)
+            edgeSoftness(1.15.dp)
+            specularIntensity(glass.light * if (darkMode) .86f else 1f)
             whitePoint(if (darkMode) -.16f else .04f)
             ambientResponse(if (darkMode) .13f else .21f)
-            chromaticAberrationStrength(recipe.dispersion)
+            chromaticAberrationStrength(glass.dispersion)
             shape(shape)
         }
     }
@@ -92,24 +109,4 @@ internal fun Modifier.chatSurfaceGlass(
         input = HazeInput.Sources(hazeState),
         style = style,
     )
-}
-
-// Haze 按系统夜间模式选玻璃的明暗预设，应用内单独设置主题时会选错（深色主题下被提亮发白），
-// 所以按应用主题显式写入。深色数值对应库里 internal 的 GlassStyle.regularDark。
-private fun GlassStyleScope.appearanceResponse(dark: Boolean) {
-    if (dark) {
-        specularIntensity(0.38f)
-        edgeShadow(Color.Black.copy(alpha = 0.32f))
-        ambientResponse(0.08f)
-        contrast(0.08f)
-        whitePoint(-0.22f)
-        chromaMultiplier(1.1f)
-    } else {
-        specularIntensity(GlassDefaults.specularIntensity)
-        edgeShadow(GlassDefaults.edgeShadow)
-        ambientResponse(GlassDefaults.ambientResponse)
-        contrast(GlassDefaults.contrast)
-        whitePoint(GlassDefaults.whitePoint)
-        chromaMultiplier(GlassDefaults.chromaMultiplier)
-    }
 }
