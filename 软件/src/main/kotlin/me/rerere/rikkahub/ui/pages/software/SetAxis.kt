@@ -59,6 +59,8 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
 import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
@@ -210,7 +212,14 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 IText(pending?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "读取中…", Infoset.type.bodySmall)
                 DirectoryAction("查看跨应用操作") { open(Screen.CrossAppOperations) }
             } else {
-                val expanded = LocalSettings.current.infoOsSettings.armillaryExpanded
+                val savedForm = LocalSettings.current.infoOsSettings.armillaryExpanded
+                // Start the return spring at finger-up. Disk writes must not steer the instrument.
+                var expanded by remember { mutableStateOf(savedForm) }
+                var chosen by remember { mutableStateOf(false) }
+                LaunchedEffect(savedForm) {
+                    if (!chosen) expanded = savedForm
+                    if (savedForm == expanded) chosen = false
+                }
                 val store = koinInject<SettingsStore>()
                 val writes = koinInject<AppScope>()
                 var query by rememberSaveable { mutableStateOf("") }
@@ -222,14 +231,11 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 BackHandler(enabled = searching) { closeSearch() }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
-                    val touch = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                    androidx.compose.material3.IconButton(
-                        interactionSource = touch,
-                        onClick = { if (searching) closeSearch() else searching = true },
-                        modifier = Modifier.pressSink(touch).testTag("software.armillary.searchToggle").semantics {
-                            contentDescription = if (searching) "收起搜索" else "搜索万象"
-                        },
-                    ) { GlyphIcon(if (searching) Glyph.Back else Glyph.Search, Infoset.palette.ink, size = 22.dp) }
+                    if (searching) {
+                        RoundBack(::closeSearch, "收起搜索", Modifier.testTag("software.armillary.searchToggle"))
+                    } else {
+                        RoundSearch("搜索万象", Modifier.testTag("software.armillary.searchToggle")) { searching = true }
+                    }
                 }
                 if (searching) {
                     val focus = remember { FocusRequester() }
@@ -257,6 +263,8 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 } else {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         ArmillaryInstrument(expanded, { next ->
+                            chosen = true
+                            expanded = next
                             writes.launch {
                                 store.update {
                                     it.copy(
@@ -401,7 +409,9 @@ private fun ArmillaryInstrument(
     val pull = remember { mutableFloatStateOf(Float.NaN) }
     val destination by rememberUpdatedState(setExpanded)
     val currentExpanded by rememberUpdatedState(expanded)
-    val motion = animateFloatAsState(
+    // Move in geometry space. Easing the absolute spring a second time used to flatten
+    // the end of a long drag and make the opposite direction feel instant.
+    val progress by animateFloatAsState(
         if (pull.floatValue.isFinite()) {
             pull.floatValue
         } else if (expanded) {
@@ -410,13 +420,9 @@ private fun ArmillaryInstrument(
             0f
         },
         if (reduced || pull.floatValue.isFinite()) snap() else InfosetMotion.assemble(),
-        label = "万象四环"
+        visibilityThreshold = .0008f,
+        label = "万象四环",
     )
-    // A direct scrub remains 1:1. Apply the R2 easing over the spring, preserving both
-    // the actual current position and the pointer distance when picking it up mid-return.
-    val progress by remember(motion) {
-        derivedStateOf { InfosetMotion.Std.transform(motion.value.coerceIn(0f, 1f)) }
-    }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
             contentDescription = "万象四环"
@@ -452,7 +458,7 @@ private fun ArmillaryInstrument(
                             point.consume()
                             if (!reduced) {
                                 val next = ArmillaryMotion.pull(startMotion, delta.y, threshold, slop)
-                                pull.floatValue = ArmillaryMotion.trackTime(next)
+                                pull.floatValue = next
                             }
                             if (!point.pressed && ArmillaryMotion.commits(start, dx, delta.y, threshold)) {
                                 destination(delta.y < 0f)
@@ -483,17 +489,19 @@ private fun ArmillaryInstrument(
         )
         val groups = nodes.groupBy { it.ring }
         val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")
-        val compactRadii = List(4, ArmillaryMotion::planRadius)
+        val compactRadii = remember { List(4, ArmillaryMotion::planRadius) }
+        val ringTime = ArmillaryMotion.trackTime(progress)
+        val phase = remember(ringTime) { FloatArray(4) { ArmillaryMotion.ringProgress(ringTime, it) } }
         val columnWidth = minOf(100.dp, width * .235f)
         val rowStep = minOf(38.dp, height / 16)
         val palette = Infoset.palette
         fun radius(i: Int) = androidx.compose.ui.unit.lerp(
             outer * compactRadii[i],
             minOf(width * .23f, outer * (compactRadii[i] * .30f + .49f)),
-            progress
+            phase[i]
         )
-        fun centerY(i: Int) = androidx.compose.ui.unit.lerp(cy, height * ((i + .5f) / 4f), progress)
-        fun radiusY(i: Int) = radius(i) * cos(ArmillaryMotion.TILT * progress)
+        fun centerY(i: Int) = androidx.compose.ui.unit.lerp(cy, height * ((i + .5f) / 4f), phase[i])
+        fun radiusY(i: Int) = radius(i) * cos(ArmillaryMotion.TILT * phase[i])
         val faintLine = palette.lineFaint
         val accentColor = palette.accent
         Canvas(Modifier.fillMaxSize()) {
@@ -557,8 +565,8 @@ private fun ArmillaryInstrument(
                 )
                 drawArc(
                     Color.White.copy(alpha = if (palette.night) .22f else .34f),
-                    24f + i * 17f,
-                    42f,
+                    24f + i * 17f + phase[i] * (if (i % 2 == 0) 96f else -96f),
+                    42f + 22f * phase[i] * (1f - phase[i]),
                     false,
                     topLeft,
                     ovalSize,
@@ -593,16 +601,17 @@ private fun ArmillaryInstrument(
             val right = ring % 2 == 0
             val columnX = if (right) width - columnWidth else 0.dp
             val firstY = height * ((ring + .5f) / 4f) - rowStep * ((members.size - 1) * .5f)
-            val near = ArmillaryMotion.nearNames(progress)
-            val column = ArmillaryMotion.columnNames(progress)
-            val leaders = ((progress - .5f) * 2f).coerceIn(0f, 1f)
+            val stage = phase[ring]
+            val near = ArmillaryMotion.nearNames(stage)
+            val column = ArmillaryMotion.columnNames(stage)
+            val leaders = ((stage - .5f) * 2f).coerceIn(0f, 1f)
             val sideY = firstY - rowStep * .5f - 19.dp
-            val headingX = androidx.compose.ui.unit.lerp(cx - columnWidth / 2, columnX, progress)
-            val headingY = androidx.compose.ui.unit.lerp(cy - radius(ring) - 15.dp, sideY, progress)
-            if (progress > 0f) {
+            val headingX = androidx.compose.ui.unit.lerp(cx - columnWidth / 2, columnX, stage)
+            val headingY = androidx.compose.ui.unit.lerp(cy - radius(ring) - 15.dp, sideY, stage)
+            if (stage > 0f) {
                 Box(
                     Modifier.offset(headingX, headingY).width(columnWidth).graphicsLayer {
-                        alpha = (progress * 1.6f).coerceIn(0f, 1f)
+                        alpha = (stage * 1.6f).coerceIn(0f, 1f)
                     },
                     contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd
                 ) {
@@ -616,7 +625,7 @@ private fun ArmillaryInstrument(
                     .coerceIn(0.dp, width - labelWidth)
                 val compactY = cy + minOf(height * .42f, outer + 54.dp) * sin(bearing)
                 // The label moves between two anchors while invisible, never across other names.
-                val inColumn = progress >= .5f
+                val inColumn = stage >= .5f
                 val x = if (!inColumn) {
                     compactX
                 } else if (right) {

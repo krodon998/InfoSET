@@ -73,8 +73,7 @@ private class GlassPressNode(
             if (style.still) {
                 depth.snapTo(if (down) 1f else 0f)
             } else if (down) {
-                depth.snapTo(maxOf(.56f, depth.value))
-                depth.animateTo(1f, spring(.76f, 860f))
+                depth.animateTo(1f, spring(.78f, 730f))
             } else {
                 // A scrollable can emit Press and Release together for a very fast tap.
                 if (depth.value < .35f) depth.snapTo(.35f)
@@ -122,12 +121,21 @@ private class GlassPressNode(
         val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else amount
         val dx = glassPull(point.x - origin.x, 8.dp.toPx()) * lift
         val dy = glassPull(point.y - origin.y, 6.dp.toPx()) * lift
-        val growth = minOf(size.minDimension * .048f, 2.4.dp.toPx()) * lift
+        val compact = size.maxDimension <= 64.dp.toPx()
+        val growth = if (compact) {
+            size.minDimension * .105f * lift
+        } else {
+            minOf(size.minDimension * .048f, 2.4.dp.toPx()) *
+                lift
+        }
         withTransform({
             translate(dx, dy)
             scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
         }) {
             this@draw.drawContent()
+            // Small controls own their silhouette. A 48dp indication must not paint
+            // another button around a 32dp circle, a hexagonal glyph or a clear icon.
+            if (compact) return@withTransform
             val radius = minOf(size.maxDimension, 112.dp.toPx()).coerceAtLeast(28.dp.toPx())
             drawRoundRect(
                 Brush.radialGradient(listOf(
@@ -138,7 +146,7 @@ private class GlassPressNode(
                 cornerRadius = round,
                 alpha = amount,
             )
-            if (style.lift || size.height <= 64.dp.toPx()) {
+            if (style.lift && size.height <= 96.dp.toPx()) {
                 drawRoundRect(
                     Brush.radialGradient(
                         listOf(Color.White.copy(alpha = .93f), style.tint.copy(alpha = .20f)),

@@ -96,6 +96,7 @@ import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.SAFE_FALLBACK_MESSAGE
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
 import me.rerere.rikkahub.ui.pages.software.shouldStartMemoryArchive
 import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirector
 import me.rerere.rikkahub.ui.pages.software.universe.events.EventDirectorInput
@@ -1228,7 +1229,7 @@ fun MemoryUniverseScreen(
                                 lightClock = starlightClock,
                                 camera = specimen?.camera ?: transfer?.camera ?: camera,
                                 carriedStar = specimen?.index ?: -1,
-                                frameTopPx = if (currentScene.localDisc || focused != null) toolbarHeight else 0,
+                                frameTopPx = 0,
                                 frameBottomPx = dockEdge,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
@@ -1265,7 +1266,7 @@ fun MemoryUniverseScreen(
                                         hitIndex = remember(oldScene) { HitIndex() },
                                         palette = palette.toUniverseRenderPalette(),
                                         budget = budget,
-                                        frameTopPx = if (oldScene.localDisc || focused != null) toolbarHeight else 0,
+                                        frameTopPx = 0,
                                         frameBottomPx = dockEdge,
                                         night = night,
                                     ),
@@ -1679,7 +1680,11 @@ fun MemoryUniverseScreen(
                                 )
                             )
                         }
+                        // Both toolbar branches must observe one lens, independent of ink transfer time.
+                        val lens = rememberLensTravel(if (sky) 1 else 0, !env.atlasMotion)
                         CompositionLocalProvider(
+                            LocalAtlasLens provides lens,
+                            LocalDarkMode provides (sky || archiveNight),
                             LocalAtlasTransfer provides transfer,
                             LocalAtlasBackdrop provides tabBackdrop,
                         ) {

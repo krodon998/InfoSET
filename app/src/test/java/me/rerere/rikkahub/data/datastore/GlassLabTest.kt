@@ -63,4 +63,19 @@ class GlassLabTest {
         assertEquals(0f, corrupt.saturation, 0f)
         assertEquals(0f, corrupt.edgeShadow, 0f)
     }
+
+    @Test
+    fun copyingTheDraftLeavesTheSavedOverridesAlone() {
+        val original = GlassLab()
+            .withRecipe(GlassSurface.Composer, GlassRecipe(blur = 9f))
+            .withRecipe(GlassSurface.Menu, GlassRecipe(blur = 10f))
+        for (source in GlassSurface.entries) {
+            val copied = original.applyToAll(source)
+            for (part in GlassSurface.entries) assertEquals(original.resolve(source), copied.resolve(part))
+            assertNull(copied.menu)
+            assertTrue(copied.matchComposer)
+            assertEquals(9f, original.resolve(GlassSurface.Composer).blur, 0f)
+            assertEquals(10f, original.resolve(GlassSurface.Menu).blur, 0f)
+        }
+    }
 }

@@ -71,7 +71,10 @@ import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
+import me.rerere.rikkahub.ui.pages.software.GlassTabTrack
+import me.rerere.rikkahub.ui.pages.software.LensTravel
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
@@ -126,7 +129,7 @@ internal fun UniverseToolbar(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundBack(onOverview, if (locating) "返回记忆详情" else "返回全部星系")
+            RoundBack(onOverview, if (locating) "返回记忆详情" else "返回全部星系", diameter = 32.dp)
             val label = name ?: "记忆之宇"
             Box(
                 Modifier.weight(1f).testTag("memory.galaxy.focused.name")
@@ -213,6 +216,7 @@ private fun AtlasOverviewBar(
 }
 
 internal val LocalAtlasBackdrop = staticCompositionLocalOf<HazeState?> { null }
+internal val LocalAtlasLens = staticCompositionLocalOf<LensTravel?> { null }
 
 @Composable
 private fun AtlasModeTabs(
@@ -223,119 +227,54 @@ private fun AtlasModeTabs(
     val p = Infoset.palette
     val t = Infoset.type
     val sky = mode == MemoryDisplayMode.SKY
-    val transfer = LocalAtlasTransfer.current
-    val preview = remember { mutableFloatStateOf(Float.NaN) }
-    val position by animateFloatAsState(
-        if (sky) 1f else 0f,
-        animationSpec = if (Infoset.env.atlasMotion) tween(InfosetMotion.MICRO, easing = InfosetMotion.Std) else snap(),
-        label = "Atlas mode lens",
-    )
+    val travel = LocalAtlasLens.current ?: rememberLensTravel(if (sky) 1 else 0, !Infoset.env.atlasMotion)
     val shape = RoundedCornerShape(50)
-    val backdrop = LocalAtlasBackdrop.current
     val tabWidth = if (compact) 50.dp else 58.dp
-    Box(
-        Modifier.testTag("memory.mode.dock").selectableGroup()
-            .hairlineGlass(
-                shape,
-                p,
-                tint = if (backdrop != null) {
-                    .06f
-                } else if (p.night) {
-                    .27f
-                } else {
-                    .64f
-                },
-                elevation = 4.dp
-            )
+    GlassTabTrack(
+        count = 2,
+        travel = travel,
+        palette = p,
+        backdrop = LocalAtlasBackdrop.current,
+        modifier = Modifier.testTag("memory.mode.dock").width(tabWidth * 2 + 6.dp),
+        tag = "memory.mode.lens",
+        onRelease = {
+            val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
+            if (mode != next) changeMode(next)
+        },
     ) {
-        if (backdrop != null) {
-            Box(Modifier.matchParentSize().clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Rail))
-            Box(Modifier.matchParentSize().padding(horizontal = 3.dp)) {
-                Box(
-                    Modifier.offset {
-                        val held = preview.floatValue
-                        val at = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
-                        IntOffset((tabWidth.toPx() * at).roundToInt(), 0)
-                    }.fillMaxHeight().width(
-                        tabWidth
-                    ).padding(vertical = if (preview.floatValue.isFinite()) 2.dp else 4.dp)
-                        .clip(shape).chatSurfaceGlass(
-                            backdrop,
-                            p.sheet,
-                            shape,
-                            GlassSurface.Lens,
-                            lensPressed = preview.floatValue.isFinite() && Infoset.env.atlasMotion,
-                        )
-                )
-            }
-        }
-        Row(
-            Modifier.padding(horizontal = 3.dp)
-                .glassSelection(preview, 2) {
-                    val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
-                    if (mode != next) changeMode(next)
+        for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
+            val active = tab == mode
+            val stars = tab == MemoryDisplayMode.SKY
+            val label = if (stars) "星图" else "档案"
+            val source = remember { MutableInteractionSource() }
+            val focused by source.collectIsFocusedAsState()
+            val action = if (active) {
+                // Consume taps over the active lens without exposing a redundant switch action.
+                Modifier.pointerInput(Unit) {
+                    awaitEachGesture { awaitFirstDown().consume() }
+                }.semantics(mergeDescendants = true) {
+                    selected = true
+                    role = Role.Tab
                 }
-                .drawBehind {
-                    val held = preview.floatValue
-                    val logical = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
-                    val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - logical else logical
-                    val inset = if (held.isFinite()) 2.dp.toPx() else 4.dp.toPx()
-                    val w = size.width / 2f
-                    val origin = Offset(w * fraction, inset)
-                    val lens = Size(w, (size.height - 2f * inset).coerceAtLeast(0f))
-                    val radius = CornerRadius(lens.height / 2f)
-                    drawRoundRect(
-                        Brush.verticalGradient(
-                            listOf(
-                                p.accent.copy(alpha = if (p.night) .30f else .19f),
-                                p.accent.copy(alpha = if (p.night) .14f else .08f),
-                            )
-                        ),
-                        origin,
-                        lens,
-                        radius,
-                    )
-                    drawRoundRect(
-                        Brush.linearGradient(listOf(Color.White.copy(alpha = .50f), p.line, p.lineFaint)),
-                        origin,
-                        lens,
-                        radius,
-                        style = Stroke(.75.dp.toPx()),
-                    )
-                },
-        ) {
-            for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
-                val active = tab == mode
-                val stars = tab == MemoryDisplayMode.SKY
-                val label = if (stars) "星图" else "档案"
-                val source = remember { MutableInteractionSource() }
-                val focused by source.collectIsFocusedAsState()
-                val action = if (active) {
-                    // Consume taps over the active lens without exposing a redundant switch action.
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture { awaitFirstDown().consume() }
-                    }.semantics(mergeDescendants = true) {
-                        selected = true
-                        role = Role.Tab
+            } else {
+                Modifier.focusRing(focused, shape)
+                    .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
+            }
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
+                    .then(action),
+                contentAlignment = Alignment.Center,
+            ) {
+                val candidate = travel.finger.floatValue
+                val lit = if (candidate.isFinite()) stars == (candidate >= .5f) else active
+                val ink = if (lit) p.ink else p.ink2
+                if (compact) {
+                    Box(Modifier.semantics { contentDescription = label }) {
+                        GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
                     }
                 } else {
-                    Modifier.focusRing(focused, shape)
-                        .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
-                }
-                Box(
-                    Modifier.width(tabWidth).heightIn(min = 48.dp)
-                        .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
-                        .then(action),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val ink = if (active) p.ink else p.ink2
-                    if (compact) {
-                        Box(Modifier.semantics { contentDescription = label }) {
-                            GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
-                        }
-                    } else {
-                        IText(label, t.action, color = ink, maxLines = 1)
-                    }
+                    IText(label, t.action, color = ink, maxLines = 1)
                 }
             }
         }

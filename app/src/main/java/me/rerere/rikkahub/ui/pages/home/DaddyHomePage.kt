@@ -76,6 +76,7 @@ import me.rerere.rikkahub.data.repository.activityRange
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.switchItem
@@ -199,7 +200,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = { Text(heading, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,

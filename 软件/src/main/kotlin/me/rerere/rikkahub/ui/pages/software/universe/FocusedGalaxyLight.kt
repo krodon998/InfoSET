@@ -24,7 +24,7 @@ internal class FocusedGalaxyLight(
     private val points = FloatArray(SKY_COUNT * 2)
 
     // A celestial sphere has no touch targets and no planar seams at either pole.
-    fun drawSky(scope: DrawScope, camera: UniverseCamera) {
+    fun drawSky(scope: DrawScope, camera: UniverseCamera, seconds: Float = 0f) {
         val cy = cos(camera.yaw)
         val sy = sin(camera.yaw)
         val cp = cos(camera.pitch)
@@ -64,13 +64,17 @@ internal class FocusedGalaxyLight(
                     1 -> 0x92B7CEFF.toInt()
                     else -> 0xA0FFE3C1.toInt()
                 }
+                if (!economical && band > 0) {
+                    skyPaint.alpha =
+                        (skyPaint.alpha * (.87f + .13f * sin(seconds * (.63f + band * .2f) + band))).toInt()
+                }
                 skyPaint.strokeWidth = (.66f + .36f * band) * scope.density
                 if (used > 0) canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
             }
         }
     }
 
-    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float) {
+    fun draw(scope: DrawScope, camera: UniverseCamera, extent: Float, seconds: Float = 0f) {
         val cy = cos(camera.yaw)
         val sy = sin(camera.yaw)
         val cp = cos(camera.pitch)
@@ -85,14 +89,29 @@ internal class FocusedGalaxyLight(
         scope.drawIntoCanvas { canvas ->
             for (band in populations.indices) {
                 val xyz = populations[band]
+                // Rotate the luminous populations within the inclined galaxy, not the
+                // projected bitmap. The cooler gas spans a wider, slower arc than the knots.
+                val turn = if (economical) 0f else dustDrift(seconds, band)
+                val c = cos(turn) * extent
+                val s = sin(turn) * extent
+                // Combine plane and drift once per population instead of per dust mote.
+                val xu = plane.x(c, 0f, s)
+                val xv = plane.x(0f, extent, 0f)
+                val xw = plane.x(-s, 0f, c)
+                val yu = plane.y(0f, s)
+                val yv = plane.y(extent, 0f)
+                val yw = plane.y(0f, c)
+                val zu = plane.z(c, 0f, s)
+                val zv = plane.z(0f, extent, 0f)
+                val zw = plane.z(-s, 0f, c)
                 var used = 0
                 for (i in xyz.indices step 3 * stride) {
                     val u = xyz[i]
                     val v = xyz[i + 1]
                     val w = xyz[i + 2]
-                    val x = plane.x(u, v, w) * extent - ox
-                    val y = plane.y(v, w) * extent - oy
-                    val z = plane.z(u, v, w) * extent - oz
+                    val x = xu * u + xv * v + xw * w - ox
+                    val y = yu * u + yv * v + yw * w - oy
+                    val z = zu * u + zv * v + zw * w - oz
                     val rotatedZ = z * cy - x * sy
                     val depth = y * sp + rotatedZ * cp
                     val distance = 2.75f - depth
@@ -106,6 +125,10 @@ internal class FocusedGalaxyLight(
                 }
                 if (used == 0) continue
                 skyPaint.color = hues[band]
+                if (!economical && (band == 0 || band >= 4)) {
+                    val light = .88f + .12f * sin(seconds * (.71f + band * .17f) + band * 2.1f)
+                    skyPaint.alpha = (skyPaint.alpha * light).toInt()
+                }
                 skyPaint.strokeWidth = widths[band] * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
                 canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
             }
@@ -114,6 +137,15 @@ internal class FocusedGalaxyLight(
 
     companion object {
         private const val SKY_COUNT = 6_400
+
+        internal fun dustDrift(seconds: Float, band: Int): Float = when (band) {
+            0 -> seconds * .046f
+            1 -> .087f * sin(seconds * .19f)
+            2 -> 0f // The reference arms and all memory positions remain fixed.
+            3 -> .024f * sin(seconds * .57f)
+            4 -> .051f * sin(seconds * .46f)
+            else -> .034f * sin(seconds * .32f)
+        }
         private val directions = FloatArray(SKY_COUNT * 3).also { field ->
             val random = Random(109)
             repeat(SKY_COUNT) { i ->

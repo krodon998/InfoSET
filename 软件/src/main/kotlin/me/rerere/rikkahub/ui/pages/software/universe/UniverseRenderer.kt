@@ -87,6 +87,7 @@ fun Modifier.universeRenderer(
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
         val sprites = StarSprites.create(palette.accent, palette.ink)
+        val galaxyPhases = FloatArray(scene.galaxyIds.size) { hash01(scene.galaxyIds[it], 0x6295) }
         val phases = FloatArray(scene.starAtomIds.size) { hash01(scene.starAtomIds[it], 0x273B) * 6.283185f }
         val starBuckets =
             Array(COLOR_BUCKETS * SIZE_BUCKETS * ALPHA_BUCKETS) {
@@ -186,7 +187,8 @@ fun Modifier.universeRenderer(
                 hairline = hairline,
                 showCentre = scene.mode == UniverseSceneMode.OVERVIEW && selectedAtomId() == null,
             )
-            starlight.drawSky(this, camera)
+            val seconds = if (lowGpu) 0f else lightClock?.value ?: 0f
+            starlight.drawSky(this, camera, seconds)
             if (scene.localDisc) {
                 drawNeighbours(neighbours, camera, neighbourScratch, sprites, palette)
             }
@@ -204,9 +206,11 @@ fun Modifier.universeRenderer(
                 )
             }
             if (scene.localDisc && scene.starAtomIds.isNotEmpty()) {
-                starlight.draw(this, camera, scene.galaxyExtent[0])
+                starlight.draw(this, camera, scene.galaxyExtent[0], seconds)
             }
             drawGalaxies(
+                seconds = seconds,
+                phases = galaxyPhases,
                 scene = scene,
                 projection = projection,
                 palette = palette,
@@ -287,7 +291,7 @@ fun Modifier.universeRenderer(
                 maxVisibleStars = budget.maxVisibleStars,
                 maxHalos = budget.maxHalos,
                 phases = phases,
-                seconds = lightClock?.value ?: 0f,
+                seconds = seconds,
                 zoom = zoom,
                 lowGpu = lowGpu,
             )
@@ -404,6 +408,8 @@ private fun DrawScope.drawUniverseBackground(
 }
 
 private fun DrawScope.drawGalaxies(
+    seconds: Float,
+    phases: FloatArray,
     scene: Scene,
     projection: ProjectionBuffer,
     palette: UniverseRenderPalette,
@@ -456,6 +462,9 @@ private fun DrawScope.drawGalaxies(
         val nucleus = Offset(projection.galaxyX[galaxyIndex], projection.galaxyY[galaxyIndex])
         val focused = scene.mode == UniverseSceneMode.FOCUSED
         val populated = scene.galaxyMemberCounts[galaxyIndex] != 0
+        val luminous = !lowGpu && populated && flags and GalaxySceneFlags.DORMANT == 0 && seconds > 0f
+        val phase = phases[galaxyIndex]
+        val heartbeat = if (luminous) sin(seconds * (.73f + phase * .44f) + phase * 6.2831855f) else 0f
         val extentPx = size.minDimension * .43f * extent * zoom * projection.galaxyDepthScale[galaxyIndex]
         val glow = (extentPx * .32f).coerceIn(4.dp.toPx(), size.minDimension.coerceAtLeast(24.dp.toPx()) * .17f)
         if (populated && !lowGpu) {
@@ -483,12 +492,13 @@ private fun DrawScope.drawGalaxies(
                 }
                 drawCircle(planes[galaxyIndex], 1f, Offset.Zero, alpha = layerAlpha * opacity)
             }
-            val spriteSize = (glow * 2f).roundToInt().coerceAtLeast(2)
+            val flare = glow * (1f + heartbeat * .11f)
+            val spriteSize = (flare * 2f).roundToInt().coerceAtLeast(2)
             drawImage(
                 image = sprites.get(scene.galaxyColorBuckets[galaxyIndex].toInt(), 2),
-                dstOffset = IntOffset((nucleus.x - glow).roundToInt(), (nucleus.y - glow).roundToInt()),
+                dstOffset = IntOffset((nucleus.x - flare).roundToInt(), (nucleus.y - flare).roundToInt()),
                 dstSize = IntSize(spriteSize, spriteSize),
-                alpha = (if (focused) .48f else .40f) * layerAlpha,
+                alpha = ((if (focused) .50f else .40f) + .10f * heartbeat) * layerAlpha,
             )
         }
 
@@ -498,6 +508,14 @@ private fun DrawScope.drawGalaxies(
                 morphology == GalaxyMorphologyCode.DWARF
         if (drawSpiral && populated) {
             for (arm in 0..1) {
+                // A short crest travels on the *projected* arm. Fade it at both ends
+                // so the wrap is invisible. Memory centres and hit testing stay untouched.
+                val wave = if (luminous && extentPx > 24.dp.toPx()) {
+                    ((seconds * (.092f + phase * .029f) + phase + arm * .46f) % 1f) * (ARM_STEPS + 20f)
+                } else {
+                    -1f
+                }
+                var previous = nucleus
                 val path = armPaths[galaxyIndex * 2 + arm]
                 path.reset()
                 for (step in 0..ARM_STEPS) {
@@ -526,11 +544,26 @@ private fun DrawScope.drawGalaxies(
                         pointScratch,
                         scene.galaxyDepthBias[galaxyIndex],
                     )
+                    val at = Offset(pointScratch.x, pointScratch.y)
                     if (step == 0) {
-                        path.moveTo(pointScratch.x, pointScratch.y)
+                        path.moveTo(at.x, at.y)
                     } else {
-                        path.lineTo(pointScratch.x, pointScratch.y)
+                        path.lineTo(at.x, at.y)
+                        val power = spiralLight(wave, step)
+                        if (power > 0f) {
+                            val light = layerAlpha * power
+                            drawLine(tint, previous, at, thinStroke * 5f, alpha = .11f * light, cap = StrokeCap.Round)
+                            drawLine(
+                                lerp(tint, palette.ink, .52f),
+                                previous,
+                                at,
+                                thinStroke * 1.28f,
+                                alpha = .46f * light,
+                                cap = StrokeCap.Round
+                            )
+                        }
                     }
+                    previous = at
                 }
                 val armAlpha =
                     when {
@@ -1156,7 +1189,7 @@ private fun DrawScope.drawStars(
             val glowRatio = scene.starGlowRatio.getOrElse(starIndex) { 1f }.coerceIn(.8f, 2f)
             val sharpness = scene.starSharpness.getOrElse(starIndex) { 1f }.coerceIn(.3f, 1f)
             val pulse = if (lowGpu || selected) 1f else starPulse(seconds, phases[starIndex])
-            val factor = (.76f + zoom * .34f).coerceIn(.72f, 1.62f)
+            val factor = (.76f + zoom * .34f).coerceIn(.72f, 1.62f) * (.83f + pulse * .17f)
             val halo =
                 radius.coerceAtLeast(if (special) 1.6.dp.toPx() else 1.dp.toPx()) * factor *
                     (
@@ -1169,6 +1202,15 @@ private fun DrawScope.drawStars(
                         }
                         ) *
                     glowRatio
+            if (!selected && !lowGpu && special && pulse > .915f && seconds > 0f) {
+                val point = Offset(projection.starX[starIndex], projection.starY[starIndex])
+                val intensity = ((pulse - .915f) / .085f).coerceIn(0f, 1f)
+                val spoke = min(halo * .78f, 12.dp.toPx()) * intensity
+                val across = Offset(spoke, .15f * spoke)
+                val up = Offset(-.09f * spoke, .6f * spoke)
+                drawLine(palette.ink, point - across, point + across, .62.dp.toPx(), alpha = .63f * intensity)
+                drawLine(palette.ink, point - up, point + up, .52.dp.toPx(), alpha = .48f * intensity)
+            }
             val side = (halo * 2f).roundToInt().coerceAtLeast(2)
             drawImage(
                 image =
@@ -1297,6 +1339,13 @@ private fun hash01(
 }
 
 private const val ARM_TURN = 10.053096f
+internal fun spiralLight(wave: Float, step: Int): Float {
+    val behind = wave - step
+    if (behind <= 0f || behind >= 20f) return 0f
+    val t = if (behind <= 4f) behind * .25f else (20f - behind) * .0625f
+    return t * t * (3f - 2f * t)
+}
+
 private const val ARM_STEPS = 96
 private const val GALAXY_COLOR_BUCKETS = 6
 private const val ACCENT_COLOR_INDEX = 6

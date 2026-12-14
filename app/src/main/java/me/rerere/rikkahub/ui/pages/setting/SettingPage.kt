@@ -108,11 +108,13 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -239,20 +241,11 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     },
                     navigationIcon = { BackButton() },
                     actions = {
-                        val press = remember { MutableInteractionSource() }
-                        IconButton(
-                            interactionSource = press,
-                            onClick = {
+                        SoftwareVisualHost {
+                            RoundSearch(stringResource(R.string.setting_search_placeholder)) {
                                 searchList.requestScrollToItem(0)
                                 searchActive = true
-                            },
-                            modifier = Modifier.padding(end = 8.dp).setPressFeedback(press)
-                                .hairlineGlass(CircleShape, palette, elevation = 3.dp),
-                        ) {
-                            Icon(
-                                HugeIcons.Search01,
-                                contentDescription = stringResource(R.string.setting_search_placeholder)
-                            )
+                            }
                         }
                     },
                     scrollBehavior = scrollBehavior,

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -51,6 +52,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.axisLensIndex
 import me.rerere.rikkahub.ui.pages.software.visual.dockPreview
+import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
@@ -62,18 +64,13 @@ import kotlin.math.roundToInt
 internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean, backdrop: HazeState? = null) {
     val p = if (selected == SetAxis.CORE && LocalHabitatNight.current?.value == true) NightPalette else Infoset.palette
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val count = SetAxis.entries.size
     val scope = rememberCoroutineScope()
     val pulse = remember { Animatable(0f) }
-    val drag = remember(wide, selected, rtl) { mutableFloatStateOf(Float.NaN) }
-    val dragging = drag.floatValue.isFinite()
-    val position = animateFloatAsState(
-        if (dragging) drag.floatValue else selected.ordinal.toFloat(),
-        if (still || dragging) snap() else spring(.78f, 520f),
-        label = "SET navigation lens",
-    )
-    val held = animateFloatAsState(if (dragging && !still) 1f else 0f, spring(.82f, 700f), label = "SET lens touch")
+    val travel = rememberLensTravel(selected.ordinal, still)
+    val drag = travel.finger
+    val position = travel.position
+    val held = travel.pressure
     fun activate(tab: SetAxis) {
         if (setAxisMotion(selected, tab, still) == SetAxisMotion.RESELECT) {
             scope.launch {
@@ -93,33 +90,38 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
     BoxWithConstraints(frame, contentAlignment = Alignment.Center) {
         val step = if (wide) minOf(76.dp, maxHeight / count) else 60.dp
         val shape = RoundedCornerShape(if (wide) 28.dp else 30.dp)
-        val mirrored = rtl && !wide
-        val gesture = Modifier.glassSelection(drag, count, vertical = wide) { activate(SetAxis.entries[it]) }
-        val optical = !still && !wide && backdrop != null
-        val rail = Modifier.fillMaxWidth().then(gesture).selectableGroup()
-            .hairlineGlass(
-                shape,
-                p,
-                tint = when {
-                    optical -> if (p.night) .055f else .045f
-                    p.night -> .56f
-                    else -> .62f
-                },
-                elevation = if (still) 0.dp else 10.dp,
-            )
+        val compact = maxWidth / count < 55.dp * Infoset.env.fontScale
+        if (!wide) {
+            GlassTabTrack(
+                count = count,
+                travel = travel,
+                palette = p,
+                backdrop = if (still) null else backdrop,
+                modifier = Modifier.fillMaxWidth().height(step),
+                tag = "software.axis.lens",
+                onRelease = { activate(SetAxis.entries[it]) },
+                pulse = { pulse.value },
+            ) {
+                SetAxis.entries.forEach {
+                    AxisItem(it, selected, ::activate, position, still, Modifier.weight(1f).height(step), compact)
+                }
+            }
+            return@BoxWithConstraints
+        }
+        val rail = Modifier.fillMaxWidth()
+            .glassSelection(drag, count, vertical = true) { activate(SetAxis.entries[it]) }
+            .selectableGroup().hairlineGlass(shape, p, tint = if (p.night) .56f else .62f, elevation = 0.dp)
         val sheen = Modifier.drawBehind {
             if (size.minDimension <= 0f) return@drawBehind
             val at = position.value.coerceIn(0f, count - 1f)
-            val slot = if (mirrored) count - 1f - at else at
-            val w = if (wide) size.width else size.width / count
-            val h = if (wide) size.height / count else size.height
-            val surge = if (still) 0f else abs(at - at.roundToInt()) * 2f
+            val h = size.height / count
+            val surge = travel.stretch()
             val pad = 3.dp.toPx() - (held.value + pulse.value) * 1.75.dp.toPx()
-            val insetX = pad - if (wide) 0f else surge * 4.dp.toPx()
-            val insetY = pad - if (!wide) 0f else surge * 4.dp.toPx()
-            val lens = Size(w - 2f * insetX, h - 2f * insetY)
+            val insetY = pad - surge * 4.dp.toPx()
+            val lens = Size(size.width - 2f * pad, h - 2f * insetY)
             if (lens.minDimension <= 0f) return@drawBehind
-            val origin = if (wide) Offset(insetX, h * slot + insetY) else Offset(w * slot + insetX, insetY)
+            val origin = Offset(pad, h * at + insetY)
+            val w = size.width
             val corner = CornerRadius(lens.minDimension / 2f)
             val edge = origin + Offset(lens.width, lens.height)
             drawRoundRect(
@@ -184,56 +186,17 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 .8.dp.toPx()
             )
         }
-        val compact = maxWidth / count < 55.dp * Infoset.env.fontScale
-        if (wide) {
-            Column(rail.then(sheen)) {
-                SetAxis.entries.forEach {
-                    AxisItem(
-                        it,
-                        selected,
-                        ::activate,
-                        position,
-                        still,
-                        Modifier.fillMaxWidth().height(step),
-                        compact = false
-                    )
-                }
-            }
-        } else {
-            val slotWidth = maxWidth / count
-            Box(rail.height(step)) {
-                if (backdrop != null && !still) {
-                    // Both siblings sample the page directly. Sampling a blurred rail again
-                    // would erase detail in the moving lens and ghost the labels.
-                    CompositionLocalProvider(LocalDarkMode provides p.night) {
-                        Box(
-                            Modifier.matchParentSize().clip(shape)
-                                .chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Rail)
-                        )
-                        Box(
-                            Modifier.offset {
-                                val at = position.value.coerceIn(0f, count - 1f)
-                                IntOffset((slotWidth.toPx() * at).roundToInt(), 0)
-                            }.width(slotWidth).height(step).padding(3.dp).graphicsLayer {
-                                val travel = abs(position.value - position.value.roundToInt()) * 2f
-                                val push = (held.value + pulse.value) * 1.75.dp.toPx()
-                                scaleX = 1f + (push + 4.dp.toPx() * travel) * 2f / size.width.coerceAtLeast(1f)
-                                scaleY = 1f + push * 2f / size.height.coerceAtLeast(1f)
-                            }.clip(shape).chatSurfaceGlass(
-                                backdrop,
-                                p.sheet,
-                                shape,
-                                GlassSurface.Lens,
-                                lensPressed = dragging
-                            )
-                        )
-                    }
-                }
-                Row(Modifier.fillMaxSize().then(sheen)) {
-                    SetAxis.entries.forEach {
-                        AxisItem(it, selected, ::activate, position, still, Modifier.weight(1f).height(step), compact)
-                    }
-                }
+        Column(rail.then(sheen)) {
+            SetAxis.entries.forEach {
+                AxisItem(
+                    it,
+                    selected,
+                    ::activate,
+                    position,
+                    still,
+                    Modifier.fillMaxWidth().height(step),
+                    compact = false
+                )
             }
         }
     }
@@ -264,12 +227,14 @@ private fun AxisItem(
     val label = if (compact && tab == SetAxis.MEMORY) "记忆" else tab.label
     val color = if (highlighted) p.accent else p.ink2
     val large = Infoset.env.fontScale > 1.5f
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
     Column(
-        modifier.testTag("software.axis." + tab.name.lowercase())
+        modifier.testTag("software.axis." + tab.name.lowercase()).focusRing(focused, RoundedCornerShape(50))
             .selectable(
                 current,
-                remember { MutableInteractionSource() },
-                GlassPress(still, p.accent, lift = false),
+                source,
+                indication = null,
                 role = Role.Tab,
                 onClick = { select(tab) }
             )

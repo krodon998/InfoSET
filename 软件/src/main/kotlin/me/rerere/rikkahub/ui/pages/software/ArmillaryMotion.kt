@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.software
 
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.pow
 
 /** The user's drag is distance-controlled. Only the release can commit an orbit. */
@@ -14,7 +15,16 @@ internal object ArmillaryMotion {
     fun pull(start: Float, dy: Float, threshold: Float, slop: Float): Float {
         val distance = (abs(dy) - slop).coerceAtLeast(0f)
         val travel = distance / (threshold - slop).coerceAtLeast(1f)
-        return (start - kotlin.math.sign(dy) * travel * .56f).coerceIn(0f, 1f)
+        // Preserve a real landing phase even on a long flick. Resistance is continuous at
+        // the commit threshold, and grabbing a half-open instrument never teleports it.
+        val room = if (dy < 0f) 1f - start else start
+        val direct = minOf(.56f, .56f * room)
+        val distanceMoved = if (travel <= 1f) {
+            direct * travel
+        } else {
+            direct + .22f * room * (1f - exp(-(travel - 1f) * (.56f / .22f)))
+        }
+        return (start - kotlin.math.sign(dy) * distanceMoved).coerceIn(0f, 1f)
     }
 
     // Convert measured geometry back into the spring's time domain. A short finger
@@ -32,6 +42,14 @@ internal object ArmillaryMotion {
 
     fun commits(start: Boolean, dx: Float, dy: Float, threshold: Float) =
         abs(dy) >= threshold && abs(dy) > abs(dx) * 1.55f && (dy < 0f) != start
+
+    // Stagger by optical time rather than launching four jobs. Reversing the drag
+    // retraces exactly the same trajectory; no ring can finish after the others stop.
+    fun ringProgress(time: Float, ring: Int): Float {
+        val t = time.coerceIn(0f, 1f)
+        val wave = (.5f - ring / 3f) * .46f * t * (1f - t)
+        return InfosetMotion.Std.transform((t + wave).coerceIn(0f, 1f))
+    }
 
     fun planRadius(i: Int) = (.4f + .3f * (1 shl i)) / 2.8f
 

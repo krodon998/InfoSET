@@ -64,6 +64,7 @@ import me.rerere.rikkahub.ui.components.message.chatBubbleShape
 import me.rerere.rikkahub.ui.components.message.liquidBubble
 import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -94,7 +95,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = {
                     Text(stringResource(R.string.setting_page_preferences_ui))
                 },

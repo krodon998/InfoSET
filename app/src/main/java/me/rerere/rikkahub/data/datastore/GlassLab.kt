@@ -55,7 +55,7 @@ data class GlassLab(
     val rail: GlassRecipe = GlassRecipe(),
     val composer: GlassRecipe? = null,
     val message: GlassRecipe = GlassRecipe(tint = .075f, blur = 2.6f, rim = 9f, displacement = 11f),
-    val lens: GlassRecipe = GlassRecipe(.042f, 1.8f, 12f, 28f, .96f, .24f, .78f, .062f),
+    val lens: GlassRecipe = GlassRecipe(.026f, .25f, 7f, 8.5f, .92f, .12f, .78f, .105f),
     val menu: GlassRecipe? = null,
     val matchComposer: Boolean = true,
 ) {
@@ -76,6 +76,12 @@ data class GlassLab(
             GlassSurface.Rail -> copy(rail = value)
             GlassSurface.Menu -> copy(menu = value)
         }
+    }
+
+    /** Copy explicitly, never while a dial is moving. The composer and menu resume following the rail. */
+    fun applyToAll(source: GlassSurface): GlassLab {
+        val value = resolve(source)
+        return GlassLab(rail = value, message = value, lens = value)
     }
 
     fun reset(surface: GlassSurface): GlassLab = when (surface) {

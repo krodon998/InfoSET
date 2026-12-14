@@ -3,6 +3,8 @@ package me.rerere.rikkahub.ui.pages.chat
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -737,13 +740,26 @@ private fun Modifier.windowMenuGlass(backdrop: HazeState?, radius: Int): Modifie
 @Composable
 private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val still = systemReducedMotion()
+    val entrance = remember { Animatable(if (still) 1f else 0f) }
+    LaunchedEffect(still) {
+        if (still) entrance.snapTo(1f) else entrance.animateTo(1f, spring(.82f, 430f))
+    }
     Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(
+            start = 10.dp,
+            end = 10.dp,
+            top = 10.dp,
+            bottom = 27.dp
+        ),
         contentAlignment = Alignment.Center
     ) {
         val shape = RoundedCornerShape(32.dp)
         Surface(
-            modifier = Modifier.widthIn(max = 368.dp),
+            modifier = Modifier.widthIn(max = 368.dp).graphicsLayer {
+                translationY = (1f - entrance.value) * 14.dp.toPx()
+                alpha = entrance.value.coerceIn(0f, 1f)
+            },
             color = colors.surfaceContainerHigh.copy(alpha = if (backdrop != null) .055f else .78f),
             shape = shape,
             contentColor = colors.onSurface,

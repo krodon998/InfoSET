@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -30,9 +35,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -118,29 +125,79 @@ fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) 
     RoundBack(onClick, "返回$label", modifier, destination = label)
 }
 
+/** One painted circle inside a separate 48dp target, shared by search and back.
+ * No Material ripple, polygon shadow or indication stroke over the glass. */
 @Composable
-fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier = Modifier, destination: String? = null) {
+private fun ToolFace(
+    source: MutableInteractionSource,
+    diameter: Dp,
+    content: @Composable () -> Unit,
+) {
+    val p = Infoset.palette
+    val pressed by source.collectIsPressedAsState()
+    val lift = animateFloatAsState(
+        if (pressed) 1f else 0f,
+        if (Infoset.env.reducedMotion || Infoset.env.lowGpu) snap() else spring(.78f, 650f),
+        label = "Tool light",
+    )
+    Box(
+        Modifier.size(diameter).pressSink(source).clip(CircleShape)
+            .drawWithCache {
+                val edge = Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = if (p.night) .48f else .95f), p.line, p.accent.copy(alpha = .41f))
+                )
+                val pane = Brush.linearGradient(
+                    listOf(p.sheet.copy(alpha = .80f), p.base.copy(alpha = .54f), p.sheet.copy(alpha = .83f))
+                )
+                val glow = Brush.radialGradient(
+                    listOf(p.accent.copy(alpha = .20f), Color.Transparent),
+                    Offset(size.width * .30f, size.height * .25f),
+                    size.minDimension,
+                )
+                val stroke = Stroke(.82.dp.toPx())
+                onDrawBehind {
+                    drawCircle(pane)
+                    drawCircle(glow, alpha = lift.value.coerceIn(0f, 1f))
+                    drawCircle(edge, radius = size.minDimension * .5f - stroke.width / 2f, style = stroke)
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+
+@Composable
+fun RoundBack(
+    onBack: () -> Unit,
+    label: String = "返回",
+    modifier: Modifier = Modifier,
+    destination: String? = null,
+    diameter: Dp = 40.dp,
+) {
     val p = Infoset.palette
     val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(50)
     Row(
-        modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).pressSink(source)
+        modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
             .clickable(source, indication = null, role = Role.Button, onClickLabel = label, onClick = onBack)
             .semantics { contentDescription = label },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        Box(
-            Modifier.size(44.dp).focusRing(focused, shape).hairlineGlass(shape, p, elevation = 3.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            GlyphIcon(Glyph.Back, p.ink, size = 16.dp)
-        }
-        if (destination !=
-            null) {
+        ToolFace(source, diameter) { GlyphIcon(Glyph.Back, p.ink, size = 16.dp) }
+        if (destination != null) {
             IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
         }
+    }
+}
+
+@Composable
+internal fun RoundSearch(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier.size(48.dp).clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        ToolFace(source, 40.dp) { GlyphIcon(Glyph.Search, Infoset.palette.ink, size = 20.dp) }
     }
 }
 
@@ -148,12 +205,12 @@ fun RoundBack(onBack: () -> Unit, label: String = "返回", modifier: Modifier =
 fun SurfaceSettingsButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier.size(48.dp).pressSink(source).clip(RoundedCornerShape(50))
+        modifier.size(48.dp)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        GlyphIcon(Glyph.Settings, Infoset.palette.ink, size = 22.dp)
+        GlyphIcon(Glyph.Settings, Infoset.palette.ink, Modifier.pressSink(source), size = 22.dp)
     }
 }
 

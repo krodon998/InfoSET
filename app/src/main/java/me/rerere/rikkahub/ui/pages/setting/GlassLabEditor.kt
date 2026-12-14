@@ -5,8 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -27,6 +29,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -37,6 +40,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.GlassLab
 import me.rerere.rikkahub.data.datastore.GlassRecipe
 import me.rerere.rikkahub.data.datastore.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
@@ -46,8 +50,12 @@ import me.rerere.rikkahub.ui.components.message.chatBubbleShape
 import me.rerere.rikkahub.ui.components.message.liquidBubble
 import me.rerere.rikkahub.ui.components.message.restingBubbleCorner
 import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
+import me.rerere.rikkahub.ui.pages.software.GlassTabTrack
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.math.roundToInt
 
@@ -69,6 +77,7 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
     if (!open) return
     // Draft is local. No DataStore writes on drag, switching materials or dismiss.
     var lab by remember { mutableStateOf(display.glassLab) }
+    var previous by remember { mutableStateOf<GlassLab?>(null) }
     var surface by remember { mutableStateOf(GlassSurface.Message) }
     var menu by remember { mutableStateOf(false) }
     var outgoing by remember { mutableStateOf(false) }
@@ -92,7 +101,7 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
                     }
                 }
                 val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 440
-                key(surface) { LabSample(surface, recipe, optical, display.bubbleOpacity, short, outgoing) }
+                key(surface) { LabSample(surface, lab, optical, display.bubbleOpacity, short, outgoing) }
                 key(surface) {
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                         if (surface == GlassSurface.Message) {
@@ -110,6 +119,9 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
                         }
                         if (!optical) {
                             Text("当前预览显示静态光边", style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (surface == GlassSurface.Lens || surface == GlassSurface.Rail) {
+                            Text("滑过上面的字，观察透镜边缘", style = MaterialTheme.typography.labelMedium)
                         }
                         if (surface == GlassSurface.Composer || surface == GlassSurface.Menu) {
                             val linked = if (surface == GlassSurface.Composer) lab.matchComposer else lab.menu == null
@@ -141,19 +153,36 @@ internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> 
                         } else {
                             LabDial("边缘阴影", recipe.edgeShadow, .5f) { adjust(recipe.copy(edgeShadow = it)) }
                         }
+                        TextButton(
+                            modifier = Modifier.testTag("settings.glass.copyAll"),
+                            onClick = {
+                                val old = previous
+                                if (old == null) {
+                                    previous = lab
+                                    lab = lab.applyToAll(surface)
+                                } else {
+                                    lab = old
+                                    previous = null
+                                }
+                            },
+                        ) {
+                            Text(if (previous == null) "把这套参数复制到全部五处" else "撤回全局复制")
+                        }
+                        Text("输入框、窗口菜单会重新跟随底栏。点应用后保存。", style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { open = false }) { Text("取消") }
                     Button(
-                        enabled = lab != display.glassLab,
+                        enabled = previous != null || lab != display.glassLab,
                         onClick = {
-                            val custom = !lab.matchComposer && (display.glassLab.matchComposer ||
+                            val all = previous != null
+                            val custom = all || !lab.matchComposer && (display.glassLab.matchComposer ||
                                 lab.composer != display.glassLab.composer)
                             update(display.copy(
                                 glassLab = lab,
                                 liquidGlassBubbles =
-                                display.liquidGlassBubbles || lab.message != display.glassLab.message,
+                                all || display.liquidGlassBubbles || lab.message != display.glassLab.message,
                                 enableBlurEffect = custom || display.enableBlurEffect,
                                 backgroundEffectType = if (custom) BackgroundEffectType.GLASS else display.backgroundEffectType,
                             ))
@@ -186,7 +215,7 @@ private fun LabDial(
 @Composable
 private fun LabSample(
     surface: GlassSurface,
-    recipe: GlassRecipe,
+    lab: GlassLab,
     optical: Boolean,
     opacity: Float,
     short: Boolean,
@@ -194,6 +223,8 @@ private fun LabSample(
 ) {
     val background = rememberHazeState()
     val colors = MaterialTheme.colorScheme
+    val recipe = lab.resolve(surface)
+    val tabs = surface == GlassSurface.Lens || surface == GlassSurface.Rail
     val message = surface == GlassSurface.Message
     val role = if (outgoing) MessageRole.USER else MessageRole.ASSISTANT
     val shape = if (message) chatBubbleShape(role, restingBubbleCorner()) else RoundedCornerShape(50)
@@ -213,6 +244,7 @@ private fun LabSample(
             .testTag("settings.glass.preview")
             .onSizeChanged { frame = it }
             .pointerInput(Unit) {
+                if (tabs) return@pointerInput
                 awaitEachGesture {
                     val finger = awaitFirstDown()
                     held = true
@@ -241,6 +273,36 @@ private fun LabSample(
             }
             drawCircle(Color(0xFF4C82FF), size.height * .44f, Offset(size.width * .22f, size.height * .85f), .52f)
             drawCircle(Color(0xFFEC9F68), size.height * .32f, Offset(size.width * .77f, size.height * .20f), .5f)
+        }
+        if (tabs) {
+            var selected by remember { mutableIntStateOf(0) }
+            val palette = if (LocalDarkMode.current) NightPalette else DayPalette
+            val travel = rememberLensTravel(selected, !optical)
+            GlassTabTrack(
+                count = 3,
+                travel = travel,
+                palette = palette,
+                backdrop = if (optical) background else null,
+                modifier = Modifier.fillMaxWidth(.93f),
+                tag = "settings.glass.lens",
+                onRelease = { selected = it },
+                draft = lab,
+            ) {
+                listOf("此间", "叙说", "星图").forEachIndexed { i, title ->
+                    Box(
+                        Modifier.weight(1f).height(48.dp).selectable(
+                            selected == i,
+                            remember { MutableInteractionSource() },
+                            indication = null,
+                            role = Role.Tab
+                        ) { selected = i },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(title, maxLines = 1, color = if (selected == i) palette.accent else palette.ink)
+                    }
+                }
+            }
+            return@Box
         }
         CompositionLocalProvider(LocalBubbleBackdrop provides if (optical) background else null) {
             val body = when {

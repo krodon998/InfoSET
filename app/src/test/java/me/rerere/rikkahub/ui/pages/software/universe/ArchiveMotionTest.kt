@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
@@ -65,5 +66,72 @@ class ArchiveMotionTest {
         repeat(200) { drift.step(.002f, .016f) }
         assertEquals(0f, drift.offset, 0f)
         repeat(300) { assertTrue(starPulse(it / 20f, .5f) in .5599f..1f) }
+    }
+
+    @Test
+    fun fractionalFilterPositionsMirrorAndStayContinuousOnEveryRow() {
+        val area = Rect(7f, 36f, 307f, 84f)
+        for (columns in 1..4) {
+            for (step in 0..100) {
+                val x = (columns - 1) * step / 100f
+                val ltr = filterSlot(area, columns, x, false)
+                val rtl = filterSlot(area, columns, x, true)
+                assertEquals(area.center.x * 2f, ltr.center.x + rtl.center.x, .0001f)
+                assertEquals(area.top, ltr.top, 0f)
+                assertEquals(300f / columns, ltr.width, .0001f)
+                assertTrue(ltr.left >= area.left && ltr.right <= area.right)
+            }
+        }
+    }
+
+    @Test
+    fun aSingleGyroscopeSampleIsSpreadAcrossFramesAndFallsBackToRest() {
+        val axis = SkyAxis()
+        axis.sample(0f, 1_000_000_000L)
+        axis.sample(2f, 1_020_000_000L)
+        axis.sample(Float.NaN, 1_021_000_000L)
+        axis.sample(-3f, 1_015_000_000L)
+        var sum = 0f
+        var peak = 0f
+        repeat(300) { i ->
+            val step = axis.advance(.008f, 1_020_000_000L + i * 8_000_000L)
+            if (i < 5) assertTrue(step in .00001f..0.003f)
+            sum += step
+            peak = maxOf(sum, peak)
+        }
+        assertTrue(peak > .008f && peak <= .00961f)
+        assertEquals(0f, sum, .0001f)
+    }
+
+    @Test
+    fun gyroResponseIsIndependentOfFrameRate() {
+        fun response(hz: Int): Float {
+            val axis = SkyAxis()
+            var sum = 0f
+            axis.sample(0f, 1_000_000_000L)
+            repeat(hz) { f ->
+                val at = 1_000_000_000L + (f + 1L) * 1_000_000_000L / hz
+                axis.sample(.55f, at)
+                sum += axis.advance(1f / hz, at)
+                assertTrue(sum in 0f..0.065f)
+            }
+            return sum
+        }
+        assertEquals(response(60), response(120), .001f)
+    }
+
+    @Test
+    fun armCrestsFadeInAndOutAndLeaveTheReferenceSpiralInPlace() {
+        for (step in 0..96) {
+            assertEquals(0f, spiralLight(-1f, step), 0f)
+            assertEquals(0f, spiralLight(116f, step), 0f)
+            assertEquals(1f, spiralLight(step + 4f, step), 0f)
+            for (i in 0..200) assertTrue(spiralLight(step + i * .1f, step) in 0f..1f)
+        }
+        for (i in 0..500) {
+            val t = i * .5f
+            assertEquals(0f, FocusedGalaxyLight.dustDrift(t, 2), 0f)
+            assertTrue(abs(FocusedGalaxyLight.dustDrift(t, 1)) <= .088f)
+        }
     }
 }

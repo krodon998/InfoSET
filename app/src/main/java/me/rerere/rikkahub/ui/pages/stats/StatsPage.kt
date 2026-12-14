@@ -68,9 +68,11 @@ import me.rerere.rikkahub.data.db.dao.SourceUsage
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -113,7 +115,7 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = { Text(stringResource(R.string.stats_page_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
@@ -132,7 +134,7 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                 CircularProgressIndicator()
             }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding + PaddingValues(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -172,7 +174,8 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                             RankingCard(
                                 title = stringResource(R.string.stats_page_by_model),
                                 items = usage.models.map { model ->
-                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to model.totalTokens
+                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to
+                                        model.totalTokens
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
@@ -199,7 +202,6 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
         }
     }
 }
-
 
 @Composable
 private fun RuntimeTaskCostCard(
@@ -247,8 +249,11 @@ private fun RuntimeTaskCostCard(
 }
 
 private fun runtimeCostLabel(micros: Long): String =
-    if (micros <= 0L) "\$0"
-    else "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
+    if (micros <= 0L) {
+        "\$0"
+    } else {
+        "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
+    }
 
 @Composable
 private fun HeatmapCard(messagesPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
@@ -633,7 +638,12 @@ private fun UsageColumnChart(
     }
     val xFormatter = remember(byMonth) { DateTimeFormatter.ofPattern(if (byMonth) "yyyy-MM" else "M/d") }
     val xLabels = remember(points, labelStyle) {
-        val indexes = if (points.size >= 3) listOf(0, points.lastIndex / 2, points.lastIndex) else points.indices.toList()
+        val indexes = if (points.size >=
+            3) {
+            listOf(0, points.lastIndex / 2, points.lastIndex)
+        } else {
+            points.indices.toList()
+        }
         indexes.map { it to textMeasurer.measure(points[it].date.format(xFormatter), labelStyle) }
     }
     val axisWidth = (yLabels.maxOfOrNull { it.size.width } ?: 0).toFloat()

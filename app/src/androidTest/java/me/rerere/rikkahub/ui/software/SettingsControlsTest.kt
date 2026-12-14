@@ -83,6 +83,48 @@ class SettingsControlsTest {
     }
 
     @Test
+    fun dockLensSettlesFromTheFingerWithoutMovingOrDuplicatingButtons() {
+        var selected by mutableStateOf(SetAxis.HOME)
+        val visits = mutableListOf<SetAxis>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, 1f),
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                Box(Modifier.width(320.dp).testTag("test.rail")) {
+                    AxisRail(selected, {
+                        selected = it
+                        visits.add(it)
+                    }, wide = false)
+                }
+            }
+        }
+        fun x() = compose.onNodeWithTag("software.axis.lens").fetchSemanticsNode().boundsInRoot.center.x
+        val home = x()
+        val rail = compose.onNodeWithTag("test.rail")
+        compose.mainClock.autoAdvance = false
+        try {
+            rail.performTouchInput {
+                down(Offset(40f, 30f))
+                moveTo(Offset(143f, 30f))
+            }
+            compose.mainClock.advanceTimeBy(250L)
+            val held = x()
+            assertTrue(held > home + 70f)
+            assertTrue(visits.isEmpty())
+            rail.performTouchInput { up() }
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue(kotlin.math.abs(x() - held) < 7f)
+            compose.mainClock.advanceTimeBy(650L)
+            assertTrue(x() > held + 9f)
+            assertEquals(listOf(SetAxis.MEMORY), visits)
+            compose.onNodeWithTag("software.axis.memory").assertIsSelected()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
     fun thumbAndLabelEachToggleOnceAndRespectDisabledState() {
         var checked by mutableStateOf(false)
         var enabled by mutableStateOf(true)

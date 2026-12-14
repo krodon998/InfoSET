@@ -92,11 +92,19 @@ fun <T> ConnectedChoiceButtons(
     ) {
         val stack = maxWidth < 60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f) * options.size
         val target = options.indexOf(selected)
-        val preview = remember(options, stack, selected) { mutableFloatStateOf(Float.NaN) }
+        val preview = remember(options, stack) { mutableFloatStateOf(Float.NaN) }
         val held = preview.floatValue
         val position = animateFloatAsState(
             if (held.isFinite()) held else target.coerceAtLeast(0).toFloat(),
-            animationSpec = if (still || held.isFinite()) snap() else tween(165),
+            animationSpec = if (still) {
+                snap()
+            } else {
+                androidx.compose.animation.core.spring(
+                    dampingRatio = if (held.isFinite()) .90f else .80f,
+                    stiffness = if (held.isFinite()) 1450f else 400f,
+                    visibilityThreshold = .001f,
+                )
+            },
             label = "selection",
         )
         val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f

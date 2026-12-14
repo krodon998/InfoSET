@@ -37,4 +37,33 @@ class ArmillaryMotionTest {
             assertEquals(0f, ArmillaryMotion.nearNames(p) * ArmillaryMotion.columnNames(p), 0f)
         }
     }
+
+    @Test
+    fun longAndInterruptedPullsKeepAReleasePhaseInBothDirections() {
+        var last = 0f
+        for (dy in 0..2000) {
+            val up = ArmillaryMotion.pull(0f, -dy.toFloat(), 110f, 12f)
+            val down = ArmillaryMotion.pull(1f, dy.toFloat(), 110f, 12f)
+            assertEquals(1f - up, down, .0001f)
+            assertTrue(up >= last && up <= .781f)
+            last = up
+        }
+        assertTrue(ArmillaryMotion.pull(.63f, -900f, 110f, 12f) in .64f..0.94f)
+        assertEquals(.63f, ArmillaryMotion.pull(.63f, 7f, 110f, 12f), 0f)
+    }
+
+    @Test
+    fun staggeredRingsShareBothEndPointsAndNeverBacktrack() {
+        for (i in 0..3) {
+            var last = 0f
+            for (step in 0..1000) {
+                val p = ArmillaryMotion.ringProgress(step / 1000f, i)
+                assertTrue(p >= last && p <= 1f)
+                last = p
+            }
+            assertEquals(1f, last, 0f)
+            assertEquals(0f, ArmillaryMotion.ringProgress(0f, i), 0f)
+        }
+        assertTrue(ArmillaryMotion.ringProgress(.24f, 0) > ArmillaryMotion.ringProgress(.24f, 3))
+    }
 }
