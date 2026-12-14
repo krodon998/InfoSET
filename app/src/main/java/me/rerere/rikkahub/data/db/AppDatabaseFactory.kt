@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_51_52
 import me.rerere.rikkahub.data.db.migrations.Migration_52_53
 import me.rerere.rikkahub.data.db.migrations.Migration_53_54
 import me.rerere.rikkahub.data.db.migrations.Migration_54_55
+import me.rerere.rikkahub.data.db.migrations.Migration_55_56
 import me.rerere.rikkahub.data.db.migrations.Migration_6_7
 import java.io.File
 
@@ -48,6 +49,7 @@ internal object AppDatabaseFactory {
                 Migration_52_53,
                 Migration_53_54,
                 Migration_54_55,
+                Migration_55_56,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {

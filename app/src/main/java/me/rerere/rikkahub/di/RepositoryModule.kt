@@ -36,6 +36,7 @@ import me.rerere.rikkahub.data.repository.MailboxDraftService
 import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxRepository
+import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -282,6 +283,15 @@ val repositoryModule = module {
             context = get(),
             db = get<AppDatabase>(),
             sourceMigration = get(),
+        )
+    }
+
+    single {
+        LifeRandomRepository(
+            db = get<AppDatabase>(),
+            migration = get(),
+            reading = get(),
+            mailbox = get(),
         )
     }
 

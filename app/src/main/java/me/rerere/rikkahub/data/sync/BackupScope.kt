@@ -65,6 +65,11 @@ enum class InfoSetBackupApp(
             "source_import_receipt",
         ),
     ),
+    RANDOM(
+        "infoset.random",
+        "摇一摇",
+        listOf("life_random_pool", "life_random_pool_member", "life_random_draw"),
+    ),
     READING(
         "infoset.reading",
         "共读",
@@ -167,7 +172,11 @@ data class InfoSetBackupManifest(
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
         val currentIds = InfoSetBackupApp.allIds.toSet()
-        val preReadingIds = currentIds - InfoSetBackupApp.READING.appId
+        val preRandomIds = currentIds - InfoSetBackupApp.RANDOM.appId
+        if (databaseSchemaVersion != null && databaseSchemaVersion in 1..55 &&
+            selection.appIds.toSet() == preRandomIds
+        ) return true
+        val preReadingIds = preRandomIds - InfoSetBackupApp.READING.appId
         if (databaseSchemaVersion != null && databaseSchemaVersion in 52..54 &&
             selection.appIds.toSet() == preReadingIds
         ) return true

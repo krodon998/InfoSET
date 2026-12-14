@@ -15,6 +15,7 @@ import me.rerere.rikkahub.data.db.dao.FolderDAO
 import me.rerere.rikkahub.data.db.dao.GenMediaDAO
 import me.rerere.rikkahub.data.db.dao.HabitatRoomDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.LifeRandomDAO
 import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
@@ -54,6 +55,9 @@ import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectLinkEntity
 import me.rerere.rikkahub.data.db.entity.HabitatRoomPlacementEntity
 import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomDrawEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolMemberEntity
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationRecordEntity
@@ -154,6 +158,9 @@ const val APP_DATABASE_VERSION = 56
         ReadingAnnotationEntity::class,
         ReadingCommentEntity::class,
         ReadingPreferenceEntity::class,
+        LifeRandomPoolEntity::class,
+        LifeRandomPoolMemberEntity::class,
+        LifeRandomDrawEntity::class,
         CrossAppOperationEntity::class,
         CrossAppOperationAttemptEntity::class,
         CrossAppConfirmationEntity::class,
@@ -258,6 +265,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sourceMigrationDao(): SourceMigrationDAO
 
     abstract fun readingDao(): ReadingDAO
+
+    abstract fun lifeRandomDao(): LifeRandomDAO
 
     abstract fun crossAppOperationDao(): CrossAppOperationDAO
 
