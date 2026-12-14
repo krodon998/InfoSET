@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
@@ -83,6 +82,7 @@ import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas
 import me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -221,7 +221,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                     Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
                 }
             }
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listStates[selectedTab.ordinal],
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -916,7 +916,7 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1072,7 +1072,7 @@ fun ActivityDetailPage(activityId: String) {
         if (value == null) {
             Column(Modifier.padding(innerPadding).padding(24.dp)) { Text("活动记录不存在") }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = innerPadding + PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),

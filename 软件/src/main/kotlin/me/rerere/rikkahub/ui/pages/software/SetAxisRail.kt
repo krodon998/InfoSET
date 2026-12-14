@@ -101,7 +101,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 shape,
                 p,
                 tint = when {
-                    optical -> if (p.night) .10f else .14f
+                    optical -> if (p.night) .055f else .045f
                     p.night -> .56f
                     else -> .62f
                 },
@@ -158,6 +158,19 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                     corner,
                 )
             }
+            // The lower caustic moves in the opposite direction to the upper reflection.
+            val bend = (at - at.roundToInt()) * lens.width * .30f
+            val caustic = Offset(origin.x + lens.width * .5f - bend, edge.y)
+            drawRoundRect(
+                Brush.radialGradient(
+                    listOf(p.glow.copy(alpha = .26f + .12f * surge), Color.Transparent),
+                    caustic,
+                    lens.width * .55f,
+                ),
+                origin,
+                lens,
+                corner,
+            )
             val x = origin.x + lens.width * .5f
             val y = origin.y + 2.dp.toPx()
             drawLine(

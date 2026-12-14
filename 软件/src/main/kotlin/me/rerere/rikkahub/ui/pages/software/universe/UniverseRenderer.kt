@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -81,10 +82,12 @@ fun Modifier.universeRenderer(
     carriedStar: Int = -1,
     neighbours: List<SkyNeighbour> = emptyList(),
     galaxyPassage: GalaxyPassage? = null,
+    lightClock: State<Float>? = null,
 ): Modifier =
     drawWithCache {
         val frameProjector = UniverseFrameProjector(scene, hitIndex, galaxyPassage)
         val sprites = StarSprites.create(palette.accent, palette.ink)
+        val phases = FloatArray(scene.starAtomIds.size) { hash01(scene.starAtomIds[it], 0x273B) * 6.283185f }
         val starBuckets =
             Array(COLOR_BUCKETS * SIZE_BUCKETS * ALPHA_BUCKETS) {
                 ReusableOffsetBucket(scene.starWorldX.size)
@@ -283,6 +286,9 @@ fun Modifier.universeRenderer(
                 selectedAtomId = selected,
                 maxVisibleStars = budget.maxVisibleStars,
                 maxHalos = budget.maxHalos,
+                phases = phases,
+                seconds = lightClock?.value ?: 0f,
+                zoom = zoom,
                 lowGpu = lowGpu,
             )
             phenomenonMarkers.clear()
@@ -913,6 +919,9 @@ private fun DrawScope.drawStars(
     selectedAtomId: String?,
     maxVisibleStars: Int,
     maxHalos: Int,
+    phases: FloatArray,
+    seconds: Float,
+    zoom: Float,
     lowGpu: Boolean,
 ) {
     buckets.forEach(ReusableOffsetBucket::clear)
@@ -977,12 +986,8 @@ private fun DrawScope.drawStars(
         val center = Offset(projection.starX[starIndex], projection.starY[starIndex])
         val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
         if (scene.localDisc && scene.starAtomIds.size <= 40) {
-            // Only genuine, interactive stars get the pearl centre and open registration rings.
-            val r = radius.coerceAtLeast(2.6.dp.toPx())
-            drawCircle(palette.base.copy(alpha = .66f), r * 1.5f, center)
-            drawCircle(palette.ink, r, center)
-            drawCircle(palette.gold.copy(alpha = .8f), r + 3.dp.toPx(), center, style = Stroke(.8.dp.toPx()))
-            drawCircle(palette.accent.copy(alpha = .48f), r + 6.dp.toPx(), center, style = Stroke(.55.dp.toPx()))
+            // Reserve full rings for metadata and selection.
+            drawCircle(palette.ink, radius.coerceAtLeast(1.65.dp.toPx()), center, alpha = .86f)
         }
         val flags = scene.starFlags[starIndex]
         val alpha = scene.starAlpha[starIndex].coerceIn(.10f, 1f)
@@ -1134,63 +1139,75 @@ private fun DrawScope.drawStars(
     }
 
     var drawnHalos = 0
-    projection.starOrder.forEach { starIndex ->
-        if (starIndex == carriedStar) return@forEach
-        if (projection.starVisible[starIndex].toInt() == 0) return@forEach
-        val selected = scene.starAtomIds[starIndex] == selectedAtomId
-        val special =
-            selected ||
-                scene.starFlags[starIndex] and SceneStarFlags.CORE != 0 ||
-                scene.starFlags[starIndex] and SceneStarFlags.PINNED != 0 ||
-                scene.starFlags[starIndex] and SceneStarFlags.WHITE_DWARF != 0
-        if (!special) return@forEach
-        if (!selected && drawnHalos >= maxHalos) return@forEach
-        val radius = projection.starRadius[starIndex]
-        val glowRatio = scene.starGlowRatio.getOrElse(starIndex) { 1f }.coerceIn(.8f, 2f)
-        val sharpness = scene.starSharpness.getOrElse(starIndex) { 1f }.coerceIn(.3f, 1f)
-        val halo =
-            radius *
-                (
-                    if (selected) {
-                        5f
-                    } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
-                        3.2f
-                    } else {
-                        4.1f
+    // Reserve the budget for important stars before spending it on softer points.
+    for (pass in 0..(if (lowGpu) 0 else 1)) {
+        projection.starOrder.forEach { starIndex ->
+            if (starIndex == carriedStar) return@forEach
+            if (projection.starVisible[starIndex].toInt() == 0) return@forEach
+            val selected = scene.starAtomIds[starIndex] == selectedAtomId
+            val special =
+                selected ||
+                    scene.starFlags[starIndex] and SceneStarFlags.CORE != 0 ||
+                    scene.starFlags[starIndex] and SceneStarFlags.PINNED != 0 ||
+                    scene.starFlags[starIndex] and SceneStarFlags.WHITE_DWARF != 0
+            if (special != (pass == 0)) return@forEach
+            if (!selected && drawnHalos >= maxHalos) return@forEach
+            val radius = projection.starRadius[starIndex]
+            val glowRatio = scene.starGlowRatio.getOrElse(starIndex) { 1f }.coerceIn(.8f, 2f)
+            val sharpness = scene.starSharpness.getOrElse(starIndex) { 1f }.coerceIn(.3f, 1f)
+            val pulse = if (lowGpu || selected) 1f else starPulse(seconds, phases[starIndex])
+            val factor = (.76f + zoom * .34f).coerceIn(.72f, 1.62f)
+            val halo =
+                radius.coerceAtLeast(if (special) 1.6.dp.toPx() else 1.dp.toPx()) * factor *
+                    (
+                        if (selected) {
+                            5f
+                        } else if (scene.mode == UniverseSceneMode.OVERVIEW) {
+                            3.2f
+                        } else {
+                            4.1f
+                        }
+                        ) *
+                    glowRatio
+            val side = (halo * 2f).roundToInt().coerceAtLeast(2)
+            drawImage(
+                image =
+                sprites.get(
+                    scene.starColorBuckets[starIndex].toInt(),
+                    when {
+                        radius >= 6f -> 2
+                        radius >= 3.5f -> 1
+                        else -> 0
+                    },
+                ),
+                dstOffset =
+                IntOffset(
+                    (projection.starX[starIndex] - halo).roundToInt(),
+                    (projection.starY[starIndex] - halo).roundToInt(),
+                ),
+                dstSize = IntSize(side, side),
+                alpha =
+                (if (selected) {
+                    .92f
+                } else if (special) {
+                    .86f
+                } else {
+                    .58f * scene.starAlpha[starIndex].coerceIn(.2f, 1f)
+                }) *
+                    pulse *
+                    (.68f + sharpness * .32f),
+            )
+            if (!selected) drawnHalos += 1
+            if (selected) {
+                val point = Offset(projection.starX[starIndex], projection.starY[starIndex])
+                val arm = 4.dp.toPx()
+                val gap = radius + 6.dp.toPx()
+                for (x in -1..1 step 2) {
+                    for (y in -1..1 step 2) {
+                        val corner = point + Offset(x * gap, y * gap)
+                        drawLine(palette.gold, corner, corner - Offset(x * arm, 0f), 1.25.dp.toPx())
+                        drawLine(palette.gold, corner, corner - Offset(0f, y * arm), 1.25.dp.toPx())
                     }
-                    ) *
-                glowRatio
-        val side = (halo * 2f).roundToInt().coerceAtLeast(2)
-        drawImage(
-            image =
-            sprites.get(
-                scene.starColorBuckets[starIndex].toInt(),
-                when {
-                    radius >= 6f -> 2
-                    radius >= 3.5f -> 1
-                    else -> 0
-                },
-            ),
-            dstOffset =
-            IntOffset(
-                (projection.starX[starIndex] - halo).roundToInt(),
-                (projection.starY[starIndex] - halo).roundToInt(),
-            ),
-            dstSize = IntSize(side, side),
-            alpha =
-            (if (selected) .82f else .58f) *
-                (.68f + sharpness * .32f),
-        )
-        if (!selected) drawnHalos += 1
-        if (selected) {
-            val point = Offset(projection.starX[starIndex], projection.starY[starIndex])
-            val arm = 4.dp.toPx()
-            val gap = radius + 6.dp.toPx()
-            for (x in -1..1 step 2) {
-                for (y in -1..1 step 2) {
-                    val corner = point + Offset(x * gap, y * gap)
-                    drawLine(palette.gold, corner, corner - Offset(x * arm, 0f), 1.25.dp.toPx())
-                    drawLine(palette.gold, corner, corner - Offset(0f, y * arm), 1.25.dp.toPx())
                 }
             }
         }

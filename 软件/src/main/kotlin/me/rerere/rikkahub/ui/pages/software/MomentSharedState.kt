@@ -11,12 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
@@ -44,11 +42,13 @@ import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.IdentityDot
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import org.koin.compose.koinInject
 
 private const val DefaultSharedStateDuration = 60L * 60_000L
@@ -234,7 +234,7 @@ private fun SharedStateHistoryDialog(
             when {
                 visibleRows == null -> IText("正在读取…", Infoset.type.bodySmall)
                 visibleRows.isEmpty() -> IText("还没有可查看的状态历史。", Infoset.type.bodySmall)
-                else -> LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                else -> FadingColumn(Modifier.heightIn(max = 440.dp)) {
                     items(visibleRows, key = { it.id }) { row ->
                         SharedStateHistoryRow(row)
                     }
@@ -437,7 +437,7 @@ private fun SharedStateOverviewDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         text = {
             Column(
-                Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                Modifier.heightIn(max = 520.dp).fadingScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IText("我的状态", Infoset.type.section.copy(fontSize = Infoset.type.section.fontSize * .78f))

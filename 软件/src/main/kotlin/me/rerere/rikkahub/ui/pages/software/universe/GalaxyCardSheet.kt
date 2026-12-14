@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,6 +50,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.PI
@@ -151,7 +151,7 @@ internal fun GalaxyCardSheet(
             Column(
                 Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .fadingScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(11.dp),
             ) {

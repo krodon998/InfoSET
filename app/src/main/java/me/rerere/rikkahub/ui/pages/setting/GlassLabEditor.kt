@@ -1,0 +1,192 @@
+package me.rerere.rikkahub.ui.pages.setting
+
+import android.os.Build
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.data.datastore.BackgroundEffectType
+import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.GlassLab
+import me.rerere.rikkahub.data.datastore.GlassRecipe
+import me.rerere.rikkahub.data.datastore.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
+import me.rerere.rikkahub.ui.components.message.LocalBubbleBackdrop
+import me.rerere.rikkahub.ui.components.message.liquidBubble
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
+import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import kotlin.math.roundToInt
+
+private val GlassSurface.label: String
+    get() = when (this) {
+        GlassSurface.Message -> "叙说气泡"
+        GlassSurface.Rail -> "底栏与分段"
+        GlassSurface.Composer -> "输入框"
+        GlassSurface.Lens -> "滑动透镜"
+        GlassSurface.Menu -> "窗口菜单"
+    }
+
+@Composable
+internal fun GlassLabEntry(display: DisplaySetting, update: (DisplaySetting) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.testTag("settings.glass.lab")) {
+        Text("玻璃实验室")
+    }
+    if (!open) return
+    // Draft is local. No DataStore writes on drag, switching materials or dismiss.
+    var lab by remember { mutableStateOf(display.glassLab) }
+    var surface by remember { mutableStateOf(GlassSurface.Message) }
+    var menu by remember { mutableStateOf(false) }
+    val recipe = lab.resolve(surface)
+    val optical = Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()
+    Dialog(onDismissRequest = { open = false }) {
+        Surface(shape = RoundedCornerShape(26.dp), tonalElevation = 3.dp) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("玻璃实验室", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Box {
+                        TextButton(onClick = { menu = true }) { Text(surface.label + " ﹀") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            for (target in GlassSurface.entries) {
+                                DropdownMenuItem(text = { Text(target.label) }, onClick = {
+                                    surface = target
+                                    menu = false
+                                })
+                            }
+                        }
+                    }
+                }
+                val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 440
+                LabSample(surface, recipe, optical, display.bubbleOpacity, short)
+                key(surface) {
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        if (!optical) Text("当前预览显示静态光边", style = MaterialTheme.typography.labelMedium)
+                        if (surface == GlassSurface.Composer || surface == GlassSurface.Menu) {
+                            val linked = if (surface == GlassSurface.Composer) lab.matchComposer else lab.menu == null
+                            TextButton(onClick = {
+                                lab = if (linked) lab.withRecipe(surface, recipe) else lab.reset(surface)
+                            }) {
+                                Text(if (linked) "跟随底栏 · 点此单独调节" else "独立调节 · 点此跟随底栏")
+                            }
+                        }
+                        fun adjust(value: GlassRecipe) {
+                            lab = lab.withRecipe(surface, value)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            TextButton(onClick = { adjust(GlassRecipe(.035f, 1.5f, 13f, 19f, .84f)) }) { Text("清透") }
+                            TextButton(onClick = { adjust(GlassRecipe(.24f, 14f, 18f, 7f, .35f)) }) { Text("柔雾") }
+                            TextButton(onClick = { lab = lab.reset(surface) }) { Text("还原此项") }
+                        }
+                        LabDial("染色", recipe.tint, .7f) { adjust(recipe.copy(tint = it)) }
+                        LabDial("模糊", recipe.blur, 24f, dp = true) { adjust(recipe.copy(blur = it)) }
+                        LabDial("折射宽度", recipe.rim, 28f, 1f, true) { adjust(recipe.copy(rim = it)) }
+                        LabDial("折射位移", recipe.displacement, 48f, dp = true) { adjust(recipe.copy(displacement = it)) }
+                        LabDial("折射强度", recipe.refraction) { adjust(recipe.copy(refraction = it)) }
+                        LabDial("边缘回折", recipe.fold) { adjust(recipe.copy(fold = it)) }
+                        LabDial("高光", recipe.light) { adjust(recipe.copy(light = it)) }
+                        LabDial("色散", recipe.dispersion, .22f) { adjust(recipe.copy(dispersion = it)) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { open = false }) { Text("取消") }
+                    Button(
+                        enabled = lab != display.glassLab,
+                        onClick = {
+                            val custom = !lab.matchComposer && (display.glassLab.matchComposer ||
+                                lab.composer != display.glassLab.composer)
+                            update(display.copy(
+                                glassLab = lab,
+                                liquidGlassBubbles =
+                                display.liquidGlassBubbles || lab.message != display.glassLab.message,
+                                enableBlurEffect = custom || display.enableBlurEffect,
+                                backgroundEffectType = if (custom) BackgroundEffectType.GLASS else display.backgroundEffectType,
+                            ))
+                            open = false
+                        }
+                    ) { Text("应用") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LabDial(
+    name: String,
+    value: Float,
+    max: Float = 1f,
+    min: Float = 0f,
+    dp: Boolean = false,
+    update: (Float) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(name, style = MaterialTheme.typography.labelLarge)
+        val reading = if (dp) "${(value * 10).roundToInt() / 10f} dp" else "${(value * 100).roundToInt()}%"
+        Text(reading, style = MaterialTheme.typography.labelLarge)
+    }
+    SetGlassSlider(value, update, Modifier.fillMaxWidth(), valueRange = min..max)
+}
+
+@Composable
+private fun LabSample(
+    surface: GlassSurface,
+    recipe: GlassRecipe,
+    optical: Boolean,
+    opacity: Float,
+    short: Boolean,
+) {
+    val background = rememberHazeState()
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(if (surface == GlassSurface.Message) 20.dp else 32.dp)
+    Box(
+        Modifier.fillMaxWidth().height(if (short) 64.dp else 112.dp).clip(RoundedCornerShape(18.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(Modifier.matchParentSize().then(if (optical) Modifier.hazeSource(background) else Modifier)) {
+            drawRect(Brush.linearGradient(listOf(colors.primaryContainer, colors.surface, colors.tertiaryContainer)))
+            val step = 12.dp.toPx()
+            var x = -size.height
+            while (x < size.width) {
+                drawLine(colors.primary, Offset(x, size.height), Offset(x + size.height, 0f), 1.dp.toPx(), alpha = .34f)
+                x += step
+            }
+            drawCircle(Color(0xFF4C82FF), size.height * .44f, Offset(size.width * .22f, size.height * .85f), .52f)
+            drawCircle(Color(0xFFEC9F68), size.height * .32f, Offset(size.width * .77f, size.height * .20f), .5f)
+        }
+        CompositionLocalProvider(LocalBubbleBackdrop provides if (optical) background else null) {
+            val body = when {
+                surface == GlassSurface.Message ->
+                    Modifier.liquidBubble(shape, colors.surface.copy(alpha = opacity), false, recipe)
+                optical -> Modifier.chatSurfaceGlass(background, colors.surface, shape, surface, recipe)
+                else -> Modifier.background(colors.surface.copy(alpha = .35f + recipe.tint * .7f), shape)
+            }
+            Text(
+                if (surface == GlassSurface.Message) "今晚的星星很亮。" else surface.label,
+                Modifier.clip(shape).then(body).padding(horizontal = 22.dp, vertical = 12.dp),
+                color = colors.onSurface,
+            )
+        }
+    }
+}

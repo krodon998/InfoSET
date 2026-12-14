@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -69,6 +68,7 @@ import me.rerere.rikkahub.data.model.ConversationContextMode
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import kotlin.math.abs
 import androidx.compose.ui.semantics.onLongClick as semanticsLongClick
 
@@ -347,7 +347,7 @@ internal fun WindowDragList(
             }
         }
     ) {
-        LazyColumn(
+        FadingColumn(
             Modifier.fillMaxSize(),
             state = list,
             contentPadding = PaddingValues(bottom = bottomSpace + 12.dp),

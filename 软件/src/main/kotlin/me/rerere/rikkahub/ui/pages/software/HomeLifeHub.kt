@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -36,8 +38,8 @@ import me.rerere.rikkahub.ui.pages.software.visual.Annotation
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
+import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
-import me.rerere.rikkahub.ui.pages.software.visual.SectionHead
 import me.rerere.rikkahub.ui.pages.software.visual.timeLabel
 import org.koin.core.context.GlobalContext
 import java.util.Calendar
@@ -176,14 +178,18 @@ internal fun HomeLifeHub(
         Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionHead("正在发生", "LIVE")
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            PlateTitle("正在发生", "Live", compact = true)
+        }
         MomentSharedStateSummary(authorLabel)
 
         if (projection.pendingHuman > 0) {
             QuietAction("待本人确认 · ${projection.pendingHuman}", onOpenPending)
         }
 
-        SectionHead("最近发生", "RECENT")
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            PlateTitle("最近发生", "Recent", compact = true)
+        }
         val recent = buildRecentItems(
             projection = projection,
             moments = moments,

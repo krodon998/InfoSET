@@ -153,17 +153,19 @@ internal fun CatalogueFilter(
     filter: ArchiveFilter,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    preview: Boolean = selected,
 ) {
     val p = Infoset.palette
     val source = remember { MutableInteractionSource() }
     val focus by source.collectIsFocusedAsState()
     val fill by animateFloatAsState(
-        if (selected) 1f else 0f,
+        if (preview) 1f else 0f,
         animationSpec = if (Infoset.env.atlasMotion) tween(InfosetMotion.MICRO, easing = InfosetMotion.Std) else snap(),
         label = "Archive filter selection",
     )
     Box(
-        Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .selectable(selected, source, indication = null, role = Role.Tab, onClick = onClick)
             .testTag("memory.archive.filter/${filter.name.lowercase()}")
             // Reserve the full 48 dp target. Focus, press and selection share the inset capsule.
@@ -185,9 +187,9 @@ internal fun CatalogueFilter(
                         style = Stroke(.75.dp.toPx())
                     )
                 }
-            }.padding(horizontal = 12.dp, vertical = 4.dp),
+            }.padding(horizontal = 3.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        IText(archiveFilterLabel(filter), Infoset.type.label, color = if (selected) p.accent else p.ink2)
+        IText(archiveFilterLabel(filter), Infoset.type.label, color = if (preview) p.accent else p.ink2)
     }
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -98,8 +97,9 @@ fun InfosetHomeScreen(
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.testTag("software.timeline").fillMaxSize(),
+            fadeInset = statusInset,
             state = list,
             contentPadding = PaddingValues(
                 bottom = when {

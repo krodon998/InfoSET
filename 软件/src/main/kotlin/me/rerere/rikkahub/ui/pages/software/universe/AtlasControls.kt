@@ -18,14 +18,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -39,8 +40,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -59,13 +62,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
 import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -78,6 +86,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.thickSheet
+import kotlin.math.roundToInt
 
 internal val InfosetEnv.atlasMotion: Boolean
     get() = active && !reducedMotion && !lowGpu && !thermalSevere
@@ -114,7 +123,7 @@ internal fun UniverseToolbar(
     val sky = mode == MemoryDisplayMode.SKY
     if (sky && (focused || locating)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RoundBack(onOverview, if (locating) "返回记忆详情" else "返回全部星系")
@@ -203,6 +212,8 @@ private fun AtlasOverviewBar(
     }
 }
 
+internal val LocalAtlasBackdrop = staticCompositionLocalOf<HazeState?> { null }
+
 @Composable
 private fun AtlasModeTabs(
     mode: MemoryDisplayMode,
@@ -220,75 +231,105 @@ private fun AtlasModeTabs(
         label = "Atlas mode lens",
     )
     val shape = RoundedCornerShape(50)
-    Row(
+    val backdrop = LocalAtlasBackdrop.current
+    val tabWidth = if (compact) 50.dp else 58.dp
+    Box(
         Modifier.testTag("memory.mode.dock").selectableGroup()
-            .background(p.base.copy(alpha = .52f), shape)
-            .hairlineGlass(shape, p, tint = if (p.night) .27f else .64f, elevation = 4.dp)
-            .padding(horizontal = 3.dp)
-            .glassSelection(preview, 2) {
-                val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
-                if (mode != next) changeMode(next)
-            }
-            .drawBehind {
-                val held = preview.floatValue
-                val logical = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
-                val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - logical else logical
-                val inset = if (held.isFinite()) 2.dp.toPx() else 4.dp.toPx()
-                val w = size.width / 2f
-                val origin = Offset(w * fraction, inset)
-                val lens = Size(w, (size.height - 2f * inset).coerceAtLeast(0f))
-                val radius = CornerRadius(lens.height / 2f)
-                drawRoundRect(
-                    Brush.verticalGradient(
-                        listOf(
-                            p.accent.copy(alpha = if (p.night) .30f else .19f),
-                            p.accent.copy(alpha = if (p.night) .14f else .08f),
-                        )
-                    ),
-                    origin,
-                    lens,
-                    radius,
-                )
-                drawRoundRect(
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = .50f), p.line, p.lineFaint)),
-                    origin,
-                    lens,
-                    radius,
-                    style = Stroke(.75.dp.toPx()),
-                )
-            },
+            .hairlineGlass(
+                shape,
+                p,
+                tint = if (backdrop != null) {
+                    .06f
+                } else if (p.night) {
+                    .27f
+                } else {
+                    .64f
+                },
+                elevation = 4.dp
+            )
     ) {
-        for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
-            val active = tab == mode
-            val stars = tab == MemoryDisplayMode.SKY
-            val label = if (stars) "星图" else "档案"
-            val source = remember { MutableInteractionSource() }
-            val focused by source.collectIsFocusedAsState()
-            val action = if (active) {
-                // Consume taps over the active lens without exposing a redundant switch action.
-                Modifier.pointerInput(Unit) {
-                    awaitEachGesture { awaitFirstDown().consume() }
-                }.semantics(mergeDescendants = true) {
-                    selected = true
-                    role = Role.Tab
-                }
-            } else {
-                Modifier.focusRing(focused, shape)
-                    .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
+        if (backdrop != null) {
+            Box(Modifier.matchParentSize().clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Rail))
+            Box(Modifier.matchParentSize().padding(horizontal = 3.dp)) {
+                Box(
+                    Modifier.offset {
+                        val held = preview.floatValue
+                        val at = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
+                        IntOffset((tabWidth.toPx() * at).roundToInt(), 0)
+                    }.fillMaxHeight().width(
+                        tabWidth
+                    ).padding(vertical = if (preview.floatValue.isFinite()) 2.dp else 4.dp)
+                        .clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
+                )
             }
-            Box(
-                Modifier.width(if (compact) 50.dp else 58.dp).heightIn(min = 48.dp)
-                    .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
-                    .then(action),
-                contentAlignment = Alignment.Center,
-            ) {
-                val ink = if (active) p.ink else p.ink2
-                if (compact) {
-                    Box(Modifier.semantics { contentDescription = label }) {
-                        GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
+        }
+        Row(
+            Modifier.padding(horizontal = 3.dp)
+                .glassSelection(preview, 2) {
+                    val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
+                    if (mode != next) changeMode(next)
+                }
+                .drawBehind {
+                    val held = preview.floatValue
+                    val logical = if (held.isFinite()) held else transfer?.let { 1f - it.progress.value } ?: position
+                    val fraction = if (layoutDirection == LayoutDirection.Rtl) 1f - logical else logical
+                    val inset = if (held.isFinite()) 2.dp.toPx() else 4.dp.toPx()
+                    val w = size.width / 2f
+                    val origin = Offset(w * fraction, inset)
+                    val lens = Size(w, (size.height - 2f * inset).coerceAtLeast(0f))
+                    val radius = CornerRadius(lens.height / 2f)
+                    drawRoundRect(
+                        Brush.verticalGradient(
+                            listOf(
+                                p.accent.copy(alpha = if (p.night) .30f else .19f),
+                                p.accent.copy(alpha = if (p.night) .14f else .08f),
+                            )
+                        ),
+                        origin,
+                        lens,
+                        radius,
+                    )
+                    drawRoundRect(
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = .50f), p.line, p.lineFaint)),
+                        origin,
+                        lens,
+                        radius,
+                        style = Stroke(.75.dp.toPx()),
+                    )
+                },
+        ) {
+            for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
+                val active = tab == mode
+                val stars = tab == MemoryDisplayMode.SKY
+                val label = if (stars) "星图" else "档案"
+                val source = remember { MutableInteractionSource() }
+                val focused by source.collectIsFocusedAsState()
+                val action = if (active) {
+                    // Consume taps over the active lens without exposing a redundant switch action.
+                    Modifier.pointerInput(Unit) {
+                        awaitEachGesture { awaitFirstDown().consume() }
+                    }.semantics(mergeDescendants = true) {
+                        selected = true
+                        role = Role.Tab
                     }
                 } else {
-                    IText(label, t.action, color = ink, maxLines = 1)
+                    Modifier.focusRing(focused, shape)
+                        .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
+                }
+                Box(
+                    Modifier.width(tabWidth).heightIn(min = 48.dp)
+                        .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
+                        .then(action),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val ink = if (active) p.ink else p.ink2
+                    if (compact) {
+                        Box(Modifier.semantics { contentDescription = label }) {
+                            GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
+                        }
+                    } else {
+                        IText(label, t.action, color = ink, maxLines = 1)
+                    }
                 }
             }
         }
@@ -468,7 +509,7 @@ internal fun UniverseSearchOverlay(
             QuietAction("关闭", onClose, Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp))
         }
         if (query.isNotBlank()) {
-            LazyColumn(
+            FadingColumn(
                 Modifier.fillMaxWidth().heightIn(max = 360.dp)
                     .thickSheet(RoundedCornerShape(15.dp), p, elevation = 5.dp),
             ) {

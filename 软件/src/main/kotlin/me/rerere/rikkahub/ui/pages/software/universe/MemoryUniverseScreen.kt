@@ -45,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,10 +73,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
@@ -187,6 +187,7 @@ fun MemoryUniverseScreen(
             val camera = rememberUniverseCamera(memoryId)
             val archiveList = rememberLazyListState()
             var firstGalaxy by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
+            var archivePose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             val focusManager = LocalFocusManager.current
             val searchButton = remember { FocusRequester() }
             var toolbarHeight by remember { mutableIntStateOf(0) }
@@ -240,7 +241,6 @@ fun MemoryUniverseScreen(
             var entryPose by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var returnStart by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
             var settleAt by remember(memoryId) { mutableStateOf<CameraPose?>(null) }
-            var approachId by remember(memoryId) { mutableStateOf<String?>(null) }
             var outgoing by remember(memoryId) { mutableStateOf<GalaxyPassage?>(null) }
             var previewGalaxyId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var reviewVisible by remember(memoryId) { mutableStateOf(false) }
@@ -376,6 +376,21 @@ fun MemoryUniverseScreen(
                 }
             }
 
+            // Prepare the matching archive before the book is touched. A locate-and-return
+            // operation owns its original archive until the reader closes.
+            LaunchedEffect(focused, archiveReaderId, snapshot.version, mode) {
+                if (archiveReaderId != null || reviewEntry) return@LaunchedEffect
+                val current = focused
+                if (current != null && snapshot.version != 0L && snapshot.activeGalaxies.none { it.id == current }) {
+                    focused = null
+                    camera.applyPose(overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f))
+                }
+                if (firstGalaxy != focused) {
+                    firstGalaxy = focused
+                    archiveList.requestScrollToItem(0)
+                }
+                vm.showArchiveScope(firstGalaxy)
+            }
             val sceneMode =
                 if (focused == null) UniverseSceneMode.OVERVIEW else UniverseSceneMode.FOCUSED
             val focusedSceneInputs =
@@ -385,10 +400,9 @@ fun MemoryUniverseScreen(
                         nowMillis = System.currentTimeMillis(),
                     )
                 }
-            // Build the destination during the approach. Its key stays stable when
-            // focus changes; an interrupted approach cancels the background build.
-            val buildingId = focused ?: approachId
-            val buildingMode = if (buildingId == null) UniverseSceneMode.OVERVIEW else UniverseSceneMode.FOCUSED
+            // Keep drawing the old level until both projections are ready, then move once.
+            val buildingId = focused
+            val buildingMode = sceneMode
             val scene by
                 produceState<Scene?>(
                     initialValue = null,
@@ -428,26 +442,28 @@ fun MemoryUniverseScreen(
                                 Trace.endSection()
                             }
                         }
-                    if (buildingId != null && focused != buildingId) {
-                        snapshotFlow { focused }.first { it == buildingId }
-                    }
                     val previous = value
                     val entering = entryPose
                     val leaving = returnStart
+                    val interrupted = outgoing
                     outgoing = if (previous != null && previous.mode != built.mode &&
                         (entering != null || leaving != null) && env.active && !env.reducedMotion &&
                         !env.thermalSevere && pendingAtomNavigation == null && pendingGalaxyEntryId == null
                     ) {
                         val departure = UniverseCamera().apply { applyPose(camera.pose()) }
-                        GalaxyPassage(previous, built, departure, camera, env.lowGpu || jank.degraded)
+                        GalaxyPassage(previous, built, departure, camera, env.lowGpu || jank.degraded).also {
+                            it.continueReverse(interrupted)
+                        }
                     } else {
                         null
                     }
                     // Switch coordinate systems and camera in the same frame as the new scene.
                     if (built.localDisc && entering != null) {
                         // Keep the same bearing. The disc already carries its own physical inclination.
-                        val end = entering.copy(zoom = max(1.03f, entering.zoom))
-                        camera.applyPose(if (env.reducedMotion) end else entering)
+                        val lens = focusLens
+                        val end = lens?.closeUp(entering) ?: entering
+                        val start = lens?.let { it.inside(it.focused(entering)) } ?: end
+                        camera.applyPose(if (outgoing == null) end else start)
                         settleAt = end
                         entryPose = null
                     } else if (built.mode == UniverseSceneMode.OVERVIEW && leaving != null) {
@@ -456,7 +472,7 @@ fun MemoryUniverseScreen(
                         focusLens = lens
                         val destination = overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f)
                         val start = lens?.overview(leaving) ?: destination
-                        camera.applyPose(if (env.reducedMotion) destination else start)
+                        camera.applyPose(if (outgoing == null) destination else start)
                         settleAt = destination
                         returnStart = null
                     }
@@ -682,7 +698,6 @@ fun MemoryUniverseScreen(
             }
 
             fun stopFlight() {
-                approachId = null
                 flightRuntime.token += 1L
                 flightRuntime.job?.cancel()
                 flightRuntime.job = null
@@ -695,18 +710,20 @@ fun MemoryUniverseScreen(
             fun flyCamera(
                 destination: CameraPose,
                 durationMs: Long = InfosetMotion.LONG.toLong(),
-                sweep: Float = 0f,
+                galaxy: Boolean = false,
                 onComplete: () -> Unit = {},
             ) {
                 interruptEventForCamera()
                 stopFlight()
                 val flight =
                     CameraFlight(
-                        start = camera.pose(),
+                        start = outgoing?.takeIf { galaxy && it.incoming.localDisc }?.let {
+                            focusLens?.focused(it.departure.pose())
+                        } ?: camera.pose(),
                         end = destination,
                         durationMs = durationMs,
                         reducedMotion = env.reducedMotion,
-                        sweep = sweep,
+                        galaxy = galaxy,
                     )
                 if (env.reducedMotion) {
                     outgoing = null
@@ -726,21 +743,20 @@ fun MemoryUniverseScreen(
                             val now = withFrameNanos { it }
                             val elapsed = (now - startNanos) / 1_000_000L
                             val sample = flight.sample(elapsed)
-                            camera.applyPose(sample.pose)
-                            // Both levels use the same moving lens while the additional detail fades in.
                             val layer = outgoing
                             val lens = focusLens
+                            val local = layer?.incoming?.localDisc == true
+                            camera.applyPose(if (local && lens != null) lens.inside(sample.pose) else sample.pose)
                             if (layer != null && lens != null) {
                                 layer.departure.applyPose(
                                     if (layer.previous.localDisc) {
-                                        lens.focused(
-                                            sample.pose
-                                        )
+                                        lens.inside(lens.focused(sample.pose))
                                     } else {
                                         lens.overview(sample.pose)
                                     }
                                 )
-                                layer.progress = (elapsed.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                                val travel = (elapsed.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+                                layer.advance(travel)
                             }
                             if (sample.finished) {
                                 if (flightRuntime.token == token) {
@@ -763,7 +779,7 @@ fun MemoryUniverseScreen(
                 selectedId = null
                 entryPose = null
                 settleAt = null
-                returnStart = camera.pose()
+                returnStart = if (scene?.localDisc == true) camera.pose() else null
                 focused = null
             }
 
@@ -814,9 +830,9 @@ fun MemoryUniverseScreen(
                 outgoing = null
                 passage = null
                 crossing = null
-                focused = null
+                focused = firstGalaxy?.takeIf { key -> snapshot.activeGalaxies.any { it.id == key } }
                 mode = MemoryDisplayMode.ARCHIVE
-                camera.applyPose(overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f))
+                camera.applyPose(archivePose ?: overviewReturnPose ?: CameraPose(-.34f, .56f, 1f, 0f, 0f, 0f))
                 selectedId = id.takeIf { snapshot.atoms.any { atom -> atom.id == id } }
                 if (selectedId == null) archiveReaderId = null
             }
@@ -856,29 +872,26 @@ fun MemoryUniverseScreen(
                 val index = current.galaxyIds.indexOf(galaxyId)
                 if (index < 0) return
                 pendingGalaxyEntryId = null
+                val lens = GalaxyLens.from(current, galaxyId) ?: return
+                stopFlight()
+                interruptEventForCamera()
                 overviewReturnPose = camera.pose()
                 neighbours = current.neighboursOf(index)
-                val destination =
-                    camera.pose().copy(
-                        zoom = max(camera.zoom, 1.62f),
-                        targetX = current.galaxyWorldX[index],
-                        targetY = current.galaxyWorldY[index],
-                        targetZ = current.galaxyWorldZ[index],
-                    )
-                val lens = GalaxyLens.from(current, galaxyId) ?: return
                 focusLens = lens
-                flyCamera(destination, 305L) {
-                    entryPose = lens.focused(destination)
-                    focused = galaxyId
-                    approachId = null
-                    selectedId = null
-                    labelEpoch += 1
-                }
-                if (!env.reducedMotion) approachId = galaxyId
+                returnStart = null
+                entryPose = camera.pose()
+                focused = galaxyId
+                selectedId = null
+                labels = emptyList()
+                labelEpoch += 1
             }
 
+            val animateSky = sky && clearSky && env.atlasMotion && !jank.degraded &&
+                selected == null && activeEventId == null && !motion.moving && !searchOpen
+            val starlightClock = rememberSkyLight(animateSky)
+            SkyTilt(camera, animateSky && settings.displaySetting.skyParallax)
             UniverseAmbientRotationEffect(
-                enabled = clearSky && selected == null && activeEventId == null,
+                enabled = sky && clearSky && selected == null && activeEventId == null,
                 moving = motion.moving,
                 interactionEpoch = ambientEpoch,
                 onFrame = camera::ambientRotate,
@@ -920,11 +933,12 @@ fun MemoryUniverseScreen(
             LaunchedEffect(scene, focused, pendingAtomNavigation, settleAt) {
                 settleAt?.let { pose ->
                     settleAt = null
-                    if (pendingAtomNavigation == null && pendingGalaxyEntryId == null && !motion.moving) {
+                    if (outgoing != null && pendingAtomNavigation == null && pendingGalaxyEntryId == null &&
+                        !motion.moving) {
                         flyCamera(
                             pose,
                             SKY_SETTLE_MS.toLong(),
-                            sweep = if (env.atlasMotion && !jank.degraded) .115f else 0f,
+                            galaxy = true,
                         )
                     }
                 }
@@ -1012,7 +1026,15 @@ fun MemoryUniverseScreen(
                 }
             }
 
-            val canTransfer = env.atlasMotion && !safeNotice && !jank.degraded && selected == null
+            val tabBackdrop = if (android.os.Build.VERSION.SDK_INT >= 33 && env.atlasMotion &&
+                !jank.degraded && selected == null && !searchOpen && (focused == null || !sky)
+            ) {
+                rememberHazeState()
+            } else {
+                null
+            }
+            val capture = if (tabBackdrop == null) Modifier else Modifier.hazeSource(tabBackdrop)
+            val canTransfer = env.active && !env.reducedMotion && !env.thermalSevere && !safeNotice && selected == null
             val transfer = crossing?.takeIf {
                 // A jank budget change must not discard a partially visible transition.
                 env.active && !env.reducedMotion && !env.thermalSevere && selected == null &&
@@ -1059,7 +1081,7 @@ fun MemoryUniverseScreen(
                         camera.pose(),
                         width,
                         height,
-                        budget.maxVisibleStars,
+                        if (env.lowGpu || jank.degraded) min(32, budget.maxVisibleStars) else budget.maxVisibleStars,
                         sky,
                         toolbarHeight,
                         footerHeight,
@@ -1068,6 +1090,8 @@ fun MemoryUniverseScreen(
                     null
                 }
                 if (next == MemoryDisplayMode.ARCHIVE) {
+                    firstGalaxy = focused
+                    vm.showArchiveScope(focused)
                     interruptEventForCamera()
                     stopFlight()
                     pendingGalaxyEntryId = null
@@ -1076,11 +1100,8 @@ fun MemoryUniverseScreen(
                     settleAt = null
                     outgoing = null
                     pendingAtomNavigation = null
-                    focused = null
                     selectedId = null
-                    camera.applyPose(
-                        overviewReturnPose ?: camera.pose().copy(targetX = 0f, targetY = 0f, targetZ = 0f),
-                    )
+                    archivePose = camera.pose()
                 } else {
                     safeNotice = false
                     vm.clearArchiveSelection()
@@ -1105,6 +1126,7 @@ fun MemoryUniverseScreen(
                     editingId != null -> editingId = null
                     selected != null -> closeDetail()
                     sky && archiveReaderId != null -> returnToReader()
+                    !sky && focused != null -> changeMode(MemoryDisplayMode.SKY)
                     else -> returnToOverview()
                 }
             }
@@ -1116,7 +1138,7 @@ fun MemoryUniverseScreen(
             }
             val dockEdge = with(LocalDensity.current) { bottomInset.roundToPx() }
             val controlsInset = Modifier.windowInsetsPadding(WindowInsets(bottom = bottomInset))
-            val ground = if (sky && selected == null) palette.base else archiveGround
+            val ground = if ((sky || transfer != null) && selected == null) palette.base else archiveGround
             Box(
                 modifier.fillMaxSize().background(ground).recalculateWindowInsets()
                     .windowInsetsPadding(
@@ -1133,6 +1155,7 @@ fun MemoryUniverseScreen(
                         Modifier
                             .fillMaxSize()
                             .atlasLayer(transfer, paper = false, active = sky)
+                            .then(if (sky) capture else Modifier)
                             .then(fallbackTransition)
                             .testTag("memory.galaxy.canvas")
                             .universePointerInput(
@@ -1202,9 +1225,10 @@ fun MemoryUniverseScreen(
                                 scene = currentScene,
                                 neighbours = currentNeighbours,
                                 galaxyPassage = outgoing,
+                                lightClock = starlightClock,
                                 camera = specimen?.camera ?: transfer?.camera ?: camera,
                                 carriedStar = specimen?.index ?: -1,
-                                frameTopPx = 0,
+                                frameTopPx = if (currentScene.localDisc || focused != null) toolbarHeight else 0,
                                 frameBottomPx = dockEdge,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
@@ -1241,7 +1265,7 @@ fun MemoryUniverseScreen(
                                         hitIndex = remember(oldScene) { HitIndex() },
                                         palette = palette.toUniverseRenderPalette(),
                                         budget = budget,
-                                        frameTopPx = 0,
+                                        frameTopPx = if (oldScene.localDisc || focused != null) toolbarHeight else 0,
                                         frameBottomPx = dockEdge,
                                         night = night,
                                     ),
@@ -1314,12 +1338,13 @@ fun MemoryUniverseScreen(
                     }
                 }
 
-                if ((!sky || transfer != null) && selected == null) {
+                if ((!sky || transfer != null) && selected == null && archiveState.scopeGalaxyId == focused) {
                     InfosetVisualTheme(night = archiveNight, env = env, fonts = Infoset.fonts) {
                         CompositionLocalProvider(LocalAtlasTransfer provides transfer) {
                             Box(
                                 Modifier.fillMaxSize()
                                     .atlasLayer(transfer, paper = true, active = !sky)
+                                    .then(if (sky) Modifier else capture)
                                     .then(fallbackTransition)
                                     .background(archivePaper(Infoset.palette).sheet)
                                     .then(controlsInset)
@@ -1341,7 +1366,6 @@ fun MemoryUniverseScreen(
                                     onReviewVisible = { reviewVisible = it },
                                     onSearchQueryChange = vm::updateArchiveSearchQuery,
                                     onFilterChange = {
-                                        firstGalaxy = null
                                         vm.updateArchiveFilter(it)
                                     },
                                     onSelectAtom = { row ->
@@ -1655,7 +1679,10 @@ fun MemoryUniverseScreen(
                                 )
                             )
                         }
-                        CompositionLocalProvider(LocalAtlasTransfer provides transfer) {
+                        CompositionLocalProvider(
+                            LocalAtlasTransfer provides transfer,
+                            LocalAtlasBackdrop provides tabBackdrop,
+                        ) {
                             Column(
                                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
                                     .onSizeChanged { toolbarHeight = it.height }
@@ -1677,15 +1704,7 @@ fun MemoryUniverseScreen(
                                 } else {
                                     UniverseToolbar(
                                         mode = mode,
-                                        changeMode = { next ->
-                                            if (next == MemoryDisplayMode.ARCHIVE && focused != null) {
-                                                firstGalaxy = focused
-                                                vm.updateArchiveSearchQuery("")
-                                                vm.updateArchiveFilter(ArchiveFilter.BY_GALAXY)
-                                                scope.launch { archiveList.scrollToItem(0) }
-                                            }
-                                            changeMode(next)
-                                        },
+                                        changeMode = ::changeMode,
                                         focused = focused != null,
                                         locating = archiveReaderId != null,
                                         name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
@@ -1896,7 +1915,7 @@ fun MemoryUniverseScreen(
     }
 }
 
-private const val SKY_SETTLE_MS = 515
+private const val SKY_SETTLE_MS = 900
 
 private class MotionState {
     var moving by mutableStateOf(false)

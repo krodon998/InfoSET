@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,7 +82,6 @@ import me.rerere.ai.ui.partIdAt
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.ArrowLeft01
-import me.rerere.hugeicons.stroke.ArrowUpDouble
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
@@ -122,6 +120,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
@@ -445,7 +444,6 @@ internal fun WindowBrowser(
                             renameId = target.id.toString()
                             renameTitle = target.title
                         }
-                        WindowAction("快速排序", HugeIcons.ArrowUpDouble, !changing) { sorting = true }
                     }
                     val canHide = selected.any { it !in hidden }
                     val canRestore = selected.any { it in hidden }
@@ -468,7 +466,7 @@ internal fun WindowBrowser(
                             shape = RoundedCornerShape(22.dp),
                             border = BorderStroke(.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                alpha = if (windowGlass != null) .38f else .91f
+                                alpha = if (windowGlass != null) .14f else .91f
                             ),
                         ) {
                             DropdownMenuItem(text = { Text("隐藏") }, onClick = { applyVisibility(true) })
@@ -488,7 +486,7 @@ internal fun WindowBrowser(
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = .6f)
                                 ),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                    alpha = if (windowGlass != null) .38f else .91f
+                                    alpha = if (windowGlass != null) .14f else .91f
                                 ),
                             ) {
                                 val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
@@ -504,6 +502,14 @@ internal fun WindowBrowser(
                                     onClick = {
                                         vm.togglePinStatus(single.id)
                                         leaveSelection()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("快速排序") },
+                                    enabled = !changing,
+                                    onClick = {
+                                        more = false
+                                        sorting = true
                                     }
                                 )
                                 DropdownMenuItem(text = { Text("阅读记录") }, onClick = {
@@ -738,7 +744,7 @@ private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () 
         val shape = RoundedCornerShape(32.dp)
         Surface(
             modifier = Modifier.widthIn(max = 368.dp),
-            color = colors.surfaceContainerHigh.copy(alpha = if (backdrop != null) .13f else .78f),
+            color = colors.surfaceContainerHigh.copy(alpha = if (backdrop != null) .055f else .78f),
             shape = shape,
             contentColor = colors.onSurface,
             shadowElevation = 9.dp,
@@ -754,9 +760,9 @@ private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () 
                 modifier = glass.background(
                     Brush.verticalGradient(
                         listOf(
-                            Color.White.copy(alpha = .17f),
-                            colors.surface.copy(alpha = .18f),
-                            colors.primary.copy(alpha = .065f)
+                            Color.White.copy(alpha = .085f),
+                            colors.surface.copy(alpha = .045f),
+                            colors.primary.copy(alpha = .04f)
                         )
                     )
                 ).padding(horizontal = 6.dp, vertical = 5.dp),
@@ -832,7 +838,7 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
                 }
             }
         }
-        LazyColumn(
+        FadingColumn(
             Modifier.fillMaxSize().padding(padding).testTag("history.reader"),
             state = state,
             contentPadding = PaddingValues(vertical = 6.dp),

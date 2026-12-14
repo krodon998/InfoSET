@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -60,6 +59,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
@@ -171,7 +171,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         }
         Column(
             Modifier.fillMaxSize().then(ground).statusBarsPadding()
-                .then(if (tab == SetAxis.CORE) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .then(if (tab == SetAxis.CORE) Modifier.fadingScroll(rememberScrollState()) else Modifier)
                 .padding(24.dp)
                 .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(
                     WindowInsets(bottom = LocalSoftwareDockInset.current)
@@ -245,7 +245,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                     val projection = rememberArmillaryProjection()
                     val destinations = armillaryDestinations(open, switch, ::closeSearch)
                     val matches = destinations.filter { query.isBlank() || it.matches(query) }
-                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.fillMaxWidth().weight(1f).fadingScroll(rememberScrollState())) {
                         if (matches.isEmpty()) IText("没有匹配的功能入口。", Infoset.type.bodySmall)
                         matches.forEach { destination ->
                             DirectoryAction(destination.name, projection.statusFor(destination.key)) {
@@ -396,12 +396,12 @@ private fun ArmillaryInstrument(
     switch: (SetAxis) -> Unit,
 ) {
     val ink = Infoset.palette.line2
-    val reduced = Infoset.env.reducedMotion
-    val clock = rememberAmbientSeconds()
+    val reduced = Infoset.env.reducedMotion || Infoset.env.thermalSevere
+    val clock = rememberAmbientSeconds(paused = reduced || Infoset.env.lowGpu)
     val pull = remember { mutableFloatStateOf(Float.NaN) }
     val destination by rememberUpdatedState(setExpanded)
     val currentExpanded by rememberUpdatedState(expanded)
-    val progress by animateFloatAsState(
+    val motion = animateFloatAsState(
         if (pull.floatValue.isFinite()) {
             pull.floatValue
         } else if (expanded) {
@@ -409,9 +409,14 @@ private fun ArmillaryInstrument(
         } else {
             0f
         },
-        if (reduced || pull.floatValue.isFinite()) snap() else tween(265, easing = InfosetMotion.Std),
+        if (reduced || pull.floatValue.isFinite()) snap() else InfosetMotion.assemble(),
         label = "万象四环"
     )
+    // A direct scrub remains 1:1. Apply the R2 easing over the spring, preserving both
+    // the actual current position and the pointer distance when picking it up mid-return.
+    val progress by remember(motion) {
+        derivedStateOf { InfosetMotion.Std.transform(motion.value.coerceIn(0f, 1f)) }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("software.armillary.instrument")
         .semantics {
             contentDescription = "万象四环"
@@ -420,13 +425,15 @@ private fun ArmillaryInstrument(
                 setExpanded(!expanded)
                 true
             })
-        }.pointerInput(Unit) {
-            val threshold = 42.dp.toPx()
+        }.pointerInput(reduced) {
             val edge = 24.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 if (down.position.x < edge || down.position.x > size.width - edge) return@awaitEachGesture
+                val threshold = ArmillaryMotion.threshold(size.height.toFloat(), density)
+                val slop = maxOf(viewConfiguration.touchSlop, 12.dp.toPx()).coerceAtMost(threshold * .4f)
                 val start = currentExpanded
+                val startMotion = progress
                 var grabbed = false
                 try {
                     while (true) {
@@ -440,12 +447,14 @@ private fun ArmillaryInstrument(
                         val dx = kotlin.math.abs(delta.x)
                         val dy = kotlin.math.abs(delta.y)
                         if (!grabbed && dx >= threshold && dx >= dy) break
-                        if (!grabbed && dy > viewConfiguration.touchSlop && dy > dx * 1.5f) grabbed = true
+                        if (!grabbed && dy > slop && dy > dx * 1.55f) grabbed = true
                         if (grabbed) {
                             point.consume()
-                            val shift = -delta.y / (2f * threshold)
-                            if (!reduced) pull.floatValue = ((if (start) 1f else 0f) + shift).coerceIn(0f, 1f)
-                            if (!point.pressed && dy >= threshold && dy > dx && (delta.y < 0f) != start) {
+                            if (!reduced) {
+                                val next = ArmillaryMotion.pull(startMotion, delta.y, threshold, slop)
+                                pull.floatValue = ArmillaryMotion.trackTime(next)
+                            }
+                            if (!point.pressed && ArmillaryMotion.commits(start, dx, delta.y, threshold)) {
                                 destination(delta.y < 0f)
                             }
                         }
@@ -474,17 +483,17 @@ private fun ArmillaryInstrument(
         )
         val groups = nodes.groupBy { it.ring }
         val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")
-        val compactRadii = listOf(.17f, .39f, .68f, 1f)
+        val compactRadii = List(4, ArmillaryMotion::planRadius)
         val columnWidth = minOf(100.dp, width * .235f)
         val rowStep = minOf(38.dp, height / 16)
         val palette = Infoset.palette
         fun radius(i: Int) = androidx.compose.ui.unit.lerp(
             outer * compactRadii[i],
-            minOf(width, height) * (.19f + .014f * i),
+            minOf(width * .23f, outer * (compactRadii[i] * .30f + .49f)),
             progress
         )
         fun centerY(i: Int) = androidx.compose.ui.unit.lerp(cy, height * ((i + .5f) / 4f), progress)
-        fun radiusY(i: Int) = radius(i) * cos(1.22173f * progress)
+        fun radiusY(i: Int) = radius(i) * cos(ArmillaryMotion.TILT * progress)
         val faintLine = palette.lineFaint
         val accentColor = palette.accent
         Canvas(Modifier.fillMaxSize()) {
@@ -584,9 +593,17 @@ private fun ArmillaryInstrument(
             val right = ring % 2 == 0
             val columnX = if (right) width - columnWidth else 0.dp
             val firstY = height * ((ring + .5f) / 4f) - rowStep * ((members.size - 1) * .5f)
-            if (progress > .7f) {
+            val near = ArmillaryMotion.nearNames(progress)
+            val column = ArmillaryMotion.columnNames(progress)
+            val leaders = ((progress - .5f) * 2f).coerceIn(0f, 1f)
+            val sideY = firstY - rowStep * .5f - 19.dp
+            val headingX = androidx.compose.ui.unit.lerp(cx - columnWidth / 2, columnX, progress)
+            val headingY = androidx.compose.ui.unit.lerp(cy - radius(ring) - 15.dp, sideY, progress)
+            if (progress > 0f) {
                 Box(
-                    Modifier.offset(columnX, firstY - rowStep * .5f - 19.dp).width(columnWidth),
+                    Modifier.offset(headingX, headingY).width(columnWidth).graphicsLayer {
+                        alpha = (progress * 1.6f).coerceIn(0f, 1f)
+                    },
                     contentAlignment = if (right) Alignment.CenterStart else Alignment.CenterEnd
                 ) {
                     IText(groupNames[ring], Infoset.type.label, color = palette.ink2)
@@ -598,17 +615,18 @@ private fun ArmillaryInstrument(
                 val compactX = (cx + minOf(width * .42f, outer + 50.dp) * cos(bearing) - labelWidth / 2)
                     .coerceIn(0.dp, width - labelWidth)
                 val compactY = cy + minOf(height * .42f, outer + 54.dp) * sin(bearing)
-                val x = androidx.compose.ui.unit.lerp(
-                    compactX,
-                    if (right) columnX else columnWidth - labelWidth,
-                    progress
-                )
-                val y = androidx.compose.ui.unit.lerp(compactY, firstY + rowStep * index, progress)
-                val period = 70f + ring * 23f
-                fun angle(): Float {
-                    val phase = if (reduced) 0f else clock.value % period * 6.283185f / period
-                    return bearing + sin(phase) * .035f + progress * (if (ring % 2 == 0) phase else -phase)
+                // The label moves between two anchors while invisible, never across other names.
+                val inColumn = progress >= .5f
+                val x = if (!inColumn) {
+                    compactX
+                } else if (right) {
+                    columnX
+                } else {
+                    columnWidth - labelWidth
                 }
+                val y = if (!inColumn) compactY else centerY(ring) + rowStep * (index - (members.size - 1) * .5f)
+                val period = ArmillaryMotion.period((outer * compactRadii[ring]).value)
+                fun angle() = ArmillaryMotion.angle(bearing, ring, clock.value, period)
                 val body = when (ring) {
                     2 -> palette.steel
                     3 -> palette.gold
@@ -619,11 +637,13 @@ private fun ArmillaryInstrument(
                     val depth = (.5f + .5f * sin(a)).coerceIn(0f, 1f)
                     val at =
                         Offset((cx + radius(ring) * cos(a)).toPx(), (centerY(ring) + radiusY(ring) * sin(a)).toPx())
-                    val compactEnd = if (cos(bearing) > 0f) x else x + labelWidth
-                    val endX = androidx.compose.ui.unit.lerp(compactEnd, if (right) x else x + labelWidth, progress)
+                    val onRight = if (inColumn) right else cos(bearing) > 0f
+                    val endX = if (onRight) x else x + labelWidth
                     val end = Offset(endX.toPx(), y.toPx())
-                    val elbow = Offset(at.x + (end.x - at.x) * .68f, end.y)
-                    val leader = palette.line.copy(alpha = .44f + depth * .34f)
+                    val elbow = Offset(at.x + (end.x - at.x) * .55f, end.y)
+                    val front = .45f + .55f * depth
+                    val same = if ((cos(a) > 0f) == right) .9f else .3f
+                    val leader = palette.line.copy(alpha = near * .36f + leaders * front * same)
                     drawLine(leader, at, elbow, .7.dp.toPx())
                     drawLine(leader, elbow, end, .7.dp.toPx())
 
@@ -700,7 +720,8 @@ private fun ArmillaryInstrument(
                 )
                 Box(
                     Modifier.zIndex(1f).offset(x, y - rowStep / 2).width(labelWidth).height(rowStep)
-                        .clickable(role = Role.Button, onClick = node.activate),
+                        .graphicsLayer { alpha = near + column }
+                        .clickable(enabled = near + column > .28f, role = Role.Button, onClick = node.activate),
                     // One centre for the painted label, its glass highlight and the hit target.
                     // The leader still lands on the near edge for each alternating column.
                     contentAlignment = Alignment.Center

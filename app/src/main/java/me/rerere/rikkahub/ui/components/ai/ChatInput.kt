@@ -226,6 +226,9 @@ fun ChatInput(
     // 底部渐变遮罩：从输入区顶部一直过渡到屏幕底部（键盘弹出时到键盘上沿），避免消息透到系统导航栏
     // This surface ends above the floating Dock. An opaque gradient here cuts the wallpaper in two.
     val floating = LocalSoftwareDockInset.current > 0.dp
+    val matchRail = floating && settings.displaySetting.glassLab.matchComposer &&
+        android.os.Build.VERSION.SDK_INT >= 33 && !me.rerere.rikkahub.ui.pages.software.systemReducedMotion() &&
+        !me.rerere.rikkahub.ui.pages.software.dockPowerLimited()
     val scrimColor = MaterialTheme.colorScheme.background
     val imeInsets = WindowInsets.ime
     var fieldFocused by remember(state) { mutableStateOf(state.composerFocused) }
@@ -243,7 +246,7 @@ fun ChatInput(
         modifier = Modifier.drawWithCache {
             val brush = Brush.verticalGradient(
                 colors = if (floating) {
-                    listOf(Color.Transparent, scrimColor.copy(alpha = .18f), Color.Transparent)
+                    listOf(Color.Transparent, scrimColor.copy(alpha = .07f), Color.Transparent)
                 } else {
                     listOf(scrimColor.copy(alpha = 0f), scrimColor)
                 },
@@ -272,11 +275,12 @@ fun ChatInput(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(containerShape)
-                    .chatInputHaze(
-                        hazeState = hazeState,
-                        displaySetting = settings.displaySetting,
-                        containerColor = containerColor,
-                        shape = containerShape,
+                    .then(
+                        if (matchRail) {
+                            Modifier.chatSurfaceGlass(hazeState, containerColor, containerShape)
+                        } else {
+                            Modifier.chatInputHaze(hazeState, settings.displaySetting, containerColor, containerShape)
+                        }
                     ),
                 shape = containerShape,
                 tonalElevation = 0.dp,
@@ -293,7 +297,12 @@ fun ChatInput(
                 } else {
                     BorderStroke(1.dp, edgeColor)
                 },
-                color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else containerColor,
+                color = if (matchRail ||
+                    settings.displaySetting.enableBlurEffect) {
+                    Color.Transparent
+                } else {
+                    containerColor
+                },
             ) {
                 Column(
                     modifier = Modifier.padding(

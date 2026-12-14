@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
@@ -39,6 +38,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.PrimaryCapsule
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.LocalDate
@@ -121,7 +121,7 @@ internal fun AtomEditScreen(
             Column(
                 Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .fadingScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -240,7 +240,7 @@ private fun AtomEditConflict(
     val t = Infoset.type
     Column(
         modifier
-            .verticalScroll(rememberScrollState())
+            .fadingScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

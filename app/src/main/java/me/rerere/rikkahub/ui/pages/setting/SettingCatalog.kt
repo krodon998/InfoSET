@@ -788,7 +788,7 @@ object SettingCatalog {
             R.string.setting_page_preferences_ui,
             SettingDestination.INTERFACE,
             display,
-            aliases = setOf("显示", "界面", "interface", "ui")
+            aliases = setOf("显示", "界面", "interface", "ui", "陀螺仪", "星图随手机轻移", "视差", "gyroscope")
         ),
         entry(
             "interface.user_avatar",
@@ -813,7 +813,10 @@ object SettingCatalog {
             display,
             R.string.setting_page_preferences_ui,
             R.string.setting_chat_appearance,
-            aliases = setOf("玻璃气泡", "聊天气泡", "液态玻璃", "普通气泡", "glass bubbles", "bubble material"),
+            aliases = setOf(
+                "玻璃气泡", "聊天气泡", "液态玻璃", "普通气泡", "glass bubbles", "bubble material",
+                "玻璃实验室", "折射", "模糊", "滑动透镜", "气泡材质", "liquid glass", "glass lab"
+            ),
         ),
         entry(
             "interface.split_bubble",

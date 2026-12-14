@@ -21,6 +21,8 @@ import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.GlassRecipe
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 
 /**
@@ -48,14 +50,7 @@ internal fun Modifier.chatInputHaze(
     }
 }
 
-/** The composer fronts moving text. A lens or bubble only needs diffusion close to its rim. */
-internal enum class GlassSurface(val tint: Float, val diffusion: Float, val rim: Float, val displacement: Float) {
-    Composer(.30f, 16f, 0f, 0f),
-    Rail(.105f, 5.5f, 12f, 19f),
-    Lens(.045f, 1.6f, 10f, 25f),
-    Message(.085f, 3.8f, 8f, 13f),
-    Menu(.16f, 10f, 14f, 22f),
-}
+internal typealias GlassSurface = me.rerere.rikkahub.data.datastore.GlassSurface
 
 @Composable
 internal fun Modifier.chatSurfaceGlass(
@@ -63,36 +58,33 @@ internal fun Modifier.chatSurfaceGlass(
     containerColor: Color,
     shape: RoundedCornerShape,
     surface: GlassSurface = GlassSurface.Composer,
+    recipe: GlassRecipe = LocalSettings.current.displaySetting.glassLab.resolve(surface),
 ): Modifier {
     val darkMode = LocalDarkMode.current
-    val isInput = surface == GlassSurface.Composer
-    val baseStyle = (if (isInput) GlassStyle.regular else GlassStyle.clear).material3(
+    val baseStyle = GlassStyle.clear.material3(
         containerColor = containerColor,
-        tint = containerColor.copy(alpha = surface.tint),
+        tint = containerColor.copy(alpha = recipe.tint),
     )
-    // 2.1.0 起样式按实例比较，记住它，避免每次重组都换一个新样式
-    val style = remember(baseStyle, darkMode, shape, surface) {
+    val style = remember(baseStyle, darkMode, shape, recipe) {
         baseStyle.then {
             appearanceResponse(dark = darkMode)
-            if (isInput) {
-                optics {
-                    copy(blurRadius = OpticalSizeValue.Fixed(16.dp), depth = OpticalSizeValue.Fixed(.5f))
-                }
-            } else {
-                optics(
-                    GlassOptics.clear.copy(
-                        blurRadius = OpticalSizeValue.Fixed(surface.diffusion.dp),
-                        refractionProfile = RefractionProfile.Edge(surface.rim.dp),
-                        refractionDisplacement = surface.displacement.dp,
-                        refractionStrength = if (surface == GlassSurface.Lens) .98f else .84f,
-                        refractionFoldStrength = if (surface == GlassSurface.Lens) .24f else .09f,
-                    )
+            // Refract a single diffused source. Fade the sharp secondary pass out as
+            // diffusion increases so the edge never cuts a clear hole in a frosted pane.
+            optics(
+                GlassOptics.clear.copy(
+                    blurRadius = OpticalSizeValue.Fixed(recipe.blur.dp),
+                    refractionProfile = RefractionProfile.Edge(recipe.rim.dp),
+                    refractionDisplacement = recipe.displacement.dp,
+                    refractionStrength = recipe.refraction,
+                    refractionFoldStrength = recipe.fold,
+                    refractionDetailIntensity = .28f / (1f + recipe.blur),
                 )
-                specularIntensity(if (darkMode) .49f else .61f)
-                whitePoint(if (darkMode) -.16f else .075f)
-                ambientResponse(if (darkMode) .13f else .24f)
-                chromaticAberrationStrength(if (surface == GlassSurface.Lens) .06f else .028f)
-            }
+            )
+            edgeSoftness(1.4.dp)
+            specularIntensity(recipe.light * if (darkMode) .86f else 1f)
+            whitePoint(if (darkMode) -.16f else .04f)
+            ambientResponse(if (darkMode) .13f else .21f)
+            chromaticAberrationStrength(recipe.dispersion)
             shape(shape)
         }
     }

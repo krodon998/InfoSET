@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveGalaxyGroup
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
@@ -51,7 +51,7 @@ internal fun ReviewGalaxyScreen(
     var choosing by remember(group.galaxy.id) { mutableStateOf(false) }
     BackHandler(enabled = LocalAtlasTransfer.current == null, onBack = onBack)
     Box(modifier.fillMaxSize().cataloguePaper(p).testTag("memory.review.screen")) {
-        LazyColumn(
+        FadingColumn(
             Modifier.fillMaxSize().padding(top = 58.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

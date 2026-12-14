@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
@@ -73,6 +72,7 @@ import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.plus
@@ -108,7 +108,7 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor
     ) { contentPadding ->
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -135,7 +135,14 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             )
                         }
                         BubbleMaterialPreview(displaySetting)
+                        GlassLabEntry(displaySetting, ::updateDisplaySetting)
                     }
+                    switchItem(
+                        checked = displaySetting.skyParallax,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(skyParallax = it)) },
+                        headlineContent = { Text("星图随手机轻移") },
+                        supportingContent = { Text("轻转手机时星空产生景深。触摸、节电或减弱动效时暂停。") },
+                    )
                     switchItem(
                         checked = displaySetting.showAssistantBubble,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showAssistantBubble = it)) },
@@ -225,7 +232,12 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                 CardGroup(title = { Text(stringResource(R.string.setting_chat_controls)) }) {
                     switchItem(
                         checked = displaySetting.enableBlurEffect,
-                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(enableBlurEffect = it)) },
+                        onCheckedChange = {
+                            updateDisplaySetting(displaySetting.copy(
+                                enableBlurEffect = it,
+                                glassLab = displaySetting.glassLab.copy(matchComposer = false)
+                            ))
+                        },
                         supportingContent = {
                             Text(
                                 stringResource(R.string.setting_display_page_background_effect_desc)
@@ -248,7 +260,12 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                             ConnectedChoiceButtons(
                                 options = BackgroundEffectType.entries,
                                 selected = displaySetting.backgroundEffectType,
-                                onSelect = { updateDisplaySetting(displaySetting.copy(backgroundEffectType = it)) },
+                                onSelect = {
+                                    updateDisplaySetting(displaySetting.copy(
+                                        backgroundEffectType = it,
+                                        glassLab = displaySetting.glassLab.copy(matchComposer = false)
+                                    ))
+                                },
                             ) { type, selected ->
                                 ConnectedChoiceLabel(
                                     text = when (type) {

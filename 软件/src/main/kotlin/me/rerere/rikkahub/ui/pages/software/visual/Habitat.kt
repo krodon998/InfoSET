@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -152,13 +151,25 @@ fun HabitatScreen(
     val chrome = LocalHabitatNight.current
     // The restored list has no measured items for the first composition of a back transition.
     val measured by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.isNotEmpty() } }
-    val below = if (measured) depth > .5f else chrome?.value == true
+    // The bottom rail crosses the stairs a full viewport before the header changes floors.
+    val railOnDarkFloor by remember(list) {
+        derivedStateOf {
+            val layout = list.layoutInfo
+            val stairs = layout.visibleItemsInfo.firstOrNull { it.key == "stair2" }
+            val centre = layout.viewportEndOffset - layout.afterContentPadding / 2
+            when {
+                stairs != null -> centre >= stairs.offset + stairs.size * .42f
+                else -> layout.visibleItemsInfo.any { it.key == "machine" } || list.firstVisibleItemIndex > 4
+            }
+        }
+    }
+    val below = if (measured) railOnDarkFloor else chrome?.value == true
     SideEffect { if (measured) chrome?.value = below }
     val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
     Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
-        LazyColumn(Modifier.fillMaxSize().testTag(
+        FadingColumn(Modifier.fillMaxSize().testTag(
             "software.habitat.floors"
-        ), state = list, contentPadding = PaddingValues(bottom =
+        ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
             40.dp + bottomInset)) {
             item(key = "head") {
                 Column(Modifier.fillMaxWidth().padding(top = statusInset)) {

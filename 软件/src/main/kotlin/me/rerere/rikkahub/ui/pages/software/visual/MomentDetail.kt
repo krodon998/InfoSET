@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -134,7 +133,7 @@ fun MomentDetailScreen(
                 IText(if (loading) "正在读取动态…" else unavailableMessage ?: "这条动态已无法查看。", t.body, Modifier.padding(22.dp))
                 return@Column
             }
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.weight(1f).widthIn(max = 680.dp).fillMaxWidth().testTag("software.discussion"),
                 state = list,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 24.dp),

@@ -548,7 +548,10 @@ class ChatTimelineJourneyTest {
                 assertEquals(0, projectedWork())
                 openWindows()
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
-                awaitNode(hasContentDescription("快速排序"))
+                click(hasContentDescription("更多操作"))
+                click(hasText("快速排序"))
+                awaitNode(hasText("移动"))
+                compose.onNode(hasText("取消") and hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
                 awaitNode(hasContentDescription("更多操作"))
                 awaitNode(hasContentDescription("重命名"))
                 click(hasContentDescription("恢复"))

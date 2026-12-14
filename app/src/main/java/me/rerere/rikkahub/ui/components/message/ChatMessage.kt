@@ -1006,6 +1006,8 @@ internal fun Modifier.liquidBubble(
     shape: RoundedCornerShape,
     fill: Color,
     outgoing: Boolean,
+    recipe: me.rerere.rikkahub.data.datastore.GlassRecipe =
+        LocalSettings.current.displaySetting.glassLab.resolve(GlassSurface.Message),
 ): Modifier {
     val colors = MaterialTheme.colorScheme
     val night = colors.surface.luminance() < .4f
@@ -1016,12 +1018,12 @@ internal fun Modifier.liquidBubble(
     val base = if (backdrop != null) {
         val heightLimit = with(LocalDensity.current) { 320.dp.roundToPx() }
         val observed = onSizeChanged { compact = it.height in 1..heightLimit }
-        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape, GlassSurface.Message) else observed
+        if (compact) observed.chatSurfaceGlass(backdrop, fill, shape, GlassSurface.Message, recipe) else observed
     } else {
         this
     }
-    val glint = if (night) .37f else .96f
-    val rim = remember(night, opacity, accent) {
+    val glint = recipe.light * if (night) .67f else 1f
+    val rim = remember(glint, opacity, accent) {
         Brush.linearGradient(
             0f to Color.White.copy(alpha = glint * opacity),
             .30f to accent.copy(alpha = .16f * opacity),
@@ -1029,16 +1031,16 @@ internal fun Modifier.liquidBubble(
             1f to Color(0xFF7197F5).copy(alpha = .59f * opacity),
         )
     }
-    val veil = when {
-        backdrop != null && compact -> if (night) .29f else .22f
-        night -> .60f
-        else -> .46f
+    val veil = if (backdrop != null && compact) {
+        recipe.tint * .58f
+    } else {
+        (recipe.tint + if (night) .34f else .25f).coerceAtMost(.88f)
     }
     return base
         .background(fill.copy(alpha = opacity * veil))
         .drawWithCache {
             val height = size.height.coerceAtLeast(1f)
-            val rimDepth = minOf(9.dp.toPx(), height * .25f)
+            val rimDepth = minOf(recipe.rim.dp.toPx(), height * .32f)
             val mist = Brush.verticalGradient(
                 0f to Color.White.copy(alpha = if (night) .19f else .49f),
                 rimDepth / height to Color.White.copy(alpha = if (night) .016f else .034f),
@@ -1051,8 +1053,8 @@ internal fun Modifier.liquidBubble(
                 radius = minOf(88.dp.toPx(), size.width.coerceAtLeast(1f)),
             )
             onDrawBehind {
-                drawRect(mist, alpha = opacity)
-                drawRect(glow, alpha = opacity)
+                drawRect(mist, alpha = opacity * recipe.light)
+                drawRect(glow, alpha = opacity * recipe.light)
             }
         }
         .border(1.dp, rim, shape)

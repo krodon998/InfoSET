@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,6 +20,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
 import me.rerere.rikkahub.ui.pages.software.universe.FolioDialog
 import me.rerere.rikkahub.ui.pages.software.universe.FolioField
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -96,7 +96,7 @@ internal fun GalaxySplitFlow(
                     )
                 }
                 Mono("已选 ${selected.size} / ${memberIds.size} 颗", color = p.ink2, micro = true)
-                LazyColumn(
+                FadingColumn(
                     Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {

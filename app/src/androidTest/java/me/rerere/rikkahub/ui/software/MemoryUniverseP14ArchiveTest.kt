@@ -26,6 +26,7 @@ class MemoryUniverseP14ArchiveTest {
         val list = "memory.archive.list"
         shots.show(day) { P14Archive(model) }
         shots.frame("P14-archive-day", list)
+        compose.onNodeWithTag("memory.archive.more").performScrollTo().performClick()
         for (filter in ArchiveFilter.entries.filterNot { it == ArchiveFilter.ALL }) {
             val tag = "memory.archive.filter/${filter.name.lowercase()}"
             val node = compose.onNodeWithTag(tag)

@@ -5,6 +5,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -19,12 +21,12 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.mix
 import me.rerere.rikkahub.ui.pages.software.visual.window
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /** Each chapter and each occurrence of a memory has its own address on the page. */
@@ -32,6 +34,7 @@ internal data class AtlasAddress(
     val atomId: String?,
     val galaxyId: String?,
     val primary: Boolean,
+    val ribbon: Boolean = false,
 )
 
 internal fun AtlasAddress.preference(focusedId: String?): Int = when {
@@ -46,6 +49,19 @@ internal fun atlasPoint(origin: Offset, destination: Offset, depth: Float, press
         mix(origin.x, destination.x, press),
         mix(origin.y, destination.y, press) - depth.coerceIn(-1f, 1f) * lift * bend,
     )
+}
+
+/** R2 uses one linear playhead with a stable delay per atom. Reverse the same path. */
+internal fun inkDelay(id: String): Float {
+    var hash = id.hashCode() * -1640531527
+    hash = hash xor (hash ushr 16)
+    return (hash and 65535) * (.35f / 65535f)
+}
+
+internal fun inkProgress(paper: Float, delay: Float): Float {
+    if (paper <= 0f || paper >= 1f) return paper.coerceIn(0f, 1f)
+    val sky = ((1f - paper - delay) / .65f).coerceIn(0f, 1f)
+    return 1f - InfosetMotion.Std.transform(sky)
 }
 
 internal val LocalAtlasTransfer = staticCompositionLocalOf<AtlasTransfer?> { null }
@@ -70,6 +86,13 @@ internal class AtlasTransfer(
     private val projection = ProjectionBuffer()
     private val projectedStars = HashMap<String, Int>()
     private val marks = linkedMapOf<AtlasAddress, Pair<LayoutCoordinates, Color>>()
+    private data class Ribbon(
+        val coordinates: LayoutCoordinates,
+        val marks: List<AtlasAddress>,
+        val ink: Color,
+    )
+
+    private val ribbons = mutableMapOf<String, Ribbon>()
     private var root: LayoutCoordinates? = null
     private var links: List<Link>? = null
 
@@ -79,6 +102,7 @@ internal class AtlasTransfer(
         val destination: Offset,
         val depth: Float,
         val ink: Color,
+        val delay: Float = inkDelay(address.atomId ?: address.galaxyId.orEmpty()),
     )
 
     init {
@@ -108,6 +132,11 @@ internal class AtlasTransfer(
 
     fun forget(address: AtlasAddress) {
         marks.remove(address)
+        links = null
+    }
+
+    fun ribbon(key: String, node: LayoutCoordinates?, ids: List<AtlasAddress>, ink: Color) {
+        if (node == null) ribbons.remove(key) else ribbons[key] = Ribbon(node, ids, ink)
         links = null
     }
 
@@ -158,6 +187,25 @@ internal class AtlasTransfer(
                 }
             }
         }
+        // Rows win. The remaining projected atoms can use a real, visible halftone cell
+        // in their own section, even when the list virtualizes all but the first few rows.
+        for ((node, ids, color) in ribbons.values) {
+            if (!node.isAttached) continue
+            val bounds = frame.localBoundingBoxOf(node, clipBounds = true)
+            for (index in ids.indices) {
+                val mark = ids[index]
+                val id = mark.atomId ?: continue
+                if (id in atoms) continue
+                val star = projectedStars[id] ?: continue
+                val x = projection.starX[star]
+                val y = projection.starY[star]
+                if (x !in 0f..width.toFloat() || y !in skyTop.toFloat()..(height - skyBottom).toFloat()) continue
+                val cell = cellCenter(index, node.size.width.toFloat(), node.size.height.toFloat()) ?: break
+                val end = frame.localPositionOf(node, cell)
+                if (!bounds.contains(end)) continue
+                atoms[id] = Link(mark, Offset(x, y), end, projection.starDepth[star], color)
+            }
+        }
         return chapters + atoms.values
     }
 
@@ -166,31 +214,37 @@ internal class AtlasTransfer(
     fun draw(scope: androidx.compose.ui.graphics.drawscope.DrawScope, star: Color) = with(scope) {
         val p = progress.value
         val paths = links ?: pairVisibleMarks().also { links = it }
-        val press = window(p, .06f, .94f)
         val fade = window(p, 0f, .1f) * (1f - window(p, .9f, 1f))
-        val lift = 22.dp.toPx()
+        val lift = 6.dp.toPx()
         // Only actual visible membership pairs can straighten into the gutter of a chapter.
         val thread = window(p, .12f, .48f) * (1f - window(p, .72f, 1f))
         for (link in paths) {
-            if (link.address.atomId == null || link.address.galaxyId == null) continue
+            if (link.address.ribbon || link.address.atomId == null || link.address.galaxyId == null) continue
             val group = paths.firstOrNull {
                 it.address.atomId == null && it.address.galaxyId == link.address.galaxyId
             } ?: continue
-            val from = atlasPoint(group.origin, group.destination, group.depth, press, lift)
-            val to = atlasPoint(link.origin, link.destination, link.depth, press, lift)
+            val from = atlasPoint(group.origin, group.destination, group.depth, inkProgress(p, group.delay), lift)
+            val to = atlasPoint(link.origin, link.destination, link.depth, inkProgress(p, link.delay), lift)
             drawLine(link.ink, from, to, .75.dp.toPx(), alpha = .32f * thread)
         }
         for (link in paths) {
+            val press = inkProgress(p, link.delay)
             val point = atlasPoint(link.origin, link.destination, link.depth, press, lift)
             val chapter = link.address.atomId == null
-            val radius = mix(if (chapter) 5f else 2.5f, if (chapter) 6f else 3.5f, press) * density
+            val endRadius = when {
+                chapter -> 6f
+                link.address.ribbon -> 1.15f
+                link.address.galaxyId == null -> 2.25f
+                else -> 3.5f
+            }
+            val radius = mix(if (chapter) 5f else 2.1f, endRadius, press) * density
             val tint = lerp(star, link.ink, press)
-            val light = 1f - window(p, .03f, .65f)
+            val light = 1f - press
             if (light > 0f) {
                 drawCircle(star, radius * (1f + light * 3f), point, alpha = light * .15f * fade)
                 drawCircle(star, radius * (1f + light), point, alpha = light * .32f * fade)
             }
-            if (chapter || (!link.address.primary && link.address.galaxyId != null)) {
+            if (chapter || (!link.address.ribbon && !link.address.primary && link.address.galaxyId != null)) {
                 drawCircle(tint, radius, point, fade, Stroke(1.25.dp.toPx()))
                 if (chapter) drawCircle(tint, radius * .3f, point, fade)
             } else {
@@ -203,19 +257,12 @@ internal class AtlasTransfer(
 /** An outgoing surface remains visible underneath, with no accessible or clickable overlay. */
 internal fun Modifier.atlasLayer(transfer: AtlasTransfer?, paper: Boolean, active: Boolean): Modifier {
     if (transfer == null) return this
-    val order = if (active) this else zIndex(-1f).clearAndSetSemantics {}
+    val order = if (active) this else clearAndSetSemantics {}
     return order.graphicsLayer {
-        // Keep the sky under the sheet through a reversal. The papers slide up into
-        // their places even when the current filter contains no stars to pair.
-        val amount = window(transfer.progress.value, .01f, .99f)
-        if (paper) {
-            alpha = amount
-            translationY = (1f - amount) * 26.dp.toPx()
-        } else {
-            scaleX = 1f + .065f * amount
-            scaleY = scaleX
-            alpha = 1f - amount
-        }
+        // Keep both endpoints in the very same coordinate space through a reversal.
+        // The ink travels, while the paper develops over a fixed, dark field.
+        val p = transfer.progress.value
+        alpha = if (paper) window(p, .09f, .89f) else 1f - window(p, 0f, .65f)
     }
 }
 
@@ -237,7 +284,7 @@ internal fun Modifier.atlasMark(address: AtlasAddress?, color: Color): Modifier 
 internal fun AtlasTransferOverlay(transfer: AtlasTransfer, toPaper: Boolean, onFinish: () -> Unit) {
     LaunchedEffect(transfer, toPaper) {
         val target = if (toPaper) 1f else 0f
-        val duration = (abs(target - transfer.progress.value) * 320f).roundToInt()
+        val duration = (abs(target - transfer.progress.value) * InfosetMotion.MID).roundToInt()
         // The depth, light and paper windows each apply smoothstep. A linear playhead
         // gives exactly the same positions in both directions, including a mid-flight reversal.
         transfer.progress.animateTo(target, tween(duration, easing = LinearEasing))
@@ -253,5 +300,33 @@ internal fun AtlasTransferInk(transfer: AtlasTransfer) {
         Modifier.fillMaxSize().onGloballyPositioned(transfer::attach).clearAndSetSemantics {},
     ) {
         transfer.draw(this, ink)
+    }
+}
+
+// A cell is a location, not a synthetic star or an independent hit target.
+internal fun cellCenter(index: Int, width: Float, height: Float): Offset? {
+    if (height <= 0f || width <= 0f) return null
+    val pitch = height * .5f
+    val columns = floor(width / pitch).toInt()
+    if (columns < 1 || index !in 0 until columns * 2) return null
+    return Offset((index % columns + .5f) * pitch, (index / columns + .5f) * pitch)
+}
+
+@Composable
+internal fun AtlasRibbon(key: String, ids: List<AtlasAddress>) {
+    val ink = Infoset.palette.accent
+    val transfer = LocalAtlasTransfer.current
+    DisposableEffect(transfer, key) {
+        onDispose { transfer?.ribbon(key, null, emptyList(), ink) }
+    }
+    Canvas(
+        Modifier.fillMaxWidth().height(12.dp).onGloballyPositioned { transfer?.ribbon(key, it, ids, ink) }
+            .clearAndSetSemantics {}
+    ) {
+        val reveal = transfer?.let { window(it.progress.value, .87f, 1f) } ?: 1f
+        for (i in ids.indices) {
+            val center = cellCenter(i, size.width, size.height) ?: break
+            drawCircle(ink, 1.15.dp.toPx(), center, if (ids[i].primary) .64f * reveal else .34f * reveal)
+        }
     }
 }

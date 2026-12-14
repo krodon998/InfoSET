@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
@@ -20,6 +19,7 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.LocalPhotoPainter
@@ -53,7 +53,7 @@ internal fun ArchivedMomentPreview(
         onDismissRequest = onDismiss,
         title = { IText("归档动态", Infoset.type.title) },
         text = {
-            LazyColumn(
+            FadingColumn(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 460.dp)
@@ -147,7 +147,6 @@ private fun ArchivedMomentMember(member: DynamicPostObjectEntity) {
         }
     }
 }
-
 
 @Composable
 private fun ArchivedMomentInteraction(

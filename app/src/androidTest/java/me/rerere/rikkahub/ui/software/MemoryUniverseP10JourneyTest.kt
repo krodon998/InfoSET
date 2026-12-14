@@ -239,6 +239,7 @@ class MemoryUniverseP10JourneyTest {
                 compose.onNodeWithTag("memory.archive.search.open").assertIsDisplayed()
                 list.performScrollToIndex(0)
 
+                compose.onNodeWithTag("memory.archive.more").performClick()
                 compose
                     .onNodeWithTag("memory.archive.filter/dormant")
                     .performSemanticsAction(SemanticsActions.OnClick)

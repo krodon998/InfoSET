@@ -116,6 +116,25 @@ class ArchiveFiltersTest {
         assertTrue("review-only" in proposal.visibleAtomIds)
     }
 
+    @Test
+    fun focusedArchiveKeepsSecondaryMembershipButNeverLeaksAnotherChaptersRows() {
+        val controls = ArchiveControls(scopeGalaxyId = "g-b", selectedAtomIds = setOf("multi", "dormant"))
+        val scoped = buildArchiveUiState(fixture(), controls, NOW)
+        assertEquals("g-b", scoped.preparedGroups.active.single().galaxy.id)
+        assertEquals(listOf("multi"), scoped.visibleAtomIds)
+        assertEquals(setOf("multi"), scoped.selectedAtomIds)
+        assertTrue(scoped.preparedGroups.drifting.isEmpty())
+        assertTrue(scoped.preparedGroups.archived.isEmpty())
+        assertTrue(scoped.preparedGroups.review.isEmpty())
+        val results = buildArchiveUiState(fixture(), controls.copy(searchQuery = "memory"), NOW)
+        assertEquals(scoped.visibleAtomIds, results.searchResultIds)
+        assertEquals("g-b", results.searchRows.single().groupGalaxyId)
+        assertFalse(results.searchRows.single().anchorInGroup)
+        val gone = buildArchiveUiState(fixture(), controls.copy(scopeGalaxyId = "gone"), NOW)
+        assertTrue(gone.visibleAtomIds.isEmpty())
+        assertTrue(gone.selectedAtomIds.isEmpty())
+    }
+
     private fun fixture(): UniverseSnapshot =
         buildUniverseSnapshot(
             memoryId = LIBRARY,

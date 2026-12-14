@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,7 +36,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -209,7 +207,7 @@ fun MailboxScreen(
                                 }
                             }
                         } else {
-                            LazyColumn(
+                            FadingColumn(
                                 Modifier.fillMaxSize(),
                                 state = list,
                                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = if (onWrite ==
@@ -561,7 +559,7 @@ fun LetterScreen(
                     val unfold = window(s, 1500f, 2300f)
                     val envW = minOf(maxWidth * .82f, 420.dp)
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom =
+                        Modifier.fillMaxSize().fadingScroll(rememberScrollState()).padding(bottom =
                             bottomInset + 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -657,7 +655,7 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
     val paper = archivePaper(p)
     val paragraphs =
         remember(letter.body) { letter.body.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
-    LazyColumn(
+    FadingColumn(
         Modifier.fillMaxSize(),
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,

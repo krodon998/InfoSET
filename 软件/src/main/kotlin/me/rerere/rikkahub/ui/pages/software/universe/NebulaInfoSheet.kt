@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +19,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 
 @Composable
 internal fun NebulaInfoSheet(
@@ -37,7 +37,7 @@ internal fun NebulaInfoSheet(
     ) {
         Column(
             Modifier.fillMaxWidth().padding(top = 60.dp).folioDrawer().background(p.sheet).clickable {}
-                .testTag("memory.nebula.sheet").verticalScroll(rememberScrollState()).padding(18.dp),
+                .testTag("memory.nebula.sheet").fadingScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             FolioRule()

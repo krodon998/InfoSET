@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
@@ -14,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -59,7 +59,7 @@ internal fun MomentDraftBox(
                 if (drafts.isEmpty()) {
                     IText("还没有保存的动态草稿。", Infoset.type.body)
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    FadingColumn(Modifier.heightIn(max = 420.dp)) {
                         items(drafts, key = { it.id }) { row ->
                             Column {
                                 Mono(draftTime.format(Date(row.updatedAt)), micro = true)

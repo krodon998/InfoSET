@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +29,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.cataloguePaper
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaPresentation
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenaSourceKind
 import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -55,7 +55,7 @@ internal fun EventDetailScreen(
             .cataloguePaper(p)
             .testTag("memory.phenomena.detail"),
     ) {
-        LazyColumn(
+        FadingColumn(
             Modifier
                 .fillMaxSize()
                 .padding(top = 58.dp, bottom = 20.dp),

@@ -56,16 +56,16 @@ class StarSprites private constructor(
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             paint.shader =
                 RadialGradient(
-                    center * 0.82f,
-                    center * 0.80f,
+                    center,
+                    center,
                     radius,
                     intArrayOf(
                         Color.White.toArgbCompat(),
-                        tint.toArgbCompat(),
-                        ink.copy(alpha = 0.60f).toArgbCompat(),
+                        androidx.compose.ui.graphics.lerp(tint, ink, .14f).copy(alpha = .9f).toArgbCompat(),
+                        tint.copy(alpha = .22f).toArgbCompat(),
                         tint.copy(alpha = 0f).toArgbCompat(),
                     ),
-                    floatArrayOf(0f, 0.18f, 0.42f, 1f),
+                    floatArrayOf(0f, .12f, .4f, 1f),
                     Shader.TileMode.CLAMP,
                 )
             canvas.drawCircle(center, center, radius, paint)

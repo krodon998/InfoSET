@@ -517,6 +517,8 @@ data class DisplaySetting(
     // Existing installations that turned off thinking content start with the reasoning row hidden.
     val hideThinkingProcess: Boolean = !showThinkingContent,
     val liquidGlassBubbles: Boolean = true,
+    val glassLab: GlassLab = GlassLab(),
+    val skyParallax: Boolean = true,
 )
 
 @Serializable

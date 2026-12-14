@@ -27,6 +27,7 @@ data class ArchiveControls(
     val selectedAtomIds: Set<String> = emptySet(),
     val highlightedAtomId: String? = null,
     val currentGalaxyGroupContext: String? = null,
+    val scopeGalaxyId: String? = null,
 )
 
 data class ArchiveMembershipDot(
@@ -81,6 +82,7 @@ data class ArchiveUiState(
     val highlightedAtomId: String?,
     val currentGalaxyGroupContext: String?,
     val visibleAtomIds: List<String>,
+    val scopeGalaxyId: String? = null,
 ) {
     companion object {
         fun empty(memoryId: String) =
@@ -167,6 +169,10 @@ internal fun buildArchiveUiState(
         )
     }
 
+    // Scope is a reading constraint, separate from the group of a multi-selection.
+    // Intersect it before the search limit, including secondary memberships.
+    val scopeId = controls.scopeGalaxyId
+    val scopedIds = scopeId?.let { snapshot.membersByGalaxy[it].orEmpty().toHashSet() }
     val normalizedQuery = controls.searchQuery.trim().lowercase(Locale.ROOT)
 
     fun matchesAtomFilter(atom: MemoryAtom): Boolean =
@@ -192,11 +198,12 @@ internal fun buildArchiveUiState(
         } else {
             snapshot.atoms
                 .mapIndexedNotNull { index, atom ->
+                    if (scopedIds != null && atom.id !in scopedIds) return@mapIndexedNotNull null
                     val score =
                         archiveSearchScore(
                             snapshot = snapshot,
                             atom = atom,
-                            galaxyIds = galaxyIdsByAtom[atom.id].orEmpty(),
+                            galaxyIds = if (scopeId == null) galaxyIdsByAtom[atom.id].orEmpty() else listOf(scopeId),
                             galaxyById = galaxyById,
                             query = normalizedQuery,
                         )
@@ -245,6 +252,7 @@ internal fun buildArchiveUiState(
             emptyList()
         } else {
             snapshot.activeGalaxies.mapNotNull { galaxy ->
+                if (scopeId != null && galaxy.id != scopeId) return@mapNotNull null
                 val rows = groupRows(galaxy)
                 val keepEmpty =
                     normalizedQuery.isBlank() &&
@@ -270,7 +278,7 @@ internal fun buildArchiveUiState(
                 ArchiveFilter.ARCHIVED_GALAXIES,
             )
     val reviewGroups =
-        if (!reviewSegmentVisible) {
+        if (scopeId != null || !reviewSegmentVisible) {
             emptyList()
         } else {
             snapshot.reviewGalaxies.mapNotNull { galaxy ->
@@ -305,7 +313,7 @@ internal fun buildArchiveUiState(
                 ArchiveFilter.REVIEW_GALAXIES,
             )
     val archivedGroups =
-        if (!archivedSegmentVisible) {
+        if (scopeId != null || !archivedSegmentVisible) {
             emptyList()
         } else {
             snapshot.archivedGalaxies.mapNotNull { galaxy ->
@@ -334,7 +342,7 @@ internal fun buildArchiveUiState(
                 ArchiveFilter.ARCHIVED_GALAXIES,
             )
     val driftingRows =
-        if (!driftingSegmentVisible) {
+        if (scopeId != null || !driftingSegmentVisible) {
             emptyList()
         } else {
             snapshot.driftingAtoms
@@ -346,7 +354,7 @@ internal fun buildArchiveUiState(
     val searchRows =
         searchMatches.map { match ->
             val groupGalaxyId =
-                snapshot.anchorByAtom[match.atom.id]
+                scopeId ?: snapshot.anchorByAtom[match.atom.id]
                     ?: snapshot.activeMembershipsByAtom[match.atom.id].orEmpty().firstOrNull()?.galaxyId
                     ?: galaxyIdsByAtom[match.atom.id].orEmpty().firstOrNull()
             row(match.atom, groupGalaxyId)
@@ -366,7 +374,7 @@ internal fun buildArchiveUiState(
         currentFilter = controls.currentFilter,
         selectedAtomIds =
         controls.selectedAtomIds
-            .filterTo(linkedSetOf()) { it in atomById },
+            .filterTo(linkedSetOf()) { it in atomById && (scopedIds == null || it in scopedIds) },
         preparedGroups =
         ArchivePreparedGroups(
             active = activeGroups,
@@ -381,6 +389,7 @@ internal fun buildArchiveUiState(
         currentGalaxyGroupContext =
         controls.currentGalaxyGroupContext?.takeIf { it in galaxyById },
         visibleAtomIds = visibleAtomIds,
+        scopeGalaxyId = scopeId,
     )
 }
 

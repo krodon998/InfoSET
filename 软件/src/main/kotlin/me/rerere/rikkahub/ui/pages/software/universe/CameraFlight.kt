@@ -28,6 +28,7 @@ class CameraFlight(
     val durationMs: Long = InfosetMotion.LONG.toLong(),
     private val reducedMotion: Boolean = false,
     private val sweep: Float = 0f,
+    private val galaxy: Boolean = false,
 ) {
     private var frozenPose: CameraPose? = null
 
@@ -49,7 +50,7 @@ class CameraFlight(
             return CameraFlightSample(end, finished = true)
         }
         val raw = elapsedMs.toFloat() / durationMs.toFloat()
-        val eased = raw * raw * (3f - 2f * raw)
+        val eased = if (galaxy) InfosetMotion.Std.transform(raw) else raw * raw * (3f - 2f * raw)
         return CameraFlightSample(
             pose = interpolate(start, end, eased),
             finished = false,
@@ -70,27 +71,37 @@ class CameraFlight(
             durationMs = durationMs,
             reducedMotion = reducedMotion,
             sweep = sweep,
+            galaxy = galaxy,
         )
 
     private fun interpolate(
         from: CameraPose,
         to: CameraPose,
         t: Float,
-    ): CameraPose =
-        CameraPose(
+    ): CameraPose {
+        val zoom = if (from.zoom > 0f && to.zoom > 0f) {
+            from.zoom * (to.zoom / from.zoom).pow(t)
+        } else {
+            mix(from.zoom, to.zoom, t)
+        }
+        // With a long push, linearly moving a world target while magnifying it
+        // sends the subject out of the frame first. Interpolate in screen space.
+        val aim = when {
+            !galaxy || zoom <= 0f -> t
+            to.zoom >= from.zoom -> 1f - (1f - t) * from.zoom / zoom
+            else -> t * to.zoom / zoom
+        }
+        return CameraPose(
             // A shallow orbit around the actual nucleus, with zero displacement and
             // velocity at both ends. Reversal traces the same three-dimensional arc.
             yaw = turn(from.yaw, to.yaw, t) + sweep * 4f * t * (1f - t),
             pitch = turn(from.pitch, to.pitch, t) - sweep * 1.6f * t * (1f - t),
-            zoom = if (from.zoom > 0f && to.zoom > 0f) {
-                from.zoom * (to.zoom / from.zoom).pow(t)
-            } else {
-                mix(from.zoom, to.zoom, t)
-            },
-            targetX = mix(from.targetX, to.targetX, t),
-            targetY = mix(from.targetY, to.targetY, t),
-            targetZ = mix(from.targetZ, to.targetZ, t),
+            zoom = zoom,
+            targetX = mix(from.targetX, to.targetX, aim),
+            targetY = mix(from.targetY, to.targetY, aim),
+            targetZ = mix(from.targetZ, to.targetZ, aim),
         )
+    }
 
     private fun turn(from: Float, to: Float, t: Float): Float {
         val delta = to - from
@@ -150,12 +161,35 @@ internal class GalaxyLens(
     private val ratio = extent / DISC_RADIUS
     private val magnification = magnification(extent, depthBias)
 
+    /** Finish at the nucleus with its bearing unchanged. Never zoom out after a pinch-in. */
+    fun closeUp(overview: CameraPose) = overview.copy(
+        zoom = maxOf(1.21f, overview.zoom * magnification),
+        targetX = 0f,
+        targetY = 0f,
+        targetZ = 0f,
+    )
+
     fun focused(overview: CameraPose): CameraPose = overview.copy(
         zoom = overview.zoom * magnification,
         targetX = (overview.targetX - x) / ratio,
         targetY = (overview.targetY - y) / ratio,
         targetZ = (overview.targetZ - z) / ratio,
     )
+
+    // Outside the disc, an overview target may be several *local* radii away.
+    // Do not project the near plane through the eye during the handoff.
+    fun inside(pose: CameraPose): CameraPose {
+        val length = kotlin.math.sqrt(
+            pose.targetX * pose.targetX + pose.targetY * pose.targetY + pose.targetZ * pose.targetZ
+        )
+        if (length <= 1.15f) return pose
+        val scale = 1.15f / length
+        return pose.copy(
+            targetX = pose.targetX * scale,
+            targetY = pose.targetY * scale,
+            targetZ = pose.targetZ * scale,
+        )
+    }
 
     fun overview(focused: CameraPose): CameraPose = focused.copy(
         zoom = focused.zoom / magnification,

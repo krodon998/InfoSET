@@ -60,6 +60,11 @@ class UniverseCamera(
         zoom = (zoom * factor).coerceIn(minOf(zoom, .58f), maxOf(zoom, 2.4f))
     }
 
+    internal fun shiftBearing(dx: Float, dy: Float) {
+        yaw += dx
+        pitch += dy
+    }
+
     fun ambientRotate(deltaSeconds: Float) {
         if (deltaSeconds <= 0f) return
         val fullTurn = 2f * PI.toFloat()

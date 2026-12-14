@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +46,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 
 /** The cut edge of a printed leaf. One terminal aligns with the 20 dp catalogue gutter. */
 @Composable
@@ -218,7 +218,7 @@ internal fun FolioDialog(
             }
         },
         text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { text() }
+            Column(Modifier.fillMaxWidth().fadingScroll(rememberScrollState())) { text() }
         },
         confirmButton = confirmButton,
         dismissButton = dismissButton,

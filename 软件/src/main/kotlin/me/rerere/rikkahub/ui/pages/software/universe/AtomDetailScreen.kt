@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +57,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import org.koin.compose.koinInject
 import java.time.Instant
@@ -174,7 +174,7 @@ internal fun AtomDetailScreen(
                 .fillMaxWidth()
                 .specimenReveal(flight, text = true)
                 .testTag("memory.atom.detail.body")
-                .verticalScroll(scroll)
+                .fadingScroll(scroll)
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

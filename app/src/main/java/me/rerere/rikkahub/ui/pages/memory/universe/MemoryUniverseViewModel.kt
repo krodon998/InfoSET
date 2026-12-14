@@ -229,6 +229,12 @@ class MemoryUniverseViewModel(
         archiveControls.update { it.copy(searchQuery = query) }
     }
 
+    fun showArchiveScope(galaxyId: String?) {
+        archiveControls.update { current ->
+            if (current.scopeGalaxyId == galaxyId) current else ArchiveControls(scopeGalaxyId = galaxyId)
+        }
+    }
+
     fun updateArchiveFilter(filter: ArchiveFilter) {
         archiveControls.update { it.copy(currentFilter = filter) }
     }

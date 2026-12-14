@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -18,6 +17,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
 import me.rerere.rikkahub.ui.pages.software.universe.FolioDialog
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -45,7 +45,7 @@ internal fun GalaxyMergeFlow(
                 IText("来源 · ${source.name}", t.body, color = p.ink)
                 Mono("影响 $affected 颗记忆星", color = p.ink2, micro = true)
                 IText("选择要并入的使用中 Galaxy。", t.bodySmall, color = p.ink2)
-                LazyColumn(
+                FadingColumn(
                     Modifier.fillMaxWidth().heightIn(max = 320.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {

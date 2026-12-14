@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -30,6 +29,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.FolioDatum
 import me.rerere.rikkahub.ui.pages.software.universe.FolioRule
 import me.rerere.rikkahub.ui.pages.software.universe.folioDrawer
 import me.rerere.rikkahub.ui.pages.software.universe.ledgerEntry
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
@@ -77,7 +77,7 @@ internal fun RecentPhenomenaSheet(
             if (items.isEmpty()) {
                 IText("最近还没有天象记录。", t.body, Modifier.padding(18.dp), color = p.ink2)
             } else {
-                LazyColumn(
+                FadingColumn(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                 ) {
                     item {

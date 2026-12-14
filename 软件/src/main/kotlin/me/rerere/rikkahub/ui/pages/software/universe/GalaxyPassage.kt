@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.software.universe
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import kotlin.math.abs
 
 /**
@@ -18,6 +19,23 @@ class GalaxyPassage internal constructor(
     internal val economical: Boolean,
 ) {
     internal var progress by mutableFloatStateOf(0f)
+    private var offset = 0f
+
+    internal fun continueReverse(other: GalaxyPassage?) {
+        if (other != null && other.incoming === previous &&
+            other.previous.sourceVersion == incoming.sourceVersion &&
+            other.previous.focusedGalaxyId == incoming.focusedGalaxyId
+        ) {
+            offset = 1f - other.progress
+            progress = offset
+        }
+    }
+
+    internal fun advance(time: Float) {
+        val travel = InfosetMotion.Std.transform(time.coerceIn(0f, 1f))
+        progress = offset + (1f - offset) * travel
+    }
+
     private val oldToNew = IntArray(previous.starAtomIds.size) { -1 }
     private val newToOld = IntArray(incoming.starAtomIds.size) { -1 }
     private val point = ProjectionScratch()
@@ -38,7 +56,7 @@ class GalaxyPassage internal constructor(
 
     internal val opacity: Float
         get() {
-            val t = ((progress - .06f) / .86f).coerceIn(0f, 1f)
+            val t = ((progress - .16f) / .68f).coerceIn(0f, 1f)
             return 1f - t * t * (3f - 2f * t)
         }
 
@@ -58,7 +76,6 @@ class GalaxyPassage internal constructor(
         val x = camera.targetX
         val y = camera.targetY
         val z = camera.targetZ
-        val arc = .42f * t * (1f - t)
         for (i in map.indices) {
             val j = map[i]
             if (j < 0) continue
@@ -73,8 +90,8 @@ class GalaxyPassage internal constructor(
             val dx = bx - ax
             val dy = by - ay
             if (!dx.isFinite() || !dy.isFinite()) continue
-            val px = ax + dx * t - dy * arc
-            val py = ay + dy * t + dx * arc
+            val px = ax + dx * t
+            val py = ay + dy * t
             out.starX[i] = px
             out.starY[i] = py
             val r = out.starRadius[i] * 5f

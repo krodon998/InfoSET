@@ -5,7 +5,6 @@ import android.app.TimePickerDialog
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
@@ -19,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.files.FilesManager
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -69,7 +69,7 @@ internal fun MomentScheduleBox(
                 if (rows.isEmpty()) {
                     IText("还没有等待发布的动态。", Infoset.type.body)
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    FadingColumn(Modifier.heightIn(max = 440.dp)) {
                         items(rows, key = { it.id }) { row ->
                             Column {
                                 Mono(
@@ -94,7 +94,12 @@ internal fun MomentScheduleBox(
                                     vm.cancelScheduleToDraft(row.id, continueEditing = false)
                                 }, enabled = !vm.scheduleBusy)
                                 QuietAction("现在发布", { vm.publishScheduledNow(row.id) }, enabled = !vm.scheduleBusy)
-                                QuietAction("删除", { vm.deleteScheduled(row.id) }, enabled = !vm.scheduleBusy, color = Infoset.palette.ink3)
+                                QuietAction(
+                                    "删除",
+                                    { vm.deleteScheduled(row.id) },
+                                    enabled = !vm.scheduleBusy,
+                                    color = Infoset.palette.ink3
+                                )
                             }
                         }
                     }

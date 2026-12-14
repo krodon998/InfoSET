@@ -134,6 +134,18 @@ class MemoryUniverseP8JourneyTest {
                 awaitNode(targetAtom)
                 screenshot("Memory-P8-focused")
 
+                // The book is scoped to the disc. Waiting past the transition also checks
+                // that return does not rely on a transient shared-element snapshot.
+                compose.onNode(hasTestTag("memory.mode.archive")).performClick()
+                settleCameraFlight()
+                awaitNode(hasTestTag("memory.archive.galaxy/" + targetGalaxyId))
+                awaitNode(hasTestTag("memory.archive.atom/" + targetAtomId))
+                compose.onNode(hasTestTag("memory.archive.galaxy/" + currentFocusGalaxyId)).assertDoesNotExist()
+                compose.onNode(hasTestTag("memory.mode.sky")).performClick()
+                settleCameraFlight()
+                awaitNode(hasTestTag("memory.galaxy.focused.info"))
+                awaitNode(targetAtom)
+
                 compose
                     .onNode(targetAtom)
                     .performSemanticsAction(SemanticsActions.OnClick)

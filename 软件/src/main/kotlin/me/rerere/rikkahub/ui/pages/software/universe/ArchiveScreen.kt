@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -19,12 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
@@ -63,6 +59,7 @@ import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveGalaxyGroup
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveMembershipDot
 import me.rerere.rikkahub.ui.pages.memory.universe.ArchiveUiState
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -142,7 +139,6 @@ internal fun ArchiveScreen(
             state.currentFilter != ArchiveFilter.ALL || it.rows.isNotEmpty() || it.galaxy.id == firstGalaxyId
         }.sortedByDescending { it.galaxy.id == firstGalaxyId }
     }
-    val filterScroll = rememberScrollState()
     val selectionMode = state.selectedAtomIds.isNotEmpty()
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
@@ -181,21 +177,13 @@ internal fun ArchiveScreen(
     Box(modifier.fillMaxSize().cataloguePaper(p)) {
         Column(Modifier.fillMaxSize()) {
             if (!hostedToolbar) ArchiveToolbar(state.searchQuery, onSearchQueryChange, state.visibleAtomIds.size)
-            LazyColumn(
+            FadingColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = toolbarInset, bottom = bottom),
             ) {
                 item("archive-filters") {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(filterScroll).selectableGroup()
-                            .padding(bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        ArchiveFilter.entries.forEach { filter ->
-                            CatalogueFilter(filter, state.currentFilter == filter) { onFilterChange(filter) }
-                        }
-                    }
+                    ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
                 }
 
                 val groups = state.preparedGroups
@@ -289,6 +277,7 @@ internal fun ArchiveScreen(
                             ArchiveSectionHeader(
                                 title = "漂流星",
                                 meta = "${state.preparedGroups.drifting.size} 颗",
+                                stars = state.preparedGroups.drifting,
                             )
                         }
                         items(
@@ -454,6 +443,7 @@ private fun ActiveGalaxyHeader(group: ArchiveGalaxyGroup) {
         "$meta${group.memberCount} 颗",
         Modifier.testTag("memory.archive.galaxy/${group.galaxy.id}"),
         galaxyId = group.galaxy.id,
+        stars = group.rows,
     )
 }
 
@@ -463,6 +453,7 @@ private fun ArchiveSectionHeader(
     meta: String,
     modifier: Modifier = Modifier,
     galaxyId: String? = null,
+    stars: List<ArchiveAtomRow> = emptyList(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -483,6 +474,12 @@ private fun ArchiveSectionHeader(
                 if (large) IText(meta, t.mono, color = p.ink2)
             }
             if (!large) IText(meta, t.mono, color = p.ink2)
+        }
+        if (stars.isNotEmpty()) {
+            val stamps = remember(stars) {
+                stars.take(160).map { AtlasAddress(it.atom.id, it.groupGalaxyId, it.anchorInGroup, ribbon = true) }
+            }
+            AtlasRibbon(galaxyId ?: "drift", stamps)
         }
         HorizontalDivider(thickness = .75.dp, color = p.lineFaint)
     }
@@ -677,7 +674,7 @@ private fun ArchiveGalaxyPickerDialog(
         onDismissRequest = onDismiss,
         title = { IText(title, t.title, color = p.ink) },
         text = {
-            LazyColumn(
+            FadingColumn(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(max = 360.dp),

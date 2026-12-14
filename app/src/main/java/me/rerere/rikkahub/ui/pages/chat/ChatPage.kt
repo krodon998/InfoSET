@@ -743,13 +743,9 @@ private fun ChatPageContent(
             modifier = if (bubbleSource == null) background else background.hazeSource(bubbleSource),
         )
         val dock = LocalSoftwareDockInset.current
+        // Keep the list and wallpaper full height. Only interactive input clears the
+        // floating rail. Scaffold includes that clearance in the last message's padding.
         Scaffold(
-            modifier = if (dock > 0.dp) {
-                val bars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
-                Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets(bottom = dock).add(bars)))
-            } else {
-                Modifier
-            },
             topBar = {
                 TopBar(
                     settings = setting,
@@ -769,110 +765,120 @@ private fun ChatPageContent(
                 )
             },
             bottomBar = {
-                val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
-                val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
-                val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
-                var showBackgroundTasks by remember { mutableStateOf(false) }
-                if (showBackgroundTasks) {
-                    BackgroundTasksSheet(
-                        tasks = backgroundTasks,
-                        onStop = vm::stopBackgroundTask,
-                        onDismiss = { showBackgroundTasks = false },
-                    )
-                }
-                val archivedInto = LocalChatBranchUi.current.archivedInto
-                if (archivedInto != null) {
-                    TextButton(
-                        onClick = {
-                            navController.switchChatBranch(
-                                conversation.id.toString(),
-                                Screen.Chat(id = archivedInto.toString())
-                            )
-                        }
-                    ) {
-                        Text("已归档 · 查看主线")
-                    }
+                val clearance = if (dock > 0.dp) {
+                    val bars = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
+                    Modifier.windowInsetsPadding(WindowInsets.ime.union(WindowInsets(bottom = dock).add(bars)))
                 } else {
-                    ChatInput(
-                        onStartVoiceMode = onStartVoiceMode,
-                        voiceState = voiceState,
-                        onStopVoiceMode = vm.voiceSession::stop,
-                        state = inputState,
-                        messageQueue = messageQueue,
-                        onRemoveQueuedMessage = vm::removeQueuedMessage,
-                        onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
-                        onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
-                        onResumeMessageQueue = vm::resumeMessageQueue,
-                        runningBackgroundTasks = backgroundTasks.count { it.status == BackgroundShellStatus.RUNNING },
-                        onShowBackgroundTasks = { showBackgroundTasks = true },
-                        loading = loadingJob != null,
-                        settings = setting,
-                        assistant = assistant,
-                        chatModel = currentChatModel,
-                        hazeState = hazeState,
-                        completionProviders = completionProviders,
-                        onCancelClick = {
-                            vm.stopGeneration()
-                        },
-                        onSendClick = {
-                            if (inputState.isEditing()) {
-                                vm.handleMessageEdit(
-                                    parts = inputState.getContents(),
-                                    messageId = inputState.editingMessage!!,
+                    Modifier
+                }
+                Box(clearance) {
+                    val messageQueue by vm.messageQueue.collectAsStateWithLifecycle()
+                    val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
+                    val backgroundTasks by vm.backgroundTasks.collectAsStateWithLifecycle()
+                    var showBackgroundTasks by remember { mutableStateOf(false) }
+                    if (showBackgroundTasks) {
+                        BackgroundTasksSheet(
+                            tasks = backgroundTasks,
+                            onStop = vm::stopBackgroundTask,
+                            onDismiss = { showBackgroundTasks = false },
+                        )
+                    }
+                    val archivedInto = LocalChatBranchUi.current.archivedInto
+                    if (archivedInto != null) {
+                        TextButton(
+                            onClick = {
+                                navController.switchChatBranch(
+                                    conversation.id.toString(),
+                                    Screen.Chat(id = archivedInto.toString())
                                 )
-                            } else {
-                                if (currentChatModel == null) {
-                                    toaster.show("请先选择模型", type = ToastType.Error)
-                                    return@ChatInput
-                                }
-                                vm.handleMessageSend(
-                                    content = inputState.getContents(),
-                                    annotations = listOfNotNull(inputState.replyReference),
-                                )
-                                scope.launch {
-                                    delay(100.milliseconds)
-                                    chatListState.requestScrollToItem(
-                                        (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                    )
-                                }
                             }
-                            inputState.clearInput()
-                        },
-                        onLongSendClick = {
-                            if (inputState.isEditing()) {
-                                val editingMessageId = inputState.editingMessage!!
-                                val editedParts = inputState.getContents()
-                                inputState.clearInput()
-                                scope.launch {
-                                    val fork = vm.forkEditedMessage(
-                                        messageId = editingMessageId,
-                                        parts = editedParts,
+                        ) {
+                            Text("已归档 · 查看主线")
+                        }
+                    } else {
+                        ChatInput(
+                            onStartVoiceMode = onStartVoiceMode,
+                            voiceState = voiceState,
+                            onStopVoiceMode = vm.voiceSession::stop,
+                            state = inputState,
+                            messageQueue = messageQueue,
+                            onRemoveQueuedMessage = vm::removeQueuedMessage,
+                            onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
+                            onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
+                            onResumeMessageQueue = vm::resumeMessageQueue,
+                            runningBackgroundTasks = backgroundTasks.count {
+                                it.status == BackgroundShellStatus.RUNNING
+                            },
+                            onShowBackgroundTasks = { showBackgroundTasks = true },
+                            loading = loadingJob != null,
+                            settings = setting,
+                            assistant = assistant,
+                            chatModel = currentChatModel,
+                            hazeState = hazeState,
+                            completionProviders = completionProviders,
+                            onCancelClick = {
+                                vm.stopGeneration()
+                            },
+                            onSendClick = {
+                                if (inputState.isEditing()) {
+                                    vm.handleMessageEdit(
+                                        parts = inputState.getContents(),
+                                        messageId = inputState.editingMessage!!,
                                     )
-                                    navigateToChatPage(navController, chatId = fork.id)
-                                }
-                            } else {
-                                vm.handleMessageSend(
-                                    content = inputState.getContents(),
-                                    annotations = listOfNotNull(inputState.replyReference),
-                                    answer = false,
-                                )
-                                scope.launch {
-                                    chatListState.requestScrollToItem(
-                                        (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
+                                } else {
+                                    if (currentChatModel == null) {
+                                        toaster.show("请先选择模型", type = ToastType.Error)
+                                        return@ChatInput
+                                    }
+                                    vm.handleMessageSend(
+                                        content = inputState.getContents(),
+                                        annotations = listOfNotNull(inputState.replyReference),
                                     )
+                                    scope.launch {
+                                        delay(100.milliseconds)
+                                        chatListState.requestScrollToItem(
+                                            (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
+                                        )
+                                    }
                                 }
                                 inputState.clearInput()
-                            }
-                        },
-                        onUpdateChatModel = vm::setChatModel,
-                        onUpdateAssistant = vm::updateAssistant,
-                        onStickersClick = {
-                            showStickersSheet = true
-                        },
-                        onMoreClick = {
-                            showFilesSheet = true
-                        },
-                    )
+                            },
+                            onLongSendClick = {
+                                if (inputState.isEditing()) {
+                                    val editingMessageId = inputState.editingMessage!!
+                                    val editedParts = inputState.getContents()
+                                    inputState.clearInput()
+                                    scope.launch {
+                                        val fork = vm.forkEditedMessage(
+                                            messageId = editingMessageId,
+                                            parts = editedParts,
+                                        )
+                                        navigateToChatPage(navController, chatId = fork.id)
+                                    }
+                                } else {
+                                    vm.handleMessageSend(
+                                        content = inputState.getContents(),
+                                        annotations = listOfNotNull(inputState.replyReference),
+                                        answer = false,
+                                    )
+                                    scope.launch {
+                                        chatListState.requestScrollToItem(
+                                            (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
+                                        )
+                                    }
+                                    inputState.clearInput()
+                                }
+                            },
+                            onUpdateChatModel = vm::setChatModel,
+                            onUpdateAssistant = vm::updateAssistant,
+                            onStickersClick = {
+                                showStickersSheet = true
+                            },
+                            onMoreClick = {
+                                showFilesSheet = true
+                            },
+                        )
+                    }
                 }
             },
             containerColor = Color.Transparent,

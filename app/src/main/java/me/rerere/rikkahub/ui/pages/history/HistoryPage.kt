@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -56,6 +55,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
@@ -146,7 +146,9 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                         navigationIconContentColor = palette.ink,
                         actionIconContentColor = palette.ink,
                     )
-                } else androidx.compose.material3.TopAppBarDefaults.topAppBarColors(),
+                } else {
+                    androidx.compose.material3.TopAppBarDefaults.topAppBarColors()
+                },
             )
         },
         bottomBar = {
@@ -161,7 +163,7 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
         },
         containerColor = if (software) palette.base else MaterialTheme.colorScheme.background,
     ) { contentPadding ->
-        LazyColumn(
+        FadingColumn(
             contentPadding = contentPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -316,7 +318,7 @@ internal fun ConversationItem(
     val branch = conversation.config?.forkOrigin != null
     val displayTitle = if (branch && (
             conversation.title.isBlank() || conversation.title.matches(Regex("""^\(\d+\)$"""))
-        )
+            )
     ) {
         stringResource(R.string.history_page_untitled_branch)
     } else {
@@ -365,17 +367,24 @@ internal fun ConversationItem(
                 }
             },
             supportingContent = {
-                if (timelineHidden) Text("已从时间线隐藏", style = MaterialTheme.typography.bodySmall)
-                else if (conversation.createAt != java.time.Instant.EPOCH) Text(
-                    stringResource(
-                        if (branch) R.string.history_page_branch_window
-                        else R.string.history_page_independent_window,
-                        conversation.createAt.toLocalDateTime(),
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                if (timelineHidden) {
+                    Text("已从时间线隐藏", style = MaterialTheme.typography.bodySmall)
+                } else if (conversation.createAt != java.time.Instant.EPOCH) {
+                    Text(
+                        stringResource(
+                            if (branch) {
+                                R.string.history_page_branch_window
+                            } else {
+                                R.string.history_page_independent_window
+                            },
+                            conversation.createAt.toLocalDateTime(),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             },
             trailingContent = {
                 if (selected != null) {

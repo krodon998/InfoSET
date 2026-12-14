@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +31,7 @@ import me.rerere.rikkahub.ui.pages.software.universe.FolioAction
 import me.rerere.rikkahub.ui.pages.software.universe.FolioDatum
 import me.rerere.rikkahub.ui.pages.software.universe.cataloguePaper
 import me.rerere.rikkahub.ui.pages.software.universe.ledgerEntry
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -68,7 +68,7 @@ internal fun ChangeListScreen(
             .cataloguePaper(p)
             .testTag("memory.inspector.list"),
     ) {
-        LazyColumn(Modifier.fillMaxSize().padding(top = 58.dp, bottom = 10.dp)) {
+        FadingColumn(Modifier.fillMaxSize().padding(top = 58.dp, bottom = 10.dp)) {
             item {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
