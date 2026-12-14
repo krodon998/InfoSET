@@ -336,7 +336,7 @@ class SoftwareMomentJourneyTest {
             }
             compose.waitUntil(10_000) { home.timeline.value?.size == 18 }
             if (InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true") {
-                compose.onNodeWithText("对 Aire 说…").assertExists()
+                compose.onNodeWithContentDescription("Aire 的核心 · 与 Aire 聊天").assertExists()
                 compose.captureJourneyFrame("InfoSET-Home.png")
             }
             compose.onNodeWithTag("software.timeline").performScrollToKey("post:p5")

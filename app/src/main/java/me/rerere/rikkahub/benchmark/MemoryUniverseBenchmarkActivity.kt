@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.data.datastore.MemoryUniversePolicy
+import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.memory.MemoryUniverseFixtures
 import me.rerere.rikkahub.data.memory.universe.analyzer.AnalysisResult
 import me.rerere.rikkahub.data.memory.universe.analyzer.RoomUniverseAnalysisSource
@@ -30,6 +32,7 @@ import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalyzer
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.memory.universe.buildUniverseSnapshot
 import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.pages.software.SkyRenderHealth
@@ -77,36 +80,38 @@ class MemoryUniverseBenchmarkActivity : ComponentActivity() {
             }
 
         setContent {
-            RikkahubTheme {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .semantics { testTagsAsResourceId = true },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val current = atoms
-                    when {
-                        p13CpuMetricsMode && p13CpuMetrics == null ->
-                            CircularProgressIndicator(Modifier.testTag("memory.benchmark.loading"))
-                        p13CpuMetricsMode ->
-                            Text(
-                                requireNotNull(p13CpuMetrics),
-                                Modifier.testTag("memory.benchmark.p13.metrics"),
-                            )
-                        current == null -> CircularProgressIndicator(Modifier.testTag("memory.benchmark.loading"))
-                        prepareOnly -> Text("prepared", Modifier.testTag("memory.benchmark.prepared"))
-                        useV2 ->
-                            MemoryUniverseScreen(
-                                memoryId = memoryId,
-                                modifier = Modifier.fillMaxSize(),
-                                initialArchive = startArchive,
-                            )
-                        else ->
-                            MemoryStarMap(
-                                memoryId = "bench:" + atomCount,
-                                atoms = current,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+            CompositionLocalProvider(LocalSettings provides Settings()) {
+                RikkahubTheme {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .semantics { testTagsAsResourceId = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val current = atoms
+                        when {
+                            p13CpuMetricsMode && p13CpuMetrics == null ->
+                                CircularProgressIndicator(Modifier.testTag("memory.benchmark.loading"))
+                            p13CpuMetricsMode ->
+                                Text(
+                                    requireNotNull(p13CpuMetrics),
+                                    Modifier.testTag("memory.benchmark.p13.metrics"),
+                                )
+                            current == null -> CircularProgressIndicator(Modifier.testTag("memory.benchmark.loading"))
+                            prepareOnly -> Text("prepared", Modifier.testTag("memory.benchmark.prepared"))
+                            useV2 ->
+                                MemoryUniverseScreen(
+                                    memoryId = memoryId,
+                                    modifier = Modifier.fillMaxSize(),
+                                    initialArchive = startArchive,
+                                )
+                            else ->
+                                MemoryStarMap(
+                                    memoryId = "bench:" + atomCount,
+                                    atoms = current,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                        }
                     }
                 }
             }

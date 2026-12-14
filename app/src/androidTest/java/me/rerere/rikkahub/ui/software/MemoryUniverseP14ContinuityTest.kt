@@ -104,8 +104,8 @@ class MemoryUniverseP14ContinuityTest {
             shots.frame("P14-atlas-$phase", note = "progress=$p anchor=a0/g0")
             if (p == .5f) {
                 compose.runOnIdle {
-                    check(transfer.carries(AtlasAddress("a0", "g0", true)))
-                    check(!transfer.carries(AtlasAddress("a0", "g1", false)))
+                    check(transfer.carries(AtlasAddress("a0", "g0", true, ribbon = true)))
+                    check(!transfer.carries(AtlasAddress("a0", "g1", false, ribbon = true)))
                 }
             }
         }
