@@ -117,7 +117,7 @@ fun DrawScope.aireCore(
     clipPath(globe) {
         val hair = .7.dp.toPx()
         if (detail > .7f && r >= 11.dp.toPx()) {
-            cutCrystal(c, r, spin, ringTilt, detail * bodyAlpha)
+            atmosphere(c, r, spin, ringTilt, detail * bodyAlpha)
         }
         // meridians: rx = r·|cos φ|; the half facing us is brighter
         for (j in 0 until 6) {
@@ -199,86 +199,63 @@ fun DrawScope.aireCore(
     fourStar(c, r * .74f * (1f + .06f * breath), Color.White, starAlpha, glow = Color.White.copy(alpha = .9f))
 }
 
-// Staggered latitudes cut a transparent shell into triangles. Rotate face normals
-// with the sphere, so a facet flashes only when it crosses a reflected light.
-private object Crystal {
-    const val columns = 12
-    const val rows = 7
-    private val count = columns * (rows + 1)
-    val x = FloatArray(count)
-    val y = FloatArray(count)
-    val z = FloatArray(count)
+// Two unbroken streams turn at different latitudes on the globe. The far side
+// disappears behind the horizon. Sample coordinates once, then rotate at draw time.
+private object Atmosphere {
+    const val SAMPLES = 80
+    val east = FloatArray(SAMPLES * 2)
+    val north = FloatArray(SAMPLES * 2)
+    val depth = FloatArray(SAMPLES * 2)
 
     init {
-        for (index in 0 until count) {
-            val row = index / columns
-            val latitude = (row.toFloat() / rows - .5f) * PI.toFloat()
-            val angle = TAU * ((index % columns) + .5f * (row % 2)) / columns
-            x[index] = cos(latitude) * sin(angle)
-            y[index] = sin(latitude)
-            z[index] = cos(latitude) * cos(angle)
+        for (i in east.indices) {
+            val longitude = TAU * (i % SAMPLES) / SAMPLES
+            val latitude = if (i < SAMPLES) {
+                -.43f + .11f * sin(longitude * 3f) + .04f * sin(longitude * 7f)
+            } else {
+                .37f + .18f * cos(longitude * 2f) + .06f * sin(longitude * 5f)
+            }
+            east[i] = cos(latitude) * sin(longitude)
+            north[i] = sin(latitude)
+            depth[i] = cos(latitude) * cos(longitude)
         }
     }
 }
 
-private fun DrawScope.cutCrystal(center: Offset, radius: Float, spin: Float, tilt: Float, strength: Float) {
+private fun DrawScope.atmosphere(c: Offset, r: Float, spin: Float, tilt: Float, strength: Float) {
     if (strength <= 0f) return
-    val shell = Crystal
-    val cy = cos(spin)
-    val sy = sin(spin)
+    val sky = Atmosphere
     val cp = cos(tilt)
     val sp = sin(tilt)
-    val path = Path()
-    fun point(i: Int): Offset {
-        val x = shell.x[i] * cy + shell.z[i] * sy
-        val z = shell.z[i] * cy - shell.x[i] * sy
-        return center + Offset(x, shell.y[i] * cp - z * sp) * radius
-    }
-    fun facet(a: Int, b: Int, c: Int) {
-        val x = shell.x[a] + shell.x[b] + shell.x[c]
-        val y = shell.y[a] + shell.y[b] + shell.y[c]
-        val z = shell.z[a] + shell.z[b] + shell.z[c]
-        val length = sqrt(x * x + y * y + z * z)
-        val nx = (x * cy + z * sy) / length
-        val depth = (z * cy - x * sy) / length
-        val ny = y * cp / length - depth * sp
-        val nz = y * sp / length + depth * cp
-        if (nz <= .025f) return
-        val u = point(a)
-        val v = point(b)
-        val w = point(c)
-        path.rewind()
-        path.moveTo(u.x, u.y)
-        path.lineTo(v.x, v.y)
-        path.lineTo(w.x, w.y)
-        path.close()
-        val beam = (-.39f * nx - .48f * ny + .785f * nz).coerceIn(0f, 1f)
-        val glint = beam.pow(28)
-        val fire = (.78f * nx + .44f * ny + .44f * nz).coerceIn(0f, 1f).pow(16)
-        val ink = when {
-            fire > .32f -> Color(0xFFFFCAA5)
-            glint > .19f -> Color.White
-            (a + b + c) % 3 == 0 -> Color(0xFF85EEFF)
-            (a + c) % 2 == 0 -> Color(0xFF352887)
-            else -> Color(0xFFC8B3FF)
-        }
-        val intensity = .17f + .09f * (1f - nz) + .57f * glint + .43f * fire
-        drawPath(path, ink, alpha = (intensity * strength).coerceIn(0f, 1f))
-    }
-    for (row in 0 until shell.rows) {
-        for (j in 0 until shell.columns) {
-            val a = row * shell.columns + j
-            val b = row * shell.columns + (j + 1) % shell.columns
-            val c = a + shell.columns
-            val d = b + shell.columns
-            if (row % 2 == 0) {
-                if (row != 0) facet(a, b, c)
-                if (row != shell.rows - 1) facet(c, b, d)
-            } else {
-                facet(a, b, d)
-                facet(a, d, c)
+    val ribbon = Path()
+    for (belt in 0..1) {
+        val turn = if (belt == 0) spin else spin * .67f
+        val cy = cos(turn)
+        val sy = sin(turn)
+        val tint = if (belt == 0) Color(0xFF93EEFF) else Color(0xFF566DFF)
+        var visible = false
+        ribbon.rewind()
+        for (index in 0..Atmosphere.SAMPLES) {
+            val i = belt * Atmosphere.SAMPLES + index % Atmosphere.SAMPLES
+            val x = sky.east[i] * cy + sky.depth[i] * sy
+            val z = sky.depth[i] * cy - sky.east[i] * sy
+            val y = sky.north[i] * cp - z * sp
+            val facing = sky.north[i] * sp + z * cp
+            if (facing <= 0f) {
+                visible = false
+                continue
+            }
+            val at = c + Offset(x, y) * r
+            if (visible) ribbon.lineTo(at.x, at.y) else ribbon.moveTo(at.x, at.y)
+            visible = true
+            if (index % 5 == 0 && index < Atmosphere.SAMPLES) {
+                val pulse = .62f + .38f * sin(i * .71f - spin * 8f)
+                drawCircle(Color.White, r * (.013f + .025f * pulse), at, alpha = strength * facing.coerceAtMost(1f))
             }
         }
+        drawPath(ribbon, tint, alpha = .18f * strength, style = Stroke(r * .19f))
+        drawPath(ribbon, tint, alpha = .36f * strength, style = Stroke(r * .089f))
+        drawPath(ribbon, Color.White, alpha = .65f * strength, style = Stroke(r * .022f))
     }
 }
 
