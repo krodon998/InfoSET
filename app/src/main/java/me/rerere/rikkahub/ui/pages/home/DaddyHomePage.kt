@@ -703,6 +703,22 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    currentAssistant?.let { actor ->
+                                        CardGroup {
+                                            switchItem(
+                                                checked = grants.isActive(
+                                                    DaddyCapability.PRIVATE_VAULT_APPEND,
+                                                    me.rerere.rikkahub.data.vault.JOURNAL_SCOPE,
+                                                    actor.id.toString(),
+                                                ),
+                                                onCheckedChange = { vm.setJournalConsent(actor.id, it) },
+                                                headlineContent = { Text("始终允许此助手写自己的私密日记") },
+                                                supportingContent = {
+                                                    Text("${actor.name.ifBlank { "Aire" }} · 只允许新增日记，可随时关闭。保险箱解锁独立生效。")
+                                                },
+                                            )
+                                        }
+                                    }
                                     OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("去栖所保险箱")
                                     }

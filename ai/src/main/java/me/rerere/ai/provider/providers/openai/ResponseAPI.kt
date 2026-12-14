@@ -30,6 +30,9 @@ import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.core.carriesVaultTools
+import me.rerere.ai.core.hasDirectory
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -126,23 +129,27 @@ class ResponseAPI(
             params = params,
             stream = false,
         )
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory()
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader("Content-Type", "application/json")
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
             val bodyStr = response.body.string()
-            Log.i(TAG, "generateText: $bodyStr")
+            if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             parseResponseOutput(bodyJson)
         }
@@ -159,13 +166,16 @@ class ResponseAPI(
             params = params,
             stream = true,
         )
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory()
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         val decoder = ResponseApiStreamDecoder()
 
@@ -184,7 +194,7 @@ class ResponseAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $id/$type $data")
+                if (!suppressLogging) Log.d(TAG, "onEvent: $id/$type $data")
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -195,6 +205,10 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (protectedPayload) {
+                    close(java.io.IOException("Provider request failed (${response?.code ?: 0})"))
+                    return
+                }
                 var exception = t
 
                 t?.printStackTrace()
@@ -416,7 +430,8 @@ class ResponseAPI(
                                     val content = reasoningParts
                                         .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                         .filter { it.reasoning.isNotEmpty() }
-                                    if (capabilities.supportsPlaintextReasoningReplay && encryptedContent == null && content.isNotEmpty()) {
+                                    if (capabilities.supportsPlaintextReasoningReplay && encryptedContent == null &&
+                                        content.isNotEmpty()) {
                                         put("content", buildJsonArray {
                                             content.forEach {
                                                 add(buildJsonObject {

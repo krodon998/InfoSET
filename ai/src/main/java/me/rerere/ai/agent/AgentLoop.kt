@@ -1,6 +1,8 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -9,10 +11,16 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.VAULT_UNAVAILABLE
+import me.rerere.ai.core.VaultWriteError
+import me.rerere.ai.core.checkedReceipt
+import me.rerere.ai.core.checkedWriteError
+import me.rerere.ai.core.hasValidAppendArguments
 import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.core.isVaultAppend
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
 import me.rerere.ai.core.transientVaultSearchOutput
+import me.rerere.ai.core.withWriteId
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -67,15 +75,19 @@ internal class AgentLoop(
         }
     }
 
+    private var repeatedAppend = false
+
     suspend fun run() {
         var steps = 0
         while (true) {
+            currentCoroutineContext().ensureActive()
             val current = message
             var toolsExecuted = false
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
                 executeTools()
+                if (repeatedAppend) return finish(AgentFinishReason.Completed)
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -83,6 +95,7 @@ internal class AgentLoop(
             if (steps == request.maxSteps) return finish(AgentFinishReason.StepLimitReached)
             // 只在刚执行完工具时问：接着一条已经执行完的消息继续时不问，否则暂停之后再运行又会立刻暂停
             if (toolsExecuted && hooks.shouldPause(checkNotNull(message))) return finish(AgentFinishReason.Paused)
+            currentCoroutineContext().ensureActive()
             generateStep()
             steps++
         }
@@ -308,7 +321,25 @@ internal class AgentLoop(
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
     private suspend fun executeTools() {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
-        for (tool in tools) {
+        for (pending in tools) {
+            currentCoroutineContext().ensureActive()
+            val tool = pending.withWriteId(checkNotNull(message).id.toString())
+            val prior = if (tool.isVaultAppend()) {
+                checkNotNull(message).getTools().firstOrNull {
+                    it.isVaultAppend() && it.isExecuted &&
+                        (it.output.singleOrNull() as? UIMessagePart.Text)?.text != "已写入"
+                }
+            } else {
+                null
+            }
+            if (prior != null) {
+                // A model may try a second call even after an explicit failure. Never send it again.
+                repeatedAppend = true
+                val result = (prior.output.singleOrNull() as? UIMessagePart.Text)?.text
+                val code = checkedWriteError(result) ?: VaultWriteError.REQUEST_CONFLICT
+                updateTool(tool.toolCallId) { it.copy(output = listOf(UIMessagePart.Text(code.json()))) }
+                continue
+            }
             val definition = findTool(tool.toolName)
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
             val policy = definition?.executionPolicyFor(tool.inputAsJson())
@@ -319,7 +350,7 @@ internal class AgentLoop(
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
-                execute(tool)
+                awaitToolResult { execute(tool) }
             } catch (e: ToolUnavailableException) {
                 if (!e.autoRetryAllowed) {
                     updateTool(tool.toolCallId) {
@@ -332,7 +363,13 @@ internal class AgentLoop(
                 }
                 throw e
             }
+            currentCoroutineContext().ensureActive()
             if (runs) {
+                if (tool.isVaultAppend()) {
+                    checkedReceipt((output.singleOrNull() as? UIMessagePart.Text)?.text)?.let {
+                        transientVaultResults[tool.toolCallId] = listOf(UIMessagePart.Text(it))
+                    }
+                }
                 tool.transientVaultSearchOutput(output)?.let {
                     transientVaultResults[tool.toolCallId] = it
                 }
@@ -359,6 +396,9 @@ internal class AgentLoop(
         if (tool.isProtectedVaultInvocation() && (tool.input == "null" ||
                 tool.approvalState is ToolApprovalState.Denied || tool.approvalState is ToolApprovalState.Answered)) {
             return listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        }
+        if (tool.isVaultAppend() && !tool.hasValidAppendArguments()) {
+            return listOf(UIMessagePart.Text(VaultWriteError.INVALID_ARGUMENT.json()))
         }
         return when (val state = tool.approvalState) {
             is ToolApprovalState.Denied -> errorOutput(

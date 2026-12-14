@@ -4,8 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
-import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.ToolExecutionPolicy
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
@@ -117,8 +117,18 @@ internal fun toolDirectoryTool(
         val target = byName[targetName] ?: error("Unknown hidden tool: $targetName")
         val arguments = if ("arguments" in obj) {
             obj.getValue("arguments") as? JsonObject ?: error("arguments must be an object")
-        } else JsonObject(emptyMap())
+        } else {
+            JsonObject(emptyMap())
+        }
         return target to arguments
+    }
+
+    fun invalid(raw: JsonElement): String? {
+        val obj = raw as? JsonObject ?: return null
+        val name = (obj["tool_name"] as? JsonPrimitive)?.content ?: return null
+        val target = byName[name] ?: return null
+        val args = if ("arguments" in obj) obj["arguments"] as? JsonObject else JsonObject(emptyMap())
+        return argumentError(name, target.parameters(), args)
     }
 
     return Tool(
@@ -148,7 +158,10 @@ internal fun toolDirectoryTool(
                     })
                     put("query", buildJsonObject {
                         put("type", "string")
-                        put("description", "Natural-language capability query. Required for search unless category alone is used.")
+                        put(
+                            "description",
+                            "Natural-language capability query. Required for search unless category alone is used."
+                        )
                     })
                     put("category", buildJsonObject {
                         put("type", "string")
@@ -165,7 +178,10 @@ internal fun toolDirectoryTool(
                     })
                     put("arguments", buildJsonObject {
                         put("type", "object")
-                        put("description", "Arguments matching the schema returned by describe. Required only for execute.")
+                        put(
+                            "description",
+                            "Arguments matching the schema returned by describe. Required only for execute."
+                        )
                     })
                 },
                 required = listOf("action"),
@@ -176,8 +192,12 @@ internal fun toolDirectoryTool(
                 when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
                     "catalog", "search", "describe" -> false
                     "execute" -> {
-                        val (target, arguments) = selected(raw)
-                        target.needsApproval(arguments)
+                        if (invalid(raw) != null) {
+                            false
+                        } else {
+                            val (target, arguments) = selected(raw)
+                            target.needsApproval(arguments)
+                        }
                     }
                     else -> true
                 }
@@ -187,8 +207,12 @@ internal fun toolDirectoryTool(
             when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
                 "catalog", "search", "describe" -> ToolExecutionPolicy("infoset_tool_directory", true)
                 "execute" -> {
-                    val (target, arguments) = selected(raw)
-                    target.executionPolicyFor(arguments)
+                    if (invalid(raw) != null) {
+                        ToolExecutionPolicy("infoset_tool_directory", false)
+                    } else {
+                        val (target, arguments) = selected(raw)
+                        target.executionPolicyFor(arguments)
+                    }
                 }
                 else -> ToolExecutionPolicy("infoset_tool_directory", false)
             }
@@ -261,6 +285,7 @@ internal fun toolDirectoryTool(
                 }
 
                 "execute" -> {
+                    invalid(raw)?.let { return@Tool listOf(UIMessagePart.Text(it)) }
                     val (target, arguments) = selected(raw)
                     try {
                         target.execute(arguments)
@@ -269,7 +294,9 @@ internal fun toolDirectoryTool(
                     } catch (unavailable: ToolUnavailableException) {
                         if (isPrivateVaultTool(target.name)) {
                             listOf(UIMessagePart.Text("私密操作暂不可用"))
-                        } else throw unavailable
+                        } else {
+                            throw unavailable
+                        }
                     } catch (failure: Throwable) {
                         if (isPrivateVaultTool(target.name)) {
                             listOf(UIMessagePart.Text("私密操作暂不可用"))

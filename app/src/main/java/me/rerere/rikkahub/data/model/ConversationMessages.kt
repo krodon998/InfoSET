@@ -1,19 +1,21 @@
 package me.rerere.rikkahub.data.model
 
 import kotlinx.serialization.json.JsonPrimitive
-import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.ai.core.VaultWriteError
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.asPermanentDeleteTombstone
-import me.rerere.ai.ui.isPermanentlyDeleted
-import me.rerere.ai.ui.withLifecycleState
-import me.rerere.ai.ui.withDirectCorrection
 import me.rerere.ai.ui.finishPendingTools
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
+import me.rerere.ai.ui.withDirectCorrection
+import me.rerere.ai.ui.withLifecycleState
 import me.rerere.ai.ui.withoutPartIds
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -31,8 +33,10 @@ fun Conversation.locateReplyTarget(
 ): ReplyTargetLocation? {
     return locateMessage(reference.targetMessageId)?.let { location ->
         val message = messageNodes[location.nodeIndex].messages[location.branchIndex]
-        location.copy(partIndex = reference.targetPartId?.let(message::partIndexOf)
-            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices })
+        location.copy(
+            partIndex = reference.targetPartId?.let(message::partIndexOf)
+                ?: reference.targetPartIndex?.takeIf { it in message.parts.indices }
+        )
     }
 }
 
@@ -81,7 +85,9 @@ internal sealed interface ArchiveVisibilityScope {
 
 /** Restore only messages hidden by the requested scope. */
 internal fun Conversation.setArchiveBatchHidden(
-    batchId: String, hidden: Boolean, scope: ArchiveVisibilityScope = ArchiveVisibilityScope.Batch,
+    batchId: String,
+    hidden: Boolean,
+    scope: ArchiveVisibilityScope = ArchiveVisibilityScope.Batch,
 ): Conversation {
     require(batchId.isNotBlank())
     val marker = when (scope) {
@@ -98,7 +104,10 @@ internal fun Conversation.setArchiveBatchHidden(
             val selected = when (scope) {
                 ArchiveVisibilityScope.Batch -> (origin?.metadata?.get("batch") as? JsonPrimitive)?.content == batchId
                 ArchiveVisibilityScope.Window -> origin != null
-                is ArchiveVisibilityScope.Group -> (origin?.metadata?.get("maintenanceGroup") as? JsonPrimitive)?.content == scope.name
+                is ArchiveVisibilityScope.Group -> (origin?.metadata?.get(
+                    "maintenanceGroup"
+                ) as? JsonPrimitive)?.content ==
+                    scope.name
                 is ArchiveVisibilityScope.AssistantSource -> origin?.source == scope.name
                 is ArchiveVisibilityScope.Source -> origin?.source == scope.name
                 is ArchiveVisibilityScope.Message -> message.id == scope.id
@@ -154,9 +163,11 @@ internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversati
     if (targets.isEmpty()) return null
     val nodes = messageNodes.mapIndexed { index, node ->
         node.copy(messages = node.messages.map { message ->
-            if (message.id in targets || (index > first && message.isContextCheckpoint))
+            if (message.id in targets || (index > first && message.isContextCheckpoint)) {
                 message.asPermanentDeleteTombstone()
-            else message.invalidateReplySnapshots(targets)
+            } else {
+                message.invalidateReplySnapshots(targets)
+            }
         }, reactions = node.reactions.filterNot { it.messageId in targets })
     }
     return copy(messageNodes = nodes, chatSuggestions = emptyList())
@@ -328,7 +339,11 @@ internal fun Conversation.cancelInterruptedTools(): Conversation? {
 private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool = tool.copy(
     output = listOf(
         UIMessagePart.Text(
-            """{"status":"cancelled","error":"Generation cancelled by user before tool execution completed."}"""
+            when {
+                tool.startedAt == null -> """{"status":"cancelled"}"""
+                tool.isProtectedVaultInvocation() -> VaultWriteError.CANCEL_REQUESTED.json()
+                else -> """{"status":"cancel_requested"}"""
+            }
         )
     ),
     // 执行到一半被停止的工具，耗时算到取消为止

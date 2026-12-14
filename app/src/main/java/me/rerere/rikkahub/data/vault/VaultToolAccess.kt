@@ -15,9 +15,30 @@ internal object VaultToolAccess {
     private val consent = Mutex()
 
     fun disconnect(binding: VaultBrainBinding) {
-        VaultActorSession.reading.value?.takeIf { it.binding == binding }?.let { VaultActorSession.reading.compareAndSet(it, null) }
-        VaultActorSession.writing.value?.takeIf { it.binding == binding }?.let { VaultActorSession.writing.compareAndSet(it, null) }
-        VaultOrganizer.current.value?.takeIf { it.lease.binding == binding }?.let { VaultOrganizer.current.compareAndSet(it, null) }
+        VaultActorSession.reading.value?.takeIf {
+            it.binding == binding
+        }?.let {
+            VaultActorSession.reading.compareAndSet(
+                it,
+                null
+            )
+        }
+        VaultActorSession.writing.value?.takeIf {
+            it.binding == binding
+        }?.let {
+            VaultActorSession.writing.compareAndSet(
+                it,
+                null
+            )
+        }
+        VaultOrganizer.current.value?.takeIf {
+            it.lease.binding == binding
+        }?.let {
+            VaultOrganizer.current.compareAndSet(
+                it,
+                null
+            )
+        }
     }
 
     suspend fun obtain(context: Context, home: DaddyHomeRepository, binding: VaultBrainBinding, capability: DaddyCapability): Boolean =
@@ -29,7 +50,7 @@ internal object VaultToolAccess {
                 DaddyCapability.PRIVATE_VAULT_ORGANIZE -> VaultOrganizer.current.value?.lease
                 else -> return@withLock false
             }
-            if (lease != null && lease.active(home)) return@withLock lease.binding == binding
+            if (lease != null && lease.binding == binding && lease.active(home)) return@withLock true
             val foreground = withContext(Dispatchers.Main.immediate) {
                 ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             }
@@ -40,17 +61,20 @@ internal object VaultToolAccess {
                     DaddyCapability.PRIVATE_VAULT_READ -> {
                         val grant = AireVaultGateway.authorize(context, VaultObjectLink(context).resolve())
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
-                        VaultActorSession.reading.value = VaultActorLease(binding, grant.expiresAt, capability, ids, read = grant)
+                        VaultActorSession.reading.value =
+                            VaultActorLease(binding, grant.expiresAt, capability, ids, read = grant)
                     }
                     DaddyCapability.PRIVATE_VAULT_APPEND -> {
                         val grant = AireVaultGateway.authorizeAppend(context)
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
-                        VaultActorSession.writing.value = VaultActorLease(binding, grant.expiresAt, capability, ids, append = grant::append)
+                        VaultActorSession.writing.value =
+                            VaultActorLease(binding, grant.expiresAt, capability, ids, append = grant::append)
                     }
                     DaddyCapability.PRIVATE_VAULT_ORGANIZE -> {
                         val grant = AireVaultGateway.authorizeMetadata(context)
                         if (activeVaultGrants(home, capability) != ids) return@withLock false
-                        VaultOrganizer.current.value = VaultOrganization(VaultActorLease(binding, grant.expiresAt, capability, ids), grant)
+                        VaultOrganizer.current.value =
+                            VaultOrganization(VaultActorLease(binding, grant.expiresAt, capability, ids), grant)
                     }
                     else -> return@withLock false
                 }

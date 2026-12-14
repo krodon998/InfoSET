@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.data.repository
 
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import android.database.sqlite.SQLiteBlobTooBigException
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
@@ -10,23 +9,33 @@ import androidx.paging.map
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import me.rerere.ai.core.MessageRole
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.emitAll
-import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
+import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
+import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
+import me.rerere.rikkahub.data.archive.ArchiveRollbackSnapshot
+import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
+import me.rerere.rikkahub.data.archive.archiveBatchNodes
+import me.rerere.rikkahub.data.archive.archiveOrigin
+import me.rerere.rikkahub.data.archive.patchArchiveBatch
+import me.rerere.rikkahub.data.archive.requireArchiveRelocationClosed
+import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
 import me.rerere.rikkahub.data.datastore.ConversationSortOrder
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.ConversationDAO
@@ -38,34 +47,25 @@ import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
-import me.rerere.ai.ui.isPermanentlyDeleted
-import me.rerere.ai.ui.isHiddenFromTimeline
-import me.rerere.rikkahub.data.model.BranchJoin
-import me.rerere.rikkahub.data.model.deleteMessages
-import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
-import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.model.BranchEndpoint
+import me.rerere.rikkahub.data.model.BranchJoin
 import me.rerere.rikkahub.data.model.BranchMetadata
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationConfig
 import me.rerere.rikkahub.data.model.ConversationContextMode
-import me.rerere.rikkahub.data.model.branchSwitches
-import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.MessageReaction
+import me.rerere.rikkahub.data.model.branchSwitches
+import me.rerere.rikkahub.data.model.deleteMessages
 import me.rerere.rikkahub.data.model.invalidateReplySnapshots
+import me.rerere.rikkahub.data.model.joinCandidates
+import me.rerere.rikkahub.data.model.setArchiveBatchHidden
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
-import me.rerere.rikkahub.data.archive.ArchiveRollbackSnapshot
-import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
-import me.rerere.rikkahub.data.archive.patchArchiveBatch
-import me.rerere.rikkahub.data.archive.ArchiveSnapshotStore
-import me.rerere.rikkahub.data.archive.withoutUnchangedArchiveBatch
-import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
-import me.rerere.rikkahub.data.archive.archiveBatchNodes
-import me.rerere.rikkahub.data.archive.archiveOrigin
-import me.rerere.rikkahub.data.archive.requireArchiveRelocationClosed
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -212,7 +212,9 @@ class ConversationRepository(
     fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
             rows.map { row ->
-                val config = row.config.takeIf(String::isNotEmpty)?.let { JsonInstant.decodeFromString<ConversationConfig>(it) }
+                val config = row.config.takeIf(
+                    String::isNotEmpty
+                )?.let { JsonInstant.decodeFromString<ConversationConfig>(it) }
                 BranchMetadata(Uuid.parse(row.id), row.title, config?.forkOrigin, config?.branchJoin)
             }
         }
@@ -232,7 +234,10 @@ class ConversationRepository(
             val main = requireNotNull(getConversationById(mainId))
             val archive = requireNotNull(getConversationById(sideId))
             val shared = main.currentMessages.mapTo(HashSet()) { it.id }
-            val additional = archive.currentMessages.filter { it.id !in shared && !it.isPermanentlyDeleted && !it.isHiddenFromTimeline }
+            val additional = archive.currentMessages.filter {
+                it.id !in shared && !it.isPermanentlyDeleted &&
+                    !it.isHiddenFromTimeline
+            }
             // Never copy private text, arguments, tool results or attachment URLs into a join record.
             val calls = additional.flatMap { it.getTools() }.filter { it.isExecuted }
                 .map { it.toolName }.filterNot { me.rerere.ai.core.isPrivateVaultTool(it) }
@@ -246,8 +251,16 @@ class ConversationRepository(
                 val message = node.currentMessage
                 message.id !in shared && message.joinTopic().isNotEmpty()
             }
-            val join = BranchJoin(mainId, sideId, main.messageNodes.lastOrNull()?.id, actor, System.currentTimeMillis(),
-                summary, topicNode?.id, topicNode?.currentMessage?.id)
+            val join = BranchJoin(
+                mainId,
+                sideId,
+                main.messageNodes.lastOrNull()?.id,
+                actor,
+                System.currentTimeMillis(),
+                summary,
+                topicNode?.id,
+                topicNode?.currentMessage?.id
+            )
             val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
             conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))
             join
@@ -276,7 +289,11 @@ class ConversationRepository(
     }
 
     suspend fun hasBranchTarget(assistantId: Uuid, target: BranchEndpoint) =
-        conversationDAO.hasBranchTarget(assistantId.toString(), target.conversationId.toString(), target.nodeId.toString())
+        conversationDAO.hasBranchTarget(
+            assistantId.toString(),
+            target.conversationId.toString(),
+            target.nodeId.toString()
+        )
 
     suspend fun getTitlesOfAssistant(assistantId: Uuid): Set<String> =
         conversationDAO.getTitlesOfAssistant(assistantId.toString()).toSet()
@@ -549,7 +566,9 @@ class ConversationRepository(
             refs.distinct().filter { '#' in it }.groupBy { it.substringBefore('#') }.forEach { (window, group) ->
                 val ids = group.map { it.substringAfter('#') }.toSet()
                 val query = me.rerere.rikkahub.data.db.dao.linkedClockQuery(window, allowed, ids)
-                messageNodeDAO.linkedClocks(query).forEach { put(AtomicMemoryRepository.chatSourceRef(window, it.messageId), it.clock) }
+                messageNodeDAO.linkedClocks(
+                    query
+                ).forEach { put(AtomicMemoryRepository.chatSourceRef(window, it.messageId), it.clock) }
             }
         }
     }
@@ -557,10 +576,16 @@ class ConversationRepository(
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
 
     fun readerPages(window: String, offset: Int, includeSearchTarget: Boolean = false) = Pager(
-        PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false), initialKey = offset,
+        PagingConfig(pageSize = 32, initialLoadSize = 32, enablePlaceholders = false),
+        initialKey = offset,
     ) {
-        if (includeSearchTarget) messageNodeDAO.readerPages(window)
-        else messageNodeDAO.importedReaderPages(androidx.sqlite.db.SimpleSQLiteQuery(VISIBLE_WINDOW_SQL, arrayOf(window)))
+        if (includeSearchTarget) {
+            messageNodeDAO.readerPages(window)
+        } else {
+            messageNodeDAO.importedReaderPages(
+                androidx.sqlite.db.SimpleSQLiteQuery(VISIBLE_WINDOW_SQL, arrayOf(window))
+            )
+        }
     }.flow.map { page ->
         page.map { row -> row.toMessageNode(false) }
     }
@@ -570,6 +595,7 @@ class ConversationRepository(
         current: Uuid,
         hidden: Set<String> = emptySet(),
         targetMessageId: Uuid,
+        targetConversationId: Uuid = current,
     ): Int? {
         val baseArgs = arrayOf<Any>(
             current.toString(),
@@ -580,7 +606,7 @@ class ConversationRepository(
         val offset = messageNodeDAO.importedReaderCount(
             androidx.sqlite.db.SimpleSQLiteQuery(
                 IMPORTED_HISTORY_OFFSET_SQL,
-                arrayOf<Any>(*baseArgs, current.toString(), targetMessageId.toString()),
+                arrayOf<Any>(*baseArgs, targetConversationId.toString(), targetMessageId.toString()),
             )
         )
         if (offset < 0) return null
@@ -702,14 +728,19 @@ class ConversationRepository(
         return buildSet {
             for (rawId in conversationDAO.idsForOwner(owner.toString())) {
                 val current = getConversationById(Uuid.parse(rawId)) ?: continue
-                if (current.assistantId == owner && current.setArchiveBatchHidden(source, hidden, scope) !== current)
+                if (current.assistantId == owner && current.setArchiveBatchHidden(source, hidden, scope) !== current) {
                     add(current.id)
+                }
             }
         }
     }
 
     internal suspend fun changeSourceVisibility(
-        owner: Uuid, source: String, hidden: Boolean, locked: Set<Uuid>, snapshots: ArchiveSnapshotStore,
+        owner: Uuid,
+        source: String,
+        hidden: Boolean,
+        locked: Set<Uuid>,
+        snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         val targets = sourceVisibilityWindows(owner, source, hidden)
         check(locked.containsAll(targets)) { "Archive window set changed. Retry the operation." }
@@ -722,9 +753,15 @@ class ConversationRepository(
             val snapshotId = java.util.UUID.randomUUID()
             val changedIds = changed.mapTo(hashSetOf()) { it.id }
             val layout = current.messageNodes.map { it.id }
-            val snapshot = ArchiveRollbackSnapshot(owner, id, operation.toString(), layout,
-                changed.map { it.copy(isFavorite = false) }, layout,
-                ArchiveBatchBaseline.capture(updated.messageNodes.filter { it.id in changedIds }))
+            val snapshot = ArchiveRollbackSnapshot(
+                owner,
+                id,
+                operation.toString(),
+                layout,
+                changed.map { it.copy(isFavorite = false) },
+                layout,
+                ArchiveBatchBaseline.capture(updated.messageNodes.filter { it.id in changedIds })
+            )
             snapshots.write(snapshotId, snapshot)
             check(snapshots.read(snapshotId) == snapshot)
             snapshotIds.add(snapshotId.toString())
@@ -735,7 +772,9 @@ class ConversationRepository(
             action = if (hidden) "archive_source_hide" else "archive_source_restore",
             capability = DaddyCapability.ARCHIVE_TOMBSTONE.name, executionSource = "CHAT_TOOL",
             sourceRef = owner.toString(), targetRef = source, result = "SUCCEEDED",
-            detail = "windows=${targets.size} snapshots=${snapshotIds.joinToString(",")}", occurredAt = System.currentTimeMillis(),
+            detail = "windows=${targets.size} snapshots=${snapshotIds.joinToString(
+                ","
+            )}", occurredAt = System.currentTimeMillis(),
         ))
         operation.toString()
     }
@@ -757,17 +796,30 @@ class ConversationRepository(
     }
 
     internal suspend fun purgeArchive(
-        owner: Uuid, windowId: Uuid, reference: String, scope: String, messageId: Uuid?, snapshots: ArchiveSnapshotStore,
+        owner: Uuid,
+        windowId: Uuid,
+        reference: String,
+        scope: String,
+        messageId: Uuid?,
+        snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         val receipt = requireNotNull(archiveImportReceipt(owner, reference))
         val undo = scope == "undo"
-        require(receipt.targetRef == windowId.toString() && receipt.action == (if (undo) "archive_purge" else "archive_bulk_insert"))
+        require(
+            receipt.targetRef == windowId.toString() &&
+                receipt.action == (if (undo) "archive_purge" else "archive_bulk_insert")
+        )
         require((scope == "message") == (messageId != null))
         val current = requireNotNull(getConversationById(windowId))
         require(current.assistantId == owner)
         val operation = java.util.UUID.randomUUID()
         val updated = if (undo) {
-            database.daddyHomeDao().purgeUndo(owner.toString(), DADDY_ACTOR_ID, "scope=undo reference=$reference messageId=null", "archive_undo_purge")
+            database.daddyHomeDao().purgeUndo(
+                owner.toString(),
+                DADDY_ACTOR_ID,
+                "scope=undo reference=$reference messageId=null",
+                "archive_undo_purge"
+            )
                 ?.let { return@withTransaction it }
             val snapshot = snapshots.read(java.util.UUID.fromString(reference))
             require(snapshot.priorSuggestions != null)
@@ -795,8 +847,11 @@ class ConversationRepository(
     }
 
     private suspend fun snapshotAndPurge(
-        current: Conversation, reference: String, messages: List<UIMessage>,
-        snapshotId: java.util.UUID, snapshots: ArchiveSnapshotStore,
+        current: Conversation,
+        reference: String,
+        messages: List<UIMessage>,
+        snapshotId: java.util.UUID,
+        snapshots: ArchiveSnapshotStore,
     ): Conversation {
         require(messages.isNotEmpty()) { "No matching archive messages" }
         val patched = requireNotNull(current.deleteMessages(messages.map { it.id }))
@@ -805,9 +860,16 @@ class ConversationRepository(
         requireRollbackReferencesClear(current, changed)
         val touched = changed.mapTo(hashSetOf()) { it.id }
         val layout = current.messageNodes.map { it.id }
-        val snapshot = ArchiveRollbackSnapshot(current.assistantId, current.id, reference, layout, changed, layout,
+        val snapshot = ArchiveRollbackSnapshot(
+            current.assistantId,
+            current.id,
+            reference,
+            layout,
+            changed,
+            layout,
             ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
-            priorSuggestions = current.chatSuggestions)
+            priorSuggestions = current.chatSuggestions
+        )
         snapshots.write(snapshotId, snapshot)
         check(snapshots.read(snapshotId) == snapshot)
         return patched
@@ -828,13 +890,19 @@ class ConversationRepository(
                 val window = getConversationById(Uuid.parse(rawId)) ?: continue
                 if (window.assistantId == owner && window.messageNodes.any { node ->
                         node.messages.any { it.archiveOrigin?.source == source }
-                    }) add(window.id)
+                    }) {
+                    add(window.id)
+                }
             }
         }
     }
 
     internal suspend fun purgeArchiveSource(
-        owner: Uuid, source: String?, undo: String?, locked: Set<Uuid>, snapshots: ArchiveSnapshotStore,
+        owner: Uuid,
+        source: String?,
+        undo: String?,
+        locked: Set<Uuid>,
+        snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         val windows = sourcePurgeWindows(owner, source, undo)
         check(windows == locked) { "Archive window set changed. Retry the operation." }
@@ -846,7 +914,9 @@ class ConversationRepository(
                 ?.let { return@withTransaction it }
             snapshotIds.putAll(sourcePurgeManifest(owner, undo))
             requireNotNull(archiveImportReceipt(owner, undo)?.targetRef)
-        } else requireNotNull(source)
+        } else {
+            requireNotNull(source)
+        }
         try {
             for (id in windows) {
                 val current = requireNotNull(getConversationById(id))
@@ -856,7 +926,10 @@ class ConversationRepository(
                     check(snapshot.batchId == undo && snapshot.priorSuggestions != null)
                     snapshot.restore(current)
                 } else {
-                    val matches = current.messageNodes.flatMap { it.messages }.filter { it.archiveOrigin?.source == archiveSource }
+                    val matches = current.messageNodes.flatMap { it.messages }.filter {
+                        it.archiveOrigin?.source ==
+                            archiveSource
+                    }
                     val snapshotId = java.util.UUID.randomUUID()
                     snapshotIds[id.toString()] = snapshotId.toString()
                     snapshotAndPurge(current, operation, matches, snapshotId, snapshots)
@@ -864,10 +937,17 @@ class ConversationRepository(
                 updateConversation(updated)
             }
             database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
-                id = operation, actorId = DADDY_ACTOR_ID, action = if (undo == null) "archive_source_purge" else "archive_source_undo_purge",
+                id = operation, actorId = DADDY_ACTOR_ID, action = if (undo ==
+                    null) {
+                    "archive_source_purge"
+                } else {
+                    "archive_source_undo_purge"
+                },
                 capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL",
                 sourceRef = owner.toString(), targetRef = archiveSource, result = "SUCCEEDED",
-                detail = undo ?: JsonInstant.encodeToString(snapshotIds.toMap()), occurredAt = System.currentTimeMillis(),
+                detail = undo ?: JsonInstant.encodeToString(
+                    snapshotIds.toMap()
+                ), occurredAt = System.currentTimeMillis(),
             ))
             operation
         } catch (failure: Throwable) {
@@ -908,7 +988,10 @@ class ConversationRepository(
         val receipt = requireNotNull(archiveImportReceipt(owner, operationId))
         require(receipt.action == "archive_purge" && receipt.result == "SUCCEEDED")
         require(database.daddyHomeDao().purgeUndo(
-            owner.toString(), DADDY_ACTOR_ID, operationId, "archive_undo_purge",
+            owner.toString(),
+            DADDY_ACTOR_ID,
+            operationId,
+            "archive_undo_purge",
         ) == null) { "Purge has already been restored" }
 
         val snapshotId = java.util.UUID.fromString(operationId)
@@ -944,7 +1027,10 @@ class ConversationRepository(
         val receipt = requireNotNull(archiveImportReceipt(owner, operationId))
         require(receipt.action == "archive_source_purge" && receipt.result == "SUCCEEDED")
         require(database.daddyHomeDao().purgeUndo(
-            owner.toString(), DADDY_ACTOR_ID, operationId, "archive_source_undo_purge",
+            owner.toString(),
+            DADDY_ACTOR_ID,
+            operationId,
+            "archive_source_undo_purge",
         ) == null) { "Source purge has already been restored" }
 
         val manifest = sourcePurgeManifest(owner, operationId)
@@ -986,7 +1072,10 @@ class ConversationRepository(
         val records = removedWindows(owner, batch)
         require(records.isNotEmpty()) { "Window removal batch not found" }
         require(database.daddyHomeDao().purgeUndo(
-            owner.toString(), DADDY_ACTOR_ID, batch.toString(), "window_restore",
+            owner.toString(),
+            DADDY_ACTOR_ID,
+            batch.toString(),
+            "window_restore",
         ) == null) { "Window removal batch has already been restored" }
 
         val snapshots = mutableListOf<Pair<java.util.UUID, me.rerere.rikkahub.data.archive.RemovedWindow>>()
@@ -1020,7 +1109,10 @@ class ConversationRepository(
     }
 
     internal suspend fun changeArchivePatch(
-        owner: Uuid, windowId: Uuid, reference: String, changes: List<ArchiveMessagePatch>?,
+        owner: Uuid,
+        windowId: Uuid,
+        reference: String,
+        changes: List<ArchiveMessagePatch>?,
         snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         val receipt = requireNotNull(archiveImportReceipt(owner, reference))
@@ -1040,8 +1132,16 @@ class ConversationRepository(
             val changed = current.messageNodes.filter { it != next.getValue(it.id) }
             val touched = changed.mapTo(hashSetOf()) { it.id }
             val snapshot = ArchiveRollbackSnapshot(
-                owner, windowId, reference, current.messageNodes.map { it.id }, changed.map { it.copy(isFavorite = false) },
-                patched.messageNodes.map { it.id }, ArchiveBatchBaseline.capture(patched.messageNodes.filter { it.id in touched }),
+                owner,
+                windowId,
+                reference,
+                current.messageNodes.map { it.id },
+                changed.map { it.copy(isFavorite = false) },
+                patched.messageNodes.map { it.id },
+                ArchiveBatchBaseline.capture(patched.messageNodes.filter {
+                    it.id in
+                        touched
+                }),
             )
             snapshots.write(operation, snapshot)
             check(snapshots.read(operation) == snapshot) { "Snapshot verification failed" }
@@ -1064,10 +1164,14 @@ class ConversationRepository(
 
     /** Caller excludes loaded chat sessions while Room serializes imports, source writes, FTS and receipts. */
     internal suspend fun changeArchiveRollback(
-        owner: Uuid, batchId: String, restore: Boolean, snapshots: ArchiveSnapshotStore,
+        owner: Uuid,
+        batchId: String,
+        restore: Boolean,
+        snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         val dao = database.daddyHomeDao()
-        val receipt = requireNotNull(archiveImportReceipt(owner, batchId)?.takeIf { it.action == "archive_bulk_insert" })
+        val receipt =
+            requireNotNull(archiveImportReceipt(owner, batchId)?.takeIf { it.action == "archive_bulk_insert" })
         val window = requireNotNull(getConversationById(Uuid.parse(requireNotNull(receipt.targetRef))))
         check(window.assistantId == owner)
         val baseline = requireNotNull(archiveBatchBaseline(owner, batchId)) { "No import baseline" }
@@ -1105,7 +1209,11 @@ class ConversationRepository(
     }
 
     internal suspend fun relocateArchiveNodes(
-        owner: Uuid, batch: String, destinationBatch: String, selected: Set<String>?, undo: String?,
+        owner: Uuid,
+        batch: String,
+        destinationBatch: String,
+        selected: Set<String>?,
+        undo: String?,
         snapshots: ArchiveSnapshotStore,
     ): String = database.withTransaction {
         suspend fun window(reference: String): Conversation {
@@ -1135,8 +1243,14 @@ class ConversationRepository(
             requireArchiveRelocationClosed(origins, remainingOrigins)
             requireRollbackReferencesClear(source, nodes)
             check(target.messageNodes.none { it.id in moved })
-            val snapshot = ArchiveRollbackSnapshot(owner, source.id, batch, source.messageNodes.map { it.id },
-                nodes, destinationId = target.id)
+            val snapshot = ArchiveRollbackSnapshot(
+                owner,
+                source.id,
+                batch,
+                source.messageNodes.map { it.id },
+                nodes,
+                destinationId = target.id
+            )
             snapshots.write(operation, snapshot)
             check(snapshots.read(operation) == snapshot)
             updateConversation(source.copy(messageNodes = source.messageNodes.filterNot { it.id in moved }))
@@ -1163,7 +1277,12 @@ class ConversationRepository(
             action = if (undo == null) "archive_relocate" else "archive_undo_relocation",
             capability = DaddyCapability.ARCHIVE_EDIT_VERSIONED.name, executionSource = "CHAT_TOOL",
             sourceRef = owner.toString(), targetRef = target.id.toString(), result = "SUCCEEDED",
-            detail = if (undo == null) "sourceBatch=$batch destinationBatch=$destinationBatch" else "undo=$undo", occurredAt = System.currentTimeMillis(),
+            detail = if (undo ==
+                null) {
+                "sourceBatch=$batch destinationBatch=$destinationBatch"
+            } else {
+                "undo=$undo"
+            }, occurredAt = System.currentTimeMillis(),
         ))
         operation.toString()
     }
@@ -1181,8 +1300,10 @@ class ConversationRepository(
             listOf(it.toString(), AtomicMemoryRepository.chatSourceRef(windowId, it.toString()))
         }
         for (chunk in refs.chunked(400)) {
-            check(!database.memoryAtomDao().referencesArchiveBatch(chunk) &&
-                !database.objectReferenceDao().referencesArchiveBatch(chunk)) { "Archive batch has dependent sources" }
+            check(
+                !database.memoryAtomDao().referencesArchiveBatch(chunk) &&
+                    !database.objectReferenceDao().referencesArchiveBatch(chunk)
+            ) { "Archive batch has dependent sources" }
         }
         for (rawId in conversationDAO.getAllIds()) {
             val conversation = if (rawId == windowId) window else getConversationById(Uuid.parse(rawId)) ?: continue
@@ -1201,13 +1322,18 @@ class ConversationRepository(
     }
 
     internal suspend fun appendArchiveWindows(
-        windows: Map<String, Conversation>, now: Long,
+        windows: Map<String, Conversation>,
+        now: Long,
     ): Map<String, ArchiveImportMergeResult> = database.withTransaction {
         windows.mapValues { (operation, window) -> appendArchiveToolBatch(window, operation, now) }
     }
 
     /** Chat tools append only missing source IDs. A retry cannot replace edits or move a batch's ownership. */
-    internal suspend fun appendArchiveToolBatch(window: Conversation, operationId: String, now: Long): ArchiveImportMergeResult =
+    internal suspend fun appendArchiveToolBatch(
+        window: Conversation,
+        operationId: String,
+        now: Long
+    ): ArchiveImportMergeResult =
         database.withTransaction {
             val existing = getConversationById(window.id)
             check(existing == null || existing.assistantId == window.assistantId)
@@ -1221,7 +1347,9 @@ class ConversationRepository(
                 additions.isEmpty() -> ArchiveImportMergeResult(0, 0, 0)
                 else -> {
                     val combined = (existing.messageNodes + additions).sortedWith(
-                        compareBy<MessageNode> { it.messages.firstOrNull()?.archiveOrigin?.sourceOrder ?: Long.MAX_VALUE }
+                        compareBy<MessageNode> {
+                            it.messages.firstOrNull()?.archiveOrigin?.sourceOrder ?: Long.MAX_VALUE
+                        }
                             .thenBy { it.id.toString() }
                     )
                     updateConversation(existing.copy(
@@ -1247,7 +1375,8 @@ class ConversationRepository(
                 id = operationId, actorId = DADDY_ACTOR_ID, action = "archive_bulk_insert",
                 capability = DaddyCapability.ARCHIVE_APPEND.name, executionSource = "CHAT_TOOL",
                 sourceRef = window.assistantId.toString(), targetRef = window.id.toString(),
-                result = "SUCCEEDED", detail = "inserted=" + result.newMessages + ", existing=" + result.existingMessages,
+                result = "SUCCEEDED", detail =
+                "inserted=" + result.newMessages + ", existing=" + result.existingMessages,
                 occurredAt = now,
             ))
             result
@@ -1260,7 +1389,7 @@ class ConversationRepository(
             require(conversation.assistantId == owner) { "Archive window belongs to another assistant" }
             conversation.messageNodes.asSequence().flatMap { it.messages.asSequence() }
                 .flatMap { it.parts.asSequence() }
-                .forEach partLoop@ { part ->
+                .forEach partLoop@{ part ->
                     val key = part.metadata?.get("archive_attachment_key")
                         ?.let { it as? kotlinx.serialization.json.JsonPrimitive }
                         ?.contentOrNull
@@ -1328,21 +1457,27 @@ class ConversationRepository(
                     executionSource = source, sourceRef = owner.toString(), targetRef = batch.toString(),
                     result = "SUCCEEDED", detail = selected, occurredAt = System.currentTimeMillis(),
                 ))
-            } else require(prior == selected) { "重试必须使用原来选择的窗口" }
+            } else {
+                require(prior == selected) { "重试必须使用原来选择的窗口" }
+            }
         }
 
     internal suspend fun removedWindows(owner: Uuid, batch: java.util.UUID) =
         database.daddyHomeDao().removedWindows(owner.toString(), DADDY_ACTOR_ID, batch.toString())
 
     internal suspend fun removeSelectedWindow(
-        owner: Uuid, id: Uuid, batch: java.util.UUID, store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
+        owner: Uuid,
+        id: Uuid,
+        batch: java.util.UUID,
+        store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
         executionSource: String,
     ) = database.withTransaction {
         val current = requireNotNull(getConversationById(id))
         require(current.assistantId == owner)
         val key = id.toString()
         val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
-            current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }), favoriteDAO.favoritesInWindow(key),
+            current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }),
+            favoriteDAO.favoritesInWindow(key),
         )
         val operation = store.member(owner.toString(), batch, key)
         store.write(operation, saved)
@@ -1360,13 +1495,16 @@ class ConversationRepository(
     }
 
     internal suspend fun restoreSelectedWindows(
-        owner: Uuid, batch: java.util.UUID, store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
+        owner: Uuid,
+        batch: java.util.UUID,
+        store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
     ): Int = database.withTransaction {
         val audit = database.daddyHomeDao()
         val records = removedWindows(owner, batch)
         require(records.isNotEmpty())
-        if (audit.purgeUndo(owner.toString(), DADDY_ACTOR_ID, batch.toString(), "window_restore") != null)
+        if (audit.purgeUndo(owner.toString(), DADDY_ACTOR_ID, batch.toString(), "window_restore") != null) {
             return@withTransaction 0
+        }
         for (record in records) {
             val id = requireNotNull(record.targetRef)
             val snapshot = store.read(store.member(owner.toString(), batch, id))
@@ -1502,8 +1640,11 @@ class ConversationRepository(
         allIds.forEachIndexed { index, id ->
             database.withTransaction {
                 val entity = conversationDAO.getConversationById(id)
-                if (entity == null) messageFtsManager.deleteConversation(id)
-                else messageFtsManager.indexConversation(conversationEntityToConversation(entity, loadMessageNodes(id)))
+                if (entity == null) {
+                    messageFtsManager.deleteConversation(id)
+                } else {
+                    messageFtsManager.indexConversation(conversationEntityToConversation(entity, loadMessageNodes(id)))
+                }
             }
             onProgress(index + 1, total)
         }
@@ -1576,12 +1717,21 @@ class ConversationRepository(
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
     internal suspend fun projectContext(id: Uuid, actor: Uuid) =
-        conversationDAO.configForActor(id.toString(), actor.toString())?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        conversationDAO.configForActor(
+            id.toString(),
+            actor.toString()
+        )?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
 
     suspend fun conversationContextMode(id: Uuid, actor: Uuid): ConversationContextMode =
         conversationDAO.configForActor(id.toString(), actor.toString())
             ?.takeIf(String::isNotBlank)
-            ?.let { raw -> runCatching { JsonInstant.decodeFromString<ConversationConfig>(raw).contextMode }.getOrNull() }
+            ?.let { raw ->
+                runCatching {
+                    JsonInstant.decodeFromString<ConversationConfig>(
+                        raw
+                    ).contextMode
+                }.getOrNull()
+            }
             ?: ConversationContextMode.FLOWING
 
     suspend fun updateConversationConfig(conversation: Conversation) = database.withTransaction {
@@ -1682,7 +1832,7 @@ class ConversationRepository(
         }
         messageNodeDAO.insertAll(entities)
     }
-} 
+}
 
 @Serializable
 internal data class PersistedMessageNodePayload(
@@ -1786,15 +1936,19 @@ internal fun mergeArchiveConversation(
                     added++
                 } else {
                     val index = mergedMessages.indexOfFirst { it.id == current.id }
-                    if (!current.isPermanentlyDeleted) mergedMessages[index] = mergeArchiveMessage(current, incomingMessage)
+                    if (!current.isPermanentlyDeleted) {
+                        mergedMessages[index] =
+                            mergeArchiveMessage(current, incomingMessage)
+                    }
                     alreadyPresent++
                 }
             }
             val selection = incomingNode.messages.getOrNull(incomingNode.selectIndex)
             val selectedIdentity = selection?.archiveIdentity()
-            val selectedIndex = mergedMessages.indexOfFirst { it.id == selection?.id || it.archiveIdentity() == selectedIdentity }
-                .takeIf { it >= 0 }
-                ?: currentNode.selectIndex.coerceIn(mergedMessages.indices)
+            val selectedIndex =
+                mergedMessages.indexOfFirst { it.id == selection?.id || it.archiveIdentity() == selectedIdentity }
+                    .takeIf { it >= 0 }
+                    ?: currentNode.selectIndex.coerceIn(mergedMessages.indices)
             currentNode.copy(messages = mergedMessages, selectIndex = selectedIndex)
         }
     } + existing.messageNodes.filter { it.id !in incomingNodeIds }

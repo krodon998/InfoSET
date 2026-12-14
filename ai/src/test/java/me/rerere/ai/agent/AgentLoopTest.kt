@@ -357,6 +357,95 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `a non cooperative tool releases the turn and cannot commit or start a successor`() = runTest {
+        val start = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val late = CompletableDeferred<Unit>()
+        var continued = false
+        val tools = listOf(
+            tool("slow") {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    start.complete(Unit)
+                    release.await()
+                    late.complete(Unit)
+                    listOf(UIMessagePart.Text("ignored late result"))
+                }
+            },
+            tool("next") {
+                continued = true
+                ok()
+            },
+        )
+        provider.stream {
+            toolCall("a", "slow")
+            toolCall("b", "next")
+            finish()
+        }
+        val events = mutableListOf<AgentEvent>()
+        val job = launch { runAgent(request(tools = tools), hooks).toList(events) }
+        start.await()
+        try {
+            job.cancelAndJoin()
+            assertFalse(continued)
+        } finally {
+            release.complete(Unit)
+        }
+        late.await()
+        assertFalse(events.toString().contains("ignored late result"))
+        assertFalse(continued)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test
+    fun `missing diary kind reaches the provider as a safe error and fails closed on retries`() = runTest {
+        val name = "infoset_tool_directory"
+        var called = 0
+        val directory = tool(name) {
+            called++
+            ok()
+        }
+        val bad = """{"action":"execute","tool_name":"infoset_vault_append","arguments":{"body":"private-fixture"}}"""
+        provider.stream {
+            toolCall("a", name, bad)
+            finish()
+        }
+        provider.stream {
+            toolCall("b", name, bad)
+            finish()
+        }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertEquals(0, called)
+        assertEquals(2, provider.requests.size)
+        assertTrue(provider.requests.last().messages.last().tool("a").outputText().contains("INVALID_ARGUMENT"))
+        assertFalse(events.toString().contains("private-fixture"))
+    }
+
+    @Test
+    fun `only the next live step sees a verified diary receipt`() = runTest {
+        val ref = java.util.UUID.randomUUID()
+        val receipt = me.rerere.ai.core.vaultWriteReceipt(ref, 1234)
+        val directory = tool("infoset_tool_directory") { raw ->
+            val args = raw.jsonObject.getValue("arguments").jsonObject
+            check(args["requestId"] != null && args.getValue("use_authorized_record").toString() == "false")
+            listOf(UIMessagePart.Text(receipt))
+        }
+        val input = """{"action":"execute","tool_name":"infoset_vault_append","arguments":{"kind":"journal","use_authorized_record":false}}"""
+        provider.stream {
+            toolCall("a", directory.name, input)
+            finish()
+        }
+        provider.stream {
+            text("ok")
+            finish()
+        }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertEquals(receipt, provider.requests.last().messages.last().tool("a").outputText())
+        assertEquals("已写入", events.finished().message.tool("a").outputText())
+        assertFalse(events.toString().contains(ref.toString()))
+        assertFalse(hooks.prepared.toString().contains(ref.toString()))
+    }
+
+    @Test
     fun `tool failures are reported to the model and the run continues`() = runTest {
         val tools = listOf(tool("broken") { throw IllegalStateException("disk full") })
         provider.stream {
@@ -405,7 +494,10 @@ class AgentLoopTest {
         val marker = "synthetic-private-input"
         var invocations = 0
         val tools = listOf("infoset_vault_read", "gateway__read_decrypted_by_source_tag").map { name ->
-            tool(name) { invocations++; ok() }
+            tool(name) {
+                invocations++
+                ok()
+            }
         }
         provider.stream {
             toolCall("bad", tools.first().name, "{$marker")
@@ -413,7 +505,10 @@ class AgentLoopTest {
             toolCall("legacy", tools.last().name)
             finish()
         }
-        provider.stream { text("ok"); finish() }
+        provider.stream {
+            text("ok")
+            finish()
+        }
 
         val events = runToEnd(request(tools = tools))
         assertEquals(0, invocations)
@@ -438,7 +533,10 @@ class AgentLoopTest {
             UIMessagePart.Tool("answer", read.name, "{}", approvalState = ToolApprovalState.Answered(marker)),
             UIMessagePart.Tool("denial", read.name, "{}", approvalState = ToolApprovalState.Denied(marker)),
         )
-        provider.stream { text("ok"); finish() }
+        provider.stream {
+            text("ok")
+            finish()
+        }
         val events = runToEnd(request(messages = listOf(message), tools = listOf(read, append, organize)))
         val results = provider.requests.single().messages.single().getTools().map { it.outputText() }
         assertEquals(listOf("私密操作暂不可用", "受保护的私密操作", "已整理", "私密操作暂不可用", "私密操作暂不可用"), results)
@@ -453,8 +551,14 @@ class AgentLoopTest {
         val directory = tool("infoset_tool_directory") {
             listOf(UIMessagePart.Text("""{"count":1,"matches":[{"ref":"$ref","kind":"journal"}]}"""))
         }
-        provider.stream { toolCall("lookup", directory.name, args); finish() }
-        provider.stream { text("ok"); finish() }
+        provider.stream {
+            toolCall("lookup", directory.name, args)
+            finish()
+        }
+        provider.stream {
+            text("ok")
+            finish()
+        }
         val events = runToEnd(request(tools = listOf(directory)))
         assertTrue(provider.requests.last().messages.last().tool("lookup").outputText().contains(ref))
         assertFalse(events.toString().contains(ref))
@@ -466,13 +570,27 @@ class AgentLoopTest {
     fun `directory vault rejects malformed args and shields failed outputs`() = runTest {
         val marker = "synthetic-private-error"
         var calls = 0
-        val directory = tool("infoset_tool_directory") { calls++; error(marker) }
+        val directory = tool("infoset_tool_directory") {
+            calls++
+            error(marker)
+        }
         provider.stream {
-            toolCall("invalid", directory.name, """{"action":"execute","tool_name":"infoset_vault_read","arguments":"$marker"}""")
-            toolCall("valid", directory.name, """{"action":"execute","tool_name":"infoset_vault_read","arguments":{}}""")
+            toolCall(
+                "invalid",
+                directory.name,
+                """{"action":"execute","tool_name":"infoset_vault_read","arguments":"$marker"}"""
+            )
+            toolCall(
+                "valid",
+                directory.name,
+                """{"action":"execute","tool_name":"infoset_vault_read","arguments":{}}"""
+            )
             finish()
         }
-        provider.stream { text("ok"); finish() }
+        provider.stream {
+            text("ok")
+            finish()
+        }
         val events = runToEnd(request(tools = listOf(directory)))
         assertEquals(1, calls)
         assertFalse(events.toString().contains(marker))

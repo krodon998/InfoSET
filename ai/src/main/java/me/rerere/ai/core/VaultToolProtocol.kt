@@ -26,18 +26,30 @@ private const val TOOL_DIRECTORY = "infoset_tool_directory"
 private val sourceActions = setOf("match", "sources", "check", "link", "unlink")
 private val safeSourceStatuses = setOf("已匹配获准的记录", "获准的记录未匹配", "已关联来源", "未关联来源", "已解除关联", "私密操作暂不可用")
 private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
-private val protectedTools = successStatuses.keys + setOf(VAULT_SOURCES, VAULT_SEARCH,
-    "archive_ciphertext", "read_decrypted_by_source_tag", "list_vault_entries",
-    "list_vault_categories", "revise_entry_metadata",
+private val protectedTools = successStatuses.keys + setOf(
+    VAULT_SOURCES,
+    VAULT_SEARCH,
+    "archive_ciphertext",
+    "read_decrypted_by_source_tag",
+    "list_vault_entries",
+    "list_vault_categories",
+    "revise_entry_metadata",
 )
 internal const val VAULT_UNAVAILABLE = "私密操作暂不可用"
 
+// A directory can carry private controls in the first streamed response, even before its target is known.
+internal fun List<Tool>.hasDirectory() = any { it.name == TOOL_DIRECTORY }
+
+internal fun carriesVaultTools(tools: List<Tool>, messages: List<UIMessage>) =
+    tools.any { isPrivateVaultTool(it.name) } ||
+        messages.any { message -> message.getTools().any { it.isProtectedVaultInvocation() } }
+
 fun isPrivateVaultTool(name: String) = name.substringAfterLast("__") in protectedTools
 
-private fun UIMessagePart.Tool.directoryInput(): JsonObject? =
+internal fun UIMessagePart.Tool.directoryInput(): JsonObject? =
     runCatching { Json.parseToJsonElement(input) }.getOrNull() as? JsonObject
 
-private fun UIMessagePart.Tool.directoryPrivateTarget(): String? {
+internal fun UIMessagePart.Tool.directoryPrivateTarget(): String? {
     if (toolName != TOOL_DIRECTORY) return null
     val obj = directoryInput() ?: return null
     if ((obj["action"] as? JsonPrimitive)?.content != "execute") return null
@@ -79,7 +91,9 @@ internal fun UIMessagePart.Tool.transientVaultSearchOutput(output: List<UIMessag
             val kind = (entry["kind"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             entry.keys != setOf("ref", "kind") || ref == null || !chatSourcePattern.matches(ref) ||
                 kind !in setOf("journal", "handoff", "intent", "record")
-        }) return null
+        }) {
+        return null
+    }
     return listOf(UIMessagePart.Text(obj.toString()))
 }
 
@@ -94,6 +108,12 @@ fun safeVaultStatus(part: UIMessagePart): String {
         val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         return result?.takeIf { it in safeSourceStatuses } ?: "受保护的私密操作"
     }
+    if (effectiveName == VAULT_APPEND) {
+        if (!part.isExecuted) return "正在处理私密写入"
+        val text = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
+        checkedWriteError(text)?.let { return "${it.name} · ${it.reason}" }
+        if (checkedReceipt(text) != null) return "已写入"
+    }
     if (effectiveName in successStatuses) {
         val text = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         if (text == VAULT_UNAVAILABLE || text != null && text == successStatuses[effectiveName]) return text
@@ -104,30 +124,39 @@ fun safeVaultStatus(part: UIMessagePart): String {
 // Keep only the native trigger's finite control values while it is pending. An invalid or
 // inherited MCP call must never become a valid empty-argument read when a run resumes.
 private fun validVaultControlInput(toolName: String, obj: JsonObject): JsonObject? = when (toolName) {
-        VAULT_SOURCES -> {
-            val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            val source = (obj["source"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            obj.takeIf {
-                action in sourceActions && if (action in setOf("link", "unlink", "check")) {
-                    obj.keys == setOf("action", "source") && source?.split('#')?.let { parts ->
-                        parts.size == 2 && parts.all(chatSourcePattern::matches)
-                    } == true
-                } else obj.keys == setOf("action")
+    VAULT_SOURCES -> {
+        val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val source = (obj["source"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        obj.takeIf {
+            action in sourceActions && if (action in setOf("link", "unlink", "check")) {
+                obj.keys == setOf("action", "source") && source?.split('#')?.let { parts ->
+                    parts.size == 2 && parts.all(chatSourcePattern::matches)
+                } == true
+            } else {
+                obj.keys == setOf("action")
             }
         }
-        VAULT_SEARCH -> obj.takeIf {
-            obj.keys.all { key -> key == "limit" } &&
-                (obj["limit"] == null || (obj["limit"] as? JsonPrimitive)
-                    ?.takeUnless { value -> value.isString }?.content?.toIntOrNull()?.let { limit -> limit in 1..100 } == true)
-        }
-        "infoset_vault_read", "infoset_vault_delete" -> obj.takeIf { it.isEmpty() }
-        "infoset_vault_recall" -> obj.takeIf {
-            obj.keys == setOf("ref") &&
-                (obj["ref"] as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
-                    ?.matches(Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) == true
-        }
-        "infoset_vault_append" -> obj.controls("kind", setOf("journal", "handoff", "intent"), "use_authorized_record")
-        "infoset_vault_organize" -> obj.controls("change", setOf("title", "category", "both", "clear_title", "rollback"), "use_authorized_body")
+    }
+    VAULT_SEARCH -> obj.takeIf {
+        obj.keys.all { key -> key == "limit" } &&
+            (obj["limit"] == null || (obj["limit"] as? JsonPrimitive)
+                ?.takeUnless { value ->
+                    value.isString
+                }?.content?.toIntOrNull()?.let { limit -> limit in 1..100 } ==
+                true)
+    }
+    "infoset_vault_read", "infoset_vault_delete" -> obj.takeIf { it.isEmpty() }
+    "infoset_vault_recall" -> obj.takeIf {
+        obj.keys == setOf("ref") &&
+            (obj["ref"] as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
+                ?.matches(Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) == true
+    }
+    VAULT_APPEND -> obj.takeIf(::validAppendArguments)
+    "infoset_vault_organize" -> obj.controls(
+        "change",
+        setOf("title", "category", "both", "clear_title", "rollback"),
+        "use_authorized_body"
+    )
     else -> null
 }
 
@@ -164,8 +193,16 @@ fun UIMessage.protectVaultToolProtocol(): UIMessage {
             else -> part.approvalState
         }
         val controls = if (part.isExecuted) null else part.validControlInput()
-        val output = if (part.isExecuted) listOf(UIMessagePart.Text(safeVaultStatus(part))) else emptyList()
-        val safeInput = if (part.isExecuted) {
+        val badAppend = part.isVaultAppend() && !part.isExecuted && controls == null
+        val output = when {
+            !part.isExecuted -> emptyList()
+            else -> {
+                val raw = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
+                val error = if (part.isVaultAppend()) checkedWriteError(raw) else null
+                listOf(UIMessagePart.Text(error?.json() ?: safeVaultStatus(part)))
+            }
+        }
+        val safeInput = if (part.isExecuted || badAppend) {
             // Keep only the target identity so repeated sealing/export still recognizes a
             // Directory-wrapped Vault receipt; never retain arguments or opaque refs.
             if (part.toolName == TOOL_DIRECTORY) {
@@ -175,9 +212,17 @@ fun UIMessage.protectVaultToolProtocol(): UIMessage {
                         put("tool_name", target)
                     }.toString()
                 } ?: "null"
-            } else "{}"
-        } else controls?.toString() ?: "null"
-        part.copy(input = safeInput, output = output,
-            approvalState = state, metadata = null)
+            } else {
+                "{}"
+            }
+        } else {
+            controls?.toString() ?: "null"
+        }
+        part.copy(
+            input = safeInput,
+            output = output,
+            approvalState = state,
+            metadata = null
+        )
     })
 }

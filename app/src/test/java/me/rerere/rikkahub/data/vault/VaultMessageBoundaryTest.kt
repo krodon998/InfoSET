@@ -22,6 +22,28 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class VaultMessageBoundaryTest {
+    @Test
+    fun appendReceiptsAndUntrustedFieldsAreSealedForChatExportAndBackup() {
+        val ref = java.util.UUID.randomUUID()
+        val receipt = me.rerere.ai.core.vaultWriteReceipt(ref, 1234)
+        val tool = UIMessagePart.Tool(
+            "append",
+            "infoset_tool_directory",
+            """{"action":"execute","tool_name":"infoset_vault_append","arguments":{"kind":"journal","body":"fixture-draft"}}""",
+            listOf(UIMessagePart.Text(receipt)),
+        )
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(tool), translation = "fixture-draft")
+        for (safe in listOf(message.forOrdinaryChat(), message.forOrdinaryExport(), message.sealPrivateVaultParts())) {
+            assertEquals("已写入", (safe.parts.single() as UIMessagePart.Text).text)
+            assertFalse(safe.toString().contains("fixture-draft"))
+            assertFalse(safe.toString().contains(ref.toString()))
+        }
+        val forged = tool.copy(
+            output = listOf(UIMessagePart.Text(receipt.dropLast(1) + ""","body":"fixture-draft"}"""))
+        )
+        assertEquals("受保护的私密操作", safeVaultStatus(forged))
+    }
+
     @Test fun protectedPartsLoseInputsAndResultsButKeepPartIdentity() {
         val id = Uuid.random()
         val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(

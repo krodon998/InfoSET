@@ -3,8 +3,8 @@ package me.rerere.rikkahub.data.model
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -103,10 +103,20 @@ class ConversationMessagesTest {
         val message = UIMessage.assistant("dessert").withStablePartIds()
         val node = message.toMessageNode()
         val first = conversationOf(node).toggleMessageReaction(
-            node.id, message.id, message.partIdAt(0), "user:self", "隐", "💙",
+            node.id,
+            message.id,
+            message.partIdAt(0),
+            "user:self",
+            "隐",
+            "💙",
         )
         val second = first.toggleMessageReaction(
-            node.id, message.id, message.partIdAt(0), "user:self", "隐", "🍰",
+            node.id,
+            message.id,
+            message.partIdAt(0),
+            "user:self",
+            "隐",
+            "🍰",
         )
 
         assertEquals(listOf("💙", "🍰"), second.messageNodes.single().reactions.map { it.emoji })
@@ -121,7 +131,12 @@ class ConversationMessagesTest {
             .toggleMessageReaction(node.id, message.id, null, "user:self", "隐", "🍰")
             .toggleMessageReaction(node.id, message.id, null, "aire:self", "Aire", "💙")
         val toggled = reacted.toggleMessageReaction(
-            node.id, message.id, null, "user:self", "隐", "💙",
+            node.id,
+            message.id,
+            null,
+            "user:self",
+            "隐",
+            "💙",
         )
 
         assertFalse(toggled.messageNodes.single().reactions.any { it.actorId == "user:self" && it.emoji == "💙" })
@@ -343,6 +358,18 @@ class ConversationMessagesTest {
     }
 
     @Test
+    fun userStopMarksOnlyInFlightToolsAsCancelRequested() {
+        val pending = toolReply(ToolApprovalState.Approved)
+        val started = pending.getTools().single().copy(startedAt = kotlin.time.Clock.System.now())
+        val next = started.copy(toolCallId = "later", startedAt = null)
+        val chat = conversationOf(pending.copy(parts = listOf(started, next)).toMessageNode())
+        val tools = chat.cancelInterruptedTools()!!.currentMessages.last().getTools()
+        assertTrue((tools.first().output.single() as UIMessagePart.Text).text.contains("cancel_requested"))
+        assertTrue((tools.last().output.single() as UIMessagePart.Text).text.contains("cancelled"))
+        assertTrue(tools.all { it.isExecuted })
+    }
+
+    @Test
     fun `interrupted tools on the last message get a cancelled result`() {
         val conversation = conversationOf(
             UIMessage.user("run it").toMessageNode(),
@@ -357,7 +384,8 @@ class ConversationMessagesTest {
 
     @Test
     fun `nothing to cancel returns null`() {
-        val conversation = conversationOf(UIMessage.user("hi").toMessageNode(), UIMessage.assistant("done").toMessageNode())
+        val conversation =
+            conversationOf(UIMessage.user("hi").toMessageNode(), UIMessage.assistant("done").toMessageNode())
 
         assertNull(conversation.cancelInterruptedTools())
         assertNull(Conversation.ofId(Uuid.random()).cancelInterruptedTools())

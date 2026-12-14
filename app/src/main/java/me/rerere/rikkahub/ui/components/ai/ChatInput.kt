@@ -183,6 +183,8 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    onInterruptSend: (() -> Unit)? = null,
+    toolControls: @Composable () -> Unit = {},
 ) {
     val paper = LocalSoftwareSurface.current
     val containerColor = if (paper) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow
@@ -271,6 +273,20 @@ fun ChatInput(
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            toolControls()
+            if (loading && onInterruptSend != null && !state.isEditing() &&
+                (!state.isEmpty() || messageQueue.messages.isNotEmpty())) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    androidx.compose.material3.FilledTonalButton(onClick = onInterruptSend) { Text("立即打断") }
+                    if (!state.isEmpty()) {
+                        androidx.compose.material3.TextButton(onClick = { sendMessage() }) { Text("排队发送") }
+                    }
+                }
+            }
             MessageQueuePanel(
                 state = messageQueue,
                 onRemove = onRemoveQueuedMessage,

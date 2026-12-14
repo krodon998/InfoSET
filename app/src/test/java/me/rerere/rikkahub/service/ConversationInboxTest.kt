@@ -2,9 +2,9 @@ package me.rerere.rikkahub.service
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
-import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,6 +18,16 @@ internal fun ConversationInbox.nextMessage(): QueuedMessage? = (takeNext() as? I
 internal fun ConversationInbox.removeMessage(id: Uuid): QueuedMessage? = remove(id) as QueuedMessage?
 
 class ConversationInboxTest {
+    @Test
+    fun interruptTakesPriorityWithoutDroppingOrReorderingQueuedMessages() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("a"))
+        inbox.enqueue(text("b"))
+        inbox.enqueue(text("interrupt"), first = true)
+        assertEquals(listOf("interrupt", "a", "b").map(::text), List(3) { inbox.nextMessage()?.parts })
+        assertNull(inbox.nextMessage())
+    }
+
     private fun text(value: String) = listOf(UIMessagePart.Text(value))
 
     private fun notice(name: String) = UIMessagePart.Notice(title = name, text = "<notice>$name</notice>")
@@ -26,10 +36,16 @@ class ConversationInboxTest {
     fun `structured questionnaire events survive the input queue with their response policy`() {
         val inbox = ConversationInbox()
         val form = me.rerere.ai.ui.createInfoSetQuestionnaire(
-            "Aire", "隐", me.rerere.ai.ui.InfoSetQuestionnaireType.FREE_TEXT, "你想做什么？")
+            "Aire",
+            "隐",
+            me.rerere.ai.ui.InfoSetQuestionnaireType.FREE_TEXT,
+            "你想做什么？"
+        )
         val prompt = me.rerere.ai.ui.infoSetQuestionnaireNotice(form)
-        val answer = me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice(form,
-            me.rerere.ai.ui.createInfoSetQuestionnaireAnswer(form, "隐", freeText = "画画"))
+        val answer = me.rerere.ai.ui.infoSetQuestionnaireAnswerNotice(
+            form,
+            me.rerere.ai.ui.createInfoSetQuestionnaireAnswer(form, "隐", freeText = "画画")
+        )
         inbox.enqueue(listOf(prompt), answer = false)
         inbox.enqueue(listOf(answer), answer = true)
         val posted = requireNotNull(inbox.nextMessage())

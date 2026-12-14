@@ -3,8 +3,8 @@ package me.rerere.rikkahub.service
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.localFileUrls
@@ -82,19 +82,16 @@ class ConversationInbox {
         annotations: List<UIMessageAnnotation> = emptyList(),
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
+        first: Boolean = false,
     ) {
         if (parts.isEmptyInputMessage() && parts.none { it is UIMessagePart.Notice }) {
             reply?.complete(null)
             return
         }
-        mutableState.value = state.value.copy(
-            items = state.value.items + QueuedMessage(
-                parts = parts.toList(),
-                annotations = annotations.toList(),
-                answer = answer,
-                reply = reply,
-            ),
-        )
+        val item =
+            QueuedMessage(parts = parts.toList(), annotations = annotations.toList(), answer = answer, reply = reply)
+        val items = state.value.items
+        mutableState.value = state.value.copy(items = if (first) listOf(item) + items else items + item)
     }
 
     /** 放入一条通知；同一来源已有没发出的通知时原地替换 */

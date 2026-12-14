@@ -612,6 +612,25 @@ class ChatService(
         }
     }
 
+    // Bind the interrupt to the job the user saw. A stale tap must not cancel its successor.
+    fun interruptAndSend(
+        conversationId: Uuid,
+        observed: Job,
+        content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>,
+    ) {
+        val session = sessionManager.getOrCreate(conversationId)
+        synchronized(session) {
+            if (!content.isEmptyInputMessage()) session.inbox.enqueue(content, annotations, first = true)
+            session.inbox.resume()
+            if (session.getJob() === observed) {
+                session.cancelJobs(UserStoppedGeneration())
+                if (session.isInitialized) session.tryUpdate { it.cancelInterruptedTools() }
+            }
+            dispatchInbox(conversationId)
+        }
+    }
+
     /** Enqueue immediately; the result belongs to this item even after edits or later turns. */
     fun enqueueVoiceMessage(conversationId: Uuid, text: String): Deferred<String?> {
         val session = sessionManager.getOrCreate(conversationId)
@@ -2380,7 +2399,12 @@ class ChatService(
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()
-            session.cancelJobs(UserStoppedGeneration())
+            session.cancelJobs(UserStoppedGeneration()).also {
+                if (it.isNotEmpty() &&
+                    session.isInitialized) {
+                    session.tryUpdate { current -> current.cancelInterruptedTools() }
+                }
+            }
         }
         if (jobs.isEmpty()) return
         jobs.forEach { it.join() }

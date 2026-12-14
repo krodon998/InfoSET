@@ -97,7 +97,9 @@ class ChatTimelineJourneyTest {
             awaitNode(input)
             compose.onNode(input, useUnmergedTree = true).performTextReplacement(draft)
             val expand = hasContentDescription("展开详细编辑")
-            compose.waitUntil(10_000) { compose.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(
+                10_000
+            ) { compose.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(expand, useUnmergedTree = true).performClick()
             val full = hasTestTag("chat.editor.fullscreen")
             awaitNode(full)
@@ -234,6 +236,30 @@ class ChatTimelineJourneyTest {
                     )
                 }
             }
+        }
+    }
+
+    @Test
+    fun resumeKeepsTheTailOrTheMessageBeingRead() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages((0 until 200).map { UIMessage.user("阅读位置 $it") })
+        fun node(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
+        withPrimaryChat(chat) { scenario ->
+            fun resume() {
+                compose.waitForIdle()
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+                compose.waitForIdle()
+            }
+            awaitNode(node(199))
+            resume()
+            compose.onNode(node(199)).assertIsDisplayed()
+            compose.onNode(hasTestTag("chat.timeline")).performScrollToKey(chat.messageNodes[156].id)
+            val anchor = compose.onNode(node(158))
+            val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            resume()
+            assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
         }
     }
 

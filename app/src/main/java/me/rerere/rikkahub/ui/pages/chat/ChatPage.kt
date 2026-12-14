@@ -362,13 +362,21 @@ fun ChatPage(
             }
         }
     }
-    LaunchedEffect(historyCount > 0, vm) {
-        if (historyCount > 0 && conversation.messageNodes.isEmpty() && !vm.chatListInitialized) {
-            chatListState.requestScrollToItem(historyCount)
-            vm.chatListInitialized = true
-        }
-    }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
+    RestoreChatViewport(
+        chatId = id,
+        owner = conversation.assistantId,
+        state = chatListState,
+        archive = archive,
+        live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
+        explicitJump = messageId != null || nodeId != null || momentOrigin != null || pendingReply != null,
+        initialKey = archiveInitialKey,
+        pageOf = { origin, message ->
+            repository.importedHistoryPageStart(conversation.assistantId, id, hiddenWindows, message, origin)
+        },
+        loadPage = { archiveInitialKey = it },
+        initialized = { vm.chatListInitialized = true },
+    )
     LaunchedEffect(pendingReply, conversation, sessionReady, historyCount, archiveInitialKey) {
         val reference = pendingReply ?: return@LaunchedEffect
 
@@ -493,7 +501,7 @@ fun ChatPage(
             return@LaunchedEffect
         }
         val hasExplicitTarget = messageId != null || nodeId != null
-        if (hasExplicitTarget || !vm.chatListInitialized) {
+        if (hasExplicitTarget) {
             val target = when {
                 messageId != null -> conversation.messageNodes.mapIndexedNotNull { index, node ->
                     val branchIndex = node.messages.indexOfFirst { it.id == messageId }
@@ -515,8 +523,6 @@ fun ChatPage(
                 // partIndexOf also resolves deterministic IDs for legacy messages that predate persisted part IDs.
                 partId?.let { node.messages[branchIndex].partIndexOf(it) }
                 chatListState.scrollToItem(historyCount + index, -(branchOffset ?: 0))
-            } else if (!hasExplicitTarget) {
-                chatListState.requestScrollToItem((archive?.itemCount ?: 0) + conversation.currentMessages.size + 5)
             }
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
@@ -816,6 +822,19 @@ private fun ChatPageContent(
                             chatModel = currentChatModel,
                             hazeState = hazeState,
                             completionProviders = completionProviders,
+                            toolControls = {
+                                JournalWriteControls(assistant.id, conversation.id, assistant.name)
+                            },
+                            onInterruptSend = {
+                                if (loadingJob != null) {
+                                    vm.interruptAndSend(
+                                        loadingJob,
+                                        inputState.getContents(),
+                                        listOfNotNull(inputState.replyReference),
+                                    )
+                                    inputState.clearInput()
+                                }
+                            },
                             onCancelClick = {
                                 vm.stopGeneration()
                             },
