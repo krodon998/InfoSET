@@ -1,13 +1,5 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.unit.Dp
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import me.rerere.rikkahub.ui.theme.CustomColors
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -16,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,11 +28,14 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,10 +50,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
@@ -90,9 +87,12 @@ import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 
 // 顺序决定切换方向：往后是进入下一级，往前是返回
 private enum class FilesPickerPage {
@@ -360,20 +360,27 @@ internal fun FilesPicker(
 
                     // Compress History Button
                     if (showCompress) {
+                        val contextTokens = remember(conversation.messageNodes) {
+                            conversation.lastContextTokens()
+                        }
+                        val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
+                        val paper = LocalSoftwareSurface.current
                         ChatPickerSettingRow(
                             onClick = { onShowCompressDialogChange(true) },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                             leadingContent = {
-                                Icon(
-                                    imageVector = HugeIcons.Package01,
-                                    contentDescription = null,
-                                )
+                                if (paper) {
+                                    val fraction = if (contextTokens != null && contextLength != null) {
+                                        contextTokens.toFloat() / contextLength
+                                    } else {
+                                        null
+                                    }
+                                    ContextOrbit(fraction, false, Modifier.size(34.dp))
+                                } else {
+                                    Icon(imageVector = HugeIcons.Package01, contentDescription = null)
+                                }
                             },
                             trailingContent = {
-                                val contextTokens = remember(conversation.messageNodes) {
-                                    conversation.lastContextTokens()
-                                }
-                                val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -394,7 +401,7 @@ internal fun FilesPicker(
                                             )
                                         }
                                     }
-                                    if (contextTokens != null && contextLength != null) {
+                                    if (!paper && contextTokens != null && contextLength != null) {
                                         ContextUsageRing(fraction = contextTokens.toFloat() / contextLength)
                                     }
                                 }
@@ -589,7 +596,8 @@ private fun ExtensionPickerPage(
             onNavigateToSkills = {
                 onDismissAll()
                 navController.navigate(Screen.Skills)
-            })
+            }
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
     }

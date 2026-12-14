@@ -41,7 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -376,6 +378,26 @@ internal fun ChatMessageContextMenu(
     }
 
     val paper = LocalSoftwareSurface.current
+    val window = LocalConfiguration.current
+    if (paper && !readOnly && window.screenWidthDp >= 340 && window.screenHeightDp >= 475 &&
+        LocalDensity.current.fontScale <= 1.16f && window.locales[0].language == "zh") {
+        OrbitMenu(
+            core = OrbitAction(HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
+            satellites = listOfNotNull(
+                OrbitAction(HugeIcons.MessageAdd01, "引用", onReply),
+                OrbitAction(HugeIcons.Smile, "回应", onReact),
+                onToggleFavorite?.let { OrbitAction(HugeIcons.FavouriteCircle, if (isFavorite) "取消收藏" else "收藏", it) },
+                onTranslate?.let { OrbitAction(HugeIcons.Translate, stringResource(R.string.translate), it) },
+                OrbitAction(HugeIcons.Refresh03, stringResource(R.string.regenerate), onRegenerate),
+                OrbitAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onFork),
+                OrbitAction(HugeIcons.Edit01, stringResource(R.string.edit), onEdit),
+                onMultiSelect?.let { OrbitAction(HugeIcons.Share04, "多选", it) },
+            ),
+            delete = OrbitAction(HugeIcons.Delete01, "隐藏 / 删除", onDelete),
+            dismiss = onDismissRequest,
+        )
+        return
+    }
     // Render at the selected bubble itself. Material places and scrolls the menu within the
     // available viewport, and grows it from the nearest edge of that exact segment.
     DropdownMenu(

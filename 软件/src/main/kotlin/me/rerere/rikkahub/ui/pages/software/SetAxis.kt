@@ -428,7 +428,7 @@ private fun ArmillaryInstrument(
     switch: (SetAxis) -> Unit,
 ) {
     val ink = Infoset.palette.line2
-    val reduced = Infoset.env.reducedMotion || Infoset.env.thermalSevere
+    val reduced = Infoset.env.reducedMotion || Infoset.env.thermalSevere || Infoset.env.lowGpu
     val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
     val clock = rememberAmbientSeconds(paused = reduced || !rich)
     val pull = remember { mutableFloatStateOf(Float.NaN) }
@@ -600,6 +600,21 @@ private fun ArmillaryInstrument(
                 if (rich && rx > 0f && ry > 0f) {
                     // A staggered train of refracted lights shares the exact changing ellipse.
                     val sign = if (i % 2 == 0) 1f else -1f
+                    val separation = phase[i].coerceIn(0f, 1f)
+                    if (!reduced && separation > 0f && separation < 1f) {
+                        // The particles retrace the same path if the hand reverses.
+                        for (j in 0 until 36) {
+                            val k = (separation * 1.35f - (j * 13 % 36) * .01f).coerceIn(0f, 1f)
+                            val a = j * 2.39996f + sign * 2.8f * k
+                            val orbit = Offset(center.x + rx * cos(a), y + ry * sin(a))
+                            val at = fieldCenter + (orbit - fieldCenter) * k
+                            val light = 4f * k * (1f - k) * (.62f + .32f * sin(a))
+                            val tail = Offset(-sin(a) * rx, cos(a) * ry) * (.074f * light * sign)
+                            drawLine(ringTint, at - tail, at, .74.dp.toPx(), alpha = light * .54f)
+                            drawCircle(ringTint, (.5f + light * 1.2f).dp.toPx(), at, alpha = light)
+                            if (j % 11 == 0) fourStar(at, 4.dp.toPx(), Color.White, light, palette.glow)
+                        }
+                    }
                     val head = i * 1.73f + sign * (clock.value * (.25f + i * .049f) + phase[i] * 2.4f)
                     val near = .68f + .32f * sin(head)
                     for (k in 0..20) {

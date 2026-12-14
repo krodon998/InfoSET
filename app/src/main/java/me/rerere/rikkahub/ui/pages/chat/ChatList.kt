@@ -69,11 +69,13 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.ui.components.ai.ContextOrbit
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.ListSelectableItem
@@ -755,9 +757,11 @@ private fun ChatListNormal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            ContainedLoadingIndicator(
-                                modifier = Modifier.size(28.dp)
-                            )
+                            if (compressing && LocalSoftwareSurface.current) {
+                                ContextOrbit(null, true, Modifier.size(32.dp))
+                            } else {
+                                ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
+                            }
                             AnimatedVisibility(
                                 visible = processingStatus != null,
                             ) {

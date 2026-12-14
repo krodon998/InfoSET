@@ -113,6 +113,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 drag,
                 count,
                 vertical = true,
+                crossAxis = travel.crossAxis,
                 scrubbing = travel.scrubbing
             ) { activate(SetAxis.entries[it]) }
             .selectableGroup().hairlineGlass(shape, p, tint = if (p.night) .56f else .62f, elevation = 0.dp)
@@ -125,7 +126,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             val insetY = pad - surge * 4.dp.toPx()
             val lens = Size(size.width - 2f * pad, h - 2f * insetY)
             if (lens.minDimension <= 0f) return@drawBehind
-            val origin = Offset(pad, h * at + insetY)
+            val origin = Offset(pad + travel.lean.value * 5.dp.toPx(), h * at + insetY)
             val w = size.width
             val corner = CornerRadius(lens.minDimension / 2f)
             val edge = origin + Offset(lens.width, lens.height)

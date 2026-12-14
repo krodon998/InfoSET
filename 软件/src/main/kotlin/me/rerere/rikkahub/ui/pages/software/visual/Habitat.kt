@@ -1,5 +1,4 @@
 package me.rerere.rikkahub.ui.pages.software.visual
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -55,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.sin
 
 /*
  * 栖所 · the atelier cutaway (Atlas §8.2). A two-storey house drawn as an architectural section;
@@ -264,7 +264,9 @@ internal fun AtelierFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val clock by rememberAmbientSeconds(0f)
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
+    val skyTime = rememberDaylight()
+    val clock by rememberAmbientSeconds(0f, paused = !rich)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Pin paper edges to the lamp and glass drawn in the same coordinate space.
         val lampEnd = maxWidth * .24f + 44.dp
@@ -291,27 +293,10 @@ internal fun AtelierFloor(
                     hatch(Rect(0f, h - slab, w, h), p.line)
                     // window with the life-surface sky, the moon fragment outside
                     val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
-                    drawRect(
-                        Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom),
-                        win.topLeft,
-                        win.size
-                    )
-                    halftoneMoon(Offset(win.right - 18.dp.toPx(), win.top + 18.dp.toPx()), 11.dp.toPx(), p, .9f)
+                    observatoryWindow(win, h - slab - 58.dp.toPx(), skyTime, clock, rich)
                     drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
                     drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
                     drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
-                    // light falling from the window onto the desk
-                    drawPath(Path().apply {
-                        moveTo(win.left, win.bottom)
-                        lineTo(win.right, win.bottom)
-                        lineTo(w * .74f, h - slab - 58.dp.toPx())
-                        lineTo(w * .30f, h - slab - 58.dp.toPx())
-                        close()
-                    }, Brush.verticalGradient(
-                        listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent),
-                        win.bottom,
-                        h - slab - 58.dp.toPx()
-                    ))
                     // desk
                     val deskY = h - slab - 58.dp.toPx()
                     drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
@@ -649,7 +634,7 @@ private fun MachineFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val clock by rememberAmbientSeconds(0f)
+    val clock by rememberAmbientSeconds(0f, paused = runtime.runningCount == 0 || Infoset.env.lowGpu || Infoset.env.thermalSevere)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Column(Modifier.fillMaxWidth().background(p.base).padding(top = 18.dp)) {
@@ -677,7 +662,7 @@ private fun MachineFloor(
                     gy +=
                         16.dp.toPx()
                 }
-                // racks with blinking status lights (Runtime is alive)
+                // one rack light per active task, up to the available lamps
                 for (k in 0..2) {
                     val rx = w * (.12f + k * .11f)
                     val rack = Rect(rx, 30.dp.toPx(), rx + 30.dp.toPx(), h - slab - 4.dp.toPx())
@@ -692,11 +677,23 @@ private fun MachineFloor(
                             Offset(rack.right - 4.dp.toPx(), y),
                             .7.dp.toPx()
                         )
-                        val on = kotlin.math.sin(clock * (1.3f + j * .17f) + k * 2.1f + j) > .2f
+                        val on = j * 3 + k < runtime.runningCount
                         drawCircle(if (on) p.accent else p.line, 1.4.dp.toPx(), Offset(
                             rack.right - 7.dp.toPx(),
                             y - 5.dp.toPx()
                         ))
+                    }
+                }
+                if (runtime.runningCount > 0) {
+                    for (i in 0 until minOf(6, runtime.runningCount)) {
+                        val start = Offset(w * (.12f + i % 3 * .11f) + 23.dp.toPx(), (35f + i / 3 * 16f).dp.toPx())
+                        val end = Offset(w * .71f, h * .5f)
+                        val phase = (clock * .24f + .34f * i) % 1f
+                        val tip = mix(start.x, end.x, phase)
+                        val bend = sin(phase * TAU * .5f) * 24.dp.toPx()
+                        val ray = Offset(tip, mix(start.y, end.y, phase) - bend)
+                        halo(ray, 10.dp.toPx(), p.glow, .46f)
+                        fourStar(ray, 3.2.dp.toPx(), p.ice)
                     }
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it

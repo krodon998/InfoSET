@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,6 +40,7 @@ import me.rerere.rikkahub.ui.pages.setting.GlassLabEntry
 import me.rerere.rikkahub.ui.pages.software.AxisRail
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.SetAxis
+import me.rerere.rikkahub.ui.pages.software.visual.skyLoupe
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -122,6 +126,68 @@ class SettingsControlsTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun orbitInspectionDoesNotActivateTheUnderlyingShortcutOnRelease() {
+        var visits = 0
+        compose.setContent {
+            Box(Modifier.size(260.dp).testTag("test.orbit").skyLoupe(0f)) {
+                Box(Modifier.size(260.dp).clickable { visits++ })
+            }
+        }
+        val sky = compose.onNodeWithTag("test.orbit")
+        sky.performTouchInput { longClick() }
+        compose.runOnIdle { assertEquals(0, visits) }
+        sky.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, visits) }
+    }
+
+    @Test
+    fun reversingAndCancellingADockDragCannotVisitIntermediateTabs() {
+        var selected by mutableStateOf(SetAxis.HOME)
+        val visits = mutableListOf<SetAxis>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, 1f),
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                Box(Modifier.width(320.dp).testTag("test.rail")) {
+                    AxisRail(selected, {
+                        visits.add(it)
+                        selected = it
+                    }, wide = false)
+                }
+            }
+        }
+        val rail = compose.onNodeWithTag("test.rail")
+        rail.performTouchInput {
+            down(Offset(40f, 30f))
+            moveTo(Offset(249f, 32f))
+            moveTo(Offset(227f, -20f))
+            moveTo(Offset(151f, 33f))
+            up()
+        }
+        rail.performTouchInput {
+            down(0, Offset(40f, 30f))
+            moveTo(0, Offset(198f, 31f))
+            down(1, Offset(60f, 32f))
+            up(1)
+            up(0)
+        }
+        rail.performTouchInput {
+            down(Offset(40f, 30f))
+            moveTo(Offset(255f, 30f))
+            cancel()
+        }
+        compose.runOnIdle { assertTrue(visits.isEmpty()) }
+        rail.performTouchInput {
+            down(Offset(40f, 30f))
+            moveTo(Offset(260f, 32f))
+            moveTo(Offset(145f, 41f))
+            up()
+        }
+        compose.runOnIdle { assertEquals(listOf(SetAxis.MEMORY), visits) }
     }
 
     @Test

@@ -68,6 +68,8 @@ internal class LensTravel(
     val position: State<Float>,
     val pressure: State<Float>,
     val trailing: State<Float>,
+    val crossAxis: MutableFloatState,
+    val lean: State<Float>,
 ) {
     fun stretch(): Float = lensStretch(position.value, trailing.value)
 }
@@ -80,6 +82,18 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
     val finger = remember { mutableFloatStateOf(Float.NaN) }
     val scrubbing = remember { mutableStateOf(false) }
     val down = finger.floatValue.isFinite()
+    val cross = remember { mutableFloatStateOf(0f) }
+    val lean = animateFloatAsState(
+        if (down && !still) cross.floatValue else 0f,
+        if (still) {
+            snap()
+        } else if (down) {
+            spring(.91f, 1550f)
+        } else {
+            spring(.65f, 450f)
+        },
+        label = "Lens cross-axis pull",
+    )
     val goal = if (down) finger.floatValue else index.toFloat()
     // Keep one animated position for down, movement, cancel, release and programmatic selection.
     // Do not jump to the touched slot on down or to the old selection on up.
@@ -108,7 +122,7 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
         position,
         pressure,
         trailing
-    ) { LensTravel(finger, scrubbing, position, pressure, trailing) }
+    ) { LensTravel(finger, scrubbing, position, pressure, trailing, cross, lean) }
 }
 
 /** The rail samples the page. The raised lens samples the rendered rail AND its single real
@@ -140,6 +154,7 @@ internal fun GlassTabTrack(
                 travel.finger,
                 count,
                 scrubbing = travel.scrubbing,
+                crossAxis = travel.crossAxis,
                 onRelease = onRelease
             )
         ) {
@@ -168,7 +183,27 @@ internal fun GlassTabTrack(
                         checkNotNull(lab).resolve(GlassSurface.Rail),
                     ))
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = pad), content = content)
+                Row(
+                    Modifier.fillMaxWidth().drawWithCache {
+                        val radius = size.height.coerceAtLeast(1f) * 1.72f
+                        val pool = Brush.radialGradient(
+                            listOf(palette.glow, palette.accent.copy(alpha = .18f), Color.Transparent),
+                            Offset.Zero,
+                            radius,
+                        )
+                        onDrawBehind {
+                            val power = travel.pressure.value.coerceIn(0f, 1f)
+                            if (power > .001f) {
+                                val fraction = (travel.position.value + .5f) / count
+                                val x = size.width * (if (direction < 0f) 1f - fraction else fraction)
+                                translate(x, center.y + travel.lean.value * 12.dp.toPx()) {
+                                    drawCircle(pool, radius, Offset.Zero, alpha = power * .39f)
+                                }
+                            }
+                        }
+                    }.padding(horizontal = pad),
+                    content = content,
+                )
             }
             BoxWithConstraints(Modifier.matchParentSize().padding(horizontal = pad)) {
                 val stride = constraints.maxWidth.toFloat() / count
@@ -193,8 +228,13 @@ internal fun GlassTabTrack(
                             // Let the rear surface linger. Anchor the advancing edge as it stretches.
                             val lag = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
                             translationX = -direction * lag * size.width * .13f
-                            scaleX = 1f + .10f * lift + .42f * speed
-                            scaleY = 1f + .16f * lift - .13f * speed
+                            val lean = travel.lean.value
+                            translationY = lean * 7.dp.toPx()
+                            rotationX = -lean * 12f
+                            rotationZ = direction * lag * lean * 5f
+                            cameraDistance = 18f * density
+                            scaleX = 1f + .10f * lift + .42f * speed - .045f * abs(lean)
+                            scaleY = 1f + .16f * lift - .13f * speed + .09f * abs(lean)
                         }
                         .clip(shape)
                         .drawWithCache {

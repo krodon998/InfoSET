@@ -133,14 +133,28 @@ private class GlassPressNode(
         // Adjacent settings surfaces paint over anything outside the item. Reserve the
         // stroke and the entire pull inside the row while the light follows the finger.
         val room = if (row) minOf(size.minDimension * .10f, 2.dp.toPx()) else 0f
-        val shiftX = if (row) dx * .22f else dx
-        val shiftY = if (row) dy * .19f else dy
+        val pressX = (light.x / size.width - .5f) * 2f
+        val pressY = (light.y / size.height - .5f) * 2f
+        val shiftX = if (row) dx * .22f else dx + pressX * 1.8.dp.toPx() * lift
+        val shiftY = if (row) dy * .19f else dy + pressY * 1.4.dp.toPx() * lift
         val insetX = room + if (row) abs(shiftX) else 0f
         val insetY = room + if (row) abs(shiftY) else 0f
         val face = Size(size.width - 2f * insetX, size.height - 2f * insetY)
         withTransform({
             translate(shiftX, shiftY)
-            if (!row) scale(1f + (growth + abs(dx)) / size.width, 1f + (growth + abs(dy)) / size.height, center)
+            if (!row) {
+                // The side under the finger leads. Preserve volume across the short axis.
+                val pullX = abs(dx) / size.width
+                val pullY = abs(dy) / size.height
+                val pivot = center - Offset(size.width * pressX, size.height * pressY) * .27f
+                scale(
+                    1f + growth / size.width + pullX - .35f * pullY,
+                    1f + growth / size.height + pullY - .35f * pullX,
+                    pivot,
+                )
+            } else {
+                scale(1f - .009f * lift, 1f - .035f * lift, light)
+            }
         }) {
             this@draw.drawContent()
             // Small controls own their silhouette. A 48dp indication must not paint
@@ -157,7 +171,8 @@ private class GlassPressNode(
                 )
                 return@withTransform
             }
-            val radius = minOf(size.maxDimension, 112.dp.toPx()).coerceAtLeast(28.dp.toPx())
+            val radius = minOf(size.maxDimension, 138.dp.toPx()).coerceAtLeast(28.dp.toPx()) *
+                (.18f + .82f * amount)
             drawRoundRect(
                 Brush.radialGradient(listOf(
                     Color.White.copy(alpha = .26f),

@@ -1,12 +1,17 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -23,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -37,6 +43,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -56,9 +64,18 @@ internal fun SearchHeader(
         content(active)
         return
     }
+    val p = Infoset.palette
+    val aperture = animateFloatAsState(
+        if (active) 1f else 0f,
+        tween(if (active) InfosetMotion.SHORT else 220),
+        label = "Search aperture"
+    )
     AnimatedContent(
         targetState = active,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().drawWithContent {
+            drawContent()
+            eclipseRim(aperture.value, p)
+        },
         contentAlignment = Alignment.CenterEnd,
         transitionSpec = {
             if (targetState) {
@@ -90,15 +107,53 @@ internal fun SearchCapsule(
     extra: (@Composable () -> Unit)? = null,
 ) {
     val p = Infoset.palette
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val contact = remember { mutableFloatStateOf(Float.NaN) }
+    val touched = contact.floatValue.isFinite()
+    val spot = animateFloatAsState(
+        if (touched) contact.floatValue else .5f,
+        if (still) {
+            snap()
+        } else if (touched) {
+            spring(.9f, 1500f)
+        } else {
+            spring(.7f, 430f)
+        },
+        label = "Search contact",
+    )
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
     val focused = remember { mutableStateOf(false) }
     LaunchedEffect(active) { if (active) focus.requestFocus() }
     Row(
-        modifier.fillMaxWidth().hairlineGlass(CircleShape, p, elevation = 3.dp)
+        modifier.fillMaxWidth().pointerInput(Unit) {
+            // Observe only. Native text selection, the magnifier and IME own the gesture.
+            awaitEachGesture {
+                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                try {
+                    contact.floatValue = down.position.x / size.width.coerceAtLeast(1)
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val point = event.changes.singleOrNull() ?: break
+                        if (!point.pressed || point.id != down.id) break
+                        contact.floatValue = (point.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    }
+                } finally {
+                    contact.floatValue = Float.NaN
+                }
+            }
+        }.hairlineGlass(CircleShape, p, elevation = 3.dp)
             .drawWithContent {
+                val x = size.width * spot.value
+                if (touched) halo(Offset(x, center.y), size.height * .94f, p.accent, .13f)
                 drawContent()
-                lensHighlights(size.width * .5f, if (focused.value) .84f else .32f)
+                lensHighlights(x, if (touched) {
+                    1f
+                } else if (focused.value) {
+                    .84f
+                } else {
+                    .32f
+                })
             }
             .padding(start = 18.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

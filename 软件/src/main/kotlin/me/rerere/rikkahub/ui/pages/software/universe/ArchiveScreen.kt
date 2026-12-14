@@ -76,6 +76,9 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
+import me.rerere.rikkahub.ui.pages.software.visual.fourStar
+import me.rerere.rikkahub.ui.pages.software.visual.nodeX
+import me.rerere.rikkahub.ui.pages.software.visual.nodeY
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
@@ -559,7 +562,23 @@ private fun ChapterArrow(expanded: Boolean) {
         if (Infoset.env.atlasMotion) spring(.82f, 340f) else snap(),
         label = "Archive chapter",
     )
-    GlyphIcon(Glyph.Back, Infoset.palette.accent, Modifier.graphicsLayer { rotationZ = angle }, size = 18.dp)
+    val p = Infoset.palette
+    Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.matchParentSize()) {
+            val u = ((angle + 90f) / 180f).coerceIn(0f, 1f)
+            val r = 13.dp.toPx()
+            // A closed cluster becomes two columns of ledger marks around the chevron.
+            for (j in 0..11) {
+                val star = Offset(nodeX(j, 12), nodeY(j, 12)) * r
+                val edge = if (j < 6) 1f else -1f
+                val col = Offset(edge * r, (if (j < 6) j - 2.5f else 8.5f - j) * 3.5.dp.toPx())
+                val point = center + star * (1f - u) + col * u
+                drawCircle(p.accent, if (j % 3 == 0) 1.2.dp.toPx() else .65.dp.toPx(), point, alpha = .68f)
+                if (j % 3 == 0) fourStar(point, 4.dp.toPx(), p.accent, 4f * u * (1f - u), p.glow)
+            }
+        }
+        GlyphIcon(Glyph.Back, p.accent, Modifier.graphicsLayer { rotationZ = angle }, size = 18.dp)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

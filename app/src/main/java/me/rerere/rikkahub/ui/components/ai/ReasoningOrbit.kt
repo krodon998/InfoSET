@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -286,6 +287,12 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     var pressed by remember { mutableStateOf(false) }
     var point by remember { mutableStateOf(Offset.Zero) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val pull = animateFloatAsState(
+        if (pressed && !still) (point.y - origin.y).coerceIn(-22f * LocalDensity.current.density, 22f * LocalDensity.current.density) else 0f,
+        if (pressed) spring(.92f, 1350f) else spring(.68f, 440f),
+        label = "Composer pull",
+    )
     val lift = animateFloatAsState(
         if (pressed) 1f else 0f,
         if (still) snap() else spring(.73f, 480f),
@@ -297,6 +304,7 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val touch = event.changes.firstOrNull { it.pressed }
+                    if (!pressed && touch != null) origin = touch.position
                     pressed = touch != null
                     if (touch != null) point = touch.position
                 }
@@ -318,12 +326,20 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                     76.dp.toPx()
                 )
                 drawCircle(light, 76.dp.toPx(), glow, alpha = amount)
-                drawContent()
-                lensHighlights(glow.x, amount)
+                val force = if (still) 0f else amount
+                // Draw only. Do not move the field layout, IME anchors or drag-to-queue hit box.
+                val dy = pull.value * .16f
+                withTransform({
+                    translate(0f, dy)
+                    scale(1f + force * .009f, 1f + force * .04f, glow)
+                }) {
+                    this@onDrawWithContent.drawContent()
+                    lensHighlights(glow.x, amount)
+                }
                 val inset = if (still) 0f else 3.dp.toPx() * amount
                 drawRoundRect(
                     Brush.radialGradient(listOf(Color.White, p.accent, Color.Transparent), glow, 91.dp.toPx()),
-                    Offset(-inset, -inset),
+                    Offset(-inset, dy - inset),
                     Size(size.width + inset * 2, size.height + inset * 2),
                     CornerRadius(24.dp.toPx() + inset),
                     alpha = amount,

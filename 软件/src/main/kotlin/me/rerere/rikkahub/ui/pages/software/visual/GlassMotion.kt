@@ -30,3 +30,9 @@ internal fun switchDestination(fraction: Float, velocityDp: Float, current: Bool
     fraction < .5f -> false
     else -> current
 }
+
+/** Cross-track displacement is elastic, bounded and independent of which slot is hit. */
+internal fun crossPull(delta: Float, breadth: Float): Float {
+    if (!delta.isFinite() || !breadth.isFinite() || breadth <= 0f) return 0f
+    return delta / (abs(delta) + breadth * .28f)
+}

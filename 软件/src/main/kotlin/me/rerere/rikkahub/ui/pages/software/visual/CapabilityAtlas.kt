@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -33,6 +34,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlin.math.cos
 import kotlin.math.sin
 
 data class CapabilitySector(val label: String, val active: Boolean, val risky: Boolean = false)
@@ -53,7 +55,7 @@ fun CapabilityAtlas(
         val p = Infoset.palette
         val t = Infoset.type
         val env = Infoset.env
-        val clock by rememberAmbientSeconds(.3f, paused = !running || env.lowGpu)
+        val clock by rememberAmbientSeconds(.3f, paused = !running || env.lowGpu || env.thermalSevere)
         val states = sectors.map { sector ->
             animateFloatAsState(
                 targetValue = if (sector.active) 1f else 0f,
@@ -129,7 +131,41 @@ fun CapabilityAtlas(
                             drawCircle(color.copy(alpha = .90f * k), 1.15.dp.toPx(), lerp(from, to, pulse * k))
                         }
                     }
-                    aireCore(c, r * .21f, p, spin = .4f + clock * TAU / 40f, breath = sin(clock * TAU / 6f))
+                    if (!env.lowGpu && !env.thermalSevere) {
+                        // Each authorised sector feeds one strand of the same magnetic field.
+                        sectors.forEachIndexed { index, sector ->
+                            val level = states[index].value.coerceIn(0f, 1f)
+                            if (level <= .01f) return@forEachIndexed
+                            val theta = orbitalAngle(index, sectors.size) + TAU * .5f / sectors.size
+                            val light = if (sector.risky) p.gold else p.accent
+                            val along = Offset(cos(theta), sin(theta))
+                            val cross = Offset(-along.y, along.x)
+                            val apex = c + along * (.69f * r)
+                            val bend = (.10f + .04f * sin(clock * 1.7f + index)) * r * level
+                            for (side in -1..1 step 2) {
+                                var prev = c + along * (r * .19f)
+                                for (step in 1..12) {
+                                    val u = step / 12f
+                                    val pos = c + along * (r * (.19f + .50f * u)) +
+                                        cross * (side * bend * sin(u * TAU * .5f))
+                                    drawLine(light, prev, pos, .64.dp.toPx(), alpha = .32f * level)
+                                    prev = pos
+                                }
+                            }
+                            if (running || sector.risky) {
+                                halo(apex, 8.dp.toPx(), light, .47f * level)
+                                fourStar(apex, 3.dp.toPx(), Color.White, level)
+                            }
+                        }
+                    }
+                    aireCore(
+                        c,
+                        r * .21f,
+                        p,
+                        spin = .4f + clock * TAU / 40f,
+                        breath = sin(clock * TAU / 6f),
+                        detail = if (env.lowGpu) .7f else 1f
+                    )
                 }
             }
             Row(

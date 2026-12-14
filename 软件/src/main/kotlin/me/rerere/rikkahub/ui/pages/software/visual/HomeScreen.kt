@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /** Stable keys of the home list, in order. Used to restore the anchor after returning. */
 fun homeItemKeys(
@@ -92,6 +94,8 @@ fun InfosetHomeScreen(
     activityTitle: String? = null,
     life: @Composable () -> Unit = {},
 ) {
+    val scope = rememberCoroutineScope()
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     val cardSource = if (momentsOnly) ObjectSource.MOMENT else ObjectSource.TIMELINE
     BackHandler(enabled = composer.composing) { composer.onClose() }
     val p = Infoset.palette
@@ -214,11 +218,17 @@ fun InfosetHomeScreen(
                 var index = 0
                 groups.forEach { (day, rows) ->
                     item(key = "day:$day") {
-                        DayHeader(
-                            rows.first().publishedAt,
-                            rows.size,
-                            Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp)
-                        )
+                        Column(Modifier.widthIn(max = 680.dp).padding(horizontal = 22.dp)) {
+                            DayHeader(rows.first().publishedAt, rows.size)
+                            DayOrbit(rows) { chosen ->
+                                val target = homeItemKeys(moments, demo, momentsOnly).indexOf("post:" + chosen.id)
+                                if (target >= 0) {
+                                    scope.launch {
+                                        if (still) list.scrollToItem(target) else list.animateScrollToItem(target)
+                                    }
+                                }
+                            }
+                        }
                     }
                     rows.forEachIndexed { i, m ->
                         val order = index++

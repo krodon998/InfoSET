@@ -41,6 +41,7 @@ import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.switchDestination
+import me.rerere.rikkahub.ui.pages.software.visual.transitDisc
 import kotlin.math.abs
 
 @Composable
@@ -165,6 +166,8 @@ internal fun SetGlassSwitch(
             alpha = opacity,
         )
         drawRoundRect(Color.White, start, extent, shape, alpha = opacity, style = Stroke(1.dp.toPx()))
+        // The moon crosses the thumb in the same direction as the switch itself.
+        transitDisc(Offset(x, center.y), thumb * .53f, value, colors.primary, opacity, sign)
         if (focused) {
             drawRoundRect(
                 colors.primary,
@@ -237,7 +240,9 @@ internal fun SetGlassSlider(
                     shape,
                     style = Stroke(if (focused) 2.dp.toPx() else 1.dp.toPx())
                 )
-                drawCircle(primary, 3.dp.toPx(), center)
+                val spanValue = valueRange.endInclusive - valueRange.start
+                val level = if (spanValue > 0f) (sliderState.value - valueRange.start) / spanValue else 0f
+                transitDisc(center, r * .58f, level, primary, 1f, 1f)
             }
         },
     )

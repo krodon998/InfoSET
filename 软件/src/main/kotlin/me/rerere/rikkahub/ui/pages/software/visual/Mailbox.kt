@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.ui.pages.software.GlassTabTrack
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -286,42 +288,31 @@ internal fun MailChoices(
     glyphs: Pair<Glyph, Glyph>? = null,
 ) {
     val p = Infoset.palette
-    val reduced = Infoset.env.reducedMotion
-    val direction = LocalLayoutDirection.current
-    val position by animateFloatAsState(
-        if (secondSelected) 1f else 0f,
-        animationSpec = if (reduced) snap() else spring(dampingRatio = .86f, stiffness = 620f),
-        label = "Mail route",
-    )
+    val reduced = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val travel = rememberLensTravel(if (secondSelected) 1 else 0, reduced)
     val shape = RoundedCornerShape(50)
-    Box(
-        modifier.background(p.ink.copy(alpha = if (p.night) .075f else .045f), shape).padding(4.dp),
+    GlassTabTrack(
+        count = 2,
+        travel = travel,
+        palette = p,
+        backdrop = null,
+        modifier = modifier,
+        tag = "mail.route.lens",
+        onRelease = { onSelect(it == 1) },
     ) {
-        Box(
-            Modifier.matchParentSize().padding(vertical = 1.dp),
-        ) {
-            Box(
-                Modifier.fillMaxWidth(.5f).fillMaxHeight().graphicsLayer {
-                    val progress = position.coerceIn(0f, 1f)
-                    translationX = (if (direction == LayoutDirection.Ltr) 1f else -1f) * size.width * progress
-                    scaleX = 1f + .16f * progress * (1f - progress)
-                }.background(p.sheet, shape).hairlineGlass(shape, p, elevation = 3.dp)
-            )
-        }
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            for (right in listOf(false, true)) {
-                val selected = secondSelected == right
-                val color = if (selected) p.accent else p.ink2
-                Row(
-                    Modifier.weight(1f).clip(shape)
-                        .selectable(selected, role = Role.Tab, onClick = { onSelect(right) })
-                        .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                ) {
-                    glyphs?.let { GlyphIcon(if (right) it.second else it.first, color, size = 18.dp) }
-                    IText(if (right) second else first, Infoset.type.action, color = color)
-                }
+        for (right in listOf(false, true)) {
+            val selected = secondSelected == right
+            val lit = travel.finger.floatValue.let { if (it.isFinite()) (it >= .5f) == right else selected }
+            val color = if (lit) p.accent else p.ink2
+            Row(
+                Modifier.weight(1f).clip(shape)
+                    .selectable(selected, role = Role.Tab, onClick = { onSelect(right) })
+                    .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                glyphs?.let { GlyphIcon(if (right) it.second else it.first, color, size = 18.dp) }
+                IText(if (right) second else first, Infoset.type.action, color = color)
             }
         }
     }
@@ -432,13 +423,10 @@ private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boo
                 Offset(x, if (last) 30.dp.toPx() else size.height),
                 .75.dp.toPx()
             )
-            drawCircle(p.base, 4.dp.toPx(), Offset(x, 30.dp.toPx()))
-            drawCircle(
-                p.abyss,
-                4.dp.toPx(),
-                Offset(x, 30.dp.toPx()),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
-            )
+            val remaining = (e.at - now).coerceAtLeast(0L) / 86400000f
+            val approach = 1f / (1f + remaining)
+            drawCircle(p.base, 10.dp.toPx(), Offset(x, 30.dp.toPx()))
+            transitDisc(Offset(x, 30.dp.toPx()), 7.5.dp.toPx(), approach, p.accent)
         }.semantics(mergeDescendants = true) { },
     ) {
         Spacer(Modifier.width(30.dp))
@@ -508,9 +496,10 @@ fun LetterScreen(
     val charge = remember(letter?.id) { Animatable(0f) }
     val seq = remember(letter?.id) { Animatable(if (phase == LetterPhase.Open) 1f else 0f) }
     val haptic = LocalHapticFeedback.current
+    val still = env.reducedMotion || env.lowGpu || env.thermalSevere
     LaunchedEffect(letter?.id, letter?.openedAt) {
         if (letter?.openedAt == null) return@LaunchedEffect
-        if (phase == LetterPhase.Sealed && !env.reducedMotion) {
+        if (phase == LetterPhase.Sealed && !still) {
             phase = LetterPhase.Unsealing
             seq.animateTo(1f, tween(2300, easing = LinearEasing))
         } else {
@@ -574,7 +563,7 @@ fun LetterScreen(
                                     rotationX = -8f * flap * (1f - unfold)
                                     cameraDistance = 14f * density
                                 }
-                                .pointerInput(letter.id, phase, env.reducedMotion) {
+                                .pointerInput(letter.id, phase, still) {
                                     if (phase != LetterPhase.Sealed) return@pointerInput
                                     detectTapGestures(onPress = {
                                         // Accessibility animation scale must never shorten a deliberate hold.
@@ -585,7 +574,7 @@ fun LetterScreen(
                                             }
                                             val ring = launch {
                                                 charge.snapTo(0f)
-                                                if (!env.reducedMotion) {
+                                                if (!still) {
                                                     charge.animateTo(
                                                         1f,
                                                         tween(900, easing = LinearEasing)
@@ -618,7 +607,7 @@ fun LetterScreen(
                                         flap = flap,
                                         paperOut = out,
                                         crack = crack,
-                                        charge = charge.value,
+                                        charge = if (phase == LetterPhase.Unsealing) 1f - crack else charge.value,
                                         tone = SealTone.Ready
                                     ),
                                     p,

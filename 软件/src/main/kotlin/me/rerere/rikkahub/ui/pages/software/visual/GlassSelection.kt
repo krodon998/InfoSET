@@ -8,8 +8,10 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
@@ -23,8 +25,10 @@ internal fun Modifier.glassSelection(
     count: Int,
     vertical: Boolean = false,
     scrubbing: MutableState<Boolean>? = null,
+    crossAxis: MutableFloatState? = null,
     onRelease: (Int) -> Unit,
 ): Modifier {
+    val feedback = LocalHapticFeedback.current
     val latest by rememberUpdatedState(onRelease)
     val rtl = !vertical && LocalLayoutDirection.current == LayoutDirection.Rtl
     return pointerInput(preview, count, vertical, rtl) {
@@ -35,6 +39,8 @@ internal fun Modifier.glassSelection(
             val breadth = (if (vertical) size.width else size.height).toFloat()
             val first = axisLensIndex(if (vertical) down.position.y else down.position.x, length, count, rtl)
                 .roundToInt()
+            var previous = first
+            val origin = if (vertical) down.position.x else down.position.y
             var owned = false
             var cancelled = false
             preview.floatValue = first.toFloat()
@@ -55,6 +61,11 @@ internal fun Modifier.glassSelection(
                     }
                     if (!cancelled && stop.roundToInt() != first) owned = true
                     if (owned || cancelled) change.consume()
+                    if (owned && !cancelled && stop.roundToInt() != previous) {
+                        previous = stop.roundToInt()
+                        feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    }
+                    crossAxis?.floatValue = if (cancelled) 0f else crossPull(across - origin, breadth)
                     scrubbing?.value = owned && !cancelled
                     preview.floatValue = when {
                         cancelled -> Float.NaN
@@ -67,6 +78,7 @@ internal fun Modifier.glassSelection(
                     }
                 }
             } finally {
+                crossAxis?.floatValue = 0f
                 scrubbing?.value = false
                 preview.floatValue = Float.NaN
             }

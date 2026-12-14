@@ -171,6 +171,9 @@ fun MomentDetailScreen(
                                         .border(.75.dp, p.lineFaint, RoundedCornerShape(14.dp))
                                 ) {
                                     painter.Paint(photo, Modifier.fillMaxSize())
+                                    if (!Infoset.env.reducedMotion && !Infoset.env.lowGpu) {
+                                        Ornament(Modifier.matchParentSize()) { eclipseRim(progress.value, p) }
+                                    }
                                     if (moment.photos.size > 1) {
                                         Mono(
                                             "${index + 1} / ${moment.photos.size}",

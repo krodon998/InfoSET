@@ -50,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -136,6 +137,7 @@ import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.replyWake
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.JsonInstant
@@ -1139,6 +1141,7 @@ internal fun ChatMessageBubble(
             )
         )
     }
+    val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
         Infoset.env.reducedMotion || Infoset.env.lowGpu || systemReducedMotion()
@@ -1162,6 +1165,16 @@ internal fun ChatMessageBubble(
         modifier = modifier
             .padding(start = if (outgoing) opposite else 0.dp, end = if (outgoing) 0.dp else opposite)
             .widthIn(max = chatBubbleMaxWidth(configuration.screenWidthDp))
+            .then(
+                if (paper && onSwipeReply != null) {
+                    Modifier.drawWithContent {
+                        if (horizontalDrag < 0f) replyWake(-horizontalDrag, replyThresholdPx, wake, settleImmediately)
+                        drawContent()
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .graphicsLayer {
                 translationX = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
             }

@@ -113,6 +113,7 @@ fun HomeHero(
     val p = Infoset.palette
     val t = Infoset.type
     val env = Infoset.env
+    val daylight = rememberDaylight()
     val coreTouch = remember { MutableInteractionSource() }
     val pressed by coreTouch.collectIsPressedAsState()
     val focused by coreTouch.collectIsFocusedAsState()
@@ -122,7 +123,7 @@ fun HomeHero(
     )
     var touching by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }
-    val ambient by rememberAmbientSeconds(paused = touching || hasFocus)
+    val ambient by rememberAmbientSeconds(paused = touching || hasFocus || env.lowGpu || env.thermalSevere)
     val clock = if (env.reducedMotion) 0f else ambient
     val glints = remember { List(34) { i -> Offset(((i * 47 + 7) % 101) / 101f, ((i * 73 + 9) % 97) / 97f) } }
     val density = LocalDensity.current
@@ -163,7 +164,7 @@ fun HomeHero(
         val planets = nodes.map { node -> planes[node.orbit.ordinal].planet(node.angleDeg) }
         Column(Modifier.fillMaxWidth()) {
             Box(
-                Modifier.fillMaxWidth().height(heroTop + heroH)
+                Modifier.fillMaxWidth().height(heroTop + heroH).skyLoupe(heroTopPx)
                     .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
                     .pointerInput(Unit) {
                         try {
@@ -214,6 +215,28 @@ fun HomeHero(
                         if (furniture == 0f) {
                             nodes.forEachIndexed { i, node ->
                                 orbitNode(planets[i].position, p, if (node.gold) p.gold else p.accent)
+                            }
+                        }
+                    }
+                    meridian(g.center, g.farR * 1.11f, daylight, p, furniture, pressure)
+                    if (furniture > 0f && !env.lowGpu && !env.thermalSevere) {
+                        for (i in nodes.indices) {
+                            val body = planets[i]
+                            val node = nodes[i]
+                            val plane = planes[node.orbit.ordinal]
+                            val color = if (node.gold) p.gold else p.accent
+                            val emphasis = if (node.badgeCount > 0) 1f else .55f
+                            val front = if (body.depth < 0f) .44f else .85f
+                            var prev = body.position
+                            for (j in 1..14) {
+                                val trail = plane.planet(node.angleDeg - j * 1.54f).position
+                                val glow = (1f - j / 15f) * emphasis * front * furniture
+                                drawLine(color, prev, trail, (1.2f + glow * 3f).dp.toPx(), alpha = glow * .47f)
+                                prev = trail
+                            }
+                            if (node.badgeCount > 0 || (node.gold && !activityTitle.isNullOrBlank())) {
+                                val phase = .5f + .5f * sin(clock * 2.77f + i)
+                                halo(body.position, (13f + phase * 9f).dp.toPx(), color, furniture * .52f)
                             }
                         }
                     }
