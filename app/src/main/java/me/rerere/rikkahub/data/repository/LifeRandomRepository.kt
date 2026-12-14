@@ -117,6 +117,12 @@ data class LifeRouteResult(
     val documentVersion: Int,
 )
 
+data class LifeMigrationSyncResult(
+    val scanned: Int,
+    val routed: Int,
+    val failed: Int,
+)
+
 internal data class LifeMailboxSource(
     val title: String,
     val body: String,
@@ -276,7 +282,41 @@ class LifeRandomRepository(
             LifeMigrationTargets.ADULT -> materializeRandomMember(source.objectId, target)
             else -> null
         }
+        check(sourceDao.setTarget(objectId, target, targetRef, System.currentTimeMillis()) == 1)
         return LifeRouteResult(objectId, target, targetRef, source.documentVersion)
+    }
+
+    suspend fun syncLivingSources(
+        bindingId: String,
+        revisionOrBranch: String? = null,
+    ): LifeMigrationSyncResult {
+        var after = ""
+        var scanned = 0
+        var routed = 0
+        var failed = 0
+        do {
+            val page = migration.listSourceTree(
+                bindingId = bindingId,
+                revisionOrBranch = revisionOrBranch,
+                after = after,
+                limit = 500,
+            )
+            for (entry in page.entries) {
+                val target = suggestLifeTarget(entry.targetKind, entry.path)
+                if (target == LifeMigrationTargets.DOCUMENT) continue
+                scanned++
+                runCatching {
+                    importAndRoute(
+                        bindingId = bindingId,
+                        path = entry.path,
+                        revisionOrBranch = page.revision,
+                        expectedBlobSha = entry.blobSha,
+                    )
+                }.onSuccess { routed++ }.onFailure { failed++ }
+            }
+            after = page.next.orEmpty()
+        } while (after.isNotEmpty())
+        return LifeMigrationSyncResult(scanned, routed, failed)
     }
 
     private suspend fun materializeRandomMember(objectId: String, target: String): String {

@@ -80,6 +80,17 @@ interface SourceMigrationDAO {
     suspend fun markReceiptRolledBack(id: String, time: Long): Int
 
     @Query(
+        "UPDATE source_object_registry SET target_kind = :targetKind, target_ref = :targetRef, " +
+            "updated_at = :updatedAt WHERE object_id = :objectId"
+    )
+    suspend fun setTarget(
+        objectId: String,
+        targetKind: String,
+        targetRef: String?,
+        updatedAt: Long,
+    ): Int
+
+    @Query(
         "UPDATE source_object_registry SET enrichment_state = :state, enrichment_error = :error, " +
             "updated_at = :updatedAt WHERE object_id = :objectId"
     )
