@@ -30,7 +30,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,10 +52,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.db.entity.SourceObjectEntity
 import me.rerere.rikkahub.data.db.entity.SourceObjectStates
+import me.rerere.rikkahub.data.repository.LifeMigrationTargets
+import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.data.repository.SourceBinding
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
 import me.rerere.rikkahub.data.repository.SourceTreeEntry
+import me.rerere.rikkahub.data.repository.lifeTargetLabel
 import me.rerere.rikkahub.data.repository.localSourceBindingId
+import me.rerere.rikkahub.data.repository.suggestLifeTarget
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -74,6 +81,7 @@ data class SourceMigrationUiState(
     val localLocator: String? = null,
     val localBindingId: String? = null,
     val localEntries: List<LocalSourcePreview> = emptyList(),
+    val targetOverrides: Map<String, String> = emptyMap(),
     val busy: Boolean = false,
     val busyKey: String? = null,
     val message: String? = null,
@@ -81,6 +89,7 @@ data class SourceMigrationUiState(
 
 class SourceMigrationVM(
     private val repository: SourceMigrationRepository,
+    private val life: LifeRandomRepository,
     private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SourceMigrationUiState())
@@ -119,6 +128,7 @@ class SourceMigrationVM(
                 localLocator = null,
                 localBindingId = null,
                 localEntries = emptyList(),
+                targetOverrides = emptyMap(),
                 message = null,
             )
         }
@@ -161,19 +171,17 @@ class SourceMigrationVM(
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("无法读取选中的文件")
         }
-        val imported = repository.importLocalDocument(
+        val routed = life.importLocalAndRoute(
             sourceLocator = locator,
             sourceBindingId = bindingId,
             relativePath = entry.relativePath,
             bytes = bytes,
+            manualTarget = _state.value.targetOverrides[entry.relativePath],
         )
         _state.update {
             it.copy(
-                message = if (imported.inserted) {
-                    "已迁入 " + entry.relativePath + " · v" + imported.documentVersion
-                } else {
-                    entry.relativePath + " 内容未变化"
-                },
+                message = "已迁入 " + entry.relativePath + " → " +
+                    lifeTargetLabel(routed.target) + " · v" + routed.documentVersion,
             )
         }
     }
@@ -187,43 +195,42 @@ class SourceMigrationVM(
     fun reconcile() = runBusy("reconcile") {
         val binding = requireNotNull(_state.value.selectedBindingId)
         val result = repository.reconcileSource(binding, _state.value.revision)
+        val living = life.syncLivingSources(binding, result.revision)
         val page = repository.listSourceTree(binding, result.revision, limit = 300)
         _state.update {
             it.copy(
                 revision = result.revision,
                 tree = page.entries,
-                message = "同步完成 · 新版 " + result.updates + " · 移动 " + result.moved +
-                    " · 冲突 " + result.conflicts,
+                message = "同步完成 · 路由 " + living.routed + "/" + living.scanned +
+                    " · 新版 " + result.updates + " · 移动 " + result.moved +
+                    " · 冲突 " + result.conflicts +
+                    (if (living.failed > 0) " · 失败 " + living.failed else ""),
             )
         }
     }
 
     fun importEntry(entry: SourceTreeEntry) = runBusy("import:" + entry.path) {
         val binding = requireNotNull(_state.value.selectedBindingId)
-        val inspection = repository.inspectSourceRef(
+        val routed = life.importAndRoute(
             bindingId = binding,
             path = entry.path,
             revisionOrBranch = _state.value.revision,
             expectedBlobSha = entry.blobSha,
+            manualTarget = _state.value.targetOverrides[entry.path],
         )
-        val imported = repository.importDocument(
-            bindingId = binding,
-            path = entry.path,
-            revisionOrBranch = inspection.revision,
-            expectedBlobSha = inspection.blobSha,
-            expectedContentSha256 = inspection.contentSha256,
-        )
-        val page = repository.listSourceTree(binding, inspection.revision, limit = 300)
+        val page = repository.listSourceTree(binding, _state.value.revision, limit = 300)
         _state.update {
             it.copy(
-                revision = inspection.revision,
                 tree = page.entries,
-                message = if (imported.inserted) {
-                    "已迁入 v" + imported.documentVersion
-                } else {
-                    "内容未变化，保持 v" + imported.documentVersion
-                },
+                message = "已迁入 → " + lifeTargetLabel(routed.target) + " · v" + routed.documentVersion,
             )
+        }
+    }
+
+    fun selectTarget(path: String, target: String) {
+        require(target in LifeMigrationTargets.selectable)
+        _state.update { state ->
+            state.copy(targetOverrides = state.targetOverrides + (path to target))
         }
     }
 
@@ -276,10 +283,28 @@ fun SourceMigrationPage(
     val selectedRegistry = remember(state.registry, activeRegistryBinding) {
         state.registry.filter { it.sourceBindingId == activeRegistryBinding }
     }
+    val livingEntries = remember(state.tree, state.targetOverrides) {
+        state.tree.filter { entry ->
+            val target = state.targetOverrides[entry.path] ?: suggestLifeTarget(entry.targetKind, entry.path)
+            target != LifeMigrationTargets.DOCUMENT
+        }
+    }
+    val pendingCount = selectedRegistry.count { it.state == SourceObjectStates.REGISTERED } +
+        livingEntries.count { it.objectId == null }
+    val syncedCount = selectedRegistry.count {
+        it.state == SourceObjectStates.IMPORTED || it.state == SourceObjectStates.MOVED
+    }
+    val changedCount = selectedRegistry.count {
+        it.state == SourceObjectStates.UPDATE_AVAILABLE ||
+            it.state == SourceObjectStates.MOVED ||
+            it.state == SourceObjectStates.SOURCE_UNAVAILABLE
+    }
+    val conflictCount = selectedRegistry.count { it.state == SourceObjectStates.CONFLICT }
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("迁入 / 来源") },
+                title = { Text("生活内容迁入") },
                 navigationIcon = { BackButton() },
             )
         },
@@ -298,9 +323,29 @@ fun SourceMigrationPage(
                         Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("模型无关迁入桥", style = MaterialTheme.typography.titleLarge)
+                        Text("搬家中心", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "来源先按原始字节校验并保存为不可变版本，再由可选模型补摘要、标签和封面。路径只负责定位，objectId 才是身份。",
+                            "先看还有多少东西没搬、哪些变了、哪里冲突。原文先按字节保存，objectId 认身份；路径移动不会重新造一个对象。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item("summary") {
+                Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 1.dp) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("搬家进度", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "待迁 $pendingCount · 已同步 $syncedCount",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(
+                            "变化 $changedCount · 冲突 $conflictCount",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -367,12 +412,12 @@ fun SourceMigrationPage(
                             onClick = vm::scan,
                             enabled = !state.busy,
                             modifier = Modifier.weight(1f),
-                        ) { Text("扫描来源") }
+                        ) { Text("刷新来源") }
                         Button(
                             onClick = vm::reconcile,
                             enabled = !state.busy && state.revision != null,
                             modifier = Modifier.weight(1f),
-                        ) { Text("同步身份") }
+                        ) { Text("同步生活内容") }
                     }
                 }
             }
@@ -393,10 +438,14 @@ fun SourceMigrationPage(
                 }
                 items(state.localEntries, key = { "local:" + it.uri }) { entry ->
                     val row = selectedRegistry.firstOrNull { it.currentPath == entry.relativePath }
+                    val target = state.targetOverrides[entry.relativePath]
+                        ?: suggestLifeTarget(row?.targetKind, entry.relativePath)
                     LocalSourceCard(
                         entry = entry,
                         row = row,
+                        target = target,
                         busy = state.busyKey == "local-import:" + entry.uri,
+                        onTarget = { vm.selectTarget(entry.relativePath, nextLifeTarget(target)) },
                         onImport = { vm.importLocal(entry) },
                     )
                 }
@@ -422,7 +471,43 @@ fun SourceMigrationPage(
                 }
             }
 
-            if (selectedRegistry.isNotEmpty()) {
+            if (livingEntries.isNotEmpty()) {
+                item("livingTitle") {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text("准备搬进家的内容", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "点目标标签可以改落点；同步会按稳定身份更新。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(livingEntries, key = { "living:" + it.path }) { entry ->
+                    val target = state.targetOverrides[entry.path]
+                        ?: suggestLifeTarget(entry.targetKind, entry.path)
+                    SourceTreeCard(
+                        entry = entry,
+                        target = target,
+                        advanced = false,
+                        busy = state.busyKey == "import:" + entry.path,
+                        onTarget = { vm.selectTarget(entry.path, nextLifeTarget(target)) },
+                        onImport = { vm.importEntry(entry) },
+                    )
+                }
+            }
+
+            if (selectedRegistry.isNotEmpty() || state.tree.isNotEmpty()) {
+                item("advancedToggle") {
+                    TextButton(
+                        onClick = { showAdvanced = !showAdvanced },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (showAdvanced) "收起高级来源信息" else "高级来源 / hash / revision")
+                    }
+                }
+            }
+
+            if (showAdvanced && selectedRegistry.isNotEmpty()) {
                 item("registeredTitle") {
                     Text("已登记对象", style = MaterialTheme.typography.titleMedium)
                 }
@@ -436,7 +521,7 @@ fun SourceMigrationPage(
                 }
             }
 
-            if (state.tree.isNotEmpty()) {
+            if (showAdvanced && state.tree.isNotEmpty()) {
                 item("treeTitle") {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         HorizontalDivider()
@@ -451,9 +536,14 @@ fun SourceMigrationPage(
                     }
                 }
                 items(state.tree, key = { "tree:" + it.path }) { entry ->
+                    val target = state.targetOverrides[entry.path]
+                        ?: suggestLifeTarget(entry.targetKind, entry.path)
                     SourceTreeCard(
                         entry = entry,
+                        target = target,
+                        advanced = true,
                         busy = state.busyKey == "import:" + entry.path,
+                        onTarget = { vm.selectTarget(entry.path, nextLifeTarget(target)) },
                         onImport = { vm.importEntry(entry) },
                     )
                 }
@@ -466,7 +556,9 @@ fun SourceMigrationPage(
 private fun LocalSourceCard(
     entry: LocalSourcePreview,
     row: SourceObjectEntity?,
+    target: String,
     busy: Boolean,
+    onTarget: () -> Unit,
     onImport: () -> Unit,
 ) {
     Surface(
@@ -498,6 +590,11 @@ private fun LocalSourceCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                FilterChip(
+                    selected = target != LifeMigrationTargets.DOCUMENT,
+                    onClick = onTarget,
+                    label = { Text("→ " + lifeTargetLabel(target)) },
+                )
             }
             TextButton(
                 onClick = onImport,
@@ -512,7 +609,10 @@ private fun LocalSourceCard(
 @Composable
 private fun SourceTreeCard(
     entry: SourceTreeEntry,
+    target: String,
+    advanced: Boolean,
     busy: Boolean,
+    onTarget: () -> Unit,
     onImport: () -> Unit,
 ) {
     Surface(
@@ -525,10 +625,15 @@ private fun SourceTreeCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                entry.path,
+                if (advanced) entry.path else entry.path.substringAfterLast('/'),
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+            FilterChip(
+                selected = target != LifeMigrationTargets.DOCUMENT,
+                onClick = onTarget,
+                label = { Text("→ " + lifeTargetLabel(target)) },
             )
             Row(
                 Modifier.fillMaxWidth(),
@@ -541,11 +646,13 @@ private fun SourceTreeCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        entry.blobSha.take(12),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (advanced) {
+                        Text(
+                            entry.blobSha.take(12),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 TextButton(onClick = onImport, enabled = !busy && entry.state != SourceObjectStates.CONFLICT) {
                     Text(
@@ -720,4 +827,11 @@ private fun formatByteCount(bytes: Long): String = when {
     bytes < 1024 * 1024 -> "%.1f KB".format(bytes / 1024.0)
     bytes < 1024L * 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
     else -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+}
+
+
+private fun nextLifeTarget(current: String): String {
+    val targets = LifeMigrationTargets.selectable
+    val index = targets.indexOf(current)
+    return targets[(if (index < 0) 0 else index + 1) % targets.size]
 }
