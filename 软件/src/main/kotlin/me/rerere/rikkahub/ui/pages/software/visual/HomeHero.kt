@@ -235,7 +235,10 @@ fun HomeHero(
                         clock,
                         p.night
                     ), ringTilt =
-                        -.32f + .17f * sin(phase(clock, 42f)), bodyAlpha = shaderIn.value)
+                        -.32f + .17f * sin(phase(clock, 42f)),
+                        bodyAlpha = if (env.shaders == null) 1f else shaderIn.value,
+                        detail = if (env.lowGpu) .7f else 1f,
+                    )
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = true)
                     val rim = core * 1.32f
                     drawArc(

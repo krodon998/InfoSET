@@ -5,7 +5,19 @@ import org.junit.Test
 
 class UniverseCameraTest {
     @Test
-    fun skyFollowsTheFingerAtBothScalesAndBeyondThePoles() {
+    fun glintsAreBoundedAndDoNotFlashInUnison() {
+        var different = false
+        repeat(500) {
+            val a = FocusedGalaxyLight.skyFlash(it * .05f, .3f)
+            val b = FocusedGalaxyLight.skyFlash(it * .05f, 3.4f)
+            assertTrue(a in 0f..1f && b in 0f..1f)
+            if (a > .8f && b < .05f) different = true
+        }
+        assertTrue(different)
+    }
+
+    @Test
+    fun skyCounterRotatesAtBothScalesAndBeyondThePoles() {
         for (focused in listOf(false, true)) {
             for (pitch in listOf(0f, 1.58f, -2.8f)) {
                 val camera = UniverseCamera(.36f, pitch)
@@ -17,7 +29,7 @@ class UniverseCameraTest {
                     return -(m[row] * start[6] + m[row + 1] * start[7] + m[row + 2] * start[8])
                 }
                 camera.orbit(75f, 50f, focused, viewportPx = 720f)
-                assertTrue(projected(0) > 0f && projected(3) > 0f && projected(6) < 0f)
+                assertTrue(projected(0) < 0f && projected(3) < 0f && projected(6) < 0f)
                 camera.orbit(-75f, -50f, focused, viewportPx = 720f)
                 org.junit.Assert.assertArrayEquals(start, camera.sky.matrix, .00001f)
             }

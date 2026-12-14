@@ -6,7 +6,7 @@ import kotlin.math.sqrt
 
 /** The backdrop looks through the far hemisphere (negative Z). The near rim of a
  * focused disc and the overview use opposite orbit signs. Integrate the finger in
- * screen space instead, so the distant field follows it even beyond either pole.
+ * screen space instead, and counter-rotate the distant field, including beyond either pole.
  * The live orientation is independent of temporary poses used during a zoom. */
 internal class SkyBearing(yaw: Float, pitch: Float) {
     private val basis = DoubleArray(9)
@@ -40,7 +40,7 @@ internal class SkyBearing(yaw: Float, pitch: Float) {
         val u = x / arc
         val v = y / arc
         val c = cos(arc)
-        val s = sin(arc)
+        val s = -sin(arc)
         for (i in 0..2) {
             val along = u * basis[i] + v * basis[i + 3]
             val z = basis[i + 6]

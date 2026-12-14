@@ -56,19 +56,21 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
-import me.rerere.rikkahub.Screen
 import org.koin.androidx.compose.koinViewModel
-import me.rerere.rikkahub.ui.context.LocalSettings
 
 @Composable
 fun SearchPage(vm: SearchVM = koinViewModel()) {
@@ -76,13 +78,8 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
     val context = LocalContext.current
     val software = LocalSoftwareSurface.current
     val palette = if (software && LocalDarkMode.current) NightPalette else Infoset.palette
-    val focusRequester = remember { FocusRequester() }
     var showRebuildDialog by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
-    LaunchedEffect(vm.searchMode) {
-        if (vm.searchMode == ArchiveSearchMode.TEXT && vm.searchQuery.isBlank()) focusRequester.requestFocus()
-    }
 
     if (showRebuildDialog) {
         AlertDialog(
@@ -138,7 +135,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         navigationIconContentColor = palette.ink,
                         actionIconContentColor = palette.ink,
                     )
-                } else CustomColors.topBarColors,
+                } else {
+                    CustomColors.topBarColors
+                },
             )
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -163,21 +162,30 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                             if (selected) palette.lineFaint else palette.paper
                         } else if (selected) {
                             MaterialTheme.colorScheme.secondaryContainer
-                        } else MaterialTheme.colorScheme.surfaceContainerLow,
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
                         contentColor = if (software) {
                             if (selected) palette.ink else palette.ink2
-                        } else MaterialTheme.colorScheme.onSurface,
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         border = BorderStroke(
                             1.dp,
                             if (software) {
                                 if (selected) palette.accent else palette.line2
-                            } else MaterialTheme.colorScheme.outlineVariant,
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
                         ),
                     ) {
                         Text(
                             stringResource(mode.labelRes()),
-                            modifier = if (software) Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                else Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = if (software) {
+                                Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            } else {
+                                Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                            },
                             style = if (software) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyLarge,
                         )
                     }
@@ -185,25 +193,17 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
             }
 
             if (vm.searchMode == ArchiveSearchMode.TEXT) {
-                OutlinedTextField(
-                    value = vm.searchQuery,
-                    onValueChange = { vm.onQueryChange(it) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .focusRequester(focusRequester),
-                    placeholder = { Text(stringResource(R.string.search_page_placeholder)) },
-                    shape = if (software) MaterialTheme.shapes.small else RoundedCornerShape(50),
-                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = if (software) palette.paper else MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = if (software) palette.paper else MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = if (software) palette.accent else MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = if (software) palette.line2 else MaterialTheme.colorScheme.outline,
-                    ),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { vm.search() }),
-                )
+                SoftwareVisualHost {
+                    SearchCapsule(
+                        vm.searchQuery,
+                        { vm.onQueryChange(it) },
+                        stringResource(R.string.search_page_placeholder),
+                        { navController.popBackStack() },
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        active = vm.searchQuery.isBlank(),
+                        submit = { vm.search() },
+                    )
+                }
             } else if (vm.searchMode == ArchiveSearchMode.DATE) {
                 TextButton(
                     onClick = {
@@ -245,7 +245,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                             if (selected) palette.lineFaint else palette.paper
                         } else if (selected) {
                             MaterialTheme.colorScheme.secondaryContainer
-                        } else MaterialTheme.colorScheme.surface,
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
                     ) {
                         Box(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
@@ -260,7 +262,9 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                 ),
                                 color = if (software) {
                                     if (selected) palette.ink else palette.ink2
-                                } else MaterialTheme.colorScheme.onSurface,
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                             )
                         }
                     }
@@ -280,11 +284,15 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         ) {
                             val (current, total) = vm.rebuildProgress
                             Text(
-                                text = if (total > 0) stringResource(
-                                    R.string.search_page_rebuilding,
-                                    current,
-                                    total
-                                ) else stringResource(R.string.search_page_rebuilding_simple),
+                                text = if (total > 0) {
+                                    stringResource(
+                                        R.string.search_page_rebuilding,
+                                        current,
+                                        total
+                                    )
+                                } else {
+                                    stringResource(R.string.search_page_rebuilding_simple)
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -314,7 +322,11 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                     result = result,
                                     onClick = {
                                         navController.navigate(Screen.HistoryReader(
-                                            result.conversationId, result.title, result.nodeId, result.messageId, result.partId,
+                                            result.conversationId,
+                                            result.title,
+                                            result.nodeId,
+                                            result.messageId,
+                                            result.partId,
                                         ))
                                     }
                                 )
@@ -336,7 +348,11 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                                     result = result,
                                     onClick = {
                                         navController.navigate(Screen.HistoryReader(
-                                            result.conversationId, result.title, result.nodeId, result.messageId, result.partId,
+                                            result.conversationId,
+                                            result.title,
+                                            result.nodeId,
+                                            result.messageId,
+                                            result.partId,
                                         ))
                                     },
                                 )
@@ -526,7 +542,6 @@ private fun SearchCard(
         }
     }
 }
-
 
 private fun archiveVersionLabel(
     branchIndex: Int,

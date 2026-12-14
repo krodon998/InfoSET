@@ -145,7 +145,18 @@ private class GlassPressNode(
             this@draw.drawContent()
             // Small controls own their silhouette. A 48dp indication must not paint
             // another button around a 32dp circle, a hexagonal glyph or a clear icon.
-            if (compact) return@withTransform
+            if (compact) {
+                // A small glint tracks the finger over the existing silhouette.
+                val radius = size.minDimension * .32f
+                val at = center + (light - center) * .46f
+                drawCircle(
+                    Brush.radialGradient(listOf(Color.White, style.tint, Color.Transparent), at, radius),
+                    radius,
+                    at,
+                    alpha = .21f * amount,
+                )
+                return@withTransform
+            }
             val radius = minOf(size.maxDimension, 112.dp.toPx()).coerceAtLeast(28.dp.toPx())
             drawRoundRect(
                 Brush.radialGradient(listOf(
@@ -159,6 +170,25 @@ private class GlassPressNode(
                 alpha = amount,
             )
             if (style.lift && size.height <= 96.dp.toPx()) {
+                val travel = if (style.still) 0f else (1f - amount) * radius
+                val caustic = light - Offset(travel * .56f, 0f)
+                val edge = Brush.radialGradient(
+                    0f to Color.White,
+                    .24f to Color(0xFF89DFFF),
+                    .55f to style.tint.copy(alpha = .54f),
+                    .73f to Color(0xFFAFA2FF),
+                    1f to Color.Transparent,
+                    center = caustic,
+                    radius = radius,
+                )
+                drawRoundRect(
+                    edge,
+                    Offset(insetX, insetY),
+                    face,
+                    round,
+                    alpha = .53f * amount,
+                    style = Stroke(2.2.dp.toPx()),
+                )
                 drawRoundRect(
                     Brush.radialGradient(
                         listOf(Color.White.copy(alpha = .93f), style.tint.copy(alpha = .20f)),

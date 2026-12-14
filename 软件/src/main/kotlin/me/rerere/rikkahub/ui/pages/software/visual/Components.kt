@@ -157,7 +157,26 @@ private fun ToolFace(
                 val stroke = Stroke(.82.dp.toPx())
                 onDrawBehind {
                     drawCircle(pane)
-                    drawCircle(glow, alpha = lift.value.coerceIn(0f, 1f))
+                    val depth = lift.value.coerceIn(0f, 1f)
+                    drawCircle(glow, alpha = depth)
+                    val turn = 36f * depth
+                    drawArc(
+                        Color(0xFF81D9FF),
+                        138f + turn,
+                        49f,
+                        false,
+                        alpha = .53f + .37f * depth,
+                        style = Stroke(2.6.dp.toPx()),
+                    )
+                    drawArc(
+                        Color(0xFFAE99FF),
+                        316f + turn,
+                        42f,
+                        false,
+                        alpha = .5f + .32f * depth,
+                        style = Stroke(2.3.dp.toPx()),
+                    )
+                    lensHighlights(size.width * (.43f + depth * .15f), .58f + .39f * depth)
                     drawCircle(edge, radius = size.minDimension * .5f - stroke.width / 2f, style = stroke)
                 }
             },

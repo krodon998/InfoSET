@@ -117,6 +117,8 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetVisualTheme
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import org.koin.androidx.compose.koinViewModel
@@ -1060,11 +1062,12 @@ fun MemoryUniverseScreen(
                 if (transfer == null) crossing = null
             }
 
+            var restoreSearchFocus by remember { mutableStateOf(false) }
             fun closeSearch() {
                 focusManager.clearFocus()
                 searchOpen = false
                 searchQuery = ""
-                if (sky && selected == null) searchButton.requestFocus()
+                restoreSearchFocus = sky && selected == null
             }
 
             fun changeMode(next: MemoryDisplayMode) {
@@ -1710,33 +1713,57 @@ fun MemoryUniverseScreen(
                                         chrome = overviewChrome,
                                     )
                                 } else {
-                                    UniverseToolbar(
-                                        mode = mode,
-                                        changeMode = ::changeMode,
-                                        focused = focused != null,
-                                        locating = archiveReaderId != null,
-                                        name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
-                                        onOverview = {
-                                            crossing = null
-                                            when {
-                                                searchOpen -> closeSearch()
-                                                archiveReaderId != null -> returnToReader()
-                                                else -> returnToOverview()
+                                    SearchHeader(searchOpen, !env.atlasMotion) { open ->
+                                        if (open) {
+                                            SearchCapsule(
+                                                searchQuery,
+                                                {
+                                                    searchResults = emptyList()
+                                                    searchQuery = it
+                                                },
+                                                "搜索记忆之宇",
+                                                ::closeSearch,
+                                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                active = searchOpen,
+                                                field = Modifier.testTag("memory.universe.search.input"),
+                                                closeLabel = "关闭",
+                                            )
+                                        } else {
+                                            LaunchedEffect(searchOpen, restoreSearchFocus) {
+                                                if (!searchOpen && restoreSearchFocus) {
+                                                    restoreSearchFocus = false
+                                                    searchButton.requestFocus()
+                                                }
                                             }
-                                        },
-                                        onInfo = {
-                                            crossing = null
-                                            if (searchOpen) closeSearch()
-                                            previewGalaxyId = focused
-                                        },
-                                        onSearch = {
-                                            crossing = null
-                                            ambientEpoch += 1
-                                            if (searchOpen) closeSearch() else searchOpen = true
-                                        },
-                                        searchButton = searchButton,
-                                        chrome = overviewChrome,
-                                    )
+                                            UniverseToolbar(
+                                                mode = mode,
+                                                changeMode = ::changeMode,
+                                                focused = focused != null,
+                                                locating = archiveReaderId != null,
+                                                name = snapshot.activeGalaxies.firstOrNull { it.id == focused }?.name,
+                                                onOverview = {
+                                                    crossing = null
+                                                    when {
+                                                        searchOpen -> closeSearch()
+                                                        archiveReaderId != null -> returnToReader()
+                                                        else -> returnToOverview()
+                                                    }
+                                                },
+                                                onInfo = {
+                                                    crossing = null
+                                                    if (searchOpen) closeSearch()
+                                                    previewGalaxyId = focused
+                                                },
+                                                onSearch = {
+                                                    crossing = null
+                                                    ambientEpoch += 1
+                                                    if (searchOpen) closeSearch() else searchOpen = true
+                                                },
+                                                searchButton = searchButton,
+                                                chrome = overviewChrome,
+                                            )
+                                        }
+                                    }
                                 }
                                 if (safeNotice && !sky && !reviewEntry) {
                                     Column(
@@ -1761,11 +1788,6 @@ fun MemoryUniverseScreen(
                         UniverseSearchOverlay(
                             query = searchQuery,
                             results = searchResults,
-                            onClose = ::closeSearch,
-                            onQueryChange = {
-                                searchResults = emptyList()
-                                searchQuery = it
-                            },
                             modifier = Modifier.align(Alignment.TopCenter).padding(top = topInset).then(controlsInset),
                             onSelect = { result ->
                                 ambientEpoch += 1

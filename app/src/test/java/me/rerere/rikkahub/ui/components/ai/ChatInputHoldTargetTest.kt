@@ -90,4 +90,24 @@ class ChatInputHoldTargetTest {
         assertEquals(SendHoldTarget.QUEUE, resolveSendHoldTarget(46f, -54f, buttonSize, gap, true))
         assertEquals(SendHoldTarget.NONE, resolveSendHoldTarget(49f, 43f, buttonSize, gap, true))
     }
+
+    @Test
+    fun orbitHitFollowsDistanceInEveryDirectionAndDensity() {
+        for (scale in listOf(1f, 2.75f, 3.5f)) {
+            for (count in 2..7) {
+                val orbit = ReasoningOrbit(count, 31f * scale, scale)
+                repeat(count) { index ->
+                    val r = orbit.radius(index)
+                    assertEquals(index, orbit.hit(0f, -r))
+                    assertEquals(index, orbit.hit(r, 0f))
+                    assertEquals(index, orbit.hit(.8f * r, -.6f * r))
+                }
+                assertNull(orbit.hit(0f, 0f))
+                assertNull(orbit.hit(orbit.extent, 0f))
+                assertNull(orbit.hit(-orbit.radius(0), 0f))
+                assertNull(orbit.hit(0f, orbit.radius(0)))
+                assertNull(orbit.hit(Float.NaN, 0f))
+            }
+        }
+    }
 }

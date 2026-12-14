@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -68,16 +69,21 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -91,6 +97,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -275,6 +282,7 @@ fun ChatInput(
                 modifier = Modifier
                     .padding(horizontal = if (paper) 16.dp else 0.dp)
                     .fillMaxWidth()
+                    .composerLight(paper)
                     .clip(containerShape)
                     .then(
                         if (matchRail) {
@@ -431,7 +439,17 @@ private fun ModelHoldPickerButton(
     val pressSource = remember { MutableInteractionSource() }
     val currentUpdate by rememberUpdatedState(onUpdateReasoningLevel)
     val modelLabel = stringResource(R.string.setting_model_page_chat_model)
-    val choices = reasoningChoices.distinct().ifEmpty { listOf(ReasoningLevel.OFF) }
+    val choices = remember(reasoningChoices) {
+        listOf(
+            ReasoningLevel.OFF,
+            ReasoningLevel.AUTO,
+            ReasoningLevel.LOW,
+            ReasoningLevel.MEDIUM,
+            ReasoningLevel.HIGH,
+            ReasoningLevel.XHIGH,
+            ReasoningLevel.MAX,
+        ).filter { it in reasoningChoices }.ifEmpty { listOf(ReasoningLevel.OFF) }
+    }
     val reasoningEnabled = choices.size > 1
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -440,6 +458,20 @@ private fun ModelHoldPickerButton(
     val popupWidthPx = with(density) { ReasoningHoldPopupWidth.toPx() }
     val gapPx = with(density) { HoldTargetGap.toPx() }
     val popupHeightPx = rowHeightPx * choices.size
+    val paper = LocalSoftwareSurface.current
+    val window = LocalWindowInfo.current.containerSize
+    var anchor by remember { mutableStateOf(Offset.Zero) }
+    var finger by remember { mutableStateOf(Offset.Zero) }
+    val orbit = remember(choices, density, window, anchor, paper) {
+        val unit = density.density
+        val space = minOf(window.width - anchor.x - 20f * unit, anchor.y - 54f * unit)
+        val step = ((space - 35f * unit) / choices.size).coerceAtMost(36f * unit)
+        if (paper && step >= 23f * unit * density.fontScale.coerceAtLeast(1f)) {
+            ReasoningOrbit(choices.size, step, unit)
+        } else {
+            null
+        }
+    }
     var holding by remember { mutableStateOf(false) }
     var detailed by remember { mutableStateOf(false) }
     if (detailed &&
@@ -453,6 +485,9 @@ private fun ModelHoldPickerButton(
         modifier = Modifier
             .size(buttonSize)
             .testTag("chat.modelPicker")
+            .onGloballyPositioned {
+                anchor = it.positionInWindow() + Offset(it.size.width * .5f, it.size.height * .5f)
+            }
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 contentDescription = model?.displayName ?: modelLabel
@@ -467,7 +502,7 @@ private fun ModelHoldPickerButton(
                     }
                 }
             }
-            .pointerInput(state, choices, rowHeightPx, popupWidthPx, gapPx) {
+            .pointerInput(state, choices, orbit, model?.id, gapPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val press = PressInteraction.Press(down.position)
@@ -508,20 +543,26 @@ private fun ModelHoldPickerButton(
                             return@awaitEachGesture
                         }
 
+                        finger = Offset.Zero
                         holding = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         var previousIndex: Int? = null
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == pointerId }
                             if (change == null || change.isConsumed) break
-                            val index = resolveReasoningHoldIndex(
-                                x = change.position.x,
-                                y = change.position.y,
-                                popupWidth = popupWidthPx,
-                                rowHeight = rowHeightPx,
-                                choiceCount = choices.size,
-                                gap = gapPx,
-                            )
+                            finger = change.position - Offset(size.width * .5f, size.height * .5f)
+                            val index = if (orbit != null) {
+                                orbit.hit(finger.x, finger.y)
+                            } else {
+                                resolveReasoningHoldIndex(
+                                    x = change.position.x,
+                                    y = change.position.y,
+                                    popupWidth = popupWidthPx,
+                                    rowHeight = rowHeightPx,
+                                    choiceCount = choices.size,
+                                    gap = gapPx,
+                                )
+                            }
                             highlightedIndex = index
                             if (index != null && index != previousIndex) {
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -530,7 +571,11 @@ private fun ModelHoldPickerButton(
                             change.consume()
                             if (!change.pressed) {
                                 released = true
-                                if (index == null) detailed = true else currentUpdate(choices[index])
+                                if (index != null) {
+                                    currentUpdate(choices[index])
+                                } else if (orbit == null && finger.getDistance() <= size.width * .5f) {
+                                    detailed = true
+                                }
                                 break
                             }
                         }
@@ -573,7 +618,16 @@ private fun ModelHoldPickerButton(
         }
         // Popup offsets are parent-relative. Keep it inside the anchor Box so the
         // visual rows and the pointer's local coordinates share the same origin.
-        if (holding) {
+        if (orbit != null && reasoningEnabled) {
+            OrbitPicker(
+                orbit,
+                choices.map { reasoningHoldLabel(it) },
+                choices.indexOf(reasoningLevel),
+                highlightedIndex,
+                holding,
+                { finger },
+            )
+        } else if (holding) {
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(
@@ -861,24 +915,15 @@ private fun BackgroundTasksButton(
 @Composable
 private fun ActionIconButton(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
-    Surface(
-        onClick = onClick,
-        interactionSource = interactions,
-        modifier = Modifier.size(48.dp).setPressFeedback(interactions),
-        shape = CircleShape,
-        tonalElevation = 0.dp,
-        color = Color.Transparent,
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            content()
-        }
-    }
+    Box(
+        modifier = modifier.size(48.dp).setPressFeedback(interactions)
+            .clickable(interactions, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 internal fun shouldSendOnKeyboardAction(sendOnEnter: Boolean, empty: Boolean, composing: Boolean): Boolean =
@@ -944,7 +989,7 @@ private fun TextInputRow(
             }
         }
         var isFocused by remember { mutableStateOf(false) }
-        var isFullScreen by remember { mutableStateOf(false) }
+        var isFullScreen by rememberSaveable(state) { mutableStateOf(false) }
         var completionList by remember(state) { mutableStateOf<ChatCompletionList?>(null) }
         val receiveContentListener = remember(
             state,
@@ -1149,18 +1194,8 @@ private fun TextInputRow(
             FullScreenEditor(
                 textState = state.textContent,
                 placeholder = placeholder,
-                onStickersClick = if (LocalSoftwareSurface.current) {
-                    null
-                } else {
-                    ({
-                        isFullScreen = false
-                        onStickersClick()
-                    })
-                },
-                onMoreClick = {
-                    isFullScreen = false
-                    onMoreClick()
-                },
+                onStickersClick = if (LocalSoftwareSurface.current) null else onStickersClick,
+                onMoreClick = onMoreClick,
             ) {
                 isFullScreen = false
             }
@@ -1327,73 +1362,64 @@ private fun FullScreenEditor(
     onMoreClick: (() -> Unit)? = null,
     onDone: () -> Unit
 ) {
-    BasicAlertDialog(
-        onDismissRequest = {
-            onDone()
-        },
+    val focus = remember { FocusRequester() }
+    Dialog(
+        onDismissRequest = onDone,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = false,
+            dismissOnClickOutside = false,
         ),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .safeDrawingPadding()
-                .imePadding(),
-            verticalArrangement = Arrangement.Bottom
+        Surface(
+            modifier = Modifier.fillMaxSize().testTag("chat.editor.fullscreen"),
+            shape = RectangleShape,
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 800.dp)
-                    .fillMaxHeight(0.9f),
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+            Column(
+                modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(8.dp),
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
+                LaunchedEffect(focus) { focus.requestFocus() }
+                IconButton(onClick = onDone) {
+                    Icon(HugeIcons.ArrowDown01, contentDescription = "关闭详细编辑")
+                }
+                TextField(
+                    state = textState,
                     modifier = Modifier
-                        .padding(8.dp)
-                        .fillMaxSize(),
-                    horizontalAlignment = Alignment.Start,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    IconButton(onClick = onDone) {
-                        Icon(HugeIcons.ArrowDown01, contentDescription = "关闭详细编辑")
-                    }
-                    TextField(
-                        state = textState,
-                        modifier = Modifier
-                            .padding(bottom = 2.dp)
-                            .weight(1f)
-                            .fillMaxWidth(),
-                        shape = RoundedCornerShape(32.dp),
-                        placeholder = {
-                            Text(placeholder)
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Sentences,
-                        ),
-                        colors = TextFieldDefaults.colors().copy(
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                        ),
-                    )
-                    if (onStickersClick != null || onMoreClick != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            onStickersClick?.let { openStickers ->
-                                ActionIconButton(onClick = openStickers) {
-                                    Icon(HugeIcons.Smile, contentDescription = "表情包")
-                                }
+                        .focusRequester(focus)
+                        .testTag("chat.editor.text")
+                        .padding(bottom = 2.dp)
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(32.dp),
+                    placeholder = {
+                        Text(placeholder)
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                    ),
+                    colors = TextFieldDefaults.colors().copy(
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                    ),
+                )
+                if (onStickersClick != null || onMoreClick != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        onStickersClick?.let { openStickers ->
+                            ActionIconButton(onClick = openStickers) {
+                                Icon(HugeIcons.Smile, contentDescription = "表情包")
                             }
-                            Spacer(Modifier.weight(1f))
-                            onMoreClick?.let { openMore ->
-                                ActionIconButton(onClick = openMore) {
-                                    Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
-                                }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        onMoreClick?.let { openMore ->
+                            ActionIconButton(onClick = openMore, modifier = Modifier.testTag("chat.editor.more")) {
+                                Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
                             }
                         }
                     }

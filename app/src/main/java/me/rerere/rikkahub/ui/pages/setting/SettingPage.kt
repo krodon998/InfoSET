@@ -115,7 +115,9 @@ import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -134,7 +136,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val context = LocalContext.current
     val resources = LocalResources.current
     var searchActive by remember { mutableStateOf(false) }
-    val searchFocusRequester = remember { FocusRequester() }
     var recentSearchIds by remember {
         mutableStateOf(
             context.readStringPreference(SETTING_RECENT_SEARCH_PREF)
@@ -176,58 +177,23 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
 
     val paper = LocalSoftwareSurface.current
     val colors = MaterialTheme.colorScheme
-    val palette = if (colors.surface.luminance() < .4f) NightPalette else DayPalette
     Scaffold(
         topBar = {
             // The search field lives outside the scrolling list. There is only one focus target,
             // even when the list was far below the first row before the search began.
             SearchHeader(searchActive) { openSearch ->
                 if (openSearch) {
-                    LaunchedEffect(searchActive) { if (searchActive) searchFocusRequester.requestFocus() }
-                    Row(
-                        Modifier.fillMaxWidth().background(CustomColors.topBarColors.containerColor)
-                            .windowInsetsPadding(TopAppBarDefaults.windowInsets)
-                            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { closeSearch() }) {
-                            Icon(HugeIcons.ArrowLeft01, contentDescription = stringResource(R.string.cancel))
-                        }
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = {
+                    SearchTopBar {
+                        SearchCapsule(
+                            searchQuery,
+                            {
                                 if (searchQuery != it) searchList.requestScrollToItem(0)
                                 searchQuery = it
                             },
-                            modifier = Modifier.weight(1f).focusRequester(searchFocusRequester)
-                                .hairlineGlass(CircleShape, palette, elevation = 4.dp),
-                            placeholder = { Text(stringResource(R.string.setting_search_placeholder), maxLines = 1) },
-                            leadingIcon = { Icon(HugeIcons.Search01, contentDescription = null) },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                {
-                                    IconButton(onClick = {
-                                        searchQuery = ""
-                                        searchList.requestScrollToItem(0)
-                                        searchFocusRequester.requestFocus()
-                                    }) {
-                                        Icon(
-                                            HugeIcons.Cancel01,
-                                            contentDescription = stringResource(R.string.setting_search_clear)
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
-                            },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                            shape = CircleShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = colors.primary.copy(alpha = .42f),
-                                unfocusedBorderColor = Color.Transparent,
-                            ),
+                            stringResource(R.string.setting_search_placeholder),
+                            ::closeSearch,
+                            active = searchActive,
+                            clearLabel = stringResource(R.string.setting_search_clear),
                         )
                     }
                 } else {

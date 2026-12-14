@@ -87,6 +87,39 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun cancellingAttachmentsReturnsToTheSameFullScreenDraft() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("草稿复测")))
+        withPrimaryChat(chat, true) {
+            val input = hasTestTag("chat_input")
+            val draft = "第一行\n第二行\n第三行"
+            awaitNode(input)
+            compose.onNode(input, useUnmergedTree = true).performTextReplacement(draft)
+            val expand = hasContentDescription("展开详细编辑")
+            compose.waitUntil(10_000) { compose.onAllNodes(expand, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(expand, useUnmergedTree = true).performClick()
+            val full = hasTestTag("chat.editor.fullscreen")
+            awaitNode(full)
+            compose.onNode(full).assertIsDisplayed()
+            val editor = hasTestTag("chat.editor.text")
+            val updated = draft + "，未发送"
+            compose.onNode(editor).performTextReplacement(updated)
+            compose.onNode(hasTestTag("chat.editor.more")).performClick()
+            val picker = hasText("选择窗口")
+            awaitNode(picker)
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(10_000) { compose.onAllNodes(picker).fetchSemanticsNodes().isEmpty() }
+            compose.onNode(full).assertIsDisplayed()
+            compose.onNode(editor and hasText(updated)).assertIsDisplayed()
+            compose.onNode(hasContentDescription("关闭详细编辑")).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodes(full).fetchSemanticsNodes().isEmpty() }
+            compose.onNode(input and hasText(updated), useUnmergedTree = true).assertIsDisplayed()
+        }
+    }
+
+    @Test
     fun consecutivePermanentDeletionsLeaveNoRowOrGapBetweenSurvivingBubbles() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
         val messages = (1..5).map { UIMessage.user("消息" + it) }

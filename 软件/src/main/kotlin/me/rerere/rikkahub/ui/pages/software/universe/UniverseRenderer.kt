@@ -566,6 +566,19 @@ private fun DrawScope.drawGalaxies(
                                 step, arm, phase, if (luminous) seconds else 0f, focused,
                             )
                         }
+                        // Tiny companion knots ride each arm's projected tangent and flatten with the disc.
+                        if (luminous && extentPx > 34.dp.toPx() && step % (if (focused) 3 else 9) == 0) {
+                            val seed = phase * 17f + step * 1.477f + arm * 2.87f
+                            val pulse = .5f + .5f * sin(seconds * 1.4f - step * .18f + seed)
+                            val tangent = at - previous
+                            val side = Offset(-tangent.y, tangent.x) * (opening * sin(seed) * .92f)
+                            val mote = at + side + tangent * (pulse - .5f)
+                            val color = if (step % 2 == 0) tint else Color(0xFFFFDCC4)
+                            drawCircle(color, (.54f + pulse * .44f).dp.toPx(), mote, alpha = .75f * layerAlpha)
+                            if (pulse > .64f) {
+                                drawCircle(color, 3.6.dp.toPx(), mote, alpha = (pulse - .64f) * .4f * layerAlpha)
+                            }
+                        }
                         val power = spiralLight(wave, step)
                         if (power > 0f) {
                             val light = layerAlpha * power

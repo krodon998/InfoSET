@@ -22,6 +22,7 @@ internal class FocusedGalaxyLight(
     private val hues = lightBands(tint)
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val points = FloatArray(SKY_COUNT * 2)
+    private val diffraction = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
     // A celestial sphere has no touch targets and no planar seams at either pole.
     fun drawSky(scope: DrawScope, orientation: SkyBearing, zoomLevel: Float, seconds: Float = 0f) {
@@ -33,28 +34,33 @@ internal class FocusedGalaxyLight(
         scope.drawIntoCanvas { canvas ->
             // Split only the brighter stars into phase groups. Each direction is
             // projected once. The entire field must not blink in unison.
-            for (band in 0..2) {
+            for (band in 0..(if (economical) 2 else 3)) {
                 val groups = if (economical || band == 0) 1 else 7
                 val start = if (band == 0) {
                     0
                 } else if (band == 1) {
                     4_800
-                } else {
+                } else if (band == 2) {
                     6_100
+                } else {
+                    6_400
                 }
                 val end = if (band == 0) {
                     4_800
                 } else if (band == 1) {
                     6_100
+                } else if (band == 2) {
+                    6_400
                 } else {
                     SKY_COUNT
                 }
                 val color = when (band) {
                     0 -> 0x528CABEA
                     1 -> 0xABB7CEFF.toInt()
-                    else -> 0xBBFFE3C1.toInt()
+                    2 -> 0xBBFFE3C1.toInt()
+                    else -> 0x709EAFFF
                 }
-                skyPaint.strokeWidth = (.66f + .36f * band) * scope.density
+                skyPaint.strokeWidth = (if (band == 3) .71f else .66f + .36f * band) * scope.density
                 for (phase in 0 until groups) {
                     var used = 0
                     for (i in start + phase until end step if (economical) 3 else groups) {
@@ -66,6 +72,20 @@ internal class FocusedGalaxyLight(
                         val px = halfWidth + (x * m[0] + y * m[1] + z * m[2]) * zoom / distance
                         val py = halfHeight + (x * m[3] + y * m[4] + z * m[5]) * zoom / distance
                         if (px < 0f || px > scope.size.width || py < 0f || py > scope.size.height) continue
+                        if (!economical && band == 2 && i % 4 == 0) {
+                            val flash = skyFlash(seconds, i * .573f)
+                            if (flash > .02f) {
+                                val reach = (1.6f + 4.8f * flash) * scope.density
+                                diffraction.color = 0xFFF0F7FF.toInt()
+                                diffraction.alpha = (flash * 184).toInt()
+                                diffraction.strokeWidth = .54f * scope.density
+                                canvas.nativeCanvas.drawLine(px - reach, py, px + reach, py, diffraction)
+                                canvas.nativeCanvas.drawLine(px, py - reach, px, py + reach, diffraction)
+                                diffraction.color = 0xFF9AB8FF.toInt()
+                                diffraction.alpha = (flash * 38).toInt()
+                                canvas.nativeCanvas.drawCircle(px, py, reach * .82f, diffraction)
+                            }
+                        }
                         points[used++] = px
                         points[used++] = py
                     }
@@ -95,6 +115,7 @@ internal class FocusedGalaxyLight(
         val stride = if (economical) 5 else 1
         scope.drawIntoCanvas { canvas ->
             for (band in populations.indices) {
+                if (economical && band == 6) continue
                 val xyz = populations[band]
                 // Rotate the luminous populations within the inclined galaxy, not the
                 // projected bitmap. The cooler gas spans a wider, slower arc than the knots.
@@ -143,7 +164,13 @@ internal class FocusedGalaxyLight(
     }
 
     companion object {
-        private const val SKY_COUNT = 6_400
+        private const val SKY_COUNT = 9_200
+
+        internal fun skyFlash(seconds: Float, phase: Float): Float {
+            val wave = sin(seconds * (1.26f + .44f * sin(phase)) + phase)
+            val crest = ((wave - .76f) / .24f).coerceIn(0f, 1f)
+            return crest * crest
+        }
 
         internal fun dustDrift(seconds: Float, band: Int): Float = when (band) {
             0 -> seconds * .046f
@@ -151,14 +178,22 @@ internal class FocusedGalaxyLight(
             2 -> 0f // The reference arms and all memory positions remain fixed.
             3 -> .024f * sin(seconds * .57f)
             4 -> .051f * sin(seconds * .46f)
-            else -> .034f * sin(seconds * .32f)
+            5 -> .034f * sin(seconds * .32f)
+            else -> -.065f * sin(seconds * .52f)
         }
         private val directions = FloatArray(SKY_COUNT * 3).also { field ->
             val random = Random(109)
             repeat(SKY_COUNT) { i ->
                 val angle = random.nextFloat() * PI.toFloat() * 2f
-                val y = random.nextFloat() * 2f - 1f
-                val radius = sqrt(1f - y * y)
+                // Two braided stellar streams on the same sphere. Retain the previous sky seed.
+                val y = if (i < 6_400) {
+                    random.nextFloat() * 2f - 1f
+                } else {
+                    val lane = if (i % 2 == 0) .09f else -.09f
+                    val scatter = random.nextFloat() + random.nextFloat() + random.nextFloat() - 1.5f
+                    .34f * sin(angle + .4f) + lane + .077f * sin(angle * 5f) + .28f * scatter
+                }
+                val radius = sqrt((1f - y * y).coerceAtLeast(0f))
                 field[3 * i] = radius * cos(angle)
                 field[3 * i + 1] = y
                 field[3 * i + 2] = radius * sin(angle)
@@ -166,7 +201,7 @@ internal class FocusedGalaxyLight(
         }
 
         // A warm spheroid, diffuse gas, paired arms, sparse amber giants and light knots.
-        private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600)
+        private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600, 1800)
 
         // Colour the gas and arms with the parent galaxy. Keep the hottest stars warm.
         internal fun lightBands(tint: Int): IntArray {
@@ -184,9 +219,10 @@ internal class FocusedGalaxyLight(
                 band(0xAD, 59),
                 0xD5FFE1A4.toInt(),
                 band(0x83, 21),
+                band(0x96, 52),
             )
         }
-        private val widths = floatArrayOf(.91f, 2.9f, .81f, .95f, 1.26f, 1.3f)
+        private val widths = floatArrayOf(.91f, 2.9f, .81f, .95f, 1.26f, 1.3f, .73f)
         private val populations by lazy {
             val rng = Random(97)
             fun scatter() = rng.nextFloat() + rng.nextFloat() + rng.nextFloat() - 1.5f
@@ -203,7 +239,9 @@ internal class FocusedGalaxyLight(
                     } else {
                         exp(2.211681f * (t - 1f)) * (1f + scatter() * (if (broad) .33f else .104f))
                     }
-                    val phase = if (core) {
+                    val phase = if (band == 6) {
+                        arm + t * 10.053096f - .32f + scatter() * .13f
+                    } else if (core) {
                         6.2831855f * rng.nextFloat()
                     } else {
                         arm + t * 10.053096f + scatter() * (if (broad) .94f else .19f) +

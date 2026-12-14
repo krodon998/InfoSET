@@ -85,7 +85,13 @@ internal fun Modifier.chatSurfaceGlass(
             // around a blurred pane. Preserve the light theme's shadow dial at night.
             contrast(if (darkMode) .08f else GlassDefaults.contrast)
             chromaMultiplier(glass.saturation)
-            edgeShadow(Color.Black.copy(alpha = glass.shadowFor(darkMode)))
+            edgeShadow(
+                if (surface == GlassSurface.Lens) {
+                    Color(0xFF91B5FF).copy(alpha = glass.shadowFor(darkMode) * .5f)
+                } else {
+                    Color.Black.copy(alpha = glass.shadowFor(darkMode))
+                }
+            )
             lightPosition(Alignment.TopStart)
             optics(
                 GlassOptics.clear.copy(

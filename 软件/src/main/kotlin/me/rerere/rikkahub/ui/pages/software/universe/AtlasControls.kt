@@ -85,6 +85,9 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetEnv
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
@@ -139,14 +142,11 @@ internal fun UniverseToolbar(
             ) {
                 IText(label, t.title, color = p.ink, maxLines = 2)
             }
-            Box(
-                Modifier.focusRequester(searchButton)
-                    .testTag("memory.universe.search")
-                    .atlasAction("搜索记忆之宇", onSearch),
-                contentAlignment = Alignment.Center,
-            ) {
-                GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
-            }
+            RoundSearch(
+                "搜索记忆之宇",
+                Modifier.focusRequester(searchButton).testTag("memory.universe.search"),
+                onSearch
+            )
             if (!locating) {
                 Box(
                     Modifier.testTag(
@@ -188,14 +188,12 @@ private fun AtlasOverviewBar(
         val compact = Infoset.env.fontScale > 1.36f || maxWidth < 294.dp
         Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             chrome()
-            Box(
+            RoundSearch(
+                if (sky) "搜索记忆之宇" else "搜索记忆",
                 searchModifier.align(Alignment.CenterEnd).padding(end = 60.dp)
-                    .testTag(if (sky) "memory.universe.search" else "memory.archive.search.open")
-                    .atlasAction(if (sky) "搜索记忆之宇" else "搜索记忆", onSearch),
-                contentAlignment = Alignment.Center,
-            ) {
-                GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
-            }
+                    .testTag(if (sky) "memory.universe.search" else "memory.archive.search.open"),
+                onSearch,
+            )
         }
         Box(
             Modifier.fillMaxWidth().padding(
@@ -301,157 +299,92 @@ internal fun ArchiveToolbar(
         change("")
     }
     BackHandler(enabled = expanded) { close() }
-    if (!expanded && onSky != null && !review) {
-        AtlasOverviewBar(
-            MemoryDisplayMode.ARCHIVE,
-            changeMode = { onSky() },
-            onSearch = { editing = true },
-            searchModifier = Modifier,
-            chrome = chrome,
-        )
-        return
-    }
-    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        if (!expanded) chrome()
-        Row(
-            Modifier.fillMaxWidth().padding(
-                start = if (axisRoot || expanded) 16.dp else 62.dp,
-                end = 12.dp,
-            ).heightIn(min = 56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (expanded) {
-                val focus = remember { FocusRequester() }
-                AtlasSearchField(
-                    query,
-                    change,
-                    "搜索记忆",
-                    Modifier.weight(1f).focusRequester(focus).testTag("memory.archive.search")
+    SearchHeader(expanded, !Infoset.env.atlasMotion) { open ->
+        if (open) {
+            SearchCapsule(
+                query, change, "搜索记忆", ::close,
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                active = editing && expanded,
+                field = Modifier.testTag("memory.archive.search"),
+                back = Modifier.testTag("memory.archive.search.close"),
+                closeLabel = "关闭搜索",
+            )
+        } else {
+            if (onSky != null && !review) {
+                AtlasOverviewBar(
+                    MemoryDisplayMode.ARCHIVE,
+                    changeMode = { onSky() },
+                    onSearch = { editing = true },
+                    searchModifier = Modifier,
+                    chrome = chrome,
                 )
-                LaunchedEffect(Unit) { if (editing && query.isEmpty()) focus.requestFocus() }
-                Box(
-                    Modifier.testTag("memory.archive.search.close").atlasAction("关闭搜索", ::close),
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlyphIcon(Glyph.Back, p.ink, size = 19.dp)
-                }
             } else {
-                BoxWithConstraints(Modifier.weight(1f).testTag("memory.mode.archive")) {
-                    val scale = Infoset.env.fontScale
-                    val available = maxWidth
+                Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    chrome()
                     Row(
+                        Modifier.fillMaxWidth().padding(
+                            start = if (axisRoot) 16.dp else 62.dp,
+                            end = 12.dp,
+                        ).heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        IText(if (review) "整理档案" else "记忆档案", t.section.copy(
-                            fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
-                        ), color = p.ink, maxLines = 2)
-                        if (available >= 205.dp * scale) {
-                            IText(
-                                if (review) "Review" else "Archive",
-                                t.script.copy(fontSize = 20.sp, lineHeight = 25.sp),
-                                color = p.accent,
-                                maxLines = 1
-                            )
+                        BoxWithConstraints(Modifier.weight(1f).testTag("memory.mode.archive")) {
+                            val scale = Infoset.env.fontScale
+                            val available = maxWidth
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IText(if (review) "整理档案" else "记忆档案", t.section.copy(
+                                    fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
+                                ), color = p.ink, maxLines = 2)
+                                if (available >= 205.dp * scale) {
+                                    IText(
+                                        if (review) "Review" else "Archive",
+                                        t.script.copy(fontSize = 20.sp, lineHeight = 25.sp),
+                                        color = p.accent,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (available >= 266.dp * scale && !review) {
+                                    IText("$count 条", t.label, color = p.ink2, maxLines = 1)
+                                }
+                            }
                         }
-                        if (available >= 266.dp * scale && !review) {
-                            IText("$count 条", t.label, color = p.ink2, maxLines = 1)
-                        }
+                        RoundSearch("搜索记忆", Modifier.testTag("memory.archive.search.open")) { editing = true }
                     }
                 }
-                Box(
-                    Modifier.testTag("memory.archive.search.open").atlasAction("搜索记忆") { editing = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlyphIcon(Glyph.Search, p.ink, size = 20.dp)
-                }
             }
         }
     }
-}
-
-@Composable
-internal fun AtlasSearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    hint: String,
-    modifier: Modifier = Modifier,
-    glass: Boolean = false,
-) {
-    val p = Infoset.palette
-    val t = Infoset.type
-    val source = remember { MutableInteractionSource() }
-    val focused by source.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(15.dp)
-    val surface = if (glass) {
-        Modifier.background(p.base.copy(alpha = .5f), shape).hairlineGlass(shape, p, tint = .16f, elevation = 3.dp)
-    } else {
-        Modifier.drawBehind {
-            val y = size.height - 1.dp.toPx()
-            drawLine(if (focused) p.accent else p.line2, Offset(0f, y), Offset(size.width, y), .75.dp.toPx())
-        }
-    }
-    BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        singleLine = true,
-        textStyle = t.title.copy(color = p.ink),
-        cursorBrush = SolidColor(p.accent),
-        interactionSource = source,
-        modifier = modifier.fillMaxWidth().then(surface)
-            .heightIn(min = 48.dp).semantics { contentDescription = hint },
-        decorationBox = { field ->
-            Row(
-                Modifier.padding(horizontal = if (glass) 12.dp else 1.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                GlyphIcon(Glyph.Search, if (focused) p.accent else p.ink2, size = 17.dp)
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (query.isEmpty()) IText(hint, t.action, color = p.ink2, maxLines = 1)
-                    field()
-                }
-            }
-        },
-    )
 }
 
 @Composable
 internal fun UniverseSearchOverlay(
     query: String,
     results: List<UniverseSearchResult>,
-    onClose: () -> Unit,
-    onQueryChange: (String) -> Unit,
+    onClose: (() -> Unit)? = null,
+    onQueryChange: ((String) -> Unit)? = null,
     onSelect: (UniverseSearchResult) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val input = remember { FocusRequester() }
-    val animate = Infoset.env.atlasMotion
-    val reveal = remember { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(Unit) { input.requestFocus() }
-    LaunchedEffect(animate) {
-        if (animate) reveal.animateTo(1f, tween(InfosetMotion.SHORT, easing = InfosetMotion.Out)) else reveal.snapTo(1f)
-    }
     Column(
         modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 6.dp)
-            .testTag("memory.universe.search.panel")
-            .graphicsLayer {
-                alpha = reveal.value
-                translationY = -8.dp.toPx() * (1f - reveal.value)
-            },
+            .testTag("memory.universe.search.panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            AtlasSearchField(
+        // Standalone sky panels own their field. In the full atlas the toolbar owns it.
+        if (onClose != null && onQueryChange != null) {
+            SearchCapsule(
                 query,
                 onQueryChange,
                 "搜索记忆之宇",
-                Modifier.weight(1f).focusRequester(input).testTag("memory.universe.search.input"),
-                glass = true,
+                onClose,
+                field = Modifier.testTag("memory.universe.search.input"),
+                closeLabel = "关闭",
             )
-            QuietAction("关闭", onClose, Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp))
         }
         if (query.isNotBlank()) {
             FadingColumn(

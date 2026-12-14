@@ -28,12 +28,16 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -51,6 +55,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import me.rerere.rikkahub.ui.pages.software.visual.lensHighlights
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -191,11 +196,6 @@ internal fun GlassTabTrack(
                             scaleX = 1f + .10f * lift + .42f * speed
                             scaleY = 1f + .16f * lift - .13f * speed
                         }
-                        .shadow(
-                            if (optics == null || palette.night) 0.dp else (optics.edgeShadow * 30f).dp,
-                            shape,
-                            clip = false
-                        )
                         .clip(shape)
                         .drawWithCache {
                             val rim = Brush.linearGradient(
@@ -225,7 +225,7 @@ internal fun GlassTabTrack(
                                 drawContent()
                                 val held = travel.pressure.value.coerceIn(0f, 1f)
                                 drawRect(palette.accent, alpha =
-                                    (if (palette.night) .15f else .075f) * (1f - .58f * held))
+                                    (if (palette.night) .11f else .025f) * (1f - .58f * held))
                                 drawRect(innerLight, alpha = (.48f + .50f * held) * luminance)
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
                                 val sweep = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
@@ -234,14 +234,7 @@ internal fun GlassTabTrack(
                                 translate(size.width - x, size.height) {
                                     drawCircle(caustic, radius = gleamRadius, center = Offset.Zero, alpha = flare)
                                 }
-                                val y = 1.dp.toPx()
-                                drawLine(
-                                    Color.White,
-                                    Offset(x - size.width * .12f, y),
-                                    Offset(x + size.width * .12f, y),
-                                    y,
-                                    alpha = (.33f + .5f * held) * luminance
-                                )
+                                lensHighlights(size.width * (.5f + .18f * sweep), (.62f + .38f * held) * luminance)
                             }
                         }
                         .then(lens)
@@ -257,23 +250,21 @@ internal fun clearInset(rim: Float, shortSide: Float): Float =
     minOf(rim, shortSide * .105f).coerceAtLeast(0f)
 
 private fun Modifier.clearLensCentre(rimDp: Float): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithCache {
-            val limit = clearInset(rimDp.dp.toPx(), size.minDimension)
-            onDrawWithContent {
-                drawContent()
-                // Feather only the inner boundary. Never erase the original rail or its text.
-                for (i in 1..3) {
-                    val inset = limit * (.4f + .2f * i)
-                    val r = (size.minDimension * .5f - inset).coerceAtLeast(0f)
-                    drawRoundRect(
-                        Color.Black,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - inset * 2, size.height - inset * 2),
-                        cornerRadius = CornerRadius(r),
-                        alpha = i / 3f,
-                        blendMode = BlendMode.DstOut,
-                    )
-                }
-            }
+    drawWithCache {
+        val d = clearInset(rimDp.dp.toPx(), size.minDimension)
+        val aperture = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    d,
+                    d,
+                    size.width - d,
+                    size.height - d,
+                    CornerRadius((size.minDimension * .5f - d).coerceAtLeast(0f)),
+                )
+            )
         }
+        onDrawWithContent {
+            // Only draw refraction on the rim. Never mask or shadow the transparent centre.
+            if (d > 0f) clipPath(aperture, ClipOp.Difference) { this@onDrawWithContent.drawContent() }
+        }
+    }

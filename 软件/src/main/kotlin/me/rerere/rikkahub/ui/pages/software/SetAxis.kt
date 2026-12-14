@@ -66,8 +66,11 @@ import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.PlateTitle
 import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.aireCore
 import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
+import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
@@ -246,7 +249,15 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 BackHandler(enabled = searching) { closeSearch() }
                 SearchHeader(searching, Infoset.env.reducedMotion || Infoset.env.lowGpu) { openSearch ->
                     if (openSearch) {
-                        ArmillarySearch(query, { query = it }, searching, ::closeSearch)
+                        SearchCapsule(
+                            query,
+                            { query = it },
+                            "搜索功能入口",
+                            ::closeSearch,
+                            active = searching,
+                            field = Modifier.testTag("software.armillary.search"),
+                            back = Modifier.testTag("software.armillary.searchToggle"),
+                        )
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
@@ -290,40 +301,6 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ArmillarySearch(value: String, edit: (String) -> Unit, active: Boolean, close: () -> Unit) {
-    val p = Infoset.palette
-    val focus = remember { FocusRequester() }
-    val manager = LocalFocusManager.current
-    LaunchedEffect(active) { if (active) focus.requestFocus() }
-    Row(
-        Modifier.fillMaxWidth().hairlineGlass(CircleShape, p, elevation = 3.dp)
-            .padding(start = 18.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        GlyphIcon(Glyph.Search, p.accent, size = 19.dp)
-        BasicTextField(
-            value = value,
-            onValueChange = edit,
-            textStyle = Infoset.type.title.copy(color = p.ink),
-            cursorBrush = SolidColor(p.accent),
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { manager.clearFocus() }),
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(focus)
-                .testTag("software.armillary.search").semantics { contentDescription = "搜索功能入口" },
-            decorationBox = { field ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) IText("搜索功能入口", Infoset.type.bodySmall, color = p.ink2, maxLines = 1)
-                    field()
-                }
-            },
-        )
-        RoundBack(close, "收起搜索", Modifier.testTag("software.armillary.searchToggle"))
     }
 }
 
@@ -452,7 +429,8 @@ private fun ArmillaryInstrument(
 ) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion || Infoset.env.thermalSevere
-    val clock = rememberAmbientSeconds(paused = reduced || Infoset.env.lowGpu)
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
+    val clock = rememberAmbientSeconds(paused = reduced || !rich)
     val pull = remember { mutableFloatStateOf(Float.NaN) }
     val destination by rememberUpdatedState(setExpanded)
     val currentExpanded by rememberUpdatedState(expanded)
@@ -619,6 +597,21 @@ private fun ArmillaryInstrument(
                     ovalSize,
                     style = Stroke(.65.dp.toPx()),
                 )
+                if (rich && rx > 0f && ry > 0f) {
+                    // A staggered train of refracted lights shares the exact changing ellipse.
+                    val sign = if (i % 2 == 0) 1f else -1f
+                    val head = i * 1.73f + sign * (clock.value * (.25f + i * .049f) + phase[i] * 2.4f)
+                    val near = .68f + .32f * sin(head)
+                    for (k in 0..20) {
+                        val a = head - sign * k * .031f
+                        val strength = (1f - k / 21f) * near
+                        val at = Offset(center.x + rx * cos(a), y + ry * sin(a))
+                        drawCircle(ringTint, (.46f + strength * 1.14f).dp.toPx(), at, alpha = strength * .78f)
+                        if (k == 0) {
+                            fourStar(at, (3f + 3f * near).dp.toPx(), ringTint, .94f, glow = palette.glow)
+                        }
+                    }
+                }
                 repeat(48) { k ->
                     val a = k * 6.283185f / 48
                     val major = k % 6 == 0
@@ -633,16 +626,15 @@ private fun ArmillaryInstrument(
                     )
                 }
             }
-            drawCircle(
-                Brush.radialGradient(
-                    listOf(Color.White, accentColor, palette.ink),
-                    center = fieldCenter - Offset(1.4.dp.toPx(), 1.6.dp.toPx()),
-                    radius = 6.2.dp.toPx(),
-                ),
-                4.2.dp.toPx(),
+            val coreRadius = minOf(15.dp.toPx(), outer.toPx() * .116f) * (1f - .76f * progress)
+            aireCore(
                 fieldCenter,
+                coreRadius,
+                palette,
+                spin = .5f + clock.value * .23f + progress * 2.3f,
+                ringTilt = -.32f - progress * .48f,
+                detail = if (rich) 1f else .7f,
             )
-            drawCircle(accentColor.copy(alpha = .52f), 8.dp.toPx(), fieldCenter, style = Stroke(.7.dp.toPx()))
         }
         for ((ring, members) in groups) {
             val right = ring % 2 == 0

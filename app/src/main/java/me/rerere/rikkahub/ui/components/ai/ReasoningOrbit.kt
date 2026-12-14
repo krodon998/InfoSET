@@ -1,0 +1,335 @@
+package me.rerere.rikkahub.ui.components.ai
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.aireCore
+import me.rerere.rikkahub.ui.pages.software.visual.lensHighlights
+import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Radii, drawing and pointer hit tests share the stationary 48 dp model button's centre. */
+internal class ReasoningOrbit(val count: Int, val step: Float, val unit: Float) {
+    val core = 35f * unit
+    val extent = core + count * step
+
+    fun radius(index: Int) = core + (index + .5f) * step
+
+    fun hit(dx: Float, dy: Float): Int? {
+        if (count < 2 || step <= 0f || dx < -12f * unit || dy > 10f * unit) return null
+        val distance = hypot(dx, dy)
+        if (!distance.isFinite() || distance < core || distance >= extent) return null
+        return ((distance - core) / step).toInt().coerceAtMost(count - 1)
+    }
+}
+
+private val orbitColors = listOf(
+    Color(0xFFB2D4F5),
+    Color(0xFF78D9FA),
+    Color(0xFF6F9FFF),
+    Color(0xFF9C86FF),
+    Color(0xFFD795FF),
+    Color(0xFFFFA1B8),
+    Color(0xFFFFD290),
+)
+
+@Composable
+internal fun OrbitPicker(
+    orbit: ReasoningOrbit,
+    labels: List<String>,
+    selected: Int,
+    hover: Int?,
+    holding: Boolean,
+    finger: () -> Offset,
+) {
+    val p = Infoset.palette
+    val env = Infoset.env
+    val still = env.reducedMotion || env.lowGpu || !env.active
+    val reveal = animateFloatAsState(
+        if (holding) 1f else 0f,
+        if (still) snap() else spring(if (holding) .83f else 1f, if (holding) 290f else 580f),
+        label = "Orbit expansion",
+    )
+    if (!holding && reveal.value < .005f) return
+    val time = rememberAmbientSeconds(paused = still)
+    val density = LocalDensity.current
+    val rim = 40f * orbit.unit
+    val span = (orbit.extent + rim + 18f * orbit.unit).roundToInt()
+    val side = with(density) { span.toDp() }
+    val choice = (hover ?: selected).coerceIn(labels.indices)
+    val focus = animateFloatAsState(
+        orbit.radius(choice),
+        if (still) snap() else spring(.8f, 730f),
+        label = "Orbit highlight"
+    )
+    val anchor = Offset(rim, span - rim)
+    val ink = orbitColors[choice.coerceAtMost(orbitColors.lastIndex)]
+    Popup(
+        alignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
+        offset = IntOffset((-16f * orbit.unit).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            clippingEnabled = false,
+        ),
+    ) {
+        Box(Modifier.size(side).testTag("chat.reasoning.orbits")) {
+            Canvas(Modifier.matchParentSize().drawWithCache {
+                val veil = Brush.radialGradient(
+                    0f to Color(0xF008194A),
+                    .8f to Color(0xDF101B43),
+                    1f to Color.Transparent,
+                    center = anchor,
+                    radius = orbit.extent + 18.dp.toPx(),
+                )
+                val bloom = Brush.radialGradient(
+                    listOf(Color.White, ink, Color.Transparent),
+                    anchor,
+                    42.dp.toPx()
+                )
+                onDrawBehind {
+                    val progress = reveal.value.coerceIn(0f, 1f)
+                    drawRoundRect(veil, cornerRadius = CornerRadius(34.dp.toPx()), alpha = progress)
+                    drawCircle(bloom, 42.dp.toPx(), anchor, alpha = .72f * progress)
+                }
+            }) {
+                val progress = reveal.value.coerceIn(0f, 1f)
+                val clock = time.value
+                val touch = finger()
+                val tilt = if (still) 0f else (touch.x / orbit.extent).coerceIn(-1f, 1f)
+                val pitch = if (still) 0f else (-touch.y / orbit.extent).coerceIn(0f, 1f)
+                val sweep = 96f * progress
+                for (i in labels.indices) {
+                    val radius = orbit.radius(i)
+                    val color = orbitColors[i.coerceAtMost(orbitColors.lastIndex)]
+                    val start = anchor - Offset(radius, radius)
+                    val bounds = Size(radius * 2f, radius * 2f)
+                    val appear = ((progress * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
+                    drawArc(
+                        color,
+                        -96f,
+                        sweep,
+                        false,
+                        start,
+                        bounds,
+                        alpha = appear * .12f,
+                        style = Stroke(orbit.step * .83f)
+                    )
+                    drawArc(
+                        color,
+                        -96f,
+                        sweep,
+                        false,
+                        start,
+                        bounds,
+                        alpha = appear * .72f,
+                        style = Stroke(.75.dp.toPx())
+                    )
+                    val phase = clock * (.27f + i * .043f) + i * 2.37f + .4f * tilt
+                    val angle = -.79f + .67f * sin(phase)
+                    val bead = anchor + Offset(cos(angle), sin(angle)) * radius
+                    val shine = .65f + .35f * sin(clock * 2.8f + i)
+                    val depth = .5f + .5f * cos(phase)
+                    val width = (2.6f + 3f * shine + 1.8f * depth).dp.toPx()
+                    val strength = (.46f + .54f * depth) * appear
+                    for (k in 1..12) {
+                        val back = -.79f + .67f * sin(phase - k * .022f)
+                        val at = anchor + Offset(cos(back), sin(back)) * radius
+                        drawCircle(color, width * .24f, at, alpha = strength * (1f - k / 13f))
+                    }
+                    twinkle(bead, color, width, strength)
+                    for (dot in 1..28) {
+                        val theta = -1.57f + dot * .054f
+                        val direction = Offset(cos(theta), sin(theta))
+                        val d = radius + orbit.step * .22f * sin(i * 7f + dot * 32f)
+                        val opacity = .42f + .32f * sin(clock * 1.72f + i * 2f + dot * 12f)
+                        drawCircle(
+                            color,
+                            if (dot % 5 == 0) 1.dp.toPx() else .52.dp.toPx(),
+                            anchor + direction * d,
+                            alpha = opacity * appear
+                        )
+                    }
+                }
+                val r = focus.value
+                val corner = anchor - Offset(r, r)
+                val box = Size(2f * r, 2f * r)
+                drawArc(
+                    ink,
+                    -96f,
+                    sweep,
+                    false,
+                    corner,
+                    box,
+                    alpha = .41f * progress,
+                    style = Stroke(orbit.step * .76f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    Color.White,
+                    -96f,
+                    sweep,
+                    false,
+                    corner,
+                    box,
+                    alpha = .92f * progress,
+                    style = Stroke(1.6.dp.toPx())
+                )
+                val ray = touch.getDistance()
+                if (hover != null && ray > 0f) {
+                    val point = anchor + touch * (r / ray)
+                    drawLine(ink, anchor, point, 1.dp.toPx(), alpha = .73f * progress)
+                    twinkle(point, Color.White, 10.dp.toPx(), progress)
+                }
+                val globe = (9.5f + 13f * progress + 2f * pitch).dp.toPx()
+                rotate(-15f * tilt, anchor) {
+                    aireCore(
+                        anchor,
+                        globe,
+                        p,
+                        spin = .5f + clock * .23f + tilt,
+                        ringTilt = -.32f + .33f * pitch,
+                        starAlpha = .94f,
+                        detail = if (env.lowGpu) .7f else 1f,
+                    )
+                    val a = .17f + .18f * pitch
+                    val h = globe * a
+                    drawArc(
+                        ink,
+                        0f,
+                        180f,
+                        false,
+                        anchor - Offset(globe * 1.5f, h),
+                        Size(3f * globe, 2f * h),
+                        alpha = progress,
+                        style = Stroke(1.3.dp.toPx())
+                    )
+                    twinkle(
+                        anchor + Offset(-.4f + tilt * .46f, -.45f) * globe,
+                        Color.White,
+                        globe * .35f,
+                        progress
+                    )
+                }
+            }
+            for (i in labels.indices) {
+                val r = orbit.radius(i)
+                val active = i == choice
+                IText(
+                    labels[i],
+                    Infoset.type.label,
+                    Modifier.offset {
+                        IntOffset((rim + .27f * r).roundToInt(), (anchor.y - .963f * r - 10.dp.toPx()).roundToInt())
+                    }.graphicsLayer {
+                        alpha = ((reveal.value * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
+                    }.background(if (active) ink else Color(0xE5122044), CircleShape)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = if (active) Color(0xFF07183A) else Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.twinkle(at: Offset, color: Color, r: Float, alpha: Float) {
+    val x = Offset(r, 0f)
+    val y = Offset(0f, r)
+    drawCircle(color, r, at, alpha = .15f * alpha)
+    drawLine(color, at - x, at + x, .8.dp.toPx(), alpha = alpha)
+    drawLine(Color.White, at - y, at + y, .8.dp.toPx(), alpha = alpha)
+    drawCircle(Color.White, r * .24f, at, alpha = alpha)
+}
+
+/** Observe the whole capsule before clipping. Text selection, send and attachment gestures own consumption. */
+@Composable
+internal fun Modifier.composerLight(enabled: Boolean): Modifier {
+    if (!enabled) return this
+    val p = Infoset.palette
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    var pressed by remember { mutableStateOf(false) }
+    var point by remember { mutableStateOf(Offset.Zero) }
+    val lift = animateFloatAsState(
+        if (pressed) 1f else 0f,
+        if (still) snap() else spring(.73f, 480f),
+        label = "Composer light"
+    )
+    return pointerInput(Unit) {
+        try {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val touch = event.changes.firstOrNull { it.pressed }
+                    pressed = touch != null
+                    if (touch != null) point = touch.position
+                }
+            }
+        } finally {
+            pressed = false
+        }
+    }.drawWithCache {
+        val border = Stroke(1.4.dp.toPx())
+        onDrawWithContent {
+            val amount = lift.value.coerceIn(0f, 1f)
+            if (amount <= .001f) {
+                drawContent()
+            } else {
+                val glow = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
+                val light = Brush.radialGradient(
+                    listOf(p.glow.copy(alpha = .46f), Color.Transparent),
+                    glow,
+                    76.dp.toPx()
+                )
+                drawCircle(light, 76.dp.toPx(), glow, alpha = amount)
+                drawContent()
+                lensHighlights(glow.x, amount)
+                val inset = if (still) 0f else 3.dp.toPx() * amount
+                drawRoundRect(
+                    Brush.radialGradient(listOf(Color.White, p.accent, Color.Transparent), glow, 91.dp.toPx()),
+                    Offset(-inset, -inset),
+                    Size(size.width + inset * 2, size.height + inset * 2),
+                    CornerRadius(24.dp.toPx() + inset),
+                    alpha = amount,
+                    style = border,
+                )
+            }
+        }
+    }
+}

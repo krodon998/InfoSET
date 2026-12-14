@@ -98,7 +98,7 @@ fun DrawScope.aireCore(
     val night = palette.night
     halo(c, r * 3.1f, palette.glow.copy(alpha = if (night) .30f else .42f))
     // back half of the precession ring
-    precessionRing(c, r, palette, ringTilt, front = false, alpha = detail)
+    precessionRing(c, r, palette, ringTilt, front = false, alpha = detail, spin = spin)
     val globe = Path().apply { addOval(Rect(c, r)) }
     drawCircle(
         Brush.radialGradient(
@@ -116,6 +116,9 @@ fun DrawScope.aireCore(
     if (body != null && bodyAlpha > 0f) drawCircle(body, r, c, alpha = bodyAlpha)
     clipPath(globe) {
         val hair = .7.dp.toPx()
+        if (detail > .7f && r >= 11.dp.toPx()) {
+            cutCrystal(c, r, spin, ringTilt, detail * bodyAlpha)
+        }
         // meridians: rx = r·|cos φ|; the half facing us is brighter
         for (j in 0 until 6) {
             val phase = spin + j * PI.toFloat() / 6
@@ -192,15 +195,141 @@ fun DrawScope.aireCore(
         Size(r * 2.08f, r * 2.08f),
         style = Stroke(.8.dp.toPx())
     )
-    precessionRing(c, r, palette, ringTilt, front = true, alpha = detail)
+    precessionRing(c, r, palette, ringTilt, front = true, alpha = detail, spin = spin)
     fourStar(c, r * .74f * (1f + .06f * breath), Color.White, starAlpha, glow = Color.White.copy(alpha = .9f))
 }
 
-private fun DrawScope.precessionRing(c: Offset, r: Float, palette: InfosetPalette, tilt: Float, front: Boolean, alpha: Float) {
+// Staggered latitudes cut a transparent shell into triangles. Rotate face normals
+// with the sphere, so a facet flashes only when it crosses a reflected light.
+private object Crystal {
+    const val columns = 12
+    const val rows = 7
+    private val count = columns * (rows + 1)
+    val x = FloatArray(count)
+    val y = FloatArray(count)
+    val z = FloatArray(count)
+
+    init {
+        for (index in 0 until count) {
+            val row = index / columns
+            val latitude = (row.toFloat() / rows - .5f) * PI.toFloat()
+            val angle = TAU * ((index % columns) + .5f * (row % 2)) / columns
+            x[index] = cos(latitude) * sin(angle)
+            y[index] = sin(latitude)
+            z[index] = cos(latitude) * cos(angle)
+        }
+    }
+}
+
+private fun DrawScope.cutCrystal(center: Offset, radius: Float, spin: Float, tilt: Float, strength: Float) {
+    if (strength <= 0f) return
+    val shell = Crystal
+    val cy = cos(spin)
+    val sy = sin(spin)
+    val cp = cos(tilt)
+    val sp = sin(tilt)
+    val path = Path()
+    fun point(i: Int): Offset {
+        val x = shell.x[i] * cy + shell.z[i] * sy
+        val z = shell.z[i] * cy - shell.x[i] * sy
+        return center + Offset(x, shell.y[i] * cp - z * sp) * radius
+    }
+    fun facet(a: Int, b: Int, c: Int) {
+        val x = shell.x[a] + shell.x[b] + shell.x[c]
+        val y = shell.y[a] + shell.y[b] + shell.y[c]
+        val z = shell.z[a] + shell.z[b] + shell.z[c]
+        val length = sqrt(x * x + y * y + z * z)
+        val nx = (x * cy + z * sy) / length
+        val depth = (z * cy - x * sy) / length
+        val ny = y * cp / length - depth * sp
+        val nz = y * sp / length + depth * cp
+        if (nz <= .025f) return
+        val u = point(a)
+        val v = point(b)
+        val w = point(c)
+        path.rewind()
+        path.moveTo(u.x, u.y)
+        path.lineTo(v.x, v.y)
+        path.lineTo(w.x, w.y)
+        path.close()
+        val beam = (-.39f * nx - .48f * ny + .785f * nz).coerceIn(0f, 1f)
+        val glint = beam.pow(28)
+        val fire = (.78f * nx + .44f * ny + .44f * nz).coerceIn(0f, 1f).pow(16)
+        val ink = when {
+            fire > .32f -> Color(0xFFFFCAA5)
+            glint > .19f -> Color.White
+            (a + b + c) % 3 == 0 -> Color(0xFF85EEFF)
+            (a + c) % 2 == 0 -> Color(0xFF352887)
+            else -> Color(0xFFC8B3FF)
+        }
+        val intensity = .17f + .09f * (1f - nz) + .57f * glint + .43f * fire
+        drawPath(path, ink, alpha = (intensity * strength).coerceIn(0f, 1f))
+    }
+    for (row in 0 until shell.rows) {
+        for (j in 0 until shell.columns) {
+            val a = row * shell.columns + j
+            val b = row * shell.columns + (j + 1) % shell.columns
+            val c = a + shell.columns
+            val d = b + shell.columns
+            if (row % 2 == 0) {
+                if (row != 0) facet(a, b, c)
+                if (row != shell.rows - 1) facet(c, b, d)
+            } else {
+                facet(a, b, d)
+                facet(a, d, c)
+            }
+        }
+    }
+}
+
+private fun DrawScope.precessionRing(
+    c: Offset,
+    r: Float,
+    palette: InfosetPalette,
+    tilt: Float,
+    front: Boolean,
+    alpha: Float,
+    spin: Float,
+) {
     if (alpha <= 0f) return
     val rx = r * 1.62f
     val ry = r * .42f
     rotate(tilt * 180f / PI.toFloat(), c) {
+        if (alpha > .7f && r >= 11.dp.toPx()) {
+            val first = if (front) 0f else 180f
+            val light = if (front) .94f else .41f
+            val width = r * .115f
+            drawArc(
+                palette.accent,
+                first,
+                180f,
+                false,
+                c - Offset(rx, ry),
+                Size(rx * 2, ry * 2),
+                alpha = .24f * light,
+                style = Stroke(width),
+            )
+            drawArc(
+                Color(0xFF93EAFF),
+                first,
+                180f,
+                false,
+                c - Offset(rx, ry) * .93f,
+                Size(rx * 1.86f, ry * 1.86f),
+                alpha = light,
+                style = Stroke(.65.dp.toPx()),
+            )
+            for (i in 0 until 24) {
+                val a = TAU * i / 24f + spin * 1.7f
+                if ((sin(a) >= 0f) != front) continue
+                val at = c + Offset(rx * cos(a), ry * sin(a))
+                if (i % 12 == 0) {
+                    fourStar(at, r * .18f, Color.White, light, glow = palette.glow)
+                } else {
+                    drawCircle(if (i % 7 == 0) palette.gold else Color.White, r * .027f, at, alpha = light)
+                }
+            }
+        }
         drawArc(
             palette.line2.copy(alpha = (if (front) .85f else .35f) * alpha),
             if (front) 0f else 180f,

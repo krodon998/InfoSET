@@ -11,13 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,10 +28,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,15 +42,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.R
-import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.components.ui.SwipeToDelete
-import me.rerere.rikkahub.ui.context.LocalNavController
-import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.SwipeToDelete
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
+import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
 import java.time.Instant
@@ -78,31 +83,48 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
                 val index = body.indexOf(term, ignoreCase = true)
                 if (index < 0 && !title.contains(term, ignoreCase = true)) return@mapNotNull null
                 val start = (index - 32).coerceAtLeast(0)
-                item.copy(conversationTitle = title, preview = body.substring(start, (start + 160).coerceAtMost(body.length)))
+                item.copy(
+                    conversationTitle = title,
+                    preview = body.substring(start, (start + 160).coerceAtMost(body.length))
+                )
             }
         }
-    } else favorites
+    } else {
+        favorites
+    }
     val favoriteRemovedText = stringResource(R.string.favorite_page_removed)
     val undoText = stringResource(R.string.history_page_undo)
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                navigationIcon = {
-                    BackButton()
-                },
-                title = {
-                    Text(stringResource(R.string.favorite_page_title))
-                },
-                actions = {
-                    IconButton(onClick = { if (searching) closeSearch() else searching = true }) {
-                        Icon(if (searching) HugeIcons.Cancel01 else HugeIcons.Search01,
-                            contentDescription = if (searching) "关闭搜索" else "搜索收藏")
+            SearchHeader(searching) { expanded ->
+                if (expanded) {
+                    SearchTopBar {
+                        SearchCapsule(
+                            query,
+                            { query = it },
+                            "搜索收藏的消息",
+                            ::closeSearch,
+                            active = searching,
+                            closeLabel = "关闭搜索",
+                        )
                     }
-                },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
+                } else {
+                    LargeFlexibleTopAppBar(
+                        navigationIcon = {
+                            BackButton()
+                        },
+                        title = {
+                            Text(stringResource(R.string.favorite_page_title))
+                        },
+                        actions = {
+                            SoftwareVisualHost { RoundSearch("搜索收藏") { searching = true } }
+                        },
+                        scrollBehavior = scrollBehavior,
+                        colors = CustomColors.topBarColors,
+                    )
+                }
+            }
         },
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState)
@@ -111,20 +133,15 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            if (searching) {
-                val focus = remember { FocusRequester() }
-                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                    placeholder = { Text("搜索收藏的消息") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus))
-                LaunchedEffect(Unit) { focus.requestFocus() }
-            }
             if (matches.isEmpty()) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = stringResource(if (query.isNotBlank()) R.string.search_page_no_results else R.string.favorite_page_no_favorites),
+                        text = stringResource(
+                            if (query.isNotBlank()) R.string.search_page_no_results else R.string.favorite_page_no_favorites
+                        ),
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                     )
                 }
@@ -139,9 +156,13 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
                 items(matches, key = { it.id }) { item ->
                     SwipeableFavoriteCard(
                         item = item,
-                        onClick = { navController.navigate(Screen.HistoryReader(
-                            item.conversationId.toString(), item.conversationTitle, item.nodeId.toString()
-                        )) },
+                        onClick = {
+                            navController.navigate(Screen.HistoryReader(
+                                item.conversationId.toString(),
+                                item.conversationTitle,
+                                item.nodeId.toString()
+                            ))
+                        },
                         onDelete = {
                             scope.launch {
                                 val entity = vm.getEntityByRefKey(item.refKey) ?: return@launch
@@ -203,7 +224,11 @@ private fun FavoriteCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = item.conversationTitle.ifBlank { stringResource(R.string.favorite_page_untitled_conversation) },
+                    text = item.conversationTitle.ifBlank {
+                        stringResource(
+                            R.string.favorite_page_untitled_conversation
+                        )
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMedium,

@@ -121,9 +121,14 @@ import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.Tooltip
 import org.koin.androidx.compose.koinViewModel
@@ -206,10 +211,6 @@ internal fun WindowBrowser(
         }
     }
     val selecting = selected.isNotEmpty()
-    val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searching, selecting) {
-        if (searching && !selecting) searchFocus.requestFocus()
-    }
     val windowIds = visibleWindows.map { it.id.toString() }
     val allSelected = windowSelectionIsAllSelected(selected, windowIds)
 
@@ -392,47 +393,55 @@ internal fun WindowBrowser(
     }
     Scaffold(
         topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = { back() }) {
-                        Icon(
-                            if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
-                            stringResource(R.string.back)
+            SearchHeader(searching && !selecting) { expanded ->
+                if (expanded) {
+                    SearchTopBar {
+                        SearchCapsule(
+                            query,
+                            { query = it },
+                            "搜索窗口",
+                            ::back,
+                            active = searching && !selecting,
+                            extra = {
+                                WindowAction("搜索消息", HugeIcons.Search01) { nav.navigate(Screen.MessageSearch) }
+                            },
                         )
                     }
-                },
-                title = {
-                    when {
-                        selecting -> Text("已选 " + selected.size, maxLines = 1)
-                        searching -> OutlinedTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
-                            placeholder = { Text("搜索窗口") },
-                        )
-                        else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
-                    }
-                },
-                actions = {
-                    if (selecting) {
-                        if (single != null) {
-                            val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
-                            TextButton(enabled = !changing, onClick = { toggleMode(single) }) {
-                                Text(if (flowing) "忆脉流动" else "无限制", maxLines = 1)
+                } else {
+                    TopAppBar(
+                        navigationIcon = {
+                            IconButton(onClick = { back() }) {
+                                Icon(
+                                    if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
+                                    stringResource(R.string.back)
+                                )
                             }
-                        }
-                        TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
-                            Text(if (allSelected) "取消全选" else "全选")
-                        }
-                    } else if (searching) {
-                        WindowAction("搜索消息", HugeIcons.Search01) { nav.navigate(Screen.MessageSearch) }
-                    } else {
-                        WindowAction("搜索窗口", HugeIcons.Search01) { searching = true }
-                        WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
-                    }
-                },
-            )
+                        },
+                        title = {
+                            when {
+                                selecting -> Text("已选 " + selected.size, maxLines = 1)
+                                else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
+                            }
+                        },
+                        actions = {
+                            if (selecting) {
+                                if (single != null) {
+                                    val flowing = single.config?.contextMode != ConversationContextMode.UNLIMITED
+                                    TextButton(enabled = !changing, onClick = { toggleMode(single) }) {
+                                        Text(if (flowing) "忆脉流动" else "无限制", maxLines = 1)
+                                    }
+                                }
+                                TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
+                                    Text(if (allSelected) "取消全选" else "全选")
+                                }
+                            } else {
+                                SoftwareVisualHost { RoundSearch("搜索窗口") { searching = true } }
+                                WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
+                            }
+                        },
+                    )
+                }
+            }
         },
         bottomBar = {
             if (selecting) {
