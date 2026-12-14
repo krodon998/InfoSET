@@ -184,6 +184,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
 import me.rerere.rikkahub.ui.pages.setting.SettingThemePage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
+import me.rerere.rikkahub.ui.pages.setting.SourceMigrationPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
@@ -1186,6 +1187,10 @@ class RouteActivity : ComponentActivity() {
                                 ObjectReferencePage(restoreOriginId = key.restoreOriginId)
                             }
 
+                            entry<Screen.SourceMigration> {
+                                SourceMigrationPage()
+                            }
+
                             entry<Screen.CrossAppRoute> { key ->
                                 CrossAppRoutePage(
                                     originId = key.originId,
@@ -1695,6 +1700,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data class ObjectReferences(val restoreOriginId: String? = null) : Screen
+
+    @Serializable
+    data object SourceMigration : Screen
 
     @Serializable
     data class CrossAppRoute(

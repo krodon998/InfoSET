@@ -43,6 +43,13 @@ private data class GitHubContentResponse(
     val encoding: String? = null,
 )
 
+@Serializable
+private data class GitHubBlobResponse(
+    val sha: String,
+    val content: String,
+    val encoding: String,
+)
+
 internal class GitHubHttpFailure(val status: Int) : IllegalStateException("GitHub HTTP $status")
 internal class GitHubTextUnavailable : IllegalStateException("GitHub file is not readable UTF-8 text")
 
@@ -50,6 +57,12 @@ data class GitHubTextFile(
     val path: String,
     val sha: String,
     val text: String,
+)
+
+data class GitHubBinaryFile(
+    val path: String,
+    val sha: String,
+    val bytes: ByteArray,
 )
 
 /**
@@ -216,6 +229,52 @@ class GitHubHomeGateway(
             .also { snapshot ->
                 homeRepository.updateRepositoryBinding(binding.copy(defaultBranch = snapshot.defaultBranch))
             }
+    }
+
+    suspend fun readFileBytes(
+        bindingId: String,
+        path: String,
+        ref: String? = null,
+    ): GitHubBinaryFile {
+        val binding = requireBinding(bindingId)
+        val scope = binding.scope
+        homeRepository.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, scope)
+        val controlledPath = binding.controlledPath(path)
+        val query = ref?.takeIf(String::isNotBlank)?.let { "?ref=" + encode(it) }.orEmpty()
+        val content = auditedRequest(
+            action = "GITHUB_FILE_READ_BYTES",
+            capability = DaddyCapability.GITHUB_REPOSITORY_READ,
+            binding = binding,
+            method = "GET",
+            url = apiUrl(binding) + "/contents/" + encodePath(controlledPath) + query,
+            targetSuffix = controlledPath,
+        ) { body -> JsonInstant.decodeFromString(GitHubContentResponse.serializer(), body) }
+        check(content.type == "file") { "GitHub source is not a regular file" }
+
+        fun decode(value: String, encoding: String): ByteArray {
+            check(encoding == "base64") { "GitHub blob encoding is unsupported" }
+            return try {
+                Base64.decode(value.replace("\n", ""), Base64.DEFAULT)
+            } catch (_: IllegalArgumentException) {
+                throw IllegalStateException("GitHub blob is not valid base64")
+            }
+        }
+
+        val bytes = if (content.encoding == "base64" && content.content != null) {
+            decode(content.content, content.encoding)
+        } else {
+            val blob = auditedRequest(
+                action = "GITHUB_BLOB_READ_BYTES",
+                capability = DaddyCapability.GITHUB_REPOSITORY_READ,
+                binding = binding,
+                method = "GET",
+                url = apiUrl(binding) + "/git/blobs/" + encode(content.sha),
+                targetSuffix = controlledPath,
+            ) { body -> JsonInstant.decodeFromString(GitHubBlobResponse.serializer(), body) }
+            check(blob.sha == content.sha) { "GitHub blob identity changed during read" }
+            decode(blob.content, blob.encoding)
+        }
+        return GitHubBinaryFile(content.path, content.sha, bytes)
     }
 
     suspend fun readTextFile(

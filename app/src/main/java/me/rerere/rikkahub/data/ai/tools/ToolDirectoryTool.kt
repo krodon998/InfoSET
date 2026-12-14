@@ -37,7 +37,8 @@ internal fun toolDirectoryCategory(name: String): String = when {
         "settings_runtime"
     name.startsWith("domain_") || name == "infoset_backup_scope" -> "backup_restore"
     name.startsWith("historical_") || name == "discover_history_sources" ||
-        name.endsWith("_historical_import") || name == "archive_import_attachment" ->
+        name.endsWith("_historical_import") || name == "archive_import_attachment" ||
+        name == "infoset_source_migration" ->
         "import_migration"
     name.startsWith("mcp__") -> "mcp"
     else -> "other"

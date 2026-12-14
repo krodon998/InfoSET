@@ -569,6 +569,12 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
+                            onClick = { navController.navigate(Screen.SourceMigration) },
+                            headlineContent = { Text("迁入 / 来源") },
+                            supportingContent = { Text("扫描来源、稳定对象身份、原始字节迁入、版本与冲突") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.Assistant) },
                             headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },

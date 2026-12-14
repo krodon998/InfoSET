@@ -57,7 +57,13 @@ enum class InfoSetBackupApp(
     WORKSPACE(
         "infoset.workspace",
         "工作区",
-        listOf("workspaces", "github_repository_binding"),
+        listOf(
+            "workspaces",
+            "github_repository_binding",
+            "source_object_registry",
+            "source_document_version",
+            "source_import_receipt",
+        ),
     ),
     HABITAT(
         "infoset.habitat",

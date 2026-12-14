@@ -29,6 +29,7 @@ import me.rerere.rikkahub.ui.pages.search.SearchVM
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationVM
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferenceVM
 import me.rerere.rikkahub.ui.pages.setting.SettingVM
+import me.rerere.rikkahub.ui.pages.setting.SourceMigrationVM
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerVM
 import me.rerere.rikkahub.ui.pages.software.MomentDetailVM
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomeVM
@@ -56,6 +57,7 @@ val viewModelModule = module {
     }
     viewModelOf(::ChatDrawerVM)
     viewModelOf(::SettingVM)
+    viewModelOf(::SourceMigrationVM)
     viewModelOf(::ObjectReferenceVM)
     viewModelOf(::CrossAppOperationVM)
     viewModelOf(::DebugVM)

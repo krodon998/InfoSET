@@ -25,6 +25,7 @@ import me.rerere.rikkahub.data.db.dao.MemoryUniverseDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
+import me.rerere.rikkahub.data.db.dao.SourceMigrationDAO
 import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAO
 import me.rerere.rikkahub.data.db.dao.SharedStateDAO
 import me.rerere.rikkahub.data.db.dao.TaskDAO
@@ -72,6 +73,9 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.NavigationOriginEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
+import me.rerere.rikkahub.data.db.entity.SourceDocumentVersionEntity
+import me.rerere.rikkahub.data.db.entity.SourceImportReceiptEntity
+import me.rerere.rikkahub.data.db.entity.SourceObjectEntity
 import me.rerere.rikkahub.data.db.entity.ReminderDeliveryEventEntity
 import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
@@ -87,7 +91,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 53
+const val APP_DATABASE_VERSION = 54
 
 @Database(
     entities = [
@@ -128,6 +132,9 @@ const val APP_DATABASE_VERSION = 53
         DynamicPostInteractionEntity::class,
         ObjectReferenceEdgeEntity::class,
         ObjectSourceStateEntity::class,
+        SourceObjectEntity::class,
+        SourceDocumentVersionEntity::class,
+        SourceImportReceiptEntity::class,
         CrossAppOperationEntity::class,
         CrossAppOperationAttemptEntity::class,
         CrossAppConfirmationEntity::class,
@@ -228,6 +235,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dynamicPostDao(): DynamicPostDAO
 
     abstract fun objectReferenceDao(): ObjectReferenceDAO
+
+    abstract fun sourceMigrationDao(): SourceMigrationDAO
 
     abstract fun crossAppOperationDao(): CrossAppOperationDAO
 

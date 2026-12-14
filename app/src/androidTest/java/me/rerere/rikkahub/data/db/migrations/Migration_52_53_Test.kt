@@ -4,6 +4,7 @@ import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import io.requery.android.database.sqlite.RequerySQLiteOpenHelperFactory
 import java.util.UUID
+import me.rerere.rikkahub.data.db.APP_DATABASE_VERSION
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import org.junit.Assert.assertEquals
@@ -147,7 +148,7 @@ class Migration_52_53_Test {
                 helper.createDatabase(name, version).close()
                 val room = AppDatabaseFactory.create(context, name)
                 try {
-                    assertEquals(53, room.openHelper.writableDatabase.version)
+                    assertEquals(APP_DATABASE_VERSION, room.openHelper.writableDatabase.version)
                 } finally {
                     room.close()
                 }
