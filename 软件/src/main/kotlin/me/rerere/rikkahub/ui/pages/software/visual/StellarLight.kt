@@ -56,12 +56,17 @@ internal fun DrawScope.observatoryWindow(win: Rect, floor: Float, time: Float, s
     val rim = lerp(lerp(Color(0xFF4C5F9E), Color(0xFFE1F4FF), day), Color(0xFFFFC18A), dawn)
     val source = lerp(Color(0xFF9DBFFF), Color(0xFFFFE2AA), day)
     val arc = ((time + .25f) % .5f) * 2f
-    val disc = Offset(win.left + win.width * (.13f + .74f * arc), win.bottom - win.height * (.28f + .48f * sin(arc * TAU * .5f)))
+    val disc = Offset(
+        win.left + win.width * (.13f + .74f * arc),
+        win.bottom - win.height * (.28f + .48f * sin(arc * TAU * .5f))
+    )
     clipRect(win.left, win.top, win.right, win.bottom) {
         drawRect(Brush.verticalGradient(listOf(top, rim), win.top, win.bottom), win.topLeft, win.size)
         if (rich) {
             for (k in 0..43) {
-                val at = win.topLeft + Offset(win.width * ((k * 73 + 3) % 107) / 107f, win.height * ((k * 19 + 7) % 71) / 71f)
+                val at =
+                    win.topLeft +
+                        Offset(win.width * ((k * 73 + 3) % 107) / 107f, win.height * ((k * 19 + 7) % 71) / 71f)
                 val alpha = (.51f + .39f * sin(seconds * 1.12f + k)) * (1f - day)
                 if (k % 11 == 0) {
                     fourStar(at, 2.5.dp.toPx(), Color.White, alpha)

@@ -78,7 +78,12 @@ fun Modifier.hairlineGlass(
     tint: Float = if (palette.night) .10f else .55f,
     elevation: Dp = 10.dp,
 ): Modifier = this
-    .shadow(elevation, shape, ambientColor = Color(0xFF12225A).copy(alpha = .22f), spotColor = Color(0xFF12225A).copy(alpha = .30f))
+    .shadow(
+        elevation,
+        shape,
+        ambientColor = Color(0xFF12225A).copy(alpha = .22f),
+        spotColor = Color(0xFF12225A).copy(alpha = .30f)
+    )
     .background(
         Brush.verticalGradient(
             listOf(
@@ -140,7 +145,12 @@ internal fun DrawScope.lensHighlights(at: Float, intensity: Float) {
 
 /** Thick sheet: must hide the text behind it. Opaque, with a hairline rim and a long soft shadow. */
 fun Modifier.thickSheet(shape: Shape, palette: InfosetPalette, elevation: Dp = 18.dp): Modifier = this
-    .shadow(elevation, shape, ambientColor = Color(0xFF12225A).copy(alpha = .18f), spotColor = Color(0xFF12225A).copy(alpha = .26f))
+    .shadow(
+        elevation,
+        shape,
+        ambientColor = Color(0xFF12225A).copy(alpha = .18f),
+        spotColor = Color(0xFF12225A).copy(alpha = .26f)
+    )
     .background(palette.sheet, shape)
     .border(.75.dp, palette.line, shape)
 

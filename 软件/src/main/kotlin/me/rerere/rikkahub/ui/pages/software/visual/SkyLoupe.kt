@@ -105,7 +105,9 @@ internal fun Modifier.skyLoupe(top: Float): Modifier {
         for (pass in 0..2) {
             val d = pass * 2.25.dp.toPx() * amount
             rim.reset()
-            rim.addRoundRect(RoundRect(start.x + d, start.y + d, x + half - d, y + high - d, CornerRadius(corner.x - d)))
+            rim.addRoundRect(
+                RoundRect(start.x + d, start.y + d, x + half - d, y + high - d, CornerRadius(corner.x - d))
+            )
             clipPath(rim) {
                 drawRect(p.base)
                 val zoom = 1f + amount * (.84f - .13f * pass)
