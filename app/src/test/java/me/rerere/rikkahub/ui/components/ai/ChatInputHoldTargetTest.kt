@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import me.rerere.rikkahub.ui.components.message.orbitFieldGeometry
+import me.rerere.rikkahub.ui.components.message.focus
 import androidx.compose.ui.geometry.Offset
 import me.rerere.rikkahub.ui.components.message.orbitSlots
 import me.rerere.rikkahub.ui.components.message.orbitSelection
@@ -196,18 +197,24 @@ class ChatInputHoldTargetTest {
         }
     }
 
-    @Test fun selectedProjectionAndMessageRemainClearOfAllButtons() {
-        for (density in listOf(1f, 2.75f, 3.5f)) for (height in listOf(475, 680, 822)) {
-            val w=352f*density
-            val h=height*density
-            for (y in listOf(.05f,.32f,.5f,.91f)) for (n in 7..10) {
-                val f=orbitFieldGeometry(Offset(w*.5f,y*h),w,h,density,n)
-                assertEquals(n,f.slots.size)
-                assertTrue(f.centre.y-f.radius>f.message)
-                assertTrue(f.centre.y+f.radius<f.label)
-                for(p in f.slots) {
-                    if(f.controlsBelow)assertTrue(p.y-f.label>48f*density)
-                    else assertTrue(f.message-p.y>48f*density)
+    @Test fun glassActionsSurroundThePressedBubbleAndAvoidItsText() {
+        for (d in listOf(1f,2.75f,3.5f)) for (width in listOf(340,395,452)) {
+            val w=width*d
+            val h=708*d
+            for (y in listOf(.20f,.51f,.86f)) for(n in 7..10) {
+                val pole=Offset(w*.44f,h*y)
+                val bubble=androidx.compose.ui.geometry.Rect(d*16,h*y-21*d,w*.77f,h*y+23*d)
+                val field=orbitFieldGeometry(pole,w,h,d,n,bubble)
+                assertEquals(n,field.slots.size)
+                assertEquals(field,orbitFieldGeometry(pole,w,h,d,n,bubble))
+                assertTrue(field.slots.any { it.y > pole.y })
+                assertTrue(field.slots.any { it.y < pole.y })
+                field.slots.forEachIndexed { index,p ->
+                    assertTrue(!bubble.inflate(d*27).contains(p))
+                    assertEquals(index,orbitSelection(p,field.slots,37*d))
+                    val caption=field.focus(index,d)
+                    assertTrue((caption-p).getDistance()>65*d)
+                    assertTrue(caption.x in 55*d .. (w-55*d))
                 }
             }
         }

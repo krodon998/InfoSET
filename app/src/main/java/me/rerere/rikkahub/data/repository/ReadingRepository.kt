@@ -7,6 +7,8 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -71,6 +73,52 @@ class ReadingRepository(
     // Historical quotes stay linked to their own version, including after a newer edition arrives.
     fun observeShelfNotes(actor: String): Flow<List<ReadingAnnotationEntity>> =
         dao.observeShelfNotes(INFOSET_USER_ACTOR_ID, actor, removedReadingGroupId(INFOSET_USER_ACTOR_ID))
+
+    /** Temporary seekable copy, restricted to the current locally registered PDF/EPUB version. */
+    internal suspend fun <T> withCoverFile(book: ReadingItemEntity, read: (File) -> T?): T? =
+        withContext(Dispatchers.IO) {
+            if (book.sourceKind !in setOf("pdf", "epub")) return@withContext null
+            // Avoid loading the whole document into a CursorWindow or a second JVM byte array.
+            val database = db.openHelper.readableDatabase
+            val query = """
+                SELECT substr(v.bytes, ?, 524288), v.byte_count, v.content_sha256
+                FROM source_document_version v JOIN reading_item b
+                  ON b.source_object_id=v.object_id AND b.document_version=v.document_version
+                WHERE b.reading_item_id=? AND v.object_id=? AND v.document_version=?
+                  AND v.source_kind=? AND b.source_kind=v.source_kind
+                  AND v.byte_count BETWEEN 1 AND 67108864 AND length(v.bytes)=v.byte_count
+            """.trimIndent()
+            val file = File.createTempFile("shelf-", "." + book.sourceKind, context.cacheDir)
+            try {
+                file.outputStream().buffered().use { out ->
+                    var offset = 0L
+                    var size = 0L
+                    var hash: String? = null
+                    do {
+                        currentCoroutineContext().ensureActive()
+                        val args = arrayOf<Any>(offset + 1, book.readingItemId, book.sourceObjectId,
+                            book.documentVersion, book.sourceKind)
+                        database.query(query, args).use { cursor ->
+                            if (!cursor.moveToFirst()) return@withContext null
+                            if (offset == 0L) {
+                                size = cursor.getLong(1)
+                                hash = cursor.getString(2)
+                            } else if (hash != cursor.getString(2) || size != cursor.getLong(1)) {
+                                return@withContext null
+                            }
+                            val chunk = cursor.getBlob(0)
+                            if (chunk.isEmpty()) return@withContext null
+                            out.write(chunk)
+                            offset += chunk.size
+                        }
+                    } while (offset < size)
+                }
+                currentCoroutineContext().ensureActive()
+                read(file)
+            } finally {
+                file.delete()
+            }
+        }
 
     /** Resolve only a shelf entry's registered original version. Never accept a path from the caller. */
     suspend fun pdfBytes(itemId: String, version: Int): ByteArray = withContext(Dispatchers.IO) {

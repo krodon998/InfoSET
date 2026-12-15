@@ -1,16 +1,14 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.*
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,25 +17,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -45,84 +37,41 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
-import me.rerere.rikkahub.ui.pages.software.visual.window as motionWindow
 
-/**
- * The dialog and picker occupy different windows. Measure on screen, never relative to either root.
- */
+/** The slot takes space from the message viewport. The draft and the chat stay interactive. */
 @Composable
 internal fun CompressionStage(
-    origin: Rect,
+    visible: Boolean,
     usage: Float?,
-    window: CompressionWindow,
+    window: () -> CompressionWindow,
     busy: Boolean,
+    modifier: Modifier = Modifier,
     onDismiss: () -> Unit,
     onConfirm: (String, Int) -> Unit,
 ) {
     val env = Infoset.env
     val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
-    val phase = remember { Animatable(if (still) 1f else 0f) }
-    var leaving by remember { mutableStateOf(false) }
-    var submitted by remember { mutableStateOf(false) }
-    val latestClose by rememberUpdatedState(onDismiss)
-    val start = remember { origin }
-    var panel by remember { mutableStateOf(Rect.Zero) }
-    LaunchedEffect(leaving, still) {
-        val end = if (leaving) 0f else 1f
-        if (still) phase.snapTo(end) else phase.animateTo(end, InfosetMotion.share(.001f))
-        if (leaving) latestClose()
-    }
-    fun close() {
-        if (!submitted) leaving = true
-    }
-    Dialog(
-        onDismissRequest = ::close,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    AnimatedVisibility(
+        visible,
+        modifier = modifier,
+        enter =
+            if (still) EnterTransition.None
+            else expandVertically(InfosetMotion.share(), expandFrom = Alignment.Bottom) + fadeIn(),
+        exit =
+            if (still) ExitTransition.None
+            else
+                shrinkVertically(InfosetMotion.cancel(), shrinkTowards = Alignment.Bottom) +
+                    fadeOut(),
     ) {
-        BoxWithConstraints(
-            Modifier.fillMaxSize().safeDrawingPadding().imePadding(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.matchParentSize()
-                    .clickable(interactionSource = null, indication = null, onClick = ::close)
-                    .clearAndSetSemantics {}
-            )
-            CompressionPanel(
-                usage,
-                window,
-                busy,
-                still,
-                Modifier.widthIn(max = 456.dp)
-                    .fillMaxWidth(.966f)
-                    .heightIn(max = maxHeight * .97f)
-                    .onGloballyPositioned { panel = Rect(it.positionOnScreen(), it.size.toSize()) }
-                    .graphicsLayer {
-                        val t = phase.value.coerceIn(0f, 1f)
-                        val anchored =
-                            !start.isEmpty &&
-                                start.topLeft.isFinite &&
-                                !panel.isEmpty &&
-                                panel.topLeft.isFinite
-                        val delta =
-                            if (anchored) start.center - panel.center else Offset(0f, 24.dp.toPx())
-                        val scale =
-                            if (anchored) (start.width / panel.width).coerceIn(.09f, .9f) else .94f
-                        scaleX = scale + (1f - scale) * t
-                        scaleY = scaleX
-                        translationX = delta.x * (1f - t)
-                        translationY = delta.y * (1f - t)
-                        alpha = motionWindow(t, 0f, .32f)
-                    },
-                onDismiss = ::close,
-                onConfirm = { prompt, n ->
-                    if (!leaving && !submitted && !busy && window.plan(n).enabled) {
-                        submitted = true
-                        onConfirm(prompt, n)
-                    }
-                },
-            )
-        }
+        CompressionPanel(
+            usage,
+            window(),
+            busy,
+            still,
+            Modifier.fillMaxWidth(),
+            onDismiss,
+            { note, keep -> if (visible) onConfirm(note, keep) },
+        )
     }
 }
 
@@ -136,7 +85,7 @@ internal fun CompressionPanel(
     onDismiss: () -> Unit,
     onConfirm: (String, Int) -> Unit,
 ) {
-    val glass = rememberPrismGlass(still)
+    val sheets = rememberPearl(still, false)
     val large = LocalDensity.current.fontScale > 1.26f
     var more by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf("") }
@@ -184,8 +133,11 @@ internal fun CompressionPanel(
         )
     val clock = rememberAmbientSeconds(paused = still || held)
     val load = usage?.takeIf { it.isFinite() && it >= 0f }?.let { "${(it*100).roundToInt()}%" }
-    val panelShape = RoundedCornerShape(34.dp)
+
+    val ink = MaterialTheme.colorScheme.onSurface
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
     val scroll = rememberScrollState()
+    var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(more) {
         if (more) {
             withFrameNanos {}
@@ -193,409 +145,309 @@ internal fun CompressionPanel(
         }
     }
     BoxWithConstraints(
-        modifier
-            .clip(panelShape)
-            .background(marine)
-            .border(.96.dp, opalEdge(), panelShape)
-            .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } }
-            .semantics { paneTitle = "压缩历史" }
-            .testTag("chat.compression.dialog")
+        modifier.semantics { paneTitle = "压缩历史" }.testTag("chat.compression.inline"),
+        contentAlignment = Alignment.Center,
     ) {
-        val short = maxHeight < 490.dp
         val skyHeight =
-            if (short) 144.dp
-            else
-                minOf(
-                    (maxHeight - if (large) 327.dp else 222.dp).coerceAtLeast(194.dp),
-                    maxWidth * 1.35f,
-                )
-        Column(Modifier.fillMaxWidth()) {
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(scroll),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(Modifier.fillMaxWidth()) {
-                    Canvas(
-                        Modifier.fillMaxWidth()
-                            .height(skyHeight)
-                            .clipToBounds()
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    Brush.verticalGradient(
-                                        0f to marine.copy(.78f),
-                                        .18f to Color.Transparent,
-                                        .74f to Color.Transparent,
-                                        1f to marine,
-                                    )
-                                )
-                            }
-                            .testTag("chat.compression.lens")
-                            .pointerInput(still) {
-                                val tracker = VelocityTracker()
-                                detectDragGestures(
-                                    onDragStart = {
-                                        glide?.cancel()
-                                        tracker.resetTracking()
-                                        held = true
-                                    },
-                                    onDragEnd = {
-                                        held = false
-                                        val velocity =
-                                            (tracker.calculateVelocity().x * 6.2831855f /
-                                                    size.width.coerceAtLeast(1))
-                                                .coerceIn(-8f, 8f)
-                                        if (!still)
-                                            glide =
-                                                scope.launch {
-                                                    animate(
-                                                        longitude,
-                                                        longitude + velocity * .105f,
-                                                        velocity,
-                                                        InfosetMotion.share(.001f),
-                                                    ) { v, _ ->
-                                                        longitude = v
-                                                    }
-                                                }
-                                    },
-                                    onDragCancel = { held = false },
-                                ) { change, delta ->
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    change.consume()
-                                    longitude =
-                                        (longitude +
-                                            delta.x / size.width.coerceAtLeast(1) * 6.2831855f) %
-                                            6.2831855f
-                                    pitch =
-                                        (pitch + delta.y / size.height.coerceAtLeast(1) * 2f)
-                                            .coerceIn(-1f, 1f)
-                                }
-                            }
-                    ) {
-                        archiveLens(
-                            clock.value,
-                            longitude,
-                            pitch,
-                            keepFraction,
-                            usage,
-                            if (still) 0f else drag * .65f,
-                            still,
-                            glass,
-                        )
-                    }
-
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 15.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "压缩历史",
-                            modifier = Modifier.weight(1f),
-                            fontWeight = FontWeight.Medium,
-                            fontSize = if (short) 16.sp else 21.sp,
-                            letterSpacing = .9.sp,
-                            color = Color.White,
-                        )
-                        if (load != null && !large)
-                            Text(
-                                "用量  $load",
-                                Modifier.prismatic(glass?.sky)
-                                    .padding(horizontal = 13.dp, vertical = 7.dp)
-                                    .semantics { contentDescription = "上次上下文用量 $load" },
-                                fontSize = 12.sp,
-                                color = glow,
-                            )
-                    }
-                }
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 19.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    if (large && load != null)
-                        Text("上次上下文用量  $load", fontSize = 13.sp, color = glow)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(
-                            Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                if (large) "留原文" else "保留最近消息",
-                                color = Color.White,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            if (warning == null && !large)
-                                Text(
-                                    "${plan.summarized} 条合成摘要",
-                                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                                    fontSize = 12.sp,
-                                    color = glow,
-                                )
-                        }
-                        Row(
-                            Modifier.prismatic(glass?.sky),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = { text = (keep - 1).coerceAtLeast(minKeep).toString() },
-                                enabled = keep > minKeep,
-                            ) {
-                                Text(
-                                    "−",
-                                    Modifier.semantics { contentDescription = "减少保留条数" },
-                                    fontSize = 22.sp,
-                                    color = if (keep > minKeep) Color.White else glow.copy(.41f),
-                                )
-                            }
-                            androidx.compose.foundation.text.BasicTextField(
-                                value = text,
-                                onValueChange = { v ->
-                                    if (v.length <= 8 && v.all { it in '0'..'9' }) text = v
+            minOf(
+                maxWidth * .78f,
+                (maxHeight - if (more) 184.dp else 104.dp).coerceIn(84.dp, 334.dp),
+            )
+        Column(
+            Modifier.widthIn(max = 532.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 15.dp)
+                .verticalScroll(scroll),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.fillMaxWidth()) {
+                Canvas(
+                    Modifier.fillMaxWidth()
+                        .height(skyHeight)
+                        .clipToBounds()
+                        .semantics { contentDescription = "拖动行星，转动星环" }
+                        .testTag("chat.compression.lens")
+                        .pointerInput(still) {
+                            val tracker = VelocityTracker()
+                            detectDragGestures(
+                                onDragStart = {
+                                    glide?.cancel()
+                                    tracker.resetTracking()
+                                    held = true
                                 },
-                                singleLine = true,
-                                modifier =
-                                    Modifier.width(if (large) 60.dp else 53.dp)
-                                        .padding(vertical = 9.dp)
-                                        .semantics { contentDescription = "原样保留的消息条数" },
-                                textStyle =
-                                    MaterialTheme.typography.titleMedium.copy(
-                                        textAlign = TextAlign.Center,
-                                        color = Color.White,
-                                        fontFamily = FontFamily.Monospace,
-                                    ),
-                                cursorBrush = SolidColor(glow),
-                                keyboardOptions =
-                                    KeyboardOptions(keyboardType = KeyboardType.Number),
-                            )
-                            IconButton(
-                                onClick = { text = (keep + 1).coerceAtMost(maxKeep).toString() },
-                                enabled = keep < maxKeep,
-                            ) {
-                                Text(
-                                    "＋",
-                                    Modifier.semantics { contentDescription = "增加保留条数" },
-                                    fontSize = 21.sp,
-                                    color = if (keep < maxKeep) Color.White else glow.copy(.41f),
-                                )
+                                onDragEnd = {
+                                    held = false
+                                    val velocity =
+                                        (tracker.calculateVelocity().x * 6.2831855f /
+                                                size.width.coerceAtLeast(1))
+                                            .coerceIn(-8f, 8f)
+                                    if (!still)
+                                        glide =
+                                            scope.launch {
+                                                animate(
+                                                    longitude,
+                                                    longitude + velocity * .105f,
+                                                    velocity,
+                                                    InfosetMotion.share(.001f),
+                                                ) { v, _ ->
+                                                    longitude = v
+                                                }
+                                            }
+                                },
+                                onDragCancel = { held = false },
+                            ) { change, delta ->
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                longitude =
+                                    (longitude +
+                                        delta.x / size.width.coerceAtLeast(1) * 6.2831855f) %
+                                        6.2831855f
+                                pitch =
+                                    (pitch + delta.y / size.height.coerceAtLeast(1) * 2f).coerceIn(
+                                        -1f,
+                                        1f,
+                                    )
                             }
                         }
-                    }
-                    Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-                        val cut = size.width * (1f - keepFraction)
-                        val h = size.height * .39f
-                        drawLine(
-                            Color(0xFF6995F4),
-                            Offset(0f, h),
-                            Offset(cut, h),
-                            1.6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            gild,
-                            Offset(cut, h),
-                            Offset(size.width, h),
-                            1.6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                        fourStar(Offset(cut, h), 4.2.dp.toPx(), Color.White, glow = gild)
-                    }
-                    val status = warning ?: if (window.requiredTail > 0) "待处理的工具保留原文" else null
-                    if (large && warning == null)
-                        Text(
-                            "摘要 ${plan.summarized} 条，原文 ${plan.kept} 条",
-                            color = glow,
-                            fontSize = 13.sp,
-                        )
-                    if (status != null)
-                        Text(
-                            status,
-                            color = if (warning != null) gild else glow,
-                            fontSize = 13.sp,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .clip(CircleShape)
-                            .clickable { more = !more }
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            if (note.isBlank()) "附加说明" else "编辑附加说明",
-                            Modifier.weight(1f),
-                            color = glow,
-                            fontSize = 14.sp,
-                        )
-                        Text(if (more) "收起  −" else "展开  ＋", color = glow, fontSize = 13.sp)
-                    }
-                    if (more) {
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = note,
-                            onValueChange = { note = it },
-                            modifier =
-                                Modifier.fillMaxWidth()
-                                    .prismatic(glass?.sky, radius = 20.dp)
-                                    .padding(14.dp)
-                                    .semantics { contentDescription = "指定要保留或关注的内容" },
-                            textStyle =
-                                MaterialTheme.typography.bodyMedium.copy(color = Color.White),
-                            cursorBrush = SolidColor(Color.White),
-                            maxLines = 4,
-                            minLines = 2,
-                            decorationBox = { inner ->
-                                if (note.isBlank())
-                                    Text("指定要保留或关注的内容", fontSize = 14.sp, color = glow.copy(.73f))
-                                inner()
-                            },
-                        )
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    Modifier.prismatic(glass?.sky)
-                        .clickable(onClick = onDismiss, role = Role.Button)
-                        .padding(horizontal = 22.dp)
-                        .heightIn(min = 50.dp),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("取消", color = Color.White, fontSize = 15.sp)
+                    pearl(
+                        pearlPhase(clock.value, longitude, pitch, drag, still),
+                        keepFraction,
+                        sheets,
+                        tint,
+                    )
                 }
                 Row(
-                    Modifier.weight(1f)
-                        .prismatic(glass?.sky, bright = warning == null)
-                        .clickable(enabled = warning == null, role = Role.Button) {
-                            onConfirm(note, window.rawTail(keep))
-                        }
-                        .heightIn(min = 50.dp)
-                        .testTag("chat.compression.confirm"),
-                    horizontalArrangement = Arrangement.Center,
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!large)
-                        Canvas(Modifier.size(22.dp)) {
-                            fourStar(center, size.width * .32f, Color.White, glow = glow)
-                        }
                     Text(
-                        "开始压缩",
-                        modifier = Modifier.padding(horizontal = 6.dp),
-                        fontSize = 16.sp,
-                        color = if (warning == null) Color.White else glow.copy(.58f),
-                        fontWeight = FontWeight.Medium,
+                        "压缩历史",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ink,
                     )
+                    if (load != null)
+                        Text(
+                            load,
+                            Modifier.semantics { contentDescription = "上次上下文用量 $load" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tint,
+                        )
+                }
+            }
+            if (more) {
+                BasicTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .semantics { contentDescription = "附加说明" },
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ink),
+                    cursorBrush = SolidColor(ink),
+                    maxLines = 4,
+                    minLines = 2,
+                    decorationBox = { inner ->
+                        if (note.isBlank())
+                            Text(
+                                "希望摘要保留的细节",
+                                color = tint,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        inner()
+                    },
+                )
+            }
+            val status = warning ?: if (window.requiredTail > 0) "待处理的工具保留原文" else null
+            if (status != null)
+                Text(
+                    status,
+                    color = if (warning == null) tint else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "摘要 ${plan.summarized} 条",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = tint,
+                )
+                Text(
+                    "保留最近 ${plan.kept} 条",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink,
+                )
+            }
+            Canvas(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(14.dp)) {
+                val cut = Offset(size.width * (1f - keepFraction), center.y)
+                drawLine(tint.copy(.38f), Offset(0f, center.y), cut, .83.dp.toPx())
+                drawLine(ink, cut, Offset(size.width, center.y), 1.5.dp.toPx())
+                fourStar(cut, 3.6.dp.toPx(), ink)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                OrbitAction(OrbitGlyph.Close, ink) { onDismiss() }
+                OrbitAction(
+                    OrbitGlyph.Note,
+                    if (more || note.isNotBlank()) MaterialTheme.colorScheme.primary else tint,
+                    active = more || note.isNotBlank(),
+                ) {
+                    more = !more
+                }
+                OrbitAction(OrbitGlyph.Minus, tint, keep > minKeep) {
+                    text = (keep - 1).coerceAtLeast(minKeep).toString()
+                }
+                BasicTextField(
+                    value = text,
+                    onValueChange = { v ->
+                        if (v.length <= 8 && v.all { it in '0'..'9' }) text = v
+                    },
+                    singleLine = true,
+                    modifier =
+                        Modifier.weight(1f).padding(vertical = 11.dp).semantics {
+                            contentDescription = "原样保留的消息条数"
+                        },
+                    textStyle =
+                        MaterialTheme.typography.titleMedium.copy(
+                            textAlign = TextAlign.Center,
+                            color = ink,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = if (large) 14.sp else 17.sp,
+                        ),
+                    cursorBrush = SolidColor(ink),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                OrbitAction(OrbitGlyph.Plus, tint, keep < maxKeep) {
+                    text = (keep + 1).coerceAtMost(maxKeep).toString()
+                }
+                Spacer(Modifier.width(8.dp))
+                OrbitAction(OrbitGlyph.Check, ink, warning == null && !submitted) {
+                    if (!submitted) {
+                        submitted = true
+                        onConfirm(note, window.rawTail(keep))
+                    }
                 }
             }
         }
     }
 }
 
-private val glow = Color(0xFFC0D8FF)
-private val gild = Color(0xFFFFDBA7)
-private val marine = Color(0xFF091633)
+private enum class OrbitGlyph(val label: String) {
+    Close("收起压缩历史"),
+    Note("附加说明"),
+    Minus("减少保留条数"),
+    Plus("增加保留条数"),
+    Check("开始压缩"),
+}
 
-private fun opalEdge() =
-    Brush.linearGradient(
-        0f to Color.White.copy(.69f),
-        .24f to glow.copy(.36f),
-        .55f to Color(0x404982DC),
-        .86f to Color(0x99CDDBFF),
-        1f to Color(0x44114597),
-    )
-
-private fun Modifier.prismatic(
-    sky: ImageBitmap?,
-    radius: Dp = 48.dp,
-    bright: Boolean = false,
-): Modifier {
-    val shape = RoundedCornerShape(radius)
-    return clip(shape)
-        .drawWithCache {
-            val h = size.height
-            val w = size.width
-            val border =
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(.21f), Color.Transparent, glow.copy(.08f))
+@Composable
+private fun OrbitAction(
+    glyph: OrbitGlyph,
+    ink: Color,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val confirm = glyph == OrbitGlyph.Check
+    val tone =
+        if (confirm) MaterialTheme.colorScheme.surface else ink.copy(if (enabled) 1f else .32f)
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier =
+            Modifier.size(48.dp)
+                .then(if (confirm) Modifier.testTag("chat.compression.confirm") else Modifier)
+                .semantics {
+                    contentDescription = glyph.label
+                    if (glyph == OrbitGlyph.Note) selected = active
+                },
+    ) {
+        Canvas(
+            Modifier.size(41.dp)
+                .then(
+                    if (confirm)
+                        Modifier.clip(CircleShape).background(ink.copy(if (enabled) 1f else .28f))
+                    else Modifier
                 )
-            val body =
-                if (bright)
-                    Brush.linearGradient(
-                        listOf(Color(0xFF327CE4), Color(0xFF354FB6), Color(0xFF5865C9))
-                    )
-                else
-                    Brush.linearGradient(
-                        listOf(Color(0xff263B65), Color(0xff15244A), Color(0xff1B2E54))
-                    )
-            val spot =
-                Brush.radialGradient(
-                    listOf(glow.copy(if (bright) .4f else .18f), Color.Transparent),
-                    Offset(w * .27f, h * 1.44f),
-                    h * 1.02f,
-                )
-            val ridge =
-                Brush.horizontalGradient(
-                    listOf(Color.Transparent, Color.White.copy(.54f), Color.Transparent),
-                    w * .08f,
-                    w * .72f,
-                )
-            // Sample the same nebula at a succession of tighter apertures.
-            // The inset bands bend the cloudy detail over the shoulder of the glass.
-            val apertures =
-                if (sky == null) emptyList()
-                else
-                    listOf(0f, .034f, .078f, .14f).map { fraction ->
-                        val inset = fraction * h
-                        val radiusPx = minOf(radius.toPx(), h / 2f, w / 2f)
-                        Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    Rect(inset, inset, w - inset, h - inset),
-                                    CornerRadius((radiusPx - inset).coerceAtLeast(0f)),
-                                )
-                            )
-                        }
-                    }
-            onDrawBehind {
-                drawRect(body)
-                if (sky != null) {
-                    apertures.forEachIndexed { i, path ->
-                        val zoom = 1.18f - .059f * i
-                        val projection =
-                            IntSize(
-                                (w * zoom).toInt().coerceAtLeast(1),
-                                (h * zoom).toInt().coerceAtLeast(1),
-                            )
-                        clipPath(path) {
-                            drawRect(body)
-                            drawImage(
-                                sky,
-                                srcOffset = IntOffset(0, sky.height / 4),
-                                srcSize = IntSize(sky.width, sky.height / 2),
-                                dstOffset =
-                                    IntOffset(
-                                        ((w - projection.width) * .5f).toInt(),
-                                        ((h - projection.height) * .5f).toInt(),
-                                    ),
-                                dstSize = projection,
-                                alpha = (.44f - .085f * i),
-                            )
-                        }
-                    }
-                }
-                drawRect(spot)
-                drawRect(border)
+        ) {
+            val d = size.width / 40f
+            fun line(a: Float, b: Float, c: Float, e: Float) {
                 drawLine(
-                    ridge,
-                    Offset(0f, .8.dp.toPx()),
-                    Offset(size.width, .8.dp.toPx()),
-                    1.dp.toPx(),
+                    tone,
+                    Offset(a * d, b * d),
+                    Offset(c * d, e * d),
+                    1.85f * d,
+                    cap = StrokeCap.Round,
                 )
             }
+            when (glyph) {
+                OrbitGlyph.Close -> {
+                    line(13f, 17f, 20f, 24f)
+                    line(20f, 24f, 27f, 17f)
+                }
+                OrbitGlyph.Note -> {
+                    rotate(39f, center) {
+                        drawRoundRect(
+                            tone,
+                            Offset(16.8f * d, 10.5f * d),
+                            Size(6.4f * d, 14.7f * d),
+                            CornerRadius(1.3f * d),
+                            style = Stroke(1.55f * d),
+                        )
+                        line(17f, 14f, 23f, 14f)
+                        line(17f, 25f, 20f, 30f)
+                        line(20f, 30f, 23f, 25f)
+                    }
+                    if (active) drawCircle(tone, 2.2f * d, Offset(29f * d, 28f * d))
+                }
+                OrbitGlyph.Plus,
+                OrbitGlyph.Minus -> {
+                    line(13f, 20f, 27f, 20f)
+                    if (glyph == OrbitGlyph.Plus) line(20f, 13f, 20f, 27f)
+                }
+                OrbitGlyph.Check -> {
+                    line(12f, 20f, 18f, 26f)
+                    line(18f, 26f, 28.5f, 14.5f)
+                }
+            }
         }
-        .border(.8.dp, opalEdge(), shape)
+    }
+}
+
+/** Keep the actual list composed while the composer retains its own IME and dock insets. */
+@Composable
+internal fun CompressionTimeline(
+    visible: Boolean,
+    insets: PaddingValues,
+    controls: @Composable (Modifier) -> Unit,
+    messages: @Composable (PaddingValues) -> Unit,
+) {
+    val env = Infoset.env
+    val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
+    val reveal by
+        animateFloatAsState(
+            if (visible) 1f else 0f,
+            if (still) snap() else if (visible) InfosetMotion.share() else InfosetMotion.cancel(),
+            label = "Composer clearance",
+        )
+    val top = insets.calculateTopPadding()
+    val bottom = insets.calculateBottomPadding()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val space = (maxHeight - top - bottom).coerceAtLeast(0.dp)
+        val limit = (space * .71f).coerceIn(minOf(224.dp, space), space)
+        Column(Modifier.fillMaxSize().padding(bottom = bottom * reveal)) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                messages(PaddingValues(top = top, bottom = bottom * (1f - reveal)))
+            }
+            controls(Modifier.fillMaxWidth().heightIn(max = limit))
+        }
+    }
 }

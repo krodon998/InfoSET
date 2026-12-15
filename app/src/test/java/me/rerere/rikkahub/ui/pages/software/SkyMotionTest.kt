@@ -110,7 +110,7 @@ class SkyMotionTest {
     }
 
     @Test
-    fun crystalKeepsDimensionsAndLightingThroughAReversedDrag() {
+    fun orbitIsRigidAndReversible() {
         val axis = OrreryPoint(.38f, -.27f, .82f)
         for (i in -55..55) {
             val a = i * .073f
@@ -141,5 +141,18 @@ class SkyMotionTest {
         assertTrue(ink(.12f) < ink(.25f))
         assertEquals(ink(.25f), ink(.30f), 0f)
         assertTrue(ink(.53f) > ink(.30f))
+    }
+
+    @Test
+    fun expelledMatterStartsInsideTheShadowAndReachesTheObserver() {
+        for (i in 0 until 106) {
+            val start = efflux(i, 0f)
+            assertEquals(0f, start.dot(start), 0f)
+            val forward = (0..120).map { efflux(i, it / 120f) }
+            assertEquals(forward, (120 downTo 0).map { efflux(i, it / 120f) }.reversed())
+            assertTrue(forward.last().z > 0f)
+            assertTrue(forward.last().scale() > 1f)
+            forward.zipWithNext().forEach { (a, b) -> assertTrue(a.dot(a) <= b.dot(b)) }
+        }
     }
 }

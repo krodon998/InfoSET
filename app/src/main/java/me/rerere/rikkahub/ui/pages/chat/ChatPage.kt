@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -92,6 +93,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
@@ -114,6 +116,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.joinCandidates
+import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -128,6 +131,10 @@ import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.ai.ChatInput
 import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
+import me.rerere.rikkahub.ui.components.ai.CompressionShortcut
+import me.rerere.rikkahub.ui.components.ai.CompressionStage
+import me.rerere.rikkahub.ui.components.ai.CompressionTimeline
+import me.rerere.rikkahub.ui.components.ai.CompressionWindow
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.StickerPickerSheet
@@ -549,29 +556,31 @@ fun ChatPage(
         }
     }
 
-    CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
-        ChatPageContent(
-            hideCurrentFromTimeline = hideCurrentFromTimeline,
-            archive = archive,
-            onOpenReplyReference = { pendingReply = it },
-            onStartVoiceMode = startVoiceMode,
-            inputState = inputState,
-            loadingJob = loadingJob,
-            processingStatus = processingStatus,
-            activeRequestModel = activeRequestModel,
-            setting = setting,
-            conversation = conversation,
-            navController = navController,
-            vm = vm,
-            chatListState = chatListState,
-            assistant = assistant,
-            currentChatModel = currentChatModel,
-            errors = errors,
-            focusMessageId = messageId,
-            focusPartId = partId,
-            onDismissError = { vm.dismissError(it) },
-            onClearAllErrors = { vm.clearAllErrors() },
-        )
+    me.rerere.rikkahub.ui.components.message.OrbitHost(systemReducedMotion()) {
+        CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
+            ChatPageContent(
+                hideCurrentFromTimeline = hideCurrentFromTimeline,
+                archive = archive,
+                onOpenReplyReference = { pendingReply = it },
+                onStartVoiceMode = startVoiceMode,
+                inputState = inputState,
+                loadingJob = loadingJob,
+                processingStatus = processingStatus,
+                activeRequestModel = activeRequestModel,
+                setting = setting,
+                conversation = conversation,
+                navController = navController,
+                vm = vm,
+                chatListState = chatListState,
+                assistant = assistant,
+                currentChatModel = currentChatModel,
+                errors = errors,
+                focusMessageId = messageId,
+                focusPartId = partId,
+                onDismissError = { vm.dismissError(it) },
+                onClearAllErrors = { vm.clearAllErrors() },
+            )
+        }
     }
 }
 
@@ -654,6 +663,17 @@ private fun ChatPageContent(
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
+    val canCompress = assistant.contextMessageLimit <= 0 && LocalChatBranchUi.current.archivedInto == null
+    var compressionOpen by remember(conversation.id, canCompress) { mutableStateOf(false) }
+    val used = remember(conversation.messageNodes, currentChatModel?.contextLength, canCompress) {
+        val length = currentChatModel?.contextLength?.takeIf { it > 0 }
+        if (canCompress && length != null) conversation.lastContextTokens()?.toFloat()?.div(length) else null
+    }
+    fun setCompression(open: Boolean) {
+        leaveComposer()
+        compressionOpen = canCompress && open
+    }
+    BackHandler(enabled = compressionOpen && !showFilesSheet) { setCompression(false) }
     var showStickersSheet by remember { mutableStateOf(false) }
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
         inputState = inputState,
@@ -774,6 +794,9 @@ private fun ChatPageContent(
                     assistant = assistant,
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
+                    compressionShortcut = {
+                        if (canCompress) CompressionShortcut(used, compressionOpen) { setCompression(!compressionOpen) }
+                    },
                     loading = loadingJob != null,
                     processingStatus = processingStatus,
                     activeRequestModel = activeRequestModel,
@@ -967,181 +990,205 @@ private fun ChatPageContent(
                 LocalBubbleBackdrop provides bubbleSource,
                 LocalChatQuestionnaireHandler provides questionnaireHandler,
             ) {
-                ChatList(
-                    archive = archive,
-                    assistant = assistant,
-                    innerPadding = innerPadding,
-                    conversation = if (hideCurrentFromTimeline) {
-                        conversation.copy(
-                            messageNodes = emptyList()
-                        )
-                    } else {
-                        conversation
-                    },
-                    state = chatListState,
-                    restoreHistory = vm.readingPosition.message != null || focusMessageId != null,
-                    selectionState = selectionState,
-                    loading = loadingJob != null,
-                    compressing = sessionActivity == SessionActivity.Compressing,
-                    processingStatus = processingStatus,
-                    settings = setting,
-                    hazeState = hazeState,
-                    errors = errors,
-                    focusMessageId = focusMessageId,
-                    focusPartId = focusPartId,
-                    onDismissError = onDismissError,
-                    onClearAllErrors = onClearAllErrors,
-                    onRegenerate = {
-                        vm.regenerateAtMessage(it)
-                    },
-                    onCorrectText = vm::correctTextPart,
-                    onEdit = { editTarget = conversation.id to it },
-                    onForkMessage = { message, throughPartId ->
-                        scope.launch {
-                            val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
-                            navigateToChatPage(navController, chatId = fork.id)
+                CompressionTimeline(
+                    visible = compressionOpen,
+                    insets = innerPadding,
+                    controls = { slot ->
+                        val range = remember(conversation.messageNodes) {
+                            lazy(LazyThreadSafetyMode.NONE) { compressionRange(conversation) }
                         }
-                    },
-                    onDelete = {
-                        if (loadingJob != null) {
-                            vm.showDeleteBlockedWhileGeneratingError()
-                        } else {
-                            lifecycleTarget = conversation.id to it
-                        }
-                    },
-                    onHideSelected = { messages ->
-                        if (loadingJob != null) {
-                            vm.showDeleteBlockedWhileGeneratingError()
-                        } else {
-                            vm.hideMessages(messages)
-                        }
-                    },
-                    onDeleteSelected = { messages ->
-                        if (loadingJob != null) {
-                            vm.showDeleteBlockedWhileGeneratingError()
-                        } else {
-                            vm.permanentlyDeleteMessages(messages)
-                        }
-                    },
-                    onRestoreHidden = vm::restoreHiddenMessage,
-                    onBubbleVisibility = vm::setBubbleHidden,
-                    onReply = { message, partIndex, segmentIndex ->
-                        val speaker = when (message.role) {
-                            me.rerere.ai.core.MessageRole.USER -> setting.displaySetting.userNickname.ifBlank { "自己" }
-                            else -> assistant.name.ifBlank { currentChatModel?.displayName ?: "助手" }
-                        }
-                        inputState.replyReference = UIMessageAnnotation.ReplyReference(
-                            targetMessageId = message.id,
-                            targetPartId = partIndex?.let(message::partIdAt),
-                            targetPartIndex = partIndex,
-                            targetSegmentIndex = segmentIndex,
-                            scope = if (partIndex != null || segmentIndex != null) {
-                                me.rerere.ai.ui.ReplyScope.SELECTION
-                            } else {
-                                me.rerere.ai.ui.ReplyScope.WHOLE
+                        CompressionStage(
+                            visible = compressionOpen,
+                            usage = used,
+                            window = { range.value },
+                            busy = loadingJob != null,
+                            modifier = slot,
+                            onDismiss = { setCompression(false) },
+                            onConfirm = { prompt, keep ->
+                                if (compressionOpen && loadingJob == null) {
+                                    setCompression(false)
+                                    vm.handleCompressContext(prompt, keep)
+                                }
                             },
-                            targetRole = message.role,
-                            speakerSnapshot = speaker,
-                            previewSnapshot = message.replyPreview(
-                                partIndex,
-                                segmentIndex,
-                                mode = setting.displaySetting.assistantMessageBreakMode,
-                                maxSegments = setting.displaySetting.messageBreakMaxSegments,
-                                streaming = loadingJob != null &&
-                                    conversation.messageNodes.lastOrNull()?.currentMessage?.id == message.id,
-                            ),
                         )
                     },
-                    onOpenReplyReference = onOpenReplyReference,
-                    onUpdateMessage = { newNode ->
-                        vm.selectMessageNode(newNode.id, newNode.selectIndex)
-                    },
-                    onClickSuggestion = { suggestion ->
-                        inputState.editingMessage = null
-                        inputState.setMessageText(suggestion)
-                    },
-                    onTranslate = { message, locale ->
-                        vm.translateMessage(message, locale)
-                    },
-                    onClearTranslation = { message ->
-                        vm.clearTranslationField(message.id)
-                    },
-                    onToggleReaction = { node, targetPartId, segmentIndex, emoji ->
-                        vm.toggleMessageReaction(
-                            nodeId = node.id,
-                            messageId = node.currentMessage.id,
-                            partId = targetPartId,
-                            segmentIndex = segmentIndex,
-                            actorId = INFOSET_USER_ACTOR_ID,
-                            actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
-                            emoji = emoji,
-                        )
-                    },
-                    onTapAssistant = {
-                        vm.handleTap(
-                            senderLabel = setting.displaySetting.userNickname.ifBlank { "我" },
-                            targetLabel = assistant.name.ifBlank { "Aire" },
-                            senderId = INFOSET_USER_ACTOR_ID,
-                            targetId = assistant.id.toString(),
-                        )
-                    },
-                    onToolApproval = { toolCallId, approved, reason ->
-                        vm.handleToolApproval(toolCallId, approved, reason, conversation.currentMessages.lastOrNull()?.id)
-                    },
-                    onToolAnswer = { toolCallId, answer ->
-                        vm.handleToolAnswer(toolCallId, answer, conversation.currentMessages.lastOrNull()?.id)
-                    },
-                    onToggleFavorite = { node ->
-                        vm.toggleMessageFavorite(node)
-                    },
-                    onTimelineRegenerate = { sourceWindow, message ->
-                        vm.regenerateAtMessage(message, conversationId = sourceWindow)
-                    },
-                    onTimelineEdit = { sourceWindow, message ->
-                        editTarget = sourceWindow to message
-                    },
-                    onTimelineFork = { sourceWindow, message, throughPartId ->
-                        scope.launch {
-                            val fork = vm.forkMessage(
-                                message = message,
-                                throughPartId = throughPartId,
+                ) { timelineInsets ->
+                    ChatList(
+                        archive = archive,
+                        assistant = assistant,
+                        innerPadding = timelineInsets,
+                        conversation = if (hideCurrentFromTimeline) {
+                            conversation.copy(
+                                messageNodes = emptyList()
+                            )
+                        } else {
+                            conversation
+                        },
+                        state = chatListState,
+                        restoreHistory = vm.readingPosition.message != null || focusMessageId != null,
+                        selectionState = selectionState,
+                        loading = loadingJob != null,
+                        compressing = sessionActivity == SessionActivity.Compressing,
+                        processingStatus = processingStatus,
+                        settings = setting,
+                        hazeState = hazeState,
+                        errors = errors,
+                        focusMessageId = focusMessageId,
+                        focusPartId = focusPartId,
+                        onDismissError = onDismissError,
+                        onClearAllErrors = onClearAllErrors,
+                        onRegenerate = {
+                            vm.regenerateAtMessage(it)
+                        },
+                        onCorrectText = vm::correctTextPart,
+                        onEdit = { editTarget = conversation.id to it },
+                        onForkMessage = { message, throughPartId ->
+                            scope.launch {
+                                val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
+                                navigateToChatPage(navController, chatId = fork.id)
+                            }
+                        },
+                        onDelete = {
+                            if (loadingJob != null) {
+                                vm.showDeleteBlockedWhileGeneratingError()
+                            } else {
+                                lifecycleTarget = conversation.id to it
+                            }
+                        },
+                        onHideSelected = { messages ->
+                            if (loadingJob != null) {
+                                vm.showDeleteBlockedWhileGeneratingError()
+                            } else {
+                                vm.hideMessages(messages)
+                            }
+                        },
+                        onDeleteSelected = { messages ->
+                            if (loadingJob != null) {
+                                vm.showDeleteBlockedWhileGeneratingError()
+                            } else {
+                                vm.permanentlyDeleteMessages(messages)
+                            }
+                        },
+                        onRestoreHidden = vm::restoreHiddenMessage,
+                        onBubbleVisibility = vm::setBubbleHidden,
+                        onReply = { message, partIndex, segmentIndex ->
+                            val speaker = when (message.role) {
+                                me.rerere.ai.core.MessageRole.USER -> setting.displaySetting.userNickname.ifBlank { "自己" }
+                                else -> assistant.name.ifBlank { currentChatModel?.displayName ?: "助手" }
+                            }
+                            inputState.replyReference = UIMessageAnnotation.ReplyReference(
+                                targetMessageId = message.id,
+                                targetPartId = partIndex?.let(message::partIdAt),
+                                targetPartIndex = partIndex,
+                                targetSegmentIndex = segmentIndex,
+                                scope = if (partIndex != null || segmentIndex != null) {
+                                    me.rerere.ai.ui.ReplyScope.SELECTION
+                                } else {
+                                    me.rerere.ai.ui.ReplyScope.WHOLE
+                                },
+                                targetRole = message.role,
+                                speakerSnapshot = speaker,
+                                previewSnapshot = message.replyPreview(
+                                    partIndex,
+                                    segmentIndex,
+                                    mode = setting.displaySetting.assistantMessageBreakMode,
+                                    maxSegments = setting.displaySetting.messageBreakMaxSegments,
+                                    streaming = loadingJob != null &&
+                                        conversation.messageNodes.lastOrNull()?.currentMessage?.id == message.id,
+                                ),
+                            )
+                        },
+                        onOpenReplyReference = onOpenReplyReference,
+                        onUpdateMessage = { newNode ->
+                            vm.selectMessageNode(newNode.id, newNode.selectIndex)
+                        },
+                        onClickSuggestion = { suggestion ->
+                            inputState.editingMessage = null
+                            inputState.setMessageText(suggestion)
+                        },
+                        onTranslate = { message, locale ->
+                            vm.translateMessage(message, locale)
+                        },
+                        onClearTranslation = { message ->
+                            vm.clearTranslationField(message.id)
+                        },
+                        onToggleReaction = { node, targetPartId, segmentIndex, emoji ->
+                            vm.toggleMessageReaction(
+                                nodeId = node.id,
+                                messageId = node.currentMessage.id,
+                                partId = targetPartId,
+                                segmentIndex = segmentIndex,
+                                actorId = INFOSET_USER_ACTOR_ID,
+                                actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                                emoji = emoji,
+                            )
+                        },
+                        onTapAssistant = {
+                            vm.handleTap(
+                                senderLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                                targetLabel = assistant.name.ifBlank { "Aire" },
+                                senderId = INFOSET_USER_ACTOR_ID,
+                                targetId = assistant.id.toString(),
+                            )
+                        },
+                        onToolApproval = { toolCallId, approved, reason ->
+                            vm.handleToolApproval(toolCallId, approved, reason, conversation.currentMessages.lastOrNull()?.id)
+                        },
+                        onToolAnswer = { toolCallId, answer ->
+                            vm.handleToolAnswer(toolCallId, answer, conversation.currentMessages.lastOrNull()?.id)
+                        },
+                        onToggleFavorite = { node ->
+                            vm.toggleMessageFavorite(node)
+                        },
+                        onTimelineRegenerate = { sourceWindow, message ->
+                            vm.regenerateAtMessage(message, conversationId = sourceWindow)
+                        },
+                        onTimelineEdit = { sourceWindow, message ->
+                            editTarget = sourceWindow to message
+                        },
+                        onTimelineFork = { sourceWindow, message, throughPartId ->
+                            scope.launch {
+                                val fork = vm.forkMessage(
+                                    message = message,
+                                    throughPartId = throughPartId,
+                                    conversationId = sourceWindow,
+                                )
+                                navigateToChatPage(navController, chatId = fork.id)
+                            }
+                        },
+                        onTimelineDelete = { sourceWindow, message ->
+                            lifecycleTarget = sourceWindow to message
+                        },
+                        onTimelineHideSelected = { groups ->
+                            groups.forEach { (sourceWindow, messages) ->
+                                vm.hideMessages(messages, conversationId = sourceWindow)
+                            }
+                        },
+                        onTimelineDeleteSelected = { groups ->
+                            groups.forEach { (sourceWindow, messages) ->
+                                vm.permanentlyDeleteMessages(messages, conversationId = sourceWindow)
+                            }
+                        },
+                        onTimelineToggleFavorite = { sourceWindow, node ->
+                            vm.toggleMessageFavorite(node, conversationId = sourceWindow)
+                        },
+                        onTimelineToggleReaction = { sourceWindow, node, targetPartId, segmentIndex, emoji ->
+                            vm.toggleMessageReaction(
+                                nodeId = node.id,
+                                messageId = node.currentMessage.id,
+                                partId = targetPartId,
+                                segmentIndex = segmentIndex,
+                                actorId = INFOSET_USER_ACTOR_ID,
+                                actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                                emoji = emoji,
                                 conversationId = sourceWindow,
                             )
-                            navigateToChatPage(navController, chatId = fork.id)
-                        }
-                    },
-                    onTimelineDelete = { sourceWindow, message ->
-                        lifecycleTarget = sourceWindow to message
-                    },
-                    onTimelineHideSelected = { groups ->
-                        groups.forEach { (sourceWindow, messages) ->
-                            vm.hideMessages(messages, conversationId = sourceWindow)
-                        }
-                    },
-                    onTimelineDeleteSelected = { groups ->
-                        groups.forEach { (sourceWindow, messages) ->
-                            vm.permanentlyDeleteMessages(messages, conversationId = sourceWindow)
-                        }
-                    },
-                    onTimelineToggleFavorite = { sourceWindow, node ->
-                        vm.toggleMessageFavorite(node, conversationId = sourceWindow)
-                    },
-                    onTimelineToggleReaction = { sourceWindow, node, targetPartId, segmentIndex, emoji ->
-                        vm.toggleMessageReaction(
-                            nodeId = node.id,
-                            messageId = node.currentMessage.id,
-                            partId = targetPartId,
-                            segmentIndex = segmentIndex,
-                            actorId = INFOSET_USER_ACTOR_ID,
-                            actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
-                            emoji = emoji,
-                            conversationId = sourceWindow,
-                        )
-                    },
-                    onConversationSystemPromptChange = { newPrompt ->
-                        vm.updateConversationSystemPrompt(newPrompt)
-                    },
-                )
+                        },
+                        onConversationSystemPromptChange = { newPrompt ->
+                            vm.updateConversationSystemPrompt(newPrompt)
+                        },
+                    )
+                }
                 val failedHistoryAnchor = vm.failedHistoryPage
                 val pagingHistoryFailed = archive?.loadState?.let { state ->
                     state.refresh is androidx.paging.LoadState.Error ||
@@ -1169,7 +1216,7 @@ private fun ChatPageContent(
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(
-                compressionBusy = loadingJob != null,
+                onOpenCompression = { setCompression(true) },
                 inputState = inputState,
                 setting = setting,
                 conversation = conversation,
@@ -1203,9 +1250,20 @@ private fun ChatPageContent(
     }
 }
 
+private fun compressionRange(conversation: Conversation): CompressionWindow {
+    val nodes = conversation.messageNodes
+    val start = nodes.indexOfLast { it.currentMessage.isContextCheckpoint } + 1
+    val tail = nodes.subList(start, nodes.size)
+    val pending = tail.indexOfFirst { node ->
+        node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
+    }
+    val omitted = tail.indices.filter { tail[it].currentMessage.isPermanentlyDeleted }.toIntArray()
+    return CompressionWindow(tail.size, pending, omitted)
+}
+
 @Composable
 private fun ChatFilesPickerSheet(
-    compressionBusy: Boolean,
+    onOpenCompression: () -> Unit,
     inputState: ChatInputState,
     setting: Settings,
     conversation: Conversation,
@@ -1220,12 +1278,6 @@ private fun ChatFilesPickerSheet(
     val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var showCompressDialog by remember { mutableStateOf(false) }
-
-    fun dismissAll() {
-        showCompressDialog = false
-        onDismiss()
-    }
 
     val filesSheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -1233,7 +1285,7 @@ private fun ChatFilesPickerSheet(
     )
     ModalBottomSheet(
         sheetState = filesSheetState,
-        onDismissRequest = { dismissAll() },
+        onDismissRequest = onDismiss,
     ) {
         FilesPicker(
             conversation = conversation,
@@ -1241,7 +1293,7 @@ private fun ChatFilesPickerSheet(
             assistant = assistant,
             chatModel = chatModel,
             mcpManager = vm.mcpManager,
-            onCompressContext = vm::handleCompressContext,
+            onOpenCompression = onOpenCompression,
             onUpdateAssistant = vm::updateAssistant,
             onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
             onUpdateSearchMode = { mode ->
@@ -1253,10 +1305,7 @@ private fun ChatFilesPickerSheet(
             onUpdateSearchService = { index ->
                 vm.updateSettings { it.copy(searchServiceSelected = index) }
             },
-            compressionBusy = compressionBusy,
-            showCompressDialog = showCompressDialog,
-            onShowCompressDialogChange = { showCompressDialog = it },
-            onDismiss = { dismissAll() },
+            onDismiss = onDismiss,
             onTakePic = attachmentPickerActions.onTakePicture,
             onPickImage = attachmentPickerActions.onPickImage,
             onPickVideo = attachmentPickerActions.onPickVideo,
@@ -1269,7 +1318,7 @@ private fun ChatFilesPickerSheet(
                 voiceState.phase == VoicePhase.Off
             ) {
                 {
-                    dismissAll()
+                    onDismiss()
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
                     onStartVoiceMode()
@@ -1287,6 +1336,7 @@ private fun TopBar(
     assistant: Assistant,
     hazeState: HazeState,
     showCapsuleBackground: Boolean,
+    compressionShortcut: @Composable () -> Unit,
     loading: Boolean,
     processingStatus: String?,
     activeRequestModel: ActiveChatRequestModel?,
@@ -1383,6 +1433,7 @@ private fun TopBar(
                 showBackground = showCapsuleBackground,
                 modifier = Modifier.padding(start = 4.dp, end = 8.dp),
             ) {
+                compressionShortcut()
                 IconButton(
                     onClick = onOpenSettings,
                 ) {

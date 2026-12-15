@@ -3,7 +3,6 @@ package me.rerere.rikkahub.ui.components.message
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -14,18 +13,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.center
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -38,12 +38,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -138,170 +135,21 @@ internal fun orbitSelection(point: Offset, nodes: List<Offset>, tolerance: Float
         .minByOrNull { (nodes[it] - point).getDistanceSquared() }
         ?.takeIf { (nodes[it] - point).getDistance() <= tolerance }
 
-private object WindowOrigin : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ) = IntOffset.Zero
-}
-
-// Work in physical pixels throughout. Only the satellites move when an arc meets a window edge.
-internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: Int): List<Offset> =
-    orbitFieldGeometry(pole, w, h, unit, count).slots
-
-internal fun shortOrbitSlots(
-    pole: Offset,
-    w: Float,
-    h: Float,
-    unit: Float,
-    count: Int,
-): List<Offset> {
-    if (count <= 0) return emptyList()
-    val step = .06544985f
-    val result = ArrayList<Offset>(count)
-    val first =
-        if (pole.x in (w * .3f)..(w * .7f) && pole.y in (h * .3f)..(h * .7f)) {
-            -1.5707964f
-        } else {
-            kotlin.math.atan2(h * .5f - pole.y, w * .5f - pole.x)
-        }
-    val inset = 36f * unit
-    val gap = 66f * unit
-    for (ring in 0..6) {
-        val radius = (86f + 68f * ring) * unit
-        val candidates =
-            (0 until 96).mapNotNull { i ->
-                val angle = first + step * (i + .5f * (ring % 2))
-                val at = pole + Offset(cos(angle), sin(angle)) * radius
-                at.takeIf { it.x in inset..(w - inset) && it.y in (52f * unit)..(h - 52f * unit) }
-            }
-        val occupied = mutableListOf<Offset>()
-        val limit = if (ring == 0) 4 else count
-        while (occupied.size < limit && result.size < count) {
-            val next =
-                if (occupied.isEmpty()) candidates.firstOrNull()
-                else
-                    candidates.maxByOrNull { at ->
-                        occupied.minOf { (at - it).getDistanceSquared() }
-                    }
-            if (next == null || occupied.any { (it - next).getDistanceSquared() < gap * gap }) break
-            occupied.add(next)
-            result.add(next)
-        }
-        if (result.size == count) return result
-    }
-    // Short landscape / multi-window popup. Keep the action count even with a very short viewport.
-    val marginX = minOf(inset, w * .17f)
-    val marginY = minOf(52f * unit, h * .22f)
-    val columns =
-        (2..count + 1).maxBy { cols ->
-            val rows = count / cols + 1
-            minOf((w - 2f * marginX) / (cols - 1), (h - 2f * marginY) / (rows - 1).coerceAtLeast(1))
-        }
-    val rows = count / columns + 1
-    return List(columns * rows) { i ->
-            val x = marginX + (w - 2f * marginX) * (i % columns) / (columns - 1)
-            val y =
-                if (rows == 1) h / 2f else marginY + (h - 2f * marginY) * (i / columns) / (rows - 1)
-            Offset(x, y)
-        }
-        .sortedByDescending { (it - pole).getDistanceSquared() }
-        .take(count)
-        .sortedBy { (it - pole).getDistanceSquared() }
-}
-
-private fun DrawScope.orbitFinish(
-    kind: OrbitEffect,
-    at: Offset,
-    pole: Offset,
-    ink: Color,
-    progress: Float,
-) {
-    val t = progress.coerceIn(0f, 1f)
-    val fade = 1f - t
-    val r = 54.dp.toPx()
-    val line = 1.6.dp.toPx()
-    val gold = Color(0xFFFFCC82)
-    fun wave(center: Offset, size: Float, color: Color = ink) {
-        drawCircle(color, r * size, center, alpha = fade, style = Stroke(line))
-    }
-    fun comet(from: Offset, to: Offset, color: Color) {
-        val tip = from + (to - from) * t
-        drawLine(color, tip, from + (to - from) * (t - .38f).coerceAtLeast(0f), line, alpha = fade)
-        fourStar(tip, r * .25f, color, fade)
-    }
-    when (kind) {
-        OrbitEffect.Copy ->
-            for (sign in listOf(-1, 1)) {
-                wave(at + Offset(1f, -.45f) * (sign * r * t), .52f, if (sign == 1) ink else gold)
-            }
-        OrbitEffect.Quote -> comet(at, pole, ink)
-        OrbitEffect.React ->
-            for (i in 0..7) {
-                comet(at, at + Offset(cos(i * .7854f), sin(i * .7854f)) * r, gold)
-            }
-        OrbitEffect.Save -> {
-            fourStar(at, r * (.22f + .85f * sin(3.14159f * t)), gold, fade)
-            wave(at, .9f * fade, gold)
-        }
-        OrbitEffect.Translate ->
-            for (i in 0..2) {
-                val c = listOf(Color(0xFF5AB9E1), gold, Color(0xFF9575DB))[i]
-                comet(at - Offset(r * .65f, 0f), at + Offset(r, (i - 1) * r * .66f), c)
-            }
-        OrbitEffect.Renew ->
-            for (i in 0..1) {
-                drawArc(
-                    ink,
-                    i * 180f + t * 320f,
-                    145f,
-                    false,
-                    at - Offset(r, r) * .68f,
-                    Size(r * 1.36f, r * 1.36f),
-                    alpha = fade,
-                    style = Stroke(line, cap = StrokeCap.Round),
-                )
-            }
-        OrbitEffect.Fork ->
-            for (sign in listOf(-1, 1)) {
-                comet(at + Offset(0f, r * .4f), at + Offset(sign * r, -r), ink)
-            }
-        OrbitEffect.Edit -> comet(at + Offset(-r, r * .65f), at + Offset(r, -r * .65f), gold)
-        OrbitEffect.Select ->
-            for (i in 0..3) {
-                wave(at + Offset(cos(i * 1.57f), sin(i * 1.57f)) * (r * t), .22f)
-            }
-        OrbitEffect.Remove -> {
-            drawCircle(ink, r * .5f * fade, at, alpha = fade)
-            wave(at, fade)
-        }
-    }
-}
-
 @Composable
-internal fun OrbitMenu(
-    core: OrbitAction,
-    satellites: List<OrbitAction>,
-    delete: OrbitAction,
+internal fun OrbitInteraction(
+    current: List<OrbitAction>,
     dismiss: () -> Unit,
     contact: OrbitContact?,
-    excerpt: String,
+    bounds: OrbitBounds?,
+    page: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    still: Boolean,
 ) {
-    val still =
-        Infoset.env.reducedMotion ||
-            Infoset.env.lowGpu ||
-            Infoset.env.thermalSevere ||
-            !Infoset.env.active
+    val items = remember(contact) { current }
     val clock = rememberAmbientSeconds(paused = still)
     val opening = remember { Animatable(if (still) 1f else 0f) }
     val burst = remember { Animatable(0f) }
     var chosen by remember { mutableStateOf<Int?>(null) }
     // Keep positions and action identity stable while the pending message streams.
-    val items =
-        remember(contact) { listOf(core) + satellites.sortedBy { it.effect.ordinal } + delete }
-    val current = listOf(core) + satellites + delete
     val count = items.size
     val haptic = LocalHapticFeedback.current
     val pending by rememberUpdatedState(current)
@@ -309,14 +157,14 @@ internal fun OrbitMenu(
     var closing by remember { mutableStateOf(false) }
     var screenOrigin by remember { mutableStateOf<Offset?>(null) }
     var drag by remember { mutableStateOf<Offset?>(null) }
-    var popupRelease by remember { mutableStateOf(false) }
+    var dragReleased by remember { mutableStateOf(false) }
     LaunchedEffect(contact?.cancelled) {
         if (contact?.cancelled == true && chosen == null) closing = true
     }
     LaunchedEffect(still, closing) {
         if (closing) {
             if (!still)
-                opening.animateTo(0f, tween(InfosetMotion.MID, easing = FastOutLinearInEasing))
+                opening.animateTo(0f, tween(InfosetMotion.SHORT, easing = FastOutLinearInEasing))
             close()
         } else if (still) opening.snapTo(1f) else opening.animateTo(1f, InfosetMotion.release())
     }
@@ -340,100 +188,103 @@ internal fun OrbitMenu(
         action?.run?.invoke()
     }
     BackHandler { if (chosen == null) closing = true }
-    Popup(
-        popupPositionProvider = WindowOrigin,
-        onDismissRequest = { if (chosen == null) closing = true },
-        properties = PopupProperties(focusable = false),
-    ) {
-        BoxWithConstraints(
-            Modifier.fillMaxSize()
-                .onGloballyPositioned {
-                    screenOrigin = it.localToScreen(Offset.Zero).takeIf { pos -> pos.isSpecified }
-                }
-                .graphicsLayer { alpha = opening.value.coerceIn(0f, 1f) }
-                .background(Color(0x66050918))
-                .pointerInput(Unit) {
-                    // A stationary release pins the menu. A subsequent drag can still preview and
-                    // commit. Leave ordinary taps and accessibility activations to clickable.
-                    awaitEachGesture {
-                        val down = awaitFirstDown(false, PointerEventPass.Initial)
-                        if (closing || chosen != null) return@awaitEachGesture
-                        popupRelease = false
-                        while (true) {
-                            val changes = awaitPointerEvent(PointerEventPass.Initial).changes
-                            val change = changes.firstOrNull { it.id == down.id }
-                            if (
-                                change == null ||
-                                    changes.size > 1 ||
-                                    (!change.pressed && change.isConsumed)
-                            ) {
-                                drag = null
-                                closing = true
-                                break
-                            }
-                            if (
-                                drag != null ||
-                                    (change.position - down.position).getDistance() >
-                                        viewConfiguration.touchSlop
-                            ) {
-                                drag = change.position
-                                change.consume()
-                            }
-                            if (!change.pressed) {
-                                popupRelease = drag != null
-                                break
-                            }
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned {
+                screenOrigin = it.localToScreen(Offset.Zero).takeIf { pos -> pos.isSpecified }
+            }
+            .graphicsLayer { alpha = opening.value.coerceIn(0f, 1f) }
+            .pointerInput(Unit) {
+                // A stationary release pins the menu. A subsequent drag can still preview and
+                // commit. Leave ordinary taps and accessibility activations to clickable.
+                awaitEachGesture {
+                    val down = awaitFirstDown(false, PointerEventPass.Initial)
+                    if (closing || chosen != null) return@awaitEachGesture
+                    dragReleased = false
+                    while (true) {
+                        val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                        val change = changes.firstOrNull { it.id == down.id }
+                        if (
+                            change == null ||
+                                changes.size > 1 ||
+                                (!change.pressed && change.isConsumed)
+                        ) {
+                            drag = null
+                            closing = true
+                            break
+                        }
+                        if (
+                            drag != null ||
+                                (change.position - down.position).getDistance() >
+                                    viewConfiguration.touchSlop
+                        ) {
+                            drag = change.position
+                            change.consume()
+                        }
+                        if (!change.pressed) {
+                            dragReleased = drag != null
+                            break
                         }
                     }
                 }
-                .clickable(remember { MutableInteractionSource() }, null) {
-                    if (chosen == null) closing = true
-                },
-            contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
-        ) {
-            val density = LocalDensity.current
-            val w = constraints.maxWidth.toFloat()
-            val h = constraints.maxHeight.toFloat()
-            val origin = screenOrigin ?: return@BoxWithConstraints
-            val pole = contact?.origin?.minus(origin) ?: Offset(w * .5f, h * .5f)
-            val field =
-                remember(pole, count, w, h, density.density) {
-                    orbitFieldGeometry(pole, w, h, density.density, count)
-                }
-            val points = field.slots
-            val touch = drag ?: contact?.takeIf { it.moved && !it.cancelled }?.finger?.minus(origin)
-            val hover =
-                if (closing) null
-                else touch?.let { orbitSelection(it, points, with(density) { 37.dp.toPx() }) }
-            LaunchedEffect(hover) {
-                if (hover != null && chosen == null)
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
-            LaunchedEffect(contact?.released, popupRelease) {
-                if (
-                    (popupRelease || contact?.released == true && contact.moved) &&
-                        chosen == null &&
-                        !closing
-                ) {
-                    if (hover == null) closing = true else chosen = hover
-                }
+            .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "收起消息操作") {
+                if (chosen == null) closing = true
+            },
+        contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
+    ) {
+        val density = LocalDensity.current
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        val origin = screenOrigin ?: return@BoxWithConstraints
+        val pole =
+            contact?.origin?.takeIf { it.isSpecified }?.minus(origin)
+                ?: bounds?.rect()?.center?.minus(origin)
+                ?: Offset(w * .5f, h * .5f)
+        val field =
+            remember(pole, count, w, h, density.density, bounds) {
+                orbitFieldGeometry(
+                    pole,
+                    w,
+                    h,
+                    density.density,
+                    count,
+                    bounds?.rect()?.translate(-origin),
+                )
             }
-            val target = chosen ?: hover
-            OrbitSelectionSurface(
-                items,
-                field,
-                pole,
-                touch,
-                target,
-                opening,
-                burst,
-                closing,
-                clock,
-                still,
-                excerpt,
-            ) { index ->
-                if (!closing && chosen == null) chosen = index
+        val points = field.slots
+        val touch = drag ?: contact?.takeIf { it.moved && !it.cancelled }?.finger?.minus(origin)
+        val hover =
+            if (closing) null
+            else touch?.let { orbitSelection(it, points, with(density) { 37.dp.toPx() }) }
+        LaunchedEffect(hover) {
+            if (hover != null && chosen == null)
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+        LaunchedEffect(contact?.released, dragReleased) {
+            if (
+                (dragReleased || contact?.released == true && contact.moved) &&
+                    chosen == null &&
+                    !closing
+            ) {
+                if (hover == null) closing = true else chosen = hover
             }
+        }
+        val target = chosen ?: hover
+        OrbitSelectionSurface(
+            items,
+            field,
+            pole,
+            touch,
+            target,
+            opening,
+            burst,
+            closing,
+            clock,
+            still,
+            page,
+        ) { index ->
+            if (!closing && chosen == null) chosen = index
         }
     }
 }
@@ -447,7 +298,7 @@ private fun OrbitAction.shortName() =
         else -> label
     }
 
-/** The same optical surface is used by the gesture popup and the device-independent preview. */
+/** The same optical surface is used by the inline gesture layer and the device-independent preview. */
 @Composable
 internal fun BoxScope.OrbitSelectionSurface(
     items: List<OrbitAction>,
@@ -460,11 +311,9 @@ internal fun BoxScope.OrbitSelectionSurface(
     closing: Boolean,
     clock: State<Float>,
     still: Boolean,
-    excerpt: String,
+    page: androidx.compose.ui.graphics.layer.GraphicsLayer,
     choose: (Int) -> Unit,
 ) {
-    val sky = orbitField()
-    val lens = orbitLens()
     val pulls =
         items.mapIndexed { i, item ->
             item.effect to
@@ -475,354 +324,225 @@ internal fun BoxScope.OrbitSelectionSurface(
                     label = "Orbital focus",
                 )
         }
-    val p = NightPalette
-    val selected = target?.let { items.getOrNull(it) }
-    val tone =
-        if (selected?.effect == OrbitEffect.Remove) Color(0xffff9b80)
-        else if (selected?.effect == OrbitEffect.Save) lunar else opal
     val density = LocalDensity.current
-    val compact = with(density) { field.radius < 92.dp.toPx() }
-    val collapsed = with(density) { field.radius < 50.dp.toPx() }
-    val width = with(density) { (field.centre.x * 2f).toDp() }
-    // Filtering the camera independently keeps the hit zones pinned under the fingertip.
-    val cameraX =
+    val night = MaterialTheme.colorScheme.surface.luminance() < .42f
+    val paper = if (night) Color(0xff171e2a) else Color(0xfff4f7fa)
+    val ink = if (night) Color(0xffedf1f5) else Color(0xff253342)
+    val tint = if (night) Color(0xffadbccf) else Color(0xff536c84)
+    val danger = if (night) Color(0xffe0b8b4) else Color(0xff93615f)
+    val aimX =
         animateFloatAsState(
             touch?.x ?: pole.x,
             if (still) snap() else InfosetMotion.press(),
-            label = "Orbit camera X",
+            label = "Refraction x",
         )
-    val cameraY =
+    val aimY =
         animateFloatAsState(
             touch?.y ?: pole.y,
             if (still) snap() else InfosetMotion.press(),
-            label = "Orbit camera Y",
+            label = "Refraction y",
         )
-    val drive = remember { Animatable(0f) }
-    LaunchedEffect(target, still) {
-        if (still) drive.snapTo(0f)
-        else if (target != null)
-            drive.animateTo(
-                drive.value + 1f,
-                tween(850, easing = CubicBezierEasing(.15f, .2f, .16f, 1f)),
-            )
-    }
-    val focal = remember { Animatable(0f) }
-    LaunchedEffect(target, still) {
-        if (still) focal.snapTo(1f)
-        else {
-            focal.snapTo(.1f)
-            focal.animateTo(1f, InfosetMotion.press())
+    val focusAt =
+        remember(field, target, density.density) {
+            target?.let { field.focus(it, density.density) }
         }
-    }
     Canvas(Modifier.fillMaxSize()) {
         val u = opening.value.coerceIn(0f, 1f)
         val exit = burst.value.coerceIn(0f, 1f)
-        val t = clock.value
-        projection(
-            field,
-            sky,
-            lens,
-            t,
-            Offset(cameraX.value, cameraY.value),
-            pole,
-            pulls,
-            u,
-            exit,
-            still,
-            drive.value,
-        )
-        if (closing && !still) orbitDust(pole, field.slots, p, 1f - u)
-        val goal = target?.let { field.slots.getOrNull(it) }
-        if (goal != null) {
-            val v = field.centre - goal
-            val glow = (1f - exit) * u
-            val focus = pulls[target].second.value.coerceIn(0f, 1f)
-            val d = v / v.getDistance().coerceAtLeast(1f)
-            val end = field.centre - d * (field.radius * .74f)
-            val normal = Offset(-d.y, d.x)
-            if (!still)
-                repeat(28) { i ->
-                    val k = (t * .78f + i / 28f) % 1f
-                    val arc = sin(k * TAU * .5f)
-                    val at =
-                        goal +
-                            (end - goal) * k +
-                            normal * (arc * 24.dp.toPx() * sin(5f * k + t + i % 2 * TAU * .5f))
-                    drawCircle(tone, (.5f + 1f * k).dp.toPx(), at, glow * focus * arc)
+        val a = u * (1f - exit)
+        drawRect(paper, alpha = (if (still) .47f else .35f) * a)
+        field.bubble?.let { rect ->
+            val shape =
+                Path().apply {
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            rect,
+                            androidx.compose.ui.geometry.CornerRadius(15.dp.toPx()),
+                        )
+                    )
                 }
-            halo(goal, 62.dp.toPx(), tone, .42f * glow * focus)
-            if (exit > 0f) orbitFinish(items[target].effect, goal, field.centre, tone, exit)
+            clipPath(shape) { drawLayer(page) }
+            drawPath(shape, tint, alpha = .26f * a, style = Stroke(.8.dp.toPx()))
+        }
+        val index = target
+        if (index != null && focusAt != null && !still) {
+            val at = field.slots[index]
+            val color = if (items[index].effect == OrbitEffect.Remove) danger else tint
+            val pressure = pulls[index].second.value.coerceIn(0f, 1f)
+            val pointer = Offset(aimX.value, aimY.value)
+            val drift = (pointer - at) / 6f
+            val reach = drift * minOf(1f, 14.dp.toPx() / drift.getDistance().coerceAtLeast(1f))
+            val v = focusAt - at
+            val from = at + v * .24f
+            val to = at + v * .76f
+            val bend = (from + to) * .5f + reach + Offset(v.y, -v.x) * .09f
+            val track =
+                Path().apply {
+                    moveTo(from.x, from.y)
+                    quadraticTo(bend.x, bend.y, to.x, to.y)
+                }
+            drawPath(
+                track,
+                color,
+                .37f * a * pressure,
+                style = Stroke(.72.dp.toPx(), cap = StrokeCap.Round),
+            )
+            val phase = (clock.value * .91f) % 1f
+            val spark =
+                from * (1f - phase) * (1f - phase) +
+                    bend * 2f * phase * (1f - phase) +
+                    to * phase * phase
+            drawCircle(color, 1.8.dp.toPx(), spark, alpha = a * pressure)
+            if (exit > 0f) orbitFinish(items[index].effect, at, pole, color, exit)
         }
     }
-    val quoteSize = if (compact) 36.dp else 50.dp
-    if (!collapsed)
-        Box(
-            Modifier.absoluteOffset {
-                    IntOffset(0, (field.message - quoteSize.toPx() * .5f).roundToInt())
-                }
-                .fillMaxWidth()
-                .height(quoteSize)
-                .graphicsLayer {
-                    val u = opening.value.coerceIn(0f, 1f)
-                    alpha = u * (1f - burst.value)
-                    translationX = (pole.x - field.centre.x) * (1f - u)
-                    translationY = (pole.y - field.message) * (1f - u)
-                    scaleX = .66f + u * .34f
-                    scaleY = scaleX
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            val shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp)
-            Text(
-                excerpt.trim().ifEmpty { "选中的消息" },
-                modifier =
-                    Modifier.widthIn(max = width * .81f)
-                        .hairlineGlass(shape, NightPalette, .44f, 3.dp)
-                        .padding(horizontal = 19.dp, vertical = if (compact) 6.dp else 10.dp),
-                color = Color(0xFFF1F7FF),
-                style =
-                    Infoset.type.title.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp,
-                        letterSpacing = 0.sp,
-                    ),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    if (!collapsed)
-        Box(
-            Modifier.absoluteOffset { IntOffset(0, (field.label - 23.dp.toPx()).roundToInt()) }
-                .fillMaxWidth()
-                .height(46.dp)
-                .graphicsLayer {
-                    alpha = opening.value.coerceIn(0f, 1f) * (1f - burst.value)
-                    translationY = (1f - focal.value) * 8.dp.toPx()
-                    scaleX = .88f + .12f * focal.value
-                    scaleY = scaleX
-                }
-                .clearAndSetSemantics {},
-            contentAlignment = Alignment.Center,
-        ) {
-            val title =
-                selected?.let { if (it.effect == OrbitEffect.Save) it.label else it.shortName() }
-                    ?: "滑向星点选择"
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                for (side in 0..1) {
-                    if (side == 1)
-                        Text(
-                            title,
-                            color = if (selected == null) opal else Color.White,
-                            style =
-                                Infoset.type.title.copy(
-                                    fontSize = if (selected != null) 24.sp else 14.sp,
-                                    lineHeight = 30.sp,
-                                    letterSpacing = 2.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                            maxLines = 1,
-                        )
-                    Canvas(Modifier.size(44.dp, 14.dp)) {
-                        val at =
-                            Offset(
-                                if (side == 0) size.width * .88f else size.width * .12f,
-                                center.y,
-                            )
-                        val edge = Offset(if (side == 0) 0f else size.width, center.y)
-                        drawLine(
-                            Brush.linearGradient(listOf(Color.Transparent, tone), edge, at),
-                            edge,
-                            at,
-                            .64.dp.toPx(),
-                        )
-                        fourStar(at, 4.dp.toPx(), tone, 1f, tone)
-                    }
-                }
-            }
-        }
     items.forEachIndexed { index, action ->
         val focus = target == index
         val at = field.slots[index]
-        val zoom =
-            animateFloatAsState(
-                if (focus) 1.16f else if (target == null) 1f else .92f,
-                if (still) snap()
-                else if (focus) InfosetMotion.press() else InfosetMotion.release(),
-                label = "Glass magnification",
-            )
-        val lead = index < (items.size + 1) / 2
+        val scale = pulls[index].second
+        val edge = minOf(at.x, field.width - at.x, at.y, field.height - at.y)
+        val maxD = with(density) { (edge * 2f / 1.21f).toDp() }
         val diameter =
-            minOf(if (collapsed) 52.dp else if (lead) 66.dp else 58.dp, (width - 16.dp) / 5f - 3.dp)
-                .coerceAtLeast(47.dp)
-        val danger = action.effect == OrbitEffect.Remove
-        val glow =
-            if (danger) Color(0xffff9985)
-            else if (action.effect == OrbitEffect.Save) lunar else Color(0xffbce9ff)
-        val ink =
-            if (focus && !danger) Color(0xff071b39)
-            else if (danger) Color(0xffffc4b5) else Color.White
-        Column(
+            minOf(
+                    maxD,
+                    when (index) {
+                        0 -> 58.dp
+                        1,
+                        3 -> 54.dp
+                        2,
+                        4,
+                        7 -> 49.dp
+                        else -> 46.dp
+                    },
+                )
+                .coerceAtLeast(44.dp)
+        val hit = maxOf(48.dp, diameter)
+        val pen = if (action.effect == OrbitEffect.Remove) danger else ink
+        val shimmer = if (action.effect == OrbitEffect.Remove) danger else tint
+        Box(
+            modifier =
+                Modifier.absoluteOffset {
+                        IntOffset(
+                            (at.x - hit.toPx() * .5f).roundToInt(),
+                            (at.y - hit.toPx() * .5f).roundToInt(),
+                        )
+                    }
+                    .size(hit)
+                    .zIndex(if (focus) 1f else 0f)
+                    .graphicsLayer {
+                        compositingStrategy =
+                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        val pressure = scale.value.coerceIn(0f, 1f)
+                        val show =
+                            if (still) 1f
+                            else window(opening.value, index * .019f, .82f + index * .019f)
+                        val exit = burst.value.coerceIn(0f, 1f)
+                        val phase = clock.value * 1.45f + index * 2.4f
+                        val curl = sin((1f - show) * 3.14159f) * (if (closing) .14f else .215f)
+                        val pointer = Offset(aimX.value, aimY.value)
+                        val delta = pointer - at
+                        val distance = delta.getDistance().coerceAtLeast(1f)
+                        val direction = delta / distance
+                        val wake =
+                            if (touch == null) 0f
+                            else (1f - distance / 123.dp.toPx()).coerceIn(0f, 1f)
+                        val force =
+                            direction *
+                                (pressure * minOf(distance * .25f, 5.dp.toPx()) -
+                                    (1f - pressure) * wake * 8.dp.toPx())
+                        val idle =
+                            Offset(cos(phase), sin(phase * .71f)) *
+                                (1.9.dp.toPx() * (1f - pressure))
+                        val move = if (still) Offset.Zero else force + idle
+                        val fall = (1f - show) + exit * exit * (if (focus) .64f else .83f)
+                        translationX = (pole.x - at.x) * fall + (at.y - pole.y) * curl + move.x
+                        translationY = (pole.y - at.y) * fall - (at.x - pole.x) * curl + move.y
+                        alpha = show * (1f - exit) * (if (target != null && !focus) .89f else 1f)
+                        val zoom = 1f + .235f * pressure - .065f * wake * (1f - pressure)
+                        scaleX = (.26f + .74f * show) * zoom * (1f - .45f * exit)
+                        scaleY = scaleX
+                        if (!still) {
+                            rotationX = -move.y / this.density * 1.3f
+                            rotationY = move.x / this.density * 1.3f
+                            cameraDistance = 10f * this.density
+                        }
+                    }
+                    .testTag("chat.orbit." + action.effect.name)
+                    .clickable(role = Role.Button, onClickLabel = action.label) { choose(index) },
+            contentAlignment = Alignment.Center,
+        ) {
+            val icon = if (action.effect == OrbitEffect.Select) MultiSelectIcon else action.icon
+            Box(
+                Modifier.size(diameter)
+                    .lensSurface(page, at, night, shimmer, scale, clock, still, index),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = action.label,
+                    tint = pen,
+                    modifier = Modifier.size(if (index < 2) 24.dp else 21.dp),
+                )
+            }
+        }
+    }
+    if (target != null && focusAt != null) {
+        val action = items[target]
+        val tone = if (action.effect == OrbitEffect.Remove) danger else ink
+        val strength = pulls[target].second
+        val caption = action.shortName()
+        val glyph = if (action.effect == OrbitEffect.Select) MultiSelectIcon else action.icon
+        val bodyWidth = if (caption.length <= 2) 90.dp else 108.dp
+        Row(
             Modifier.absoluteOffset {
                     IntOffset(
-                        (at.x - diameter.toPx() * .5f).roundToInt(),
-                        (at.y - diameter.toPx() * .5f).roundToInt(),
+                        (focusAt.x - bodyWidth.toPx() / 2f).roundToInt(),
+                        (focusAt.y - 23.dp.toPx()).roundToInt(),
                     )
                 }
-                .size(diameter)
+                .size(bodyWidth, 46.dp)
                 .graphicsLayer {
-                    val show = (opening.value * 1.19f - .019f * index).coerceIn(0f, 1f)
-                    val pull = ((touch ?: at) - at) * pulls[index].second.value.coerceIn(0f, 1f)
-                    alpha =
-                        (if (target != null && !focus) .8f else 1f) *
-                            show *
-                            (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
-                    scaleX = zoom.value * (.58f + .42f * show)
+                    val f = strength.value.coerceIn(0f, 1f)
+                    alpha = f * opening.value.coerceIn(0f, 1f) * (1f - burst.value)
+                    val slide = (field.slots[target] - focusAt) * (1f - f)
+                    translationX = slide.x
+                    translationY = slide.y
+                    scaleX = .54f + .46f * f
                     scaleY = scaleX
-                    if (!still) {
-                        rotationX =
-                            -pull.y.coerceIn(-24.dp.toPx(), 24.dp.toPx()) / this.density * .22f
-                        rotationY =
-                            pull.x.coerceIn(-24.dp.toPx(), 24.dp.toPx()) / this.density * .22f
-                        cameraDistance = 10f * this.density
-                        val travel = 1f - show
-                        val curl = sin(travel * TAU * .5f) * if (closing) .29f else .12f
-                        translationX = (pole.x - at.x) * travel + (at.y - pole.y) * curl
-                        translationY = (pole.y - at.y) * travel - (at.x - pole.x) * curl
-                    }
                 }
+                .clearAndSetSemantics {}
                 .drawWithCache {
-                    val r = size.minDimension * .49f
-                    val center = Offset(size.width * .5f, size.height * .5f)
-                    val mask = Path().apply { addOval(Rect(center, r)) }
-                    val edge =
-                        Brush.linearGradient(
-                            listOf(Color.White, glow.copy(.29f), glow.copy(.08f), glow.copy(.75f))
-                        )
-                    val glint =
+                    val shade =
                         Brush.radialGradient(
-                            listOf(Color.White.copy(.60f), Color.Transparent),
-                            center - Offset(.33f, .86f) * r,
-                            r * .94f,
+                            listOf(paper, paper.copy(.91f), Color.Transparent),
+                            size.center,
+                            size.width * .54f,
                         )
-                    val surface =
-                        Brush.radialGradient(
-                            .38f to Color.Transparent,
-                            .84f to Color(0x18072573),
-                            1f to glow.copy(.35f),
-                            center = center,
-                            radius = r,
-                        )
-                    onDrawWithContent {
-                        val a = pulls[index].second.value.coerceIn(0f, 1f)
-                        val previous = clock.value
-                        val shift = sin(previous * .47f + index)
-                        clipPath(mask) {
-                            val crop =
-                                IntSize((sky.width * .28f).toInt(), (sky.width * .28f).toInt())
-                            val dx =
-                                (sky.width - crop.width) *
-                                    (.5f + (at.x / field.centre.x - 1f) * .41f + .05f * shift)
-                            val dy = (sky.height - crop.height) * (.43f + .035f * index + .12f * a)
-                            drawImage(
-                                sky,
-                                IntOffset(dx.toInt(), dy.toInt()),
-                                crop,
-                                IntOffset.Zero,
-                                IntSize(size.width.toInt(), size.height.toInt()),
-                                alpha = .74f,
-                            )
-                            drawCircle(
-                                if (danger) Color(0xff160f1e) else Color(0xff0c2254),
-                                r,
-                                center,
-                                .59f,
-                            )
-                            // Switch the base luminance with the label. Only the highlight lags
-                            // behind.
-                            val light =
-                                when {
-                                    danger -> .07f + .22f * a
-                                    focus -> .71f + .21f * a
-                                    else -> .07f + .12f * a
-                                }
-                            drawCircle(glow, r, center, light)
-                            drawCircle(glint, r, center)
-                            drawCircle(surface, r, center)
-                            if (danger) drawCircle(Color.Black, r * .78f, center, .63f)
-                            this@onDrawWithContent.drawContent()
-                        }
-                        drawCircle(edge, r, center, style = Stroke(1.2.dp.toPx()))
-                        drawArc(
-                            Color.White,
-                            212f + shift * 14f,
-                            57f,
-                            false,
-                            center - Offset(r, r) * .93f,
-                            Size(1.86f * r, 1.86f * r),
-                            alpha = .7f,
-                            style = Stroke(1.1.dp.toPx(), cap = StrokeCap.Round),
-                        )
-                        if (a > .005f) {
-                            val s = r + 3.dp.toPx()
-                            val theta = previous * 1.63f
-                            drawCircle(glow, s, center, .82f * a, style = Stroke(.88.dp.toPx()))
-                            fourStar(
-                                center + Offset(cos(theta), sin(theta)) * s,
-                                5.dp.toPx(),
-                                Color.White,
-                                a,
-                                glow,
-                            )
-                        }
-                    }
-                }
-                .testTag("chat.orbit." + action.effect.name)
-                .clickable(role = Role.Button, onClickLabel = action.label) { choose(index) },
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                    onDrawBehind { drawOval(shade) }
+                },
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (action.effect == OrbitEffect.Select) {
-                Canvas(Modifier.size(17.dp)) {
-                    val unit = size.width / 18f
-                    for (y in listOf(5f, 13f)) {
-                        drawLine(
-                            ink,
-                            Offset(1f, y) * unit,
-                            Offset(3f, y + 2) * unit,
-                            1.6f * unit,
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            ink,
-                            Offset(3f, y + 2) * unit,
-                            Offset(7f, y - 2) * unit,
-                            1.6f * unit,
-                            cap = StrokeCap.Round,
-                        )
-                        drawLine(
-                            ink,
-                            Offset(10f, y) * unit,
-                            Offset(17f, y) * unit,
-                            1.6f * unit,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-            } else Icon(action.icon, null, Modifier.size(if (lead) 20.dp else 17.dp), tint = ink)
+            Icon(
+                glyph,
+                null,
+                Modifier.size(26.dp).drawWithContent {
+                    drawContent()
+                    if (!still) markAction(action.effect, tone, clock.value, strength.value)
+                },
+                tint = tone,
+            )
             Text(
-                action.shortName(),
+                caption,
+                color = tone,
                 style =
-                    Infoset.type.label.copy(
-                        fontSize = if (lead) 12.sp else 11.sp,
-                        lineHeight = 14.sp,
-                        letterSpacing = 0.sp,
+                    Infoset.type.title.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
-                color = ink,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

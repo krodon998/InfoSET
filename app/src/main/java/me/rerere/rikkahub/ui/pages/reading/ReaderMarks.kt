@@ -30,7 +30,7 @@ import me.rerere.rikkahub.data.db.entity.ReadingAnnotationEntity
 import me.rerere.rikkahub.data.repository.*
 
 internal val markInks =
-    listOf(Color(0xff99c6df), Color(0xff97c0a3), Color(0xffdb9fa9), Color(0xffdfbd7d))
+    listOf(Color(0xff9db9cb), Color(0xff9ebaaa), Color(0xffcb9fa9), Color(0xffcfb88c))
 
 internal data class ReaderMark(val mode: Int = 0, val tint: Int = 0) {
     val code
@@ -237,13 +237,7 @@ internal fun ChoiceBar(
     share: () -> Unit,
     modifier: Modifier,
 ) {
-    Column(
-        modifier
-            .background(c.panel, RoundedCornerShape(12.dp))
-            .border(.7.dp, c.quiet.copy(alpha = .26f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 6.dp)
-            .testTag("reading.selection")
-    ) {
+    Column(modifier.padding(horizontal = 6.dp).testTag("reading.selection")) {
         Row(Modifier.fillMaxWidth()) {
             val choices =
                 listOf(
@@ -267,7 +261,7 @@ internal fun ChoiceBar(
             }
         }
         if (preview != null) {
-            HorizontalDivider(color = c.quiet.copy(.25f))
+            HorizontalDivider(color = c.ink.copy(.10f))
             Row(Modifier.fillMaxWidth()) {
                 listOf("直线", "波浪线", "高亮").forEachIndexed { i, name ->
                     Box(
@@ -284,7 +278,7 @@ internal fun ChoiceBar(
                     }
                 }
             }
-            HorizontalDivider(color = c.quiet.copy(.25f))
+            HorizontalDivider(color = c.ink.copy(.10f))
             Row(Modifier.fillMaxWidth()) {
                 markInks.forEachIndexed { i, color ->
                     Box(
@@ -356,8 +350,8 @@ internal fun MarginNote(
                 color = c.ink,
                 fontWeight = FontWeight.Bold,
             )
-            TextButton(enabled = note.isNotBlank() && !busy, onClick = { submit(note.trim()) }) {
-                Text("保存", color = if (note.isNotBlank() && !busy) c.accent else c.quiet)
+            LeafAction(LeafGlyph.Save, "保存", c.accent, note.isNotBlank() && !busy) {
+                submit(note.trim())
             }
         }
         BasicTextField(
@@ -367,8 +361,7 @@ internal fun MarginNote(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 50.dp)
                     .focusRequester(focus)
-                    .border(1.dp, c.accent.copy(.64f), RoundedCornerShape(10.dp))
-                    .background(c.paper, RoundedCornerShape(10.dp))
+                    .background(c.paper.copy(alpha = .65f), RoundedCornerShape(15.dp))
                     .padding(12.dp)
                     .testTag("reading.note")
                     .semantics { contentDescription = "段评正文" },

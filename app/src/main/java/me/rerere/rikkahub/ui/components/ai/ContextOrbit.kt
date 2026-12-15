@@ -1,171 +1,54 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import kotlin.math.cos
-import kotlin.math.sin
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.TAU
-import me.rerere.rikkahub.ui.pages.software.visual.fourStar
-import me.rerere.rikkahub.ui.pages.software.visual.halo
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
-import me.rerere.rikkahub.ui.pages.software.visual.stellarLens
 
-/**
- * Outer sweep is measured usage. The inward spiral only indicates activity, never percent complete.
- */
 @Composable
-internal fun ContextOrbit(
-    fraction: Float?,
-    compressing: Boolean,
-    modifier: Modifier,
-    interactive: Boolean = false,
-) {
-    val p = Infoset.palette
-    val quiet = Infoset.env.lowGpu || Infoset.env.thermalSevere || Infoset.env.reducedMotion
-    val clock = if (!quiet) rememberAmbientSeconds() else null
-    if (compressing) {
-        val glass = rememberPrismGlass(quiet, inline = true)
-        val cut = RoundedCornerShape(27.dp)
-        Canvas(modifier.clip(cut).border(.9.dp, Color(0x6681D3FF), cut)) {
-            archiveLens(clock?.value ?: 0f, 0f, 0f, 0f, fraction, 0f, quiet, glass)
-        }
-        return
+internal fun CompressionShortcut(fraction: Float?, expanded: Boolean, onToggle: () -> Unit) {
+    IconButton(
+        onClick = onToggle,
+        modifier =
+            Modifier.testTag("chat.compression.toggle").semantics {
+                contentDescription = if (expanded) "收起压缩历史" else "压缩历史"
+            },
+    ) {
+        ContextOrbit(fraction, false, Modifier.size(36.dp))
     }
-    val thumbnail = if (!interactive) rememberPrismGlass(still = true, inline = true) else null
-    var longitude by remember { mutableFloatStateOf(0f) }
-    val rotatePlanet =
-        if (interactive)
-            Modifier.pointerInput(Unit) {
-                detectHorizontalDragGestures { change, dx ->
-                    longitude = (longitude + TAU * dx / size.width.coerceAtLeast(1)) % TAU
-                    change.consume()
-                }
-            }
-        else Modifier
-    Canvas(modifier.then(rotatePlanet)) {
-        val r = size.minDimension * .46f
-        val used = fraction?.coerceIn(0f, 1f)
-        val elapsed = clock?.value ?: 0f
-        if (used != null) {
-            repeat(60) { index ->
-                val a = TAU * index / 60f
-                val dir = Offset(sin(a), -cos(a))
-                drawLine(
-                    if (index / 60f < used) p.gold else p.line2,
-                    center + dir * r * (if (index % 5 == 0) .87f else .93f),
-                    center + dir * r * .98f,
-                    .65.dp.toPx(),
-                )
-            }
-            drawCircle(p.line, r, style = Stroke(1.55.dp.toPx()))
+}
+
+@Composable
+internal fun ContextOrbit(fraction: Float?, compressing: Boolean, modifier: Modifier) {
+    val env = Infoset.env
+    val still = !compressing || env.lowGpu || env.reducedMotion || env.thermalSevere || !env.active
+    val time = rememberAmbientSeconds(paused = still)
+    val tint = MaterialTheme.colorScheme.onSurfaceVariant
+    val image = rememberPearl(still, !compressing)
+    Canvas(modifier) {
+        pearl(pearlPhase(time.value, 0f, 0f, 0f, still), 0f, image, tint, tiny = !compressing)
+        if (!compressing && fraction != null && fraction.isFinite()) {
+            val r = size.minDimension * .464f
             drawArc(
-                p.accent,
+                tint,
                 -90f,
-                used * 360f,
+                360f * fraction.coerceIn(0f, 1f),
                 false,
                 center - Offset(r, r),
                 Size(2 * r, 2 * r),
-                style = Stroke(1.8.dp.toPx()),
+                alpha = .66f,
+                style = Stroke(.93.dp.toPx(), cap = StrokeCap.Round),
             )
-            if (used > 0f) {
-                val tip = center + Offset(sin(used * TAU), -cos(used * TAU)) * r
-                fourStar(tip, 2.7.dp.toPx(), p.accent, glow = p.glow)
-            }
         }
-        if (thumbnail != null) {
-            cutStone(center, r * .84f, prismPhase(elapsed, 0f, 0f, 0f, quiet), thumbnail)
-            return@Canvas
-        }
-        halo(center, r, p.accent, .29f)
-        rotate(-24f) {
-            val radius = r * if (used == null) 1.04f else .83f
-            val h = radius * .46f
-            drawOval(
-                p.line2,
-                center - Offset(radius, h),
-                Size(2 * radius, 2 * h),
-                style = Stroke(.8.dp.toPx()),
-            )
-            for (i in 0 until 38) {
-                val distance = 1f - ((elapsed * .56f + i / 38f) % 1f)
-                val angle = distance * TAU * 1.7f + (i % 2) * TAU * .5f
-                val at =
-                    center +
-                        Offset(cos(angle), sin(angle) * .46f) * (radius * (.19f + .82f * distance))
-                drawCircle(
-                    p.accent,
-                    (.42f + .64f * (1f - distance)).dp.toPx(),
-                    at,
-                    alpha = sin(distance * TAU * .5f).coerceIn(0f, 1f),
-                )
-            }
-        }
-        if (used != null) {
-            val tilt = sin(elapsed * .8f + longitude)
-            val source = center + Offset(.22f * tilt, -.18f) * r
-            val shadow = center + Offset(-.21f * tilt, .66f) * r
-            drawOval(
-                Brush.radialGradient(
-                    listOf(p.accent.copy(.48f), Color.Transparent),
-                    shadow,
-                    r * .48f,
-                ),
-                shadow - Offset(.48f, .07f) * r,
-                Size(r * .96f, r * .14f),
-            )
-            drawCircle(
-                Brush.radialGradient(
-                    listOf(Color.White, p.glow, p.accent, p.abyss),
-                    source,
-                    r * .68f,
-                ),
-                r * .53f,
-            )
-            drawCircle(p.abyss, r * .53f, alpha = used * .84f)
-            rotate(tilt * 21f) {
-                repeat(8) { i ->
-                    val ratio = cos(elapsed * .64f + longitude + i * TAU / 16f)
-                    val w = r * .51f * kotlin.math.abs(ratio)
-                    drawOval(
-                        p.glow,
-                        center - Offset(w, r * .52f),
-                        Size(2 * w, r * 1.04f),
-                        alpha = .25f,
-                        style = Stroke(.64.dp.toPx()),
-                    )
-                }
-                val ring = Offset(.79f, .28f) * r
-                drawArc(
-                    p.gold,
-                    0f,
-                    180f,
-                    false,
-                    center - ring,
-                    Size(ring.x * 2, ring.y * 2),
-                    style = Stroke(1.3.dp.toPx()),
-                )
-            }
-            fourStar(source, r * .11f, Color.White)
-            return@Canvas
-        }
-        stellarLens(center, r * .52f, elapsed * .47f + longitude, .4f, p.accent, p.gold)
     }
 }

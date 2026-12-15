@@ -6,7 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,10 +39,10 @@ internal fun readerInk(theme: String): LeafInk {
         theme == "NIGHT" ||
             (theme == "SYSTEM" && MaterialTheme.colorScheme.background.luminance() < .36f)
     return when {
-        dark -> LeafInk(Color(0xff2b2523), Color(0xffefe0cc), Color(0xff3a302b), Color(0xffdfac72))
+        dark -> LeafInk(Color(0xff292625), Color(0xffe6dccf), Color(0xff393432), Color(0xffd1b697))
         theme == "PAPER" ->
-            LeafInk(Color(0xfff5edde), Color(0xff433528), Color(0xfffff7e9), Color(0xff875032))
-        else -> LeafInk(Color(0xfff9fbff), Color(0xff273e54), Color(0xffeaf1f8), Color(0xff2c6085))
+            LeafInk(Color(0xfff3eee5), Color(0xff423a32), Color(0xfffbf7ef), Color(0xff755944))
+        else -> LeafInk(Color(0xfff9fbfd), Color(0xff263949), Color(0xfff0f4f7), Color(0xff49697d))
     }
 }
 
@@ -101,19 +100,20 @@ internal fun ReaderEditor(
     Column(
         modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                if (full == null) "所有书共用" else "阅读设置",
-                Modifier.weight(1f),
-                fontWeight = FontWeight.SemiBold,
-                color = c.ink,
-                fontSize = 17.sp,
-            )
-            if (full != null) TextButton(onClick = full) { Text("全局  ›", color = c.quiet) }
-        }
+        if (full != null)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "阅读设置",
+                    Modifier.weight(1f),
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.ink,
+                    fontSize = 17.sp,
+                )
+                LeafAction(LeafGlyph.Expand, "全局阅读设置", c.quiet, action = full)
+            }
         ReaderSlider("亮度", p.brightness, .25f..1f, c) { v -> save { it.copy(brightness = v) } }
-        ReaderRow("字体 / 字号", c) {
-            Pick(style.face.value ?: "宋体", font, c) { font = !font }
+        ReaderRow("字号", c) {
+            if (full != null) Pick(style.face.value ?: "宋体", font, c) { font = !font }
             Pick("A−", false, c) { save { it.copy(fontScale = it.fontScale - .05f) } }
             Text((20 * p.fontScale).roundToInt().toString(), fontSize = 14.sp, color = c.ink)
             Pick("A＋", false, c) { save { it.copy(fontScale = it.fontScale + .05f) } }
@@ -146,7 +146,14 @@ internal fun ReaderEditor(
         }
         if (full != null)
             ReaderRow("间距", c) {
-                Pick("行距   ·   段距  " + if (gap) "⌃" else "›", gap, c) { gap = !gap }
+                Pick("行距   ·   段距", gap, c) { gap = !gap }
+                LeafAction(
+                    if (gap) LeafGlyph.Up else LeafGlyph.Down,
+                    if (gap) "收起间距" else "展开间距",
+                    c.quiet,
+                ) {
+                    gap = !gap
+                }
             }
         if (gap || full == null) {
             ReaderSlider("行距", p.lineSpacing, 1f..2.4f, c) { v ->
@@ -186,7 +193,7 @@ private fun Pick(label: String, selected: Boolean, c: LeafInk, action: () -> Uni
         Modifier.clickable(onClick = action)
             .heightIn(min = 44.dp)
             .wrapContentHeight()
-            .padding(horizontal = 7.dp),
+            .padding(horizontal = 6.dp),
         fontSize = 14.sp,
         color = if (selected) c.accent else c.quiet,
         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
@@ -195,7 +202,6 @@ private fun Pick(label: String, selected: Boolean, c: LeafInk, action: () -> Uni
 
 @Composable
 private fun ReaderRow(label: String, c: LeafInk, actions: @Composable RowScope.() -> Unit) {
-    HorizontalDivider(color = c.quiet.copy(alpha = .17f))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = c.ink, fontSize = 14.sp, modifier = Modifier.widthIn(max = 95.dp))
         Row(
@@ -229,12 +235,12 @@ internal fun ReaderRail(
         onValueChangeFinished = finish,
         thumb = {
             Box(
-                Modifier.size(14.dp).background(if (enabled) ink.accent else ink.quiet, CircleShape)
+                Modifier.size(13.dp).background(if (enabled) ink.accent else ink.quiet, CircleShape)
             )
         },
         track = {
             Box(
-                Modifier.fillMaxWidth().height(3.dp).background(ink.quiet.copy(.28f), CircleShape)
+                Modifier.fillMaxWidth().height(2.dp).background(ink.quiet.copy(.19f), CircleShape)
             ) {
                 Box(
                     Modifier.fillMaxWidth(pct)
@@ -271,14 +277,15 @@ fun ReadingSettingsPage(repository: ReadingRepository = koinInject()) {
     val style = readerStyle(repository)
     Scaffold(
         modifier = Modifier.testTag("reading.settings"),
-        topBar = { TopAppBar(navigationIcon = { BackButton() }, title = { Text("阅读设置") }) },
+        topBar = {
+            TopAppBar(
+                navigationIcon = { BackButton() },
+                title = { Text("阅读设置", color = style.ink.ink) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = style.ink.paper),
+            )
+        },
         containerColor = style.ink.paper,
     ) { padding ->
-        ReaderEditor(
-            style,
-            Modifier.padding(padding)
-                .padding(12.dp)
-                .background(style.ink.panel, RoundedCornerShape(18.dp)),
-        )
+        ReaderEditor(style, Modifier.padding(padding).padding(horizontal = 8.dp))
     }
 }

@@ -185,6 +185,19 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         val clearance = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).add(
             WindowInsets(bottom = LocalSoftwareDockInset.current)
         ).union(WindowInsets.ime)
+        var shakeOpen by remember(tab) { mutableStateOf(false) }
+        if (shakeOpen) {
+            Box(Modifier.fillMaxSize().background(observatoryPaper).windowInsetsPadding(clearance)) {
+                ShakeLifeSurface(
+                    onDismiss = { shakeOpen = false },
+                    onImport = {
+                        shakeOpen = false
+                        open(Screen.SourceMigration)
+                    },
+                )
+            }
+            return@SoftwareVisualHost
+        }
         val coreBottom = if (tab == SetAxis.CORE) {
             Modifier.padding(bottom = 24.dp).windowInsetsPadding(clearance)
         } else {
@@ -269,17 +282,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         }
                     }
                 }
-                var shakeOpen by remember { mutableStateOf(false) }
                 val destinations = armillaryDestinations(open, switch, ::closeSearch) { shakeOpen = true }
-                if (shakeOpen) {
-                    ShakeLifeSurface(
-                        onDismiss = { shakeOpen = false },
-                        onImport = {
-                            shakeOpen = false
-                            open(Screen.SourceMigration)
-                        },
-                    )
-                }
                 if (searching) {
                     val projection = rememberArmillaryProjection()
                     val matches = destinations.filter { query.isBlank() || it.matches(query) }

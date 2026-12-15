@@ -11,7 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 
-/** Decode the six small, original material maps once per visit, off the rendering thread. */
+/** Decode the three small, original material maps once per visit, off the rendering thread. */
 @Composable
 internal fun rememberObservatoryAtlas(): ObservatoryAtlas? {
     val resources = LocalContext.current.applicationContext.resources
@@ -24,10 +24,7 @@ internal fun rememberObservatoryAtlas(): ObservatoryAtlas? {
                     ObservatoryAtlas(
                         map(R.drawable.observatory_field) ?: return@withContext null,
                         map(R.drawable.observatory_crown) ?: return@withContext null,
-                        map(R.drawable.observatory_light) ?: return@withContext null,
-                        map(R.drawable.observatory_peak) ?: return@withContext null,
                         map(R.drawable.observatory_umbra) ?: return@withContext null,
-                        map(R.drawable.observatory_wind) ?: return@withContext null,
                     )
                 }
         }

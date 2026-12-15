@@ -41,9 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -315,7 +313,6 @@ internal fun UIMessage.textForBubbleTarget(
 @Composable
 internal fun ChatMessageContextMenu(
     contact: OrbitContact? = null,
-    excerpt: String = "",
     isFavorite: Boolean,
     onCopy: () -> Unit,
     onToggleFavorite: (() -> Unit)?,
@@ -380,12 +377,9 @@ internal fun ChatMessageContextMenu(
     }
 
     val paper = LocalSoftwareSurface.current
-    val window = LocalConfiguration.current
-    if (paper && !readOnly && window.screenWidthDp >= 340 && window.screenHeightDp >= 475 &&
-        LocalDensity.current.fontScale <= 1.16f && window.locales[0].language == "zh") {
+    if (paper && !readOnly && LocalOrbitHost.current != null) {
         OrbitMenu(
             contact = contact,
-            excerpt = excerpt,
             core = OrbitAction(OrbitEffect.Copy, HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
             satellites = listOfNotNull(
                 OrbitAction(OrbitEffect.Quote, HugeIcons.MessageAdd01, "引用", onReply),

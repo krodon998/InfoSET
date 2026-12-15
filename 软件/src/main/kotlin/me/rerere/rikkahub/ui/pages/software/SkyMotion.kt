@@ -54,7 +54,7 @@ internal object SkyCues {
 
     fun at(ms: Float): SkyFrame {
         val turn = (ms / STOP).coerceIn(0f, 1f)
-        // Wind up, sprint, then catch the detent. The last click follows a short hold.
+        // Increase orbital velocity and coast before the last alignment.
         val rotation =
             if (turn >= 1f) 1f
             else
@@ -62,7 +62,7 @@ internal object SkyCues {
                     .785f * turn.rise(.215f, .684f) +
                     .067f * turn.rise(.64f, .825f) +
                     .008f * turn.rise(.89f, 1f)
-        // The half-beat after fracture separates the ink front from the approaching sky.
+        // Hold the photon ring briefly before releasing the outward stream.
         val gap = ((ms - CRACK) / (SKY - CRACK)).coerceIn(0f, 1f)
         val bloom =
             if (gap >= 1f) 1f

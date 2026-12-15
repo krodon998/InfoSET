@@ -222,6 +222,7 @@ fun ChatMessage(
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val contact = remember(message.id) { OrbitContact() }
+    val inlineActions = LocalSoftwareSurface.current && !readOnly && LocalOrbitHost.current != null
     var removing by remember(message.id, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments) {
         mutableStateOf<Pair<MessageBubbleTarget, String?>?>(null)
     }
@@ -265,11 +266,6 @@ fun ChatMessage(
         actionTarget?.let { target ->
             ChatMessageContextMenu(
                 contact = contact,
-                excerpt = if (target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
-                    message.textForBubbleTarget(
-                        target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments
-                    ).take(120)
-                } else "",
                 isFavorite = isFavorite,
                 onCopy = {
                     context.writeClipboardText(
@@ -317,7 +313,7 @@ fun ChatMessage(
         assistant = assistant,
         model = model,
         loading = loading,
-        modifier = if (LocalSoftwareSurface.current && !readOnly) modifier.observeOrbit(contact) else modifier,
+        modifier = if (inlineActions) modifier.observeOrbit(contact) else modifier,
         onTapAssistant = onTapAssistant,
     ) {
         CompositionLocalProvider(
@@ -347,7 +343,7 @@ fun ChatMessage(
                 menuContent = actionMenu,
                 restore = { onBubbleVisibility?.invoke(it, false) },
                 onBubbleLongPress = { target ->
-                    contact.open()
+                    if (inlineActions) contact.open()
                     actionTarget = target
                 },
                 onBubbleDoubleClick = { target -> previewTarget = target },
@@ -1241,6 +1237,7 @@ internal fun ChatMessageBubble(
     val incoming = if (arrivalMessage != null) {
         Modifier.arrivingReply(arrivals, arrivalMessage, arrivalSegment, liveReply, fill)
     } else Modifier
+    val orbitBubble = remember { OrbitBounds() }
     val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
@@ -1313,6 +1310,7 @@ internal fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
+            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .then(incoming)
             .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
             .clipDrawing(shape)
@@ -1345,7 +1343,7 @@ internal fun ChatMessageBubble(
             // MarkdownBlock 自带 4dp 的水平内边距
             .padding(horizontal = if (showBubble) 10.dp else 0.dp, vertical = if (paper) 6.dp else 10.dp),
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+        CompositionLocalProvider(LocalContentColor provides contentColor, LocalOrbitBubble provides orbitBubble) { content() }
     }
 }
 

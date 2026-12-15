@@ -14,16 +14,14 @@ class BookLiftTest {
 
     @Test
     fun shelfAndDetailUseRealBoundsIncludingPartlyScrolledRows() {
-        val screen = Rect(0f, 20f, 390f, 820f)
         val destination = Rect(22f, 81f, 144f, 203f)
         for (from in listOf(Rect(5f, -84f, 205f, 116f), Rect(120f, 388f, 360f, 628f))) {
-            assertEquals(from, travelPose(from, destination, screen, 0f))
-            assertEquals(destination, travelPose(from, destination, screen, 1f))
-            val hero = travelPose(from, destination, screen, .5f)
-            assertEquals(screen.center.x, hero.center.x, .001f)
-            assertTrue(hero.width > screen.width * .95f)
-            assertEquals(hero, travelPose(from, destination, screen, .52f))
-            val positions = (0..100).map { travelPose(from, destination, screen, it / 100f) }
+            assertEquals(from, travelPose(from, destination, 0f))
+            assertEquals(destination, travelPose(from, destination, 1f))
+            val mid = travelPose(from, destination, .5f)
+            assertEquals((from.center.x + destination.center.x) / 2, mid.center.x, .001f)
+            assertEquals((from.width + destination.width) / 2, mid.width, .001f)
+            val positions = (0..100).map { travelPose(from, destination, it / 100f) }
             assertTrue(positions.all { kotlin.math.abs(it.width - it.height) < .001f })
             assertTrue(
                 positions.zipWithNext().all { (a, b) -> (a.center - b.center).getDistance() < 20f }
@@ -38,6 +36,38 @@ class BookLiftTest {
         assertEquals(2, shelfColumns(BindingView.Large, 390f, 1f))
         assertEquals(8, shelfColumns(BindingView.Spine, 390f, 1f))
         assertEquals(1, shelfColumns(BindingView.List, 810f, 1.5f))
+    }
+
+    @Test
+    fun travellingDirectlyToDetailNeverInflatesTheCover() {
+        val end = Rect(0f, 200f, 124f, 324f)
+        val start = Rect(4f, 40f, 244f, 280f)
+        val frames = (0..100).map { travelPose(start, end, it / 100f) }
+        assertTrue(frames.zipWithNext().all { (a, b) -> a.width >= b.width - .001f })
+    }
+
+    @Test
+    fun bindingCanBeInterruptedOnEitherSideOfTheSeam() {
+        for (f in listOf(0f, .1f, .5f, .95f, 1f)) {
+            val row = (-400..400).map { shelfPose(it * .01f, f, 1f) }
+            assertTrue(
+                row.zipWithNext().all { (a, b) ->
+                    a.x < b.x && kotlin.math.abs(a.yaw - b.yaw) < .06f
+                }
+            )
+            assertTrue(row.all { it.depth in .6f..1f })
+        }
+        assertEquals(0, shelfSlot(7, 7))
+        assertEquals(6, shelfSlot(-1, 7))
+        assertEquals(3, shelfSlot(-32, 7))
+    }
+
+    @Test
+    fun quickSwipesAdvanceAndEndpointsHold() {
+        assertEquals(3, shelfLanding(3.2f, .11f, 6))
+        assertEquals(6, shelfLanding(5.6f, 40f, 6))
+        assertEquals(0, shelfLanding(1f, -20f, 6))
+        assertEquals(3, shelfLanding(1f, 9f, 6))
     }
 
     @Test

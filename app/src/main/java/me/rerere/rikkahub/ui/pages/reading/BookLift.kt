@@ -80,7 +80,7 @@ internal class BookLift(private val scope: CoroutineScope, val quiet: Boolean) {
                         if (velocity == 0f)
                             androidx.compose.animation.core.tween(
                                 durationMillis =
-                                    (if (expand) 960f else 685f)
+                                    (if (expand) 335f else 265f)
                                         .times(abs(end - progress))
                                         .roundToInt()
                                         .coerceAtLeast(100),

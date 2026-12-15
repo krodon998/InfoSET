@@ -813,13 +813,13 @@ private fun ChatListNormal(
                 // 压缩时也用这一行，processingStatus 显示的是压缩中
                 if (showLoadingRow) {
                     item(LoadingIndicatorKey) {
-                        if (compressing && LocalSoftwareSurface.current) {
+                        if (compressing) {
                             Column(
                                 Modifier.widthIn(max = 452.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.04f))
+                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.28f))
                                 Text(
                                     text = processingStatus?.takeIf { it.isNotBlank() } ?: "正在压缩历史",
                                     style = MaterialTheme.typography.labelMedium,

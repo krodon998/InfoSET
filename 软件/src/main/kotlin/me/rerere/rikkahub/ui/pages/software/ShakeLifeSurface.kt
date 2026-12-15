@@ -1,37 +1,28 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.time.LocalTime
 import kotlin.math.*
 import kotlinx.coroutines.CancellationException
@@ -40,11 +31,7 @@ import me.rerere.rikkahub.data.db.entity.LifeRandomPoolIds
 import me.rerere.rikkahub.data.repository.LifeRandomDrawResult
 import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
-import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
-import me.rerere.rikkahub.ui.pages.software.visual.TAU
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
-import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
 
@@ -267,608 +254,535 @@ internal fun ShakeLifeSurface(
             else -> Unit
         }
     }
-    Dialog(
-        onDismissRequest = ::back,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        ObservationSurface {
-            val palette = Infoset.palette
-            val enabled = !busy && !saving
-            val reward =
-                result?.takeIf {
-                    phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
-                }
-            val ended = phase == SkyPhase.Open
-            val settle = remember { derivedStateOf { frame.value.settle } }
-            val sheet = Modifier.hairlineGlass(RoundedCornerShape(28.dp), palette, .86f)
-            Surface(Modifier.fillMaxSize(), color = midnight, contentColor = Color.White) {
-                Column(
-                    Modifier.fillMaxSize()
-                        .drawBehind {
-                            drawRect(
-                                Brush.verticalGradient(
-                                    listOf(midnight, midnight, Color(0xFF0A1831))
-                                )
-                            )
-                            skyMap(atlas?.dust, center, size.maxDimension * 1.17f, alpha = .39f)
-                            drawRect(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        midnight.copy(.28f),
-                                        midnight,
-                                        midnight.copy(.32f),
-                                        midnight.copy(.8f),
-                                    )
-                                )
-                            )
-                        }
-                        .safeDrawingPadding()
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+    BackHandler { back() }
+    val enabled = !busy && !saving
+    val reward =
+        result?.takeIf {
+            phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
+        }
+    val ended = phase == SkyPhase.Open
+    val ink = observatoryInk
+    val soft = observatorySteel
+    Surface(Modifier.fillMaxSize(), color = observatoryPaper, contentColor = ink) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SkyAction(
+                    SkyGlyph.Back,
+                    if (phase == SkyPhase.Idle && tray == Tray.None) "万象" else "返回",
+                    action = ::back,
+                )
+                Text(
+                    when (tray) {
+                        Tray.None -> "天象台"
+                        Tray.Pools -> "观测池"
+                        Tray.History -> "最近观测"
+                    },
+                    Modifier.weight(1f),
+                    fontFamily = FontFamily.Serif,
+                    letterSpacing = 3.sp,
+                    fontSize = 17.sp,
+                )
+                if (phase.canSkip && !quiet) {
+                    SkyAction(
+                        SkyGlyph.Skip,
+                        if (skip || returnAfterWrite) "读取中" else "跳过",
+                        Modifier.testTag("sky.skip"),
+                        !skip && !returnAfterWrite,
                     ) {
-                        TextButton(onClick = ::back) {
-                            Text(
-                                if (phase != SkyPhase.Idle || tray != Tray.None) "‹  返回"
-                                else "‹  万象",
-                                color = moonlight,
-                            )
+                        if (phase.canSkip) {
+                            skip = true
+                            scrubbing = false
                         }
-                        Text("天象台", letterSpacing = 3.sp, fontFamily = FontFamily.Serif)
-                        if (phase.canSkip && !quiet)
-                            TextButton(
-                                modifier = Modifier.testTag("sky.skip"),
-                                enabled = !skip && !returnAfterWrite,
-                                onClick = {
-                                    if (phase.canSkip) {
-                                        skip = true
-                                        scrubbing = false
-                                    }
-                                },
-                            ) {
-                                Text(if (skip || returnAfterWrite) "读取中" else "跳过", color = sun)
-                            }
-                        else
-                            TextButton(
-                                onClick = {
-                                    if (!phase.busy)
-                                        tray = if (tray == Tray.History) Tray.None else Tray.History
-                                },
-                                enabled = enabled,
-                            ) {
-                                Text("历史", color = if (enabled) moonlight else moonlight.copy(.46f))
-                            }
                     }
-                    BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                        val wide = maxWidth >= 580.dp && maxWidth > maxHeight
-                        val width = maxWidth
-                        val height = maxHeight
-                        val span =
-                            if (wide) minOf(width * .55f, height)
-                            else (height - 196.dp).coerceIn(224.dp, maxOf(548.dp, width * 1.5f))
-                        val lens: @Composable () -> Unit = {
-                            val edge =
-                                if (wide) span
-                                else
-                                    span +
-                                        (minOf(span, maxOf(190.dp, height * .414f)) - span) *
-                                            settle.value +
-                                        79.dp *
-                                            frame.value.flight.rise(0f, .72f) *
-                                            (1f - settle.value)
-                            Box(
-                                Modifier.fillMaxWidth().height(edge).clipToBounds().graphicsLayer {
-                                    alpha = 1f - .045f * settle.value
-                                },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                TimeWheel(
-                                    atlas,
-                                    hour,
-                                    displayHour,
-                                    destination?.let(::skyFor),
-                                    frame,
-                                    elapsed,
-                                    quiet,
-                                    enabled && !ended && selected.isNotEmpty(),
-                                    phase,
-                                    request?.forward ?: true,
-                                    scrubbing,
-                                    onScrub = { scrubbing = it },
-                                ) {
-                                    runObservation(it)
-                                }
+                } else if (tray == Tray.None) {
+                    SkyAction(SkyGlyph.Pools, "观测池，已选 ${selected.size} 项", enabled = enabled) {
+                        tray = Tray.Pools
+                    }
+                    SkyAction(SkyGlyph.History, "历史", enabled = enabled) { tray = Tray.History }
+                } else if (tray == Tray.Pools) {
+                    SkyAction(SkyGlyph.Import, "迁入作品", enabled = enabled) { onImport() }
+                    SkyAction(SkyGlyph.Check, "完成", enabled = selected.isNotEmpty()) {
+                        tray = Tray.None
+                    }
+                }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val height = maxHeight
+                val wide = maxWidth >= 580.dp && maxWidth > height
+                val initial = (height - 144.dp).coerceIn(216.dp, maxOf(510.dp, maxWidth * 1.48f))
+                val edge =
+                    if (wide) height
+                    else
+                        initial +
+                            (minOf(initial, maxOf(156.dp, height * .45f)) - initial) *
+                                frame.value.settle
+                val lens: @Composable () -> Unit = {
+                    Box(Modifier.fillMaxWidth().height(edge).clipToBounds()) {
+                        TimeWheel(
+                            atlas,
+                            hour,
+                            displayHour,
+                            destination?.let(::skyFor),
+                            frame,
+                            elapsed,
+                            quiet,
+                            enabled && !ended && selected.isNotEmpty(),
+                            phase,
+                            request?.forward ?: true,
+                            scrubbing,
+                            onScrub = { scrubbing = it },
+                        ) {
+                            runObservation(it)
+                        }
+                        if (wide) {
+                            // Fade the wash into the reading column instead of cutting the cloud.
+                            Canvas(Modifier.matchParentSize()) {
+                                drawRect(
+                                    Brush.horizontalGradient(
+                                        listOf(observatoryPaper.copy(alpha = 0f), observatoryPaper),
+                                        startX = size.width * .79f,
+                                        endX = size.width.coerceAtLeast(1f),
+                                    )
+                                )
                             }
                         }
-                        val detail: @Composable () -> Unit = {
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                val mainLabel =
-                                    if (scrubbing) "松手继续"
-                                    else
-                                        sky?.title
-                                            ?: if (busy) "星轨交汇中"
-                                            else if (selected.isEmpty()) "选择观测池" else "转动星盘，松手观测"
-                                if (
-                                    sky != null && Infoset.env.fontScale <= 1.3f && width >= 304.dp
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement =
-                                            Arrangement.spacedBy(
-                                                13.dp,
-                                                Alignment.CenterHorizontally,
-                                            ),
-                                    ) {
-                                        Text(
-                                            mainLabel,
-                                            fontFamily = FontFamily.Serif,
-                                            fontSize = 24.sp,
-                                            letterSpacing = 3.sp,
+                    }
+                }
+                val detail: @Composable () -> Unit = {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 26.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (reward != null) {
+                            key(reward.draw.drawId) {
+                                var source by remember { mutableStateOf(false) }
+                                val lift = frame.value.settle
+                                val meta =
+                                    pools
+                                        .filter { it.poolId in reward.poolIds }
+                                        .joinToString(" · ") { it.label }
+                                val caption =
+                                    listOfNotNull(
+                                            sky?.title,
+                                            skyTime(displayHour.value),
+                                            meta.takeIf { it.isNotBlank() },
                                         )
-                                        Canvas(Modifier.size(12.dp)) {
-                                            fourStar(center, 5.dp.toPx(), sun)
-                                        }
-                                        ClockLabel(displayHour)
+                                        .joinToString("   ·   ")
+                                Text(
+                                    caption,
+                                    Modifier.graphicsLayer { alpha = lift },
+                                    color = soft,
+                                    fontFamily = FontFamily.Serif,
+                                    letterSpacing = 1.sp,
+                                    fontSize = 13.sp,
+                                )
+                                Text(
+                                    reward.title,
+                                    Modifier.graphicsLayer {
+                                        alpha = lift.rise(.02f, .48f)
+                                        val q = 1f - lift
+                                        translationY =
+                                            if (wide) 0f
+                                            else -q * (edge.toPx() * .5f + 31.dp.toPx())
+                                        translationX =
+                                            if (wide) -q * 220.dp.toPx() else q * 64.dp.toPx()
+                                        scaleX = .18f + .82f * lift
+                                        scaleY = scaleX
+                                        rotationZ = -14f * q
+                                    },
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 26.sp,
+                                    lineHeight = 33.sp,
+                                    color =
+                                        androidx.compose.ui.graphics.lerp(
+                                            Color.White,
+                                            ink,
+                                            lift.rise(.36f, .8f),
+                                        ),
+                                )
+                                androidx.compose.foundation.text.selection.SelectionContainer(
+                                    Modifier.graphicsLayer {
+                                        alpha = frame.value.body
+                                        translationY = (1f - frame.value.body) * 12.dp.toPx()
                                     }
-                                } else {
-                                    ClockLabel(displayHour)
-                                    Text(
-                                        mainLabel,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontFamily = FontFamily.Serif,
-                                        letterSpacing = 1.sp,
-                                        color = moonlight,
-                                    )
-                                }
-                                if (reward != null) {
-                                    key(reward.draw.drawId) {
-                                        var source by remember { mutableStateOf(false) }
-                                        Column(
-                                            Modifier.fillMaxWidth()
-                                                .then(
-                                                    if (enabled) Modifier
-                                                    else Modifier.clearAndSetSemantics {}
-                                                )
-                                                .clipToBounds()
-                                                .layout { measurable, constraints ->
-                                                    val panel = measurable.measure(constraints)
-                                                    layout(
-                                                        panel.width,
-                                                        (panel.height * settle.value).roundToInt(),
-                                                    ) {
-                                                        panel.place(0, 0)
-                                                    }
-                                                }
-                                                .graphicsLayer {
-                                                    alpha = settle.value
-                                                    translationY =
-                                                        (1f - settle.value) * 38.dp.toPx()
-                                                    rotationX =
-                                                        (1f -
-                                                            InfosetMotion.Std.transform(
-                                                                settle.value
-                                                            )) * -17f
-                                                }
-                                                .clip(RoundedCornerShape(28.dp))
-                                                .drawBehind {
-                                                    // Re-sample the sky under the glass, compress
-                                                    // the edge and keep the body reading-safe.
-                                                    val accent =
-                                                        when (sky) {
-                                                            SkyEvent.Aurora -> Color(0xff69eddf)
-                                                            SkyEvent.Eclipse -> Color(0xffffa085)
-                                                            SkyEvent.Pair -> sun
-                                                            else -> moonlight
-                                                        }
-                                                    val curvature = frame.value.scan
-                                                    val width = size.maxDimension * 1.43f
-                                                    drawRect(midnight.copy(.8f))
-                                                    skyMap(atlas?.dust, center, width, alpha = .35f)
-                                                    val lensCenter =
-                                                        Offset(
-                                                            size.width * 1.05f,
-                                                            -size.height * .08f,
-                                                        )
-                                                    skyMap(
-                                                        atlas?.lens,
-                                                        lensCenter,
-                                                        size.width * 1.46f,
-                                                        alpha = .33f,
-                                                    )
-                                                    drawRect(
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color(0xffa7d7ff).copy(.17f),
-                                                                midnight.copy(.45f),
-                                                                Color(0xff3f6fab).copy(.19f),
-                                                                accent.copy(.2f),
-                                                            )
-                                                        )
-                                                    )
-                                                    drawRect(
-                                                        Brush.verticalGradient(
-                                                            listOf(
-                                                                Color.White.copy(.24f),
-                                                                Color.Transparent,
-                                                            ),
-                                                            0f,
-                                                            18.dp.toPx(),
-                                                        )
-                                                    )
-                                                    skySeal(sky, accent, curvature)
-                                                    val lightAt =
-                                                        Offset(
-                                                            size.width * (.17f + .67f * curvature),
-                                                            0f,
-                                                        )
-                                                    diffraction(lightAt, 42.dp.toPx(), .75f, accent)
-                                                    if (curvature < 1f) {
-                                                        val x = size.width * curvature
-                                                        val d = 56.dp.toPx()
-                                                        drawRect(
-                                                            Brush.horizontalGradient(
-                                                                listOf(
-                                                                    Color.Transparent,
-                                                                    accent.copy(.29f),
-                                                                    Color.Transparent,
-                                                                ),
-                                                                x - d,
-                                                                x + d,
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                                .border(
-                                                    1.dp,
-                                                    Brush.linearGradient(
-                                                        listOf(
-                                                            Color.White.copy(.9f),
-                                                            moonlight.copy(.18f),
-                                                            Color.White.copy(.36f),
-                                                            moonlight.copy(.06f),
-                                                            Color.White.copy(.8f),
-                                                        )
-                                                    ),
-                                                    RoundedCornerShape(28.dp),
-                                                )
-                                                .padding(18.dp),
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Text(
-                                                pools
-                                                    .filter { it.poolId in reward.poolIds }
-                                                    .joinToString(" · ") { it.label },
-                                                modifier = Modifier.padding(end = 46.dp),
-                                                color = moonlight,
-                                                style = MaterialTheme.typography.labelMedium,
-                                            )
-                                            Text(
-                                                reward.title,
-                                                modifier = Modifier.padding(end = 46.dp),
-                                                color = Color.White,
-                                                style = MaterialTheme.typography.headlineSmall,
-                                                fontFamily = FontFamily.Serif,
-                                            )
-                                            androidx.compose.foundation.text.selection
-                                                .SelectionContainer(
-                                                    modifier =
-                                                        Modifier.graphicsLayer {
-                                                            val progress = frame.value.body
-                                                            alpha = progress
-                                                            translationY =
-                                                                (1f - progress) * 12.dp.toPx()
-                                                        }
-                                                ) {
-                                                    Text(
-                                                        reward.text,
-                                                        color = Color(0xffe5f1ff),
-                                                        style = MaterialTheme.typography.bodyLarge,
-                                                        lineHeight = 26.sp,
-                                                    )
-                                                }
-                                            HorizontalDivider(color = Color.White.copy(.23f))
-                                            Row(
-                                                Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                TextButton(
-                                                    enabled = enabled,
-                                                    onClick = { source = !source },
-                                                ) {
-                                                    Text(
-                                                        if (source) "收起来源" else "来源",
-                                                        color = moonlight,
-                                                    )
-                                                }
-                                                TextButton(
-                                                    enabled = enabled,
-                                                    onClick = {
-                                                        if (enabled) {
-                                                            saving = true
-                                                            scope.launch {
-                                                                try {
-                                                                    val draw =
-                                                                        repository.setFavorite(
-                                                                            reward.draw.drawId,
-                                                                            !reward.draw.favorite,
-                                                                        )
-                                                                    if (
-                                                                        result?.draw?.drawId ==
-                                                                            draw.drawId
-                                                                    )
-                                                                        result =
-                                                                            reward.copy(draw = draw)
-                                                                    error = null
-                                                                } catch (e: CancellationException) {
-                                                                    throw e
-                                                                } catch (_: Exception) {
-                                                                    error = "收藏未保存，请重试"
-                                                                } finally {
-                                                                    saving = false
-                                                                }
-                                                            }
-                                                        }
-                                                    },
-                                                ) {
-                                                    Text(
-                                                        if (reward.draw.favorite) "★ 已收藏"
-                                                        else "☆ 收藏",
-                                                        color =
-                                                            if (reward.draw.favorite) sun
-                                                            else moonlight,
-                                                    )
-                                                }
-                                            }
-                                            if (source)
-                                                Text(
-                                                    if (reward.sourceAvailable) reward.sourcePath
-                                                    else "原来源已不可用，当前为观测时的快照",
-                                                    color = moonlight,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                )
-                                        }
-                                    }
-                                }
-                                if (
-                                    phase.canSeek && reward == null && !quiet && !skip && !scrubbing
                                 ) {
                                     Text(
-                                        "转动星盘可回拨",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = moonlight,
+                                        reward.text,
+                                        color = ink,
+                                        fontSize = 16.sp,
+                                        lineHeight = 27.sp,
                                     )
                                 }
-                                if (error != null && !busy) {
+                                if (source)
                                     Text(
-                                        error.orEmpty(),
-                                        color = sun,
-                                        modifier =
-                                            Modifier.semantics {
-                                                liveRegion = LiveRegionMode.Polite
-                                            },
+                                        if (reward.sourceAvailable) reward.sourcePath
+                                        else "原来源已不可用，当前为观测时的快照",
+                                        color = soft,
+                                        style = MaterialTheme.typography.bodySmall,
                                     )
-                                    if (reward == null) Button(onClick = onImport) { Text("迁入作品") }
-                                }
-                                if (!busy && error == null) {
-                                    Button(
-                                        onClick = {
-                                            if (selected.isEmpty()) tray = Tray.Pools
-                                            else runObservation(true)
-                                        },
-                                        enabled = enabled,
-                                        colors =
-                                            ButtonDefaults.buttonColors(
-                                                containerColor = Color.Transparent,
-                                                contentColor = Color.White,
-                                            ),
-                                        modifier =
-                                            Modifier.heightIn(min = 52.dp)
-                                                .widthIn(min = 204.dp)
-                                                .clip(CircleShape)
-                                                .drawBehind {
-                                                    drawRect(
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color(0xff428dec),
-                                                                Color(0xff204792),
-                                                                Color(0xff406aba),
-                                                            )
-                                                        )
-                                                    )
-                                                    skyMap(
-                                                        atlas?.lens,
-                                                        center,
-                                                        size.width * 1.47f,
-                                                        alpha = .31f,
-                                                    )
-                                                    drawRect(
-                                                        Brush.verticalGradient(
-                                                            0f to Color.White.copy(.57f),
-                                                            .082f to moonlight.copy(.16f),
-                                                            .39f to Color.Transparent,
-                                                            .72f to Color.Transparent,
-                                                            1f to moonlight.copy(.43f),
-                                                        )
-                                                    )
-                                                    diffraction(
-                                                        Offset(
-                                                            size.width * .13f,
-                                                            size.height * .17f,
-                                                        ),
-                                                        size.height * .77f,
-                                                        .84f,
-                                                        sun,
-                                                        -10f,
-                                                    )
-                                                }
-                                                .border(
-                                                    1.dp,
-                                                    Brush.linearGradient(
-                                                        listOf(
-                                                            Color.White,
-                                                            moonlight.copy(.35f),
-                                                            Color.White.copy(.57f),
-                                                            sun.copy(.7f),
-                                                        )
-                                                    ),
-                                                    CircleShape,
-                                                )
-                                                .testTag("sky.observe"),
-                                    ) {
-                                        Text(
-                                            if (selected.isEmpty()) "选择天象"
-                                            else if (ended) "再看一次" else "现在观测",
-                                            fontSize = 16.sp,
-                                            letterSpacing = 2.sp,
-                                        )
-                                    }
-                                }
-                                if (error != null && !busy)
-                                    TextButton(onClick = { error = null }) {
-                                        Text("返回", color = moonlight)
-                                    }
-                                if (!busy)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        TextButton(
-                                            enabled = enabled,
-                                            onClick = { tray = Tray.Pools },
-                                        ) {
-                                            Text("观测池  ·  " + selected.size, color = moonlight)
-                                        }
-                                        if (error == null)
-                                            TextButton(enabled = enabled, onClick = onImport) {
-                                                Text("迁入", color = moonlight)
-                                            }
-                                    }
-                                Spacer(Modifier.height(10.dp))
-                            }
-                        }
-                        if (tray == Tray.None) {
-                            if (wide)
                                 Row(
-                                    Modifier.fillMaxSize(),
+                                    Modifier.fillMaxWidth().graphicsLayer {
+                                        alpha = frame.value.body
+                                    },
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(Modifier.weight(1.2f)) { lens() }
-                                    Box(Modifier.weight(1f).verticalScroll(scroll)) { detail() }
-                                }
-                            else
-                                Column(
-                                    Modifier.fillMaxSize().verticalScroll(scroll),
-                                    verticalArrangement = Arrangement.Top,
-                                ) {
-                                    lens()
-                                    detail()
-                                }
-                        } else {
-                            Column(
-                                Modifier.fillMaxWidth()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(18.dp)
-                                    .then(sheet)
-                                    .padding(16.dp)
-                            ) {
-                                Text(
-                                    if (tray == Tray.Pools) "选择观测池" else "最近观测",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                if (tray == Tray.Pools) {
-                                    pools.forEach { pool ->
-                                        val active = pool.poolId in selected
-                                        Row(
-                                            Modifier.fillMaxWidth()
-                                                .clickable(role = Role.Checkbox) {
-                                                    choices =
-                                                        if (active) selected - pool.poolId
-                                                        else selected + pool.poolId
-                                                    if (
-                                                        active &&
-                                                            pool.adultOnly &&
-                                                            result
-                                                                ?.poolIds
-                                                                ?.contains(pool.poolId) == true
-                                                    ) {
-                                                        // Removing consent must also clear anything
-                                                        // behind the tray.
-                                                        result = null
-                                                        destination = null
-                                                        elapsed.floatValue = 0f
-                                                        phase = SkyPhase.Idle
-                                                    }
-                                                    error = null
-                                                }
-                                                .semantics {
-                                                    stateDescription = if (active) "已选" else "未选"
-                                                }
-                                                .padding(vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Checkbox(active, null)
-                                            Spacer(Modifier.width(14.dp))
-                                            Text(
-                                                skyFor(pool.poolId).title,
-                                                Modifier.weight(1f),
-                                                color = if (active) sun else Color.White,
-                                            )
-                                            Text(
-                                                if (pool.adultOnly) "私密" else pool.label,
-                                                Modifier.weight(1f),
-                                                color = moonlight,
-                                            )
-                                        }
-                                    }
-                                    Button(
-                                        { tray = Tray.None },
-                                        enabled = selected.isNotEmpty(),
-                                        modifier = Modifier.align(Alignment.End),
+                                    SkyAction(
+                                        SkyGlyph.Source,
+                                        if (source) "收起来源" else "来源",
+                                        enabled = enabled,
                                     ) {
-                                        Text("完成")
+                                        source = !source
                                     }
-                                } else {
-                                    if (history.isEmpty()) Text("观测后，原文会保留在这里。", color = moonlight)
-                                    history.forEach { draw ->
-                                        val stamp =
-                                            java.text
-                                                .SimpleDateFormat(
-                                                    "MM.dd  HH:mm",
-                                                    java.util.Locale.getDefault(),
-                                                )
-                                                .format(java.util.Date(draw.drawnAt))
-                                        TextButton(
-                                            { runObservation(true, draw.drawId) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        ) {
-                                            Text(stamp, Modifier.weight(1f), color = Color.White)
-                                            Text(if (draw.favorite) "★  回看" else "回看", color = sun)
+                                    SkyAction(
+                                        if (reward.draw.favorite) SkyGlyph.Saved else SkyGlyph.Save,
+                                        if (reward.draw.favorite) "取消收藏" else "收藏",
+                                        enabled = enabled,
+                                    ) {
+                                        if (enabled) {
+                                            saving = true
+                                            scope.launch {
+                                                try {
+                                                    val draw =
+                                                        repository.setFavorite(
+                                                            reward.draw.drawId,
+                                                            !reward.draw.favorite,
+                                                        )
+                                                    if (result?.draw?.drawId == draw.drawId)
+                                                        result = reward.copy(draw = draw)
+                                                    error = null
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (_: Exception) {
+                                                    error = "收藏未保存，请重试"
+                                                } finally {
+                                                    saving = false
+                                                }
+                                            }
                                         }
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    SkyAction(
+                                        SkyGlyph.Replay,
+                                        "再看一次",
+                                        Modifier.testTag("sky.observe"),
+                                        enabled,
+                                    ) {
+                                        if (selected.isEmpty()) tray = Tray.Pools
+                                        else runObservation(true)
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        skyTime(displayHour.value),
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 44.sp,
+                                        letterSpacing = 1.sp,
+                                    )
+                                    Text(
+                                        when {
+                                            scrubbing -> "松手继续"
+                                            phase.canSeek && !skip && !quiet ->
+                                                sky?.title ?: "转动可回拨"
+                                            busy -> "观测中"
+                                            selected.isEmpty() -> "选择观测池"
+                                            else -> "转动星环，松手观测"
+                                        },
+                                        fontSize = 14.sp,
+                                        color = soft,
+                                        letterSpacing = 1.sp,
+                                    )
+                                }
+                                if (!busy) {
+                                    SkyAction(
+                                        SkyGlyph.Observe,
+                                        if (selected.isEmpty()) "选择天象" else "现在观测",
+                                        Modifier.testTag("sky.observe"),
+                                        enabled,
+                                    ) {
+                                        if (selected.isEmpty()) tray = Tray.Pools
+                                        else runObservation(true)
                                     }
                                 }
                             }
                         }
+                        if (error != null && !busy) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    error.orEmpty(),
+                                    Modifier.weight(1f).semantics {
+                                        liveRegion = LiveRegionMode.Polite
+                                    },
+                                    color = ink,
+                                )
+                                if (reward == null)
+                                    SkyAction(SkyGlyph.Import, "迁入作品", action = onImport)
+                                SkyAction(SkyGlyph.Back, "返回") { error = null }
+                            }
+                        }
+                        Spacer(Modifier.height(15.dp))
                     }
                 }
+                if (tray == Tray.None) {
+                    if (wide)
+                        Row(
+                            Modifier.fillMaxSize(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(1.26f)) { lens() }
+                            Box(Modifier.weight(1f).verticalScroll(scroll)) { detail() }
+                        }
+                    else
+                        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                            lens()
+                            detail()
+                        }
+                } else
+                    Column(
+                        Modifier.fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 23.dp, vertical = 16.dp)
+                    ) {
+                        if (tray == Tray.Pools) {
+                            pools.forEach { pool ->
+                                val active = pool.poolId in selected
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(role = Role.Checkbox) {
+                                            choices =
+                                                if (active) selected - pool.poolId
+                                                else selected + pool.poolId
+                                            if (
+                                                active &&
+                                                    pool.adultOnly &&
+                                                    result?.poolIds?.contains(pool.poolId) == true
+                                            ) {
+                                                result = null
+                                                destination = null
+                                                elapsed.floatValue = 0f
+                                                phase = SkyPhase.Idle
+                                            }
+                                        }
+                                        .semantics { stateDescription = if (active) "已选" else "未选" }
+                                        .padding(vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        active,
+                                        null,
+                                        colors =
+                                            CheckboxDefaults.colors(
+                                                checkedColor = ink,
+                                                uncheckedColor = soft,
+                                                checkmarkColor = observatoryPaper,
+                                            ),
+                                    )
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        skyFor(pool.poolId).title,
+                                        Modifier.weight(1f),
+                                        color = ink,
+                                    )
+                                    Text(
+                                        if (pool.adultOnly) "私密" else pool.label,
+                                        Modifier.weight(1f),
+                                        color = soft,
+                                    )
+                                }
+                            }
+                        } else {
+                            if (history.isEmpty()) Text("观测后，原文会保留在这里。", color = soft)
+                            history.forEach { draw ->
+                                val stamp =
+                                    java.text
+                                        .SimpleDateFormat(
+                                            "MM.dd  HH:mm",
+                                            java.util.Locale.getDefault(),
+                                        )
+                                        .format(java.util.Date(draw.drawnAt))
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable(onClickLabel = "回看") {
+                                            runObservation(true, draw.drawId)
+                                        }
+                                        .padding(vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(stamp, Modifier.weight(1f), color = ink)
+                                    if (draw.favorite)
+                                        SkyMark(
+                                            SkyGlyph.Saved,
+                                            Modifier.size(21.dp).semantics {
+                                                contentDescription = "已收藏"
+                                            },
+                                        )
+                                    SkyMark(
+                                        SkyGlyph.Replay,
+                                        Modifier.padding(start = 18.dp).size(23.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
 }
 
+private enum class SkyGlyph {
+    Back,
+    History,
+    Replay,
+    Observe,
+    Save,
+    Saved,
+    Source,
+    Import,
+    Check,
+    Pools,
+    Skip,
+}
+
 @Composable
-private fun ClockLabel(hour: State<Float>) {
-    Text(
-        skyTime(hour.value),
-        color = sun,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 27.sp,
-        letterSpacing = 3.sp,
-    )
+private fun SkyAction(
+    glyph: SkyGlyph,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    action: () -> Unit,
+) {
+    val primary = glyph == SkyGlyph.Observe
+    IconButton(
+        onClick = action,
+        enabled = enabled,
+        modifier =
+            modifier.size(if (primary) 70.dp else 48.dp).semantics { contentDescription = label },
+    ) {
+        SkyMark(
+            glyph,
+            Modifier.size(if (primary) 66.dp else 23.dp).graphicsLayer {
+                alpha = if (enabled) 1f else .42f
+            },
+        )
+    }
+}
+
+@Composable
+private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
+    Canvas(modifier) {
+        val r = size.minDimension * .5f
+        val c = center
+        val ink = observatoryInk
+        val w = 1.48.dp.toPx()
+        fun p(x: Float, y: Float) = c + Offset(x, y) * r
+        fun line(x: Float, y: Float, u: Float, v: Float) =
+            drawLine(ink, p(x, y), p(u, v), w, StrokeCap.Round)
+        fun circle(x: Float, y: Float, d: Float) =
+            drawCircle(ink, d * r, p(x, y), style = Stroke(w))
+        when (glyph) {
+            SkyGlyph.Back -> {
+                line(.22f, -.61f, -.4f, 0f)
+                line(-.4f, 0f, .22f, .61f)
+            }
+            SkyGlyph.History,
+            SkyGlyph.Replay -> {
+                drawArc(
+                    ink,
+                    208f,
+                    294f,
+                    false,
+                    p(-.74f, -.74f),
+                    androidx.compose.ui.geometry.Size(r * 1.48f, r * 1.48f),
+                    style = Stroke(w, cap = StrokeCap.Round),
+                )
+                line(-.72f, -.69f, -.72f, -.24f)
+                line(-.72f, -.24f, -.29f, -.24f)
+                if (glyph == SkyGlyph.History) {
+                    line(0f, -.4f, 0f, 0f)
+                    line(0f, 0f, .28f, .17f)
+                }
+            }
+            SkyGlyph.Observe -> {
+                drawCircle(
+                    Brush.linearGradient(
+                        listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
+                    ),
+                    r * .96f,
+                )
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color.White, Color(0xffd8dfe9)),
+                        p(-.31f, -.34f),
+                        r * 1.32f,
+                    ),
+                    r * .86f,
+                )
+                drawCircle(ink, r * .96f, style = Stroke(.66.dp.toPx()))
+                fourStar(c, r * .49f, ink, 1f)
+                rotate(-27f) {
+                    drawOval(
+                        ink,
+                        p(-.63f, -.14f),
+                        androidx.compose.ui.geometry.Size(1.26f * r, .28f * r),
+                        style = Stroke(.93.dp.toPx()),
+                    )
+                }
+            }
+            SkyGlyph.Save,
+            SkyGlyph.Saved -> {
+                val path = androidx.compose.ui.graphics.Path()
+                listOf(p(-.5f, -.7f), p(.5f, -.7f), p(.5f, .74f), p(0f, .38f), p(-.5f, .74f))
+                    .forEachIndexed { i, q ->
+                        if (i == 0) path.moveTo(q.x, q.y) else path.lineTo(q.x, q.y)
+                    }
+                path.close()
+                if (glyph == SkyGlyph.Saved) drawPath(path, ink)
+                drawPath(path, ink, style = Stroke(w))
+            }
+            SkyGlyph.Source -> {
+                circle(0f, 0f, .76f)
+                line(0f, -.05f, 0f, .4f)
+                drawCircle(ink, w * .7f, p(0f, -.37f))
+            }
+            SkyGlyph.Import -> {
+                line(-.74f, .28f, -.74f, .66f)
+                line(.74f, .28f, .74f, .66f)
+                line(-.74f, .66f, .74f, .66f)
+                line(0f, -.78f, 0f, .26f)
+                line(-.34f, -.05f, 0f, .26f)
+                line(0f, .26f, .34f, -.05f)
+            }
+            SkyGlyph.Check -> {
+                line(-.63f, .02f, -.19f, .47f)
+                line(-.19f, .47f, .68f, -.52f)
+            }
+            SkyGlyph.Pools -> {
+                for (i in -1..1) {
+                    val x = if (i == 0) .34f else -.31f
+                    val y = i * .51f
+                    line(-.74f, y, x - .15f, y)
+                    circle(x, y, .146f)
+                    line(x + .15f, y, .74f, y)
+                }
+            }
+            SkyGlyph.Skip -> {
+                line(-.52f, -.52f, .14f, 0f)
+                line(.14f, 0f, -.52f, .52f)
+                line(.56f, -.53f, .56f, .53f)
+            }
+        }
+    }
 }
 
 @Composable
@@ -948,17 +862,6 @@ private fun TimeWheel(
                 if (seeking) onScrub(false)
             }
         }
-    val measurer = rememberTextMeasurer()
-    val labels =
-        remember(measurer) {
-            List(8) { i ->
-                measurer.measure(
-                    AnnotatedString((i * 3).toString().padStart(2, '0')),
-                    TextStyle(color = sun, fontFamily = FontFamily.Monospace, fontSize = 9.sp),
-                )
-            }
-        }
-    val numerals = Infoset.env.fontScale <= 1.16f
     Canvas(
         Modifier.fillMaxSize()
             .testTag("sky.dial")
@@ -970,22 +873,15 @@ private fun TimeWheel(
             .semantics { contentDescription = if (seek) "转动星盘可回拨，松手继续" else sky?.title ?: "时间星盘" }
     ) {
         val moment = frame.value
-        observatory(displayHour.value, sky, clock.value, moment.flight, moment.reveal, quiet, atlas)
-        val open = moment.reveal.rise(.12f, .68f)
-        if (numerals && open < 1f && size.minDimension >= 284.dp.toPx()) {
-            val radius =
-                size.minDimension *
-                    .43f *
-                    (1f + .22f * sin(moment.flight * TAU * .5f) + 1.28f * open) *
-                    .823f
-            val turn = -displayHour.value * TAU / 24f
-            labels.forEachIndexed { i, label ->
-                val theta = turn + i * TAU / 8f - TAU * .25f
-                val at = center + Offset(cos(theta), sin(theta)) * radius
-                val half = Offset(label.size.width * .5f, label.size.height * .5f)
-                drawCircle(midnight, maxOf(half.x, half.y) * 1.26f, at, alpha = .81f * (1f - open))
-                drawText(label, topLeft = at - half, alpha = 1f - open)
-            }
-        }
+        observatory(
+            displayHour.value,
+            sky,
+            clock.value,
+            moment.flight,
+            moment.reveal,
+            moment.settle,
+            quiet,
+            atlas,
+        )
     }
 }

@@ -16,11 +16,10 @@ encoder=convert
 if command -v magick >/dev/null; then encoder=magick; fi
 "${CXX:-g++}" -std=c++17 -Ofast -o "$temp/art" art.cpp
 
-names=(field crown light peak umbra wind)
-sizes=(1220x1220 624x624 1080x754 960x320 512x512 512x512)
+names=(field crown umbra)
+sizes=(1240x1240 1240x1240 512x512)
 for i in "${!names[@]}"; do
-    format=rgb
-    if [[ ${names[i]} == peak ]]; then format=rgba; fi
+    format=rgba
     file=observatory_${names[i]}.webp
     "$temp/art" "$i" | "$encoder" -size "${sizes[i]}" -depth 8 "$format:-" -quality 91 "$temp/$file"
 done

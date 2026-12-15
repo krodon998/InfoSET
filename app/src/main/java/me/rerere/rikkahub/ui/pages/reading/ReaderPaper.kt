@@ -16,12 +16,21 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -42,9 +51,61 @@ private enum class ReaderPanel {
     Idle,
     Tools,
     Contents,
+    Search,
     Settings,
     Comment,
     Styled,
+}
+
+// Record only while the controls are visible. Each rail samples the part directly behind
+// it, so moving the page also moves the light beneath the frosted rim.
+@Composable
+private fun Modifier.readingGlass(
+    ink: LeafInk,
+    page: GraphicsLayer?,
+    origin: Offset,
+    radius: Dp,
+): Modifier {
+    val shape = RoundedCornerShape(radius)
+    val dark = ink.paper.luminance() < .36f
+    val px = with(LocalDensity.current) { 10.dp.toPx() }
+    val frost = remember(px) { BlurEffect(px, px, TileMode.Clamp) }
+    val sample = page != null && frost.isSupported()
+    val rim =
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(if (dark) .27f else .96f),
+                ink.accent.copy(.14f),
+                Color.White.copy(if (dark) .12f else .76f),
+                ink.accent.copy(.28f),
+            )
+        )
+    val pigment = if (sample) .755f else .94f
+    val tint =
+        Brush.verticalGradient(
+            listOf(
+                lerp(ink.panel, Color.White, if (dark) .035f else .31f).copy(pigment),
+                ink.panel.copy(pigment + .03f),
+            )
+        )
+    val glass = clip(shape).border(.75.dp, rim, shape)
+    if (!sample) return glass.background(tint)
+    var at by remember { mutableStateOf(Offset.Zero) }
+    val blur = rememberGraphicsLayer()
+    return glass
+        .onGloballyPositioned { at = it.positionInRoot() }
+        .drawWithContent {
+            if (size.minDimension > 0f) {
+                blur.renderEffect = frost
+                blur.record {
+                    drawRect(ink.paper)
+                    translate(origin.x - at.x, origin.y - at.y) { drawLayer(page) }
+                }
+                drawLayer(blur)
+                drawRect(tint)
+            }
+            drawContent()
+        }
 }
 
 private suspend fun measureLeaves(
@@ -173,6 +234,7 @@ internal fun ReaderPaper(
         if (
             panel == ReaderPanel.Settings ||
                 panel == ReaderPanel.Contents ||
+                panel == ReaderPanel.Search ||
                 panel == ReaderPanel.Styled
         )
             panel = ReaderPanel.Tools
@@ -285,7 +347,15 @@ internal fun ReaderPaper(
                     else list.firstVisibleItemIndex.coerceIn(leaves.indices)
                 } else pager.settledPage.coerceIn(leaves.indices)
             val moving = if (scroll) list.isScrollInProgress else pager.isScrollInProgress
-            var originY by remember { mutableFloatStateOf(0f) }
+            var origin by remember { mutableStateOf(Offset.Zero) }
+            val originY = origin.y
+            val capture =
+                (panel != ReaderPanel.Idle || selection != null) &&
+                    !env.lowGpu &&
+                    !env.thermalSevere &&
+                    !env.reducedMotion
+            val layer = rememberGraphicsLayer()
+            val sample = if (capture) layer else null
             val leaf = leaves[current]
             val currentSection = doc.sections[leaf.section]
             val fraction =
@@ -434,7 +504,15 @@ internal fun ReaderPaper(
                 Modifier.align(Alignment.Center)
                     .widthIn(max = 810.dp)
                     .fillMaxSize()
-                    .onGloballyPositioned { originY = it.positionInRoot().y }
+                    .onGloballyPositioned { origin = it.positionInRoot() }
+                    .then(
+                        if (capture)
+                            Modifier.drawWithContent {
+                                layer.record { this@drawWithContent.drawContent() }
+                                drawLayer(layer)
+                            }
+                        else Modifier
+                    )
                     .semantics {
                         customActions =
                             listOf(
@@ -481,7 +559,7 @@ internal fun ReaderPaper(
                     )
                 }
             }
-            if (p.progressVisible)
+            if (p.progressVisible && panel == ReaderPanel.Idle)
                 Text(
                     if (style.meter.value == "百分比") "${(fraction*100).roundToInt()}%"
                     else "${current+1} / ${leaves.size}",
@@ -500,10 +578,16 @@ internal fun ReaderPaper(
                 Row(
                     Modifier.widthIn(max = 810.dp)
                         .fillMaxWidth()
-                        .background(c.panel, RoundedCornerShape(14.dp)),
+                        .readingGlass(c, sample, origin, 24.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = back) { Text("‹ 返回", color = c.ink) }
+                    LeafAction(
+                        LeafGlyph.Back,
+                        if (panel == ReaderPanel.Tools) "返回书架" else "返回阅读工具",
+                        c.ink,
+                    ) {
+                        if (panel == ReaderPanel.Tools) back() else cancel()
+                    }
                     Text(
                         doc.item.title,
                         Modifier.weight(1f),
@@ -513,7 +597,7 @@ internal fun ReaderPaper(
                         overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
-                    Spacer(Modifier.width(65.dp))
+                    LeafAction(LeafGlyph.Close, "收起阅读工具", c.quiet, action = ::clear)
                 }
             }
             val toolbarMax = maxHeight * .62f
@@ -524,21 +608,25 @@ internal fun ReaderPaper(
                 exit = slideOutVertically(tween(duration)) { it } + fadeOut(tween(duration)),
             ) {
                 Surface(
-                    Modifier.widthIn(max = 750.dp).fillMaxWidth().heightIn(max = toolbarMax),
-                    shape = RoundedCornerShape(18.dp),
-                    color = c.panel,
+                    Modifier.widthIn(max = 750.dp)
+                        .fillMaxWidth()
+                        .heightIn(max = toolbarMax)
+                        .readingGlass(c, sample, origin, 24.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.Transparent,
                     contentColor = c.ink,
-                    shadowElevation = 6.dp,
                 ) {
                     when (panel) {
                         ReaderPanel.Settings -> ReaderEditor(style, full = openSettings)
-                        ReaderPanel.Contents ->
+                        ReaderPanel.Contents,
+                        ReaderPanel.Search ->
                             ReaderContents(
                                 doc,
                                 c,
                                 marks,
                                 partner,
                                 notes,
+                                search = panel == ReaderPanel.Search,
                                 visit = ::visit,
                                 openNote = {
                                     thread = it
@@ -569,11 +657,8 @@ internal fun ReaderPaper(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    TextButton(
-                                        enabled = leaf.section > 0,
-                                        onClick = { visit(doc.sections[leaf.section - 1].id) },
-                                    ) {
-                                        Text("上一章", color = c.ink)
+                                    LeafAction(LeafGlyph.Before, "上一章", c.ink, leaf.section > 0) {
+                                        visit(doc.sections[leaf.section - 1].id)
                                     }
                                     var value by
                                         remember(current) { mutableFloatStateOf(current.toFloat()) }
@@ -587,35 +672,37 @@ internal fun ReaderPaper(
                                     ) {
                                         jump(value.roundToInt())
                                     }
-                                    TextButton(
-                                        enabled = leaf.section < doc.sections.lastIndex,
-                                        onClick = { visit(doc.sections[leaf.section + 1].id) },
+                                    LeafAction(
+                                        LeafGlyph.After,
+                                        "下一章",
+                                        c.ink,
+                                        leaf.section < doc.sections.lastIndex,
                                     ) {
-                                        Text("下一章", color = c.ink)
+                                        visit(doc.sections[leaf.section + 1].id)
                                     }
                                 }
                                 Row(
                                     Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceAround,
                                 ) {
-                                    TextButton(onClick = { panel = ReaderPanel.Contents }) {
-                                        Text("目录", color = c.ink)
+                                    LeafAction(LeafGlyph.Chapters, "目录", c.ink) {
+                                        panel = ReaderPanel.Contents
                                     }
-                                    TextButton(
-                                        onClick = {
-                                            style.update {
-                                                it.copy(
-                                                    theme =
-                                                        if (c.paper.luminance() < .36f) "PAPER"
-                                                        else "NIGHT"
-                                                )
-                                            }
-                                        }
+                                    LeafAction(LeafGlyph.Search, "搜索书中内容", c.ink) {
+                                        panel = ReaderPanel.Search
+                                    }
+                                    val dark = c.paper.luminance() < .36f
+                                    LeafAction(
+                                        if (dark) LeafGlyph.Sun else LeafGlyph.Moon,
+                                        if (dark) "日间阅读" else "夜间阅读",
+                                        c.ink,
                                     ) {
-                                        Text("日 / 夜", color = c.ink)
+                                        style.update {
+                                            it.copy(theme = if (dark) "PAPER" else "NIGHT")
+                                        }
                                     }
-                                    TextButton(onClick = { panel = ReaderPanel.Settings }) {
-                                        Text("设置", color = c.ink, fontWeight = FontWeight.Bold)
+                                    LeafAction(LeafGlyph.Tune, "阅读设置", c.ink) {
+                                        panel = ReaderPanel.Settings
                                     }
                                 }
                             }
@@ -667,7 +754,8 @@ internal fun ReaderPaper(
                                     ),
                                 )
                             }
-                            .onGloballyPositioned { barHeight = it.size.height },
+                            .onGloballyPositioned { barHeight = it.size.height }
+                            .readingGlass(c, sample, origin, 19.dp),
                 )
             }
             error?.let {
@@ -688,12 +776,22 @@ private fun ReaderContents(
     marks: List<ReadingProgressEntity>,
     partner: String,
     notes: List<ReadingAnnotationEntity>,
+    search: Boolean,
     visit: (String, Int) -> Unit,
     openNote: (ReadingAnnotationEntity) -> Unit,
     alternate: (() -> Unit)?,
     alternateLabel: String,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val annotations =
+        remember(notes, query) {
+            if (query.isBlank()) notes
+            else
+                notes.filter {
+                    it.quote.contains(query, true) || it.note?.contains(query, true) == true
+                }
+        }
     val hits =
         remember(doc, query) {
             if (query.isBlank()) doc.sections
@@ -704,26 +802,49 @@ private fun ReaderContents(
         }
     LazyColumn(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         item {
-            OutlinedTextField(
-                query,
-                { query = it },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("在本书中搜索") },
-            )
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                marks
-                    .filter { it.actorId in listOf(INFOSET_USER_ACTOR_ID, partner) }
-                    .forEach { mark ->
-                        TextButton(onClick = { visit(mark.sectionId, mark.anchorOffset) }) {
-                            val who = if (mark.actorId == INFOSET_USER_ACTOR_ID) "我" else "Aire"
-                            Text("$who  ${(mark.progress*100).roundToInt()}%", color = c.accent)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LeafIcon(LeafGlyph.Search, c.quiet, 20.dp)
+                BasicTextField(
+                    query,
+                    { query = it },
+                    singleLine = true,
+                    modifier =
+                        Modifier.weight(1f)
+                            .focusRequester(focus)
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                            .semantics { contentDescription = "搜索书中内容" },
+                    textStyle = TextStyle(color = c.ink, fontSize = 16.sp),
+                    cursorBrush = SolidColor(c.accent),
+                    decorationBox = { field ->
+                        Box {
+                            if (query.isEmpty()) Text("在本书中搜索", color = c.quiet, fontSize = 15.sp)
+                            field()
                         }
-                    }
-                if (alternate != null)
-                    TextButton(onClick = alternate) { Text(alternateLabel, color = c.accent) }
+                    },
+                )
+                if (query.isNotEmpty()) LeafAction(LeafGlyph.Close, "清空搜索", c.quiet) { query = "" }
             }
+            if (search) LaunchedEffect(focus) { focus.requestFocus() }
+            HorizontalDivider(color = c.ink.copy(.1f))
+            if (query.isBlank())
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    marks
+                        .filter { it.actorId in listOf(INFOSET_USER_ACTOR_ID, partner) }
+                        .forEach { mark ->
+                            TextButton(onClick = { visit(mark.sectionId, mark.anchorOffset) }) {
+                                val who = if (mark.actorId == INFOSET_USER_ACTOR_ID) "我" else "Aire"
+                                Text("$who  ${(mark.progress*100).roundToInt()}%", color = c.accent)
+                            }
+                        }
+                    if (alternate != null)
+                        TextButton(onClick = alternate) { Text(alternateLabel, color = c.accent) }
+                }
         }
+        if (hits.isEmpty() && annotations.isEmpty())
+            item { Text("没有匹配的段落", color = c.quiet, modifier = Modifier.padding(vertical = 16.dp)) }
         itemsIndexed(hits) { _, s ->
             Text(
                 s.title ?: "第 ${s.index+1} 章",
@@ -739,11 +860,11 @@ private fun ReaderContents(
                         }
                         .padding(vertical = 13.dp),
             )
-            HorizontalDivider(color = c.quiet.copy(.2f))
+            HorizontalDivider(color = c.ink.copy(.08f))
         }
-        if (notes.isNotEmpty())
+        if (annotations.isNotEmpty())
             item { Text("评论记录", color = c.accent, modifier = Modifier.padding(vertical = 12.dp)) }
-        itemsIndexed(notes) { _, n ->
+        itemsIndexed(annotations) { _, n ->
             Text(
                 n.quote,
                 color = c.ink,
