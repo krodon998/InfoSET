@@ -273,8 +273,13 @@ internal fun DrawScope.drawCelestial(
     val u = window(enter, .08f, 1f)
     val pulse = sin(window(exit, 0f, .58f) * PI.toFloat()).coerceAtLeast(0f)
     val fall = window(exit, .32f, .90f)
-    val center = stage.center + parallax * stage.radius * .10f
-    val r = stage.radius * (.30f + .70f * u) * (1f + .11f * pulse) * (1f - .88f * fall)
+    // Touch changes the plane and the reflected highlight, never the pivot.
+    val center = stage.center
+    val focus = strengths.maxOfOrNull { it.second.value.coerceIn(0f, 1f) } ?: 0f
+    val held = stage.radius * (.72f + .28f * focus)
+    val available = slot?.let { (it - center).getDistance() - 27.dp.toPx() } ?: held
+    val released = minOf(stage.rim, 83.dp.toPx(), available * .86f).coerceAtLeast(held)
+    val r = (held + (released - held) * pulse) * (.30f + .70f * u) * (1f - .88f * fall)
     if (slot != null && chosen != null && !still) {
         trajectory(
             center,
@@ -289,6 +294,9 @@ internal fun DrawScope.drawCelestial(
     }
     if (r < 1f || fall >= 1f) return
     val lum = u * (1f - fall)
+    // A local milk-glass reflection displaces the type under the globe without
+    // replacing or moving the actual message.
+    halo(center, r * 1.48f, if (night) dusk else Color(0xfff7fafd), lum * .91f)
     fun pull(e: OrbitEffect) =
         strengths.firstOrNull { it.first == e }?.second?.value?.coerceIn(0f, 1f) ?: 0f
     val copy = pull(OrbitEffect.Copy)
@@ -323,11 +331,21 @@ internal fun DrawScope.drawCelestial(
         if (i % 9 == 0) fourStar(at, r * (.013f + .032f * pulse), Color.White, lum * pulse, tone)
     }
     rings(plane, velocity, false, ring, balpha, night)
-    val planet = r * (.645f - .233f * splits)
-    val shift = Offset(.56f + .26f * pulse, -.20f + (.44f + .28f * pulse) * fork) * r * splits
-    val ball = center - shift
-    if (splits > 0f) lensBall(center + shift, planet, t, -t * 12f, balpha * splits, violet)
-    lensBall(ball, planet, t, t * 8f + parallax.x * 27f, balpha, spectrum)
+    val planet = r * (.645f - .125f * splits)
+    // A second world buds off the fixed primary. The split is strongest after release.
+    if (splits > 0f) {
+        val side = if (center.x > size.width * .5f) -1f else 1f
+        val shift = Offset(side * (.72f + .21f * pulse), -.30f + .73f * fork) * r * splits
+        lensBall(
+            center + shift,
+            planet * (.69f + .21f * pulse),
+            t,
+            -t * 12f,
+            balpha * splits,
+            violet,
+        )
+    }
+    lensBall(center, planet, t, t * 8f + parallax.x * 27f, balpha, spectrum)
     if (fork > .005f) {
         rotate(18f, center) {
             val height = r * 1.14f
@@ -584,5 +602,58 @@ private fun DrawScope.trajectory(
             drawCircle(hue, gleam * .47f, head, alpha)
         }
         fourStar(head, gleam, Color.White, alpha)
+    }
+}
+
+/** The last intact rim separates into two diminishing caustics and small beads of glass. */
+internal fun DrawScope.shatterLens(at: Offset, r: Float, age: Float, index: Int, night: Boolean) {
+    if (age <= .06f || age >= 1f || r < 1f) return
+    val life = ((age - .06f) / .94f).coerceIn(0f, 1f)
+    val radius = r * (1f + .61f * (1f - (1f - life).pow(3)))
+    val shine = window(life, 0f, .17f) * (1f - window(life, .17f, .88f))
+    val tone = if (night) opal else ash
+    val seed = index * 2.39996f
+    val start = seed * 57.29578f
+    val sweep = 168f * (1f - window(life, .12f, .92f))
+    for (side in 0..1) {
+        val angle = start + side * 180f + life * 58f
+        val p = at - Offset(radius, radius)
+        drawArc(
+            tone,
+            angle,
+            sweep,
+            false,
+            p,
+            Size(radius * 2, radius * 2),
+            .48f * shine,
+            style = Stroke(.79.dp.toPx(), cap = StrokeCap.Round),
+        )
+        val rim = radius * .954f
+        drawArc(
+            Color.White,
+            angle + 2f,
+            sweep,
+            false,
+            at - Offset(rim, rim),
+            Size(rim * 2, rim * 2),
+            .96f * shine,
+            style = Stroke(1.17.dp.toPx(), cap = StrokeCap.Round),
+        )
+    }
+    val beadAlpha = window(life, .05f, .23f) * (1f - window(life, .44f, 1f))
+    if (beadAlpha <= .002f) return
+    for (i in 0..6) {
+        val a = seed + i * TAU / 7f + .27f * cos(i * 13.7f)
+        val reach = .51f + .44f * sin(seed + 12.9f * i)
+        val travel = 1f - (1f - life).pow(2)
+        val bead =
+            at +
+                Offset(cos(a), sin(a)) * r * (1f + (.65f + reach) * travel) +
+                Offset(-sin(a) * .31f, cos(a) * .31f + .51f * life) * r * life
+        val hue = if (i == 0) lunar else tone
+        val size = (.03f + .053f * reach) * r * (1f - life * .54f)
+        drawCircle(hue, size, bead, .84f * beadAlpha)
+        drawCircle(Color.White, size * .59f, bead - Offset(.19f, .22f) * size, beadAlpha)
+        if (i == 0 || i == 3) fourStar(bead, r * .175f, Color.White, shine, hue)
     }
 }

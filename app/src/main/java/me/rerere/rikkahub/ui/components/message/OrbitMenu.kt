@@ -68,6 +68,7 @@ internal data class OrbitAction(
 
 internal class OrbitContact {
     var layout: LayoutCoordinates? = null
+    var down: Offset? = null
     var origin: Offset? = null
     var finger by mutableStateOf<Offset?>(null)
     var active by mutableStateOf(false)
@@ -80,7 +81,7 @@ internal class OrbitContact {
         cancelled = false
         released = false
         moved = false
-        origin = finger
+        origin = down ?: finger
         active = true
     }
 }
@@ -93,7 +94,8 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier =
                     val first = awaitFirstDown(false, PointerEventPass.Initial)
                     fun project(point: Offset) =
                         contact.layout?.takeIf { it.isAttached }?.localToScreen(point)
-                    contact.finger = project(first.position)
+                    contact.down = project(first.position)?.takeIf { it.isSpecified }
+                    contact.finger = contact.down
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == first.id }
@@ -103,6 +105,7 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier =
                                 (!change.pressed && change.isConsumed)
                         ) {
                             contact.cancelled = contact.active
+                            contact.down = null
                             contact.finger = null
                             break
                         }
@@ -118,6 +121,7 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier =
                             if (contact.moved) change.consume()
                         }
                         if (!change.pressed) {
+                            contact.down = null
                             if (contact.active) contact.released = true else contact.finger = null
                             break
                         }
@@ -126,6 +130,7 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier =
             } finally {
                 if (contact.active && !contact.released) contact.cancelled = true
                 contact.finger = null
+                contact.down = null
                 contact.active = false
             }
         }
@@ -173,11 +178,10 @@ internal fun OrbitInteraction(
         val effect = items.getOrNull(index)?.effect ?: return@LaunchedEffect close()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         if (!still) {
-            // On a direct tap let the preview reach the new target before the exit flash.
-            if (drag == null && contact?.moved != true) kotlinx.coroutines.delay(110)
+            // The first third settles a direct tap and clears the unselected lenses.
             burst.animateTo(
                 1f,
-                tween(if (effect == OrbitEffect.Remove) 590 else 510, easing = LinearEasing),
+                tween(if (effect == OrbitEffect.Remove) 790 else 700, easing = LinearEasing),
             )
         }
         val action = pending.firstOrNull { it.effect == effect }
@@ -349,23 +353,8 @@ internal fun BoxScope.OrbitSelectionSurface(
     Canvas(Modifier.fillMaxSize()) {
         val u = opening.value.coerceIn(0f, 1f)
         val exit = burst.value.coerceIn(0f, 1f)
-        val a = u * (1f - exit)
+        val a = u * (1f - window(exit, .68f, 1f))
         drawRect(paper, alpha = (if (still) .47f else .35f) * a)
-        if (stage != null) {
-            val slot = target?.let { field.slots[it] }
-            drawCelestial(
-                stage,
-                pulls,
-                target?.let { items[it].effect },
-                slot,
-                Offset(aimX.value, aimY.value),
-                clock.value,
-                u,
-                exit,
-                still,
-                night,
-            )
-        }
         field.bubble?.let { rect ->
             val shape =
                 Path().apply {
@@ -379,11 +368,36 @@ internal fun BoxScope.OrbitSelectionSurface(
             clipPath(shape) { drawLayer(page) }
             drawPath(shape, tint, alpha = .26f * a, style = Stroke(.8.dp.toPx()))
         }
+        // Restore the original bubble before drawing the lens at the contact point.
+        val slot = target?.let { field.slots[it] }
+        val handoff = orbitHandoff(exit)
+        if (!still && slot != null && exit > 0f && exit < ORBIT_HANDOFF) {
+            field.slots.forEachIndexed { i, point ->
+                if (i != target) {
+                    val age = lensRupture(exit, (point - slot).getDistance() / this.density, i)
+                    val radius = lensDiameter(i, this.density, point, field) * .482f
+                    shatterLens(point, radius, age, i, night)
+                }
+            }
+        }
+        drawCelestial(
+            stage,
+            pulls,
+            target?.let { items[it].effect },
+            slot,
+            Offset(aimX.value, aimY.value),
+            clock.value,
+            u,
+            handoff,
+            still,
+            night,
+        )
         val index = target
         if (index != null && focusAt != null && !still) {
             val at = field.slots[index]
             val color = if (items[index].effect == OrbitEffect.Remove) danger else tint
-            val pressure = pulls[index].second.value.coerceIn(0f, 1f)
+            val pressure =
+                pulls[index].second.value.coerceIn(0f, 1f) * (1f - window(exit, 0f, .10f))
             val pointer = Offset(aimX.value, aimY.value)
             val drift = (pointer - at) / 6f
             val reach = drift * minOf(1f, 14.dp.toPx() / drift.getDistance().coerceAtLeast(1f))
@@ -408,29 +422,17 @@ internal fun BoxScope.OrbitSelectionSurface(
                     bend * 2f * phase * (1f - phase) +
                     to * phase * phase
             drawCircle(color, 1.8.dp.toPx(), spark, alpha = a * pressure)
-            if (exit > 0f) orbitFinish(items[index].effect, at, pole, color, exit)
+            if (handoff > .60f && items[index].effect != OrbitEffect.Quote)
+                orbitFinish(items[index].effect, at, pole, color, window(handoff, .60f, 1f))
         }
     }
     items.forEachIndexed { index, action ->
         val focus = target == index
         val at = field.slots[index]
         val scale = pulls[index].second
-        val edge = minOf(at.x, field.width - at.x, at.y, field.height - at.y)
-        val maxD = with(density) { (edge * 2f / 1.21f).toDp() }
-        val diameter =
-            minOf(
-                    maxD,
-                    when (index) {
-                        0 -> 58.dp
-                        1,
-                        3 -> 54.dp
-                        2,
-                        4,
-                        7 -> 49.dp
-                        else -> 46.dp
-                    },
-                )
-                .coerceAtLeast(44.dp)
+        val diameter = with(density) { lensDiameter(index, this.density, at, field).toDp() }
+        val separation =
+            if (target == null) 0f else (at - field.slots[target]).getDistance() / density.density
         val hit = maxOf(48.dp, diameter)
         // Include the whole cast shadow in the fading layer. Keep the padding outside
         // clickable so neither the touch area nor the accessibility bounds move.
@@ -480,14 +482,30 @@ internal fun BoxScope.OrbitSelectionSurface(
                             Offset(cos(phase), sin(phase * .71f)) *
                                 (1.9.dp.toPx() * (1f - pressure))
                         val move = if (still) Offset.Zero else force + idle
-                        // Keep the selected lens in place until its star arrives.
-                        val release = if (focus) window(exit, .74f, 1f) else window(exit, 0f, .61f)
-                        val fall = (1f - show) + if (focus) 0f else release * release * .38f
+                        // Surface tension first stretches the glass. Each unselected lens pops
+                        // in place, with the last one gone before the planet's response.
+                        val age = if (focus) 0f else lensRupture(exit, separation, index)
+                        val progress = orbitHandoff(exit)
+                        val release =
+                            if (focus) window(progress, .80f, 1f) else window(age, .065f, .41f)
+                        val load =
+                            if (focus) sin(progress * 3.14159f)
+                            else sin(window(age, 0f, .43f) * 3.14159f)
+                        val strain =
+                            if (focus)
+                                1f - .065f * load +
+                                    .088f * sin(window(progress, .55f, 1f) * 3.14159f)
+                            else 1f + .132f * load
+                        val fall = 1f - show
                         translationX = (pole.x - at.x) * fall + (at.y - pole.y) * curl + move.x
                         translationY = (pole.y - at.y) * fall - (at.x - pole.x) * curl + move.y
                         alpha = show * (1f - release) * (if (target != null && !focus) .89f else 1f)
                         val zoom = 1f + .235f * pressure - .065f * wake * (1f - pressure)
-                        scaleX = (.26f + .74f * show) * zoom * (1f - .57f * release)
+                        scaleX =
+                            (.26f + .74f * show) *
+                                zoom *
+                                strain *
+                                (if (focus) 1f - .57f * release else 1f)
                         scaleY = scaleX
                         if (!still) {
                             rotationX = -move.y / this.density * 1.3f
@@ -532,7 +550,8 @@ internal fun BoxScope.OrbitSelectionSurface(
                 .size(bodyWidth, 46.dp)
                 .graphicsLayer {
                     val f = strength.value.coerceIn(0f, 1f)
-                    alpha = f * opening.value.coerceIn(0f, 1f) * (1f - burst.value)
+                    alpha =
+                        f * opening.value.coerceIn(0f, 1f) * (1f - window(burst.value, 0f, .12f))
                     val slide = (field.slots[target] - focusAt) * (1f - f)
                     translationX = slide.x
                     translationY = slide.y
@@ -575,4 +594,19 @@ internal fun BoxScope.OrbitSelectionSurface(
             )
         }
     }
+}
+
+private fun lensDiameter(index: Int, density: Float, at: Offset, field: OrbitField): Float {
+    val edge = minOf(at.x, field.width - at.x, at.y, field.height - at.y)
+    val nominal =
+        when (index) {
+            0 -> 58f
+            1,
+            3 -> 54f
+            2,
+            4,
+            7 -> 49f
+            else -> 46f
+        }
+    return minOf(edge * 2f / 1.21f, nominal * density).coerceAtLeast(44f * density)
 }

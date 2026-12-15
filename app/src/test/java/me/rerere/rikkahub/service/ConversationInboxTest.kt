@@ -47,6 +47,45 @@ class ConversationInboxTest {
         assertEquals(text("first"), inbox.nextMessage()?.parts)
     }
 
+    @Test
+    fun pausedArrowSendsExactlyTheSelectedRow() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("earlier"), first = true)
+        inbox.enqueue(text("selected"))
+        inbox.enqueue(text("later"))
+        inbox.pause()
+        val items = inbox.state.value.messages
+        assertTrue(inbox.promote(items[1].id))
+        inbox.resume()
+        assertFalse(inbox.promote(items[1].id))
+        assertEquals(items[1].id, inbox.nextMessage()?.id)
+        assertTrue(inbox.state.value.paused)
+        inbox.resume()
+        assertNull(inbox.takeNext())
+        assertEquals(listOf("earlier", "later").map(::text), inbox.state.value.messages.map { it.parts })
+        assertTrue(inbox.state.value.messages.none { it.immediate })
+        assertTrue(inbox.promote(items[2].id))
+        inbox.resume()
+        assertEquals(items[2].id, inbox.nextMessage()?.id)
+        assertNull(inbox.takeNext())
+    }
+
+    @Test
+    fun withdrawingAnEditedRecoveredMessageKeepsOtherRowsPaused() {
+        val inbox = ConversationInbox()
+        val first = QueuedMessage(parts = text("one"))
+        val second = QueuedMessage(parts = text("two"))
+        inbox.restore(listOf(first, second))
+        inbox.beginEdit(first.id)
+        assertFalse(inbox.promote(first.id))
+        inbox.finishEdit(first.id, text("changed"))
+        assertEquals(text("changed"), inbox.removeMessage(first.id)?.parts)
+        assertFalse(inbox.promote(first.id))
+        inbox.resume()
+        assertNull(inbox.takeNext())
+        assertEquals(listOf(second), inbox.state.value.messages)
+    }
+
     private fun text(value: String) = listOf(UIMessagePart.Text(value))
 
     private fun notice(name: String) = UIMessagePart.Notice(title = name, text = "<notice>$name</notice>")

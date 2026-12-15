@@ -284,16 +284,14 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         )
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
                             PlateTitle(
                                 tab.label, "Atlas", Modifier.weight(1f),
                                 titleModifier = Modifier.testTag("software.armillary.title")
-                                    .pressSink(press)
+                                    // The rings provide the feedback. Keep the title visually still.
                                     .clickable(
-                                        interactionSource = press,
+                                        interactionSource = null,
                                         indication = null,
                                         enabled = !searching,
-                                        role = Role.Button,
                                         onClickLabel = if (expanded) "切换到同心圆" else "切换到层级圆",
                                     ) { setExpanded(!expanded) },
                             )

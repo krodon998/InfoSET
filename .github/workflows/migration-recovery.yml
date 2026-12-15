@@ -41,6 +41,7 @@ jobs:
             --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
             --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
             --tests '*ReplyCheckpointsTest' --tests '*PendingRequestsTest' --tests '*FloatingChatUiStateTest' \
+            --tests '*ChatInputHoldTargetTest' --tests '*ArmillaryMotionTest' --tests '*CompressionWindowTest' \
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest

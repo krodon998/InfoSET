@@ -732,25 +732,24 @@ private fun MessagePartsBlock(
                                     }
                                     if (step.tool.isPending && step.tool.toolCallId !in activeCalls) {
                                         ChainOfThoughtStep(label = { Text(step.tool.displayName() + " · 请求已失效") })
-                                        return@key
-                                    }
-                                    ChatMessageToolStep(
-                                        tool = step.tool,
-                                        sourceMessageId = message.id.toString(),
-                                        onQuestionnaireLongPress = {
-                                            val partIndex = parts.indexOf(step.tool)
-                                            if (partIndex >=
-                                                0) {
-                                                onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
-                                            }
-                                        },
-                                        loading = loading,
-                                        assistant = assistant,
-                                        onToolApproval = onToolApproval,
-                                        onToolAnswer = onToolAnswer,
-                                    )
-                                    if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
-                                        menuContent()
+                                    } else {
+                                        ChatMessageToolStep(
+                                            tool = step.tool,
+                                            sourceMessageId = message.id.toString(),
+                                            onQuestionnaireLongPress = {
+                                                val partIndex = parts.indexOf(step.tool)
+                                                if (partIndex >= 0) {
+                                                    onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
+                                                }
+                                            },
+                                            loading = loading,
+                                            assistant = assistant,
+                                            onToolApproval = onToolApproval,
+                                            onToolAnswer = onToolAnswer,
+                                        )
+                                        if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
+                                            menuContent()
+                                        }
                                     }
                                 }
                             }
@@ -821,9 +820,7 @@ private fun MessagePartsBlock(
                                         val keyId = segment.visibilityKey(message)
                                         if (keyId in message.hiddenSegments) {
                                             androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
-                                            return@fastForEach
-                                        }
-                                        key(segment.id) {
+                                        } else key(segment.id) {
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
                                                 segmentIndex = segment.index,

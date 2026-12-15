@@ -15,3 +15,6 @@ run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
 run_case me.rerere.rikkahub.service.DeliveryRestartTest write
 adb shell am force-stop com.infoset.app.debug
 run_case me.rerere.rikkahub.service.DeliveryRestartTest read
+run_case me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest both
+run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both
+run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace' both

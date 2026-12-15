@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -108,6 +109,9 @@ fun MomentDetailPage(
     }
     val parent = lines.firstOrNull { it.row.id == target }?.row
     val available = target == null || (parent != null && parent.deletedAt == null)
+    BackHandler(enabled = open != null && target != null && !vm.busy && deleteTarget == null) {
+        vm.choose(null)
+    }
     val moment = open?.post?.let { post ->
         MomentUi(
             id = post.id,
@@ -190,6 +194,7 @@ fun MomentDetailPage(
                 text = text,
                 onText = vm::edit,
                 targetLabel = if (target == null) null else parent?.actorLabel.orEmpty(),
+                targetId = target,
                 targetAvailable = available,
                 onCancelTarget = { vm.choose(null) },
                 busy = vm.busy,

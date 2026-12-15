@@ -60,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,9 +88,11 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
@@ -104,6 +107,7 @@ import me.rerere.ai.ui.stickerMetadata
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -118,6 +122,7 @@ import me.rerere.rikkahub.data.model.blocksCompression
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.joinCandidates
+import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
@@ -1106,6 +1111,12 @@ private fun ChatPageContent(
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
+                    estimatedLoad = if (used == null && (compressionOpen || compressingNow)) {
+                        val limit = currentChatModel?.contextLength?.takeIf { it > 0 }
+                            ?: conversation.config?.windowTokenBudget?.takeIf { it > 0 }
+                            ?: assistant.effectiveContextTokenBudget()
+                        estimateCompressionLoad(conversation, limit)
+                    } else null,
                     window = { range.value },
                     busy = loadingJob != null,
                     onDismiss = { setCompression(false) },
@@ -1347,6 +1358,26 @@ private fun ChatPageContent(
             )
         }
     }
+}
+
+// Only the drawing uses this estimate. Never recompose a prompt or report estimated usage.
+@Composable
+private fun estimateCompressionLoad(conversation: Conversation, limit: Int): Float? {
+    if (limit <= 0) return null
+    val nodes = conversation.messageNodes
+    val estimate by produceState<Float?>(null, nodes, limit) {
+        value = withContext(Dispatchers.Default) {
+            var tokens = 0L
+            for (index in nodes.indices.reversed()) {
+                val message = nodes[index].currentMessage
+                if (message.isContextCheckpoint) break
+                if (!message.isPermanentlyDeleted) tokens += ContextComposer.estimateTokens(message)
+                if (tokens >= limit) break
+            }
+            (tokens.toFloat() / limit).coerceIn(0f, 1f)
+        }
+    }
+    return estimate
 }
 
 private fun compressionRange(conversation: Conversation): CompressionWindow {

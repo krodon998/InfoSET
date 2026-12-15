@@ -57,6 +57,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
@@ -84,6 +86,7 @@ class DetailComposerState(
     val onSend: () -> Unit,
     val enabled: Boolean = true,
     val disabledNote: String? = null,
+    val targetId: String? = null,
 )
 
 @Composable
@@ -249,8 +252,11 @@ fun MomentDetailScreen(
                     CommentRow(
                         c,
                         arrived = c.id == arrivedId,
+                        replying = c.id == composer.targetId && !c.deleted,
                         historicalTime = historicalTimes[c.id],
-                        onReply = { onReply(c) },
+                        onReply = {
+                            if (c.id == composer.targetId) composer.onCancelTarget() else onReply(c)
+                        },
                         onDelete = if (!c.aire && !c.deleted &&
                             onDeleteComment != null) {
                             ({ onDeleteComment(c) })
@@ -386,6 +392,7 @@ private fun CommentRow(
     c: CommentUi,
     historicalTime: String?,
     arrived: Boolean,
+    replying: Boolean,
     onReply: () -> Unit,
     onDelete: (() -> Unit)?,
     modifier: Modifier,
@@ -421,14 +428,15 @@ private fun CommentRow(
                 } else {
                     drawLine(p.line, Offset(rail, ny), Offset(nx, ny), .75.dp.toPx())
                 }
-                if (glow.value > 0f) {
+                val light = if (replying) .85f else glow.value
+                if (light > 0f) {
                     drawRoundRect(
-                        p.accent.copy(alpha = .09f * glow.value),
+                        p.accent.copy(alpha = .09f * light),
                         Offset(nx + 8.dp.toPx(), 2.dp.toPx()),
                         androidx.compose.ui.geometry.Size(size.width - nx - 8.dp.toPx(), size.height - 4.dp.toPx()),
                         androidx.compose.ui.geometry.CornerRadius(10.dp.toPx())
                     )
-                    halo(Offset(nx, ny), 16.dp.toPx(), color, glow.value)
+                    halo(Offset(nx, ny), 16.dp.toPx(), color, light)
                 }
                 drawCircle(p.base, 3.4.dp.toPx(), Offset(nx, ny))
                 drawCircle(color, 3.4.dp.toPx(), Offset(nx, ny), style = Stroke(1.dp.toPx()))
@@ -449,7 +457,7 @@ private fun CommentRow(
         }
         if (!c.deleted) {
             Column(horizontalAlignment = Alignment.End) {
-                QuietAction("回复", onReply)
+                QuietAction("回复", onReply, Modifier.semantics { selected = replying })
                 if (onDelete != null) QuietAction("删除", onDelete, color = p.ink2)
             }
         }
@@ -459,7 +467,7 @@ private fun CommentRow(
 private enum class DiscussionSlot { Controls, Feed }
 
 /** Measure the floating controls before the list. Only the scrollable tail reserves
- * their height, including a reply, extra lines, errors and the current keyboard inset. */
+ * their height, including extra lines, errors and the current keyboard inset. */
 @Composable
 private fun Discussion(
     modifier: Modifier,
@@ -531,9 +539,12 @@ private fun DetailComposer(
     // Leave room for the end of the thread even when replying above a tall keyboard.
     // BasicTextField scrolls the remaining draft internally without truncating the text.
     val maxLines = with(LocalDensity.current) {
-        val reply = if (s.targetLabel == null) 0.dp else 48.dp + 8.dp
-        val error = if (s.error) t.label.lineHeight.toDp() + 12.dp + 8.dp else 0.dp
-        val room = viewport - bottomInset - reply - error - 20.dp - 22.dp - 100.dp
+        val error = when {
+            !s.targetAvailable -> 48.dp + 8.dp
+            s.error -> t.label.lineHeight.toDp() + 12.dp + 8.dp
+            else -> 0.dp
+        }
+        val room = viewport - bottomInset - error - 20.dp - 22.dp - 100.dp
         (room / t.body.lineHeight.toDp()).toInt().coerceIn(1, 5)
     }
     Column(
@@ -544,22 +555,6 @@ private fun DetailComposer(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (s.targetLabel != null) {
-            Row(
-                Modifier.commentLens(RoundedCornerShape(24.dp), glass).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                GlyphIcon(Glyph.Reply, p.accent, size = 13.dp)
-                IText(
-                    if (s.targetAvailable) "回复 " + s.targetLabel else "原评论已无法回复",
-                    t.label.copy(color = p.accent),
-                    Modifier.weight(1f),
-                    maxLines = 1,
-                )
-                QuietAction("取消回复", s.onCancelTarget, enabled = !s.busy, color = p.ink2)
-            }
-        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
                 Modifier
@@ -591,6 +586,9 @@ private fun DetailComposer(
                     },
                     modifier = editorModifier.fillMaxWidth().testTag("software.comment.editor").semantics {
                         contentDescription = if (s.targetLabel == null) "写评论" else "写回复"
+                        if (s.targetAvailable && !s.targetLabel.isNullOrBlank()) {
+                            stateDescription = "回复对象为${s.targetLabel}"
+                        }
                     },
                 )
             }
@@ -629,7 +627,16 @@ private fun DetailComposer(
                 }
             }
         }
-        if (s.error) {
+        if (!s.targetAvailable) {
+            // Keep the draft bound until its author explicitly chooses a public comment.
+            QuietAction(
+                "原评论已失效，点此改为普通评论",
+                s.onCancelTarget,
+                Modifier.commentLens(RoundedCornerShape(18.dp), glass),
+                enabled = !s.busy,
+                color = p.signal,
+            )
+        } else if (s.error) {
             IText(
                 "发送失败，文字已保留。",
                 t.label.copy(color = p.signal),

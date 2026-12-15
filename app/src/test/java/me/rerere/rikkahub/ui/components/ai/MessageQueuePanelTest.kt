@@ -3,13 +3,43 @@ package me.rerere.rikkahub.ui.components.ai
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MessageQueuePanelTest {
+    @Test
+    fun savingAnInlineEditDoesNotAlsoCancelTheWriteOnDisposal() {
+        val original = QueuedMessage(parts = listOf(UIMessagePart.Text("old")))
+        val changed = listOf(UIMessagePart.Text("new"))
+        val results = mutableListOf<List<UIMessagePart>?>()
+        val edit = QueueEdit(original) { id, parts ->
+            assertEquals(original.id, id)
+            results.add(parts)
+        }
+        edit.finish(changed)
+        edit.finish(null)
+        assertEquals(listOf(changed), results)
+    }
+
+    @Test
+    fun closingAnInlineEditReleasesItsRowOnce() {
+        val original = QueuedMessage(parts = listOf(UIMessagePart.Text("unchanged")))
+        var count = 0
+        val edit = QueueEdit(original) { id, parts ->
+            assertEquals(original.id, id)
+            assertEquals(null, parts)
+            count++
+        }
+        repeat(2) { edit.finish(null) }
+        assertEquals(1, count)
+    }
+
     @Test
     fun queueFollowsComposerEvenWithDaytimeSoftwareDefaults() {
         assertSame(NightPalette, QueueGlass(true, DayPalette.base).palette)

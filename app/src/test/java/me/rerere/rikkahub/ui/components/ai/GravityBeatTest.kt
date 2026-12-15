@@ -5,6 +5,40 @@ import org.junit.Test
 
 class GravityBeatTest {
     @Test
+    fun openingAnAlmostFullWindowStartsLargerLowerAndHeavierWithoutATimer() {
+        val frames = (0..100).map { gravityBeat(0f, null, 0f, contextMass(it / 100f, 0)) }
+        frames.zipWithNext().forEach { (small, large) ->
+            assertTrue(small.diameterScale() < large.diameterScale())
+            assertTrue(small.weight < large.weight)
+            assertTrue(small.altitude(0f) > large.altitude(0f))
+        }
+        assertTrue(frames.first().altitude(0f) > 0f && frames.last().altitude(0f) < 0f)
+        assertEquals(0f, frames.first().weight, 0f)
+        assertTrue(frames.last().weight > .5f)
+    }
+
+    @Test
+    fun missingUsageFallsBackToLiveNodesAndMeasuredUsageWins() {
+        assertTrue(contextMass(null, 80) > contextMass(null, 5))
+        assertEquals(0f, contextMass(null, -2), 0f)
+        assertEquals(.03f, contextMass(.03f, 100), 0f)
+        assertEquals(1f, contextMass(1.2f, 1), 0f)
+        assertEquals(contextMass(null, 8), contextMass(Float.NaN, 8), 0f)
+        assertEquals(contextMass(null, 8), contextMass(-1f, 8), 0f)
+    }
+
+    @Test
+    fun fullWindowWaitsForSuccessThenReleasesOnceAndLiftsOffWithoutBending() {
+        val waiting = gravityBeat(200f, null, 200f, 1f)
+        assertTrue(waiting.core == 1f && waiting.weight > .75f && waiting.flash == 0f)
+        val frames = (0..216).map { gravityBeat(200f + it / 100f, true, it / 100f, 1f) }
+        assertEquals(1, frames.zipWithNext().count { (a, b) -> a.flash == 0f && b.flash > 0f })
+        assertTrue(frames[45].diameterScale() < .01f)
+        assertTrue(frames[150].altitude(0f) > 0f)
+        assertEquals(0f, frames[150].weight, 0f)
+    }
+
+    @Test
     fun waitingDoesNotAnnounceSuccess() {
         var weight = 0f
         for (t in listOf(0f, .2f, .5f, 2f, 10f, 180f, 1800f)) {
@@ -27,7 +61,7 @@ class GravityBeatTest {
     }
 
     @Test
-    fun thePageFlattensBeforeTheNewPlanetFinishesRising() {
+    fun thePageFlattensBeforeTheNewSeedFinishesRising() {
         for (i in 0..220) {
             val t = i * .01f
             val frame = gravityBeat(.035f + t, true, t)
@@ -41,7 +75,7 @@ class GravityBeatTest {
     }
 
     @Test
-    fun newPlanetFollowsThePulseEvenForVeryFastSuccess() {
+    fun newSeedFollowsThePulseEvenForVeryFastSuccess() {
         val peak = gravityBeat(.45f, true, .45f)
         val reveal = gravityBeat(.95f, true, .95f)
         assertTrue(peak.flash > .99f && peak.emerge < .015f && peak.core < .08f)

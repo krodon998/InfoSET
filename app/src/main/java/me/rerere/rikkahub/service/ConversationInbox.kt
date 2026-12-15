@@ -76,7 +76,8 @@ class MessageQueuePausedException : IllegalStateException()
 class ConversationInbox {
     private val mutableState = MutableStateFlow(InboxState())
     val state = mutableState.asStateFlow()
-    private val restored = mutableSetOf<Uuid>()
+    // A recovered item or an unselected item in a paused queue needs an explicit send.
+    private val manual = mutableSetOf<Uuid>()
 
     /** 进程重启只恢复草稿，不重放请求、打断或语音回调。 */
     @Synchronized
@@ -86,7 +87,7 @@ class ConversationInbox {
             it.copy(immediate = false, isEditing = false, reply = null)
         }
         if (added.isEmpty()) return
-        restored.addAll(added.map { it.id })
+        manual.addAll(added.map { it.id })
         mutableState.value = state.value.copy(items = added + state.value.items, paused = true)
     }
 
@@ -121,8 +122,16 @@ class ConversationInbox {
     fun promote(id: Uuid): Boolean {
         val current = state.value
         val item = current.messages.firstOrNull { it.id == id && !it.isEditing } ?: return false
-        restored.remove(id)
-        val rest = current.items.filterNot { it.id == id }
+        if (item.immediate && !current.paused) return false
+        if (current.paused) {
+            // A row arrow is consent for this one request, even if the earlier user turn
+            // failed or an interrupt had already been waiting at the front.
+            current.messages.mapTo(manual) { it.id }
+        }
+        manual.remove(id)
+        val rest = current.items.filterNot { it.id == id }.map {
+            if (current.paused && it is QueuedMessage && it.immediate) it.copy(immediate = false) else it
+        }
         val at = rest.indexOfLast { it is QueuedMessage && it.immediate } + 1
         mutableState.value = current.copy(items = rest.take(at) + item.copy(immediate = true) + rest.drop(at))
         return true
@@ -160,11 +169,11 @@ class ConversationInbox {
         if (current.paused) return null
         val head = current.messages.firstOrNull()
         if (head != null && !head.isEditing) {
-            if (head.id in restored) return null
+            if (head.id in manual) return null
             val items = current.items.filterNot { it.id == head.id }
             mutableState.value = current.copy(
                 items = items,
-                paused = items.filterIsInstance<QueuedMessage>().firstOrNull()?.id in restored,
+                paused = items.filterIsInstance<QueuedMessage>().firstOrNull()?.id in manual,
             )
             return InboxTurn.Message(head)
         }
@@ -185,7 +194,7 @@ class ConversationInbox {
     fun remove(id: Uuid): InboxItem? {
         val removed = state.value.items.find { it.id == id } ?: return null
         mutableState.value = state.value.copy(items = state.value.items.filterNot { it.id == id })
-        restored.remove(id)
+        manual.remove(id)
         (removed as? QueuedMessage)?.reply?.complete(null)
         return removed
     }
@@ -230,7 +239,7 @@ class ConversationInbox {
 
     @Synchronized
     fun resume(confirmed: Boolean = false) {
-        if (confirmed) restored.clear()
-        mutableState.value = state.value.copy(paused = state.value.messages.firstOrNull()?.id in restored)
+        if (confirmed) manual.clear()
+        mutableState.value = state.value.copy(paused = state.value.messages.firstOrNull()?.id in manual)
     }
 }

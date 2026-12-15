@@ -34,9 +34,10 @@ internal fun ContextOrbit(fraction: Float?, compressing: Boolean, modifier: Modi
     val still = !compressing || env.lowGpu || env.reducedMotion || env.thermalSevere || !env.active
     val time = rememberAmbientSeconds(paused = still)
     val tint = MaterialTheme.colorScheme.onSurfaceVariant
-    val image = rememberPearl(still, !compressing)
     Canvas(modifier) {
-        pearl(pearlPhase(time.value, 0f, 0f, 0f, still), 0f, image, tint, tiny = !compressing)
+        val mass = contextMass(fraction, 0)
+        val r = size.minDimension * (.132f + .064f * mass)
+        accretion(center, r, time.value, mass, 1f, tint, small = true)
         if (!compressing && fraction != null && fraction.isFinite()) {
             val r = size.minDimension * .464f
             drawArc(

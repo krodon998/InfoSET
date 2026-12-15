@@ -2,10 +2,13 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.click as tapCenter
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
@@ -67,7 +71,10 @@ class SoftwareVisualSettingsTest {
             click(hasText("打开 Infoset 软件"))
             click(hasTestTag("software.axis.armillary"))
             val instrument = hasTestTag("software.armillary.instrument")
-            val title = hasTestTag("software.armillary.title") and hasText("万象") and hasClickAction()
+            val title = hasTestTag("software.armillary.title") and hasText("万象") and hasClickAction() and
+                SemanticsMatcher("万象保留可操作的标题语义") {
+                    SemanticsProperties.Heading in it.config && SemanticsProperties.Role !in it.config
+                }
             val compact = instrument and androidx.compose.ui.test.hasStateDescription("同心圆")
             val separated = instrument and androidx.compose.ui.test.hasStateDescription("分离圆环")
             waitFor(instrument)
@@ -75,7 +82,9 @@ class SoftwareVisualSettingsTest {
             repeat(2) { turn ->
                 waitFor(hasContentDescription("万象节点"), visible = false)
                 waitFor(hasText("万象") and hasAnyAncestor(instrument), visible = false)
-                click(title)
+                waitFor(title)
+                if (turn == 0) compose.onNode(title).performTouchInput { tapCenter() }
+                else compose.onNode(title).performSemanticsAction(SemanticsActions.OnClick)
                 waitFor(if (initiallyCompact == (turn == 0)) separated else compact)
             }
             click(hasTestTag("software.armillary.searchToggle"))

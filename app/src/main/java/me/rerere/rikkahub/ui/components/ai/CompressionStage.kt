@@ -41,6 +41,7 @@ internal fun CompressionTimeline(
     onDismiss: () -> Unit,
     onConfirm: (String, Int) -> Unit,
     reduceMotion: Boolean = false,
+    estimatedLoad: Float? = null,
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -83,58 +84,50 @@ internal fun CompressionTimeline(
         val free = (space - menuHeight - gap).coerceAtLeast(0.dp)
         val peak = minOf(space * .445f, maxOf(free * .5f, minOf(76.dp, space * .38f)))
         val midpoint = if (editing) minOf(peak, free * .5f) else peak
-        val r =
-            minOf(maxWidth * .217f, space * .205f, 121.dp, if (editing) free * .316f else 121.dp)
-        val sheets = rememberPearl(still, false)
-        val tint = MaterialTheme.colorScheme.onSurfaceVariant
-        val ground = MaterialTheme.colorScheme.surface
-        val keep by
+        val baseRadius =
+            minOf(maxWidth * .207f, space * .199f, 121.dp, if (editing) free * .304f else 121.dp)
+        val labels = MaterialTheme.colorScheme
+        val keep =
             animateFloatAsState(
                 fraction,
                 if (still) snap() else InfosetMotion.share(),
                 label = "Originals",
             )
-        val at = with(density) { Offset(maxWidth.toPx() * .5f, (top + midpoint).toPx()) }
-        val radius = with(density) { r.toPx() }
-        val bounds = with(density) { Rect(0f, top.toPx(), maxWidth.toPx(), (top + space).toPx()) }
-        if ((editing || lens.currentState) && r > 1.dp) {
-            val scale = remember { Animatable(if (still) 1f else .58f) }
-            LaunchedEffect(still) {
-                if (still) scale.snapTo(1f) else scale.animateTo(1f, InfosetMotion.share())
-            }
-            OrbitHandle(
-                Modifier.align(Alignment.TopCenter)
-                    .padding(top = top + midpoint - r * 1.28f)
-                    .size(width = r * 4.26f, height = r * 2.56f)
-                    .graphicsLayer { alpha = fade.value },
-                radius,
-                scale,
-                still,
-                keep,
-                sheets,
-                tint,
-                ground,
+        val live = contextMass(usage ?: estimatedLoad, window().count)
+        // Insertion of a checkpoint changes the token count before the completion frame.
+        // Retain the old mass through the burst, including for very fast or automatic runs.
+        val initial = remember(field, task?.token) { live }
+        val load =
+            animateFloatAsState(
+                if (task == null) live else initial,
+                if (still) snap() else spring(.97f, 110f),
+                label = "Context mass",
             )
-        }
-        if (task != null) {
-            key(field, task.token) {
-                Collapse(
-                    task,
-                    field,
-                    at,
-                    radius,
-                    bounds,
-                    origin,
-                    Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()),
-                    sources,
-                    sheets,
-                    tint,
-                    ground,
-                    still,
-                ) {
-                    consumed = task.token
-                }
-            }
+        val at = with(density) { Offset(maxWidth.toPx() * .5f, (top + midpoint).toPx()) }
+        val radius = with(density) { baseRadius.toPx() }
+        val bounds = with(density) { Rect(0f, top.toPx(), maxWidth.toPx(), (top + space).toPx()) }
+        GravityLens(
+            field,
+            task,
+            at,
+            radius,
+            bounds,
+            origin,
+            Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat()),
+            sources,
+            labels.onSurfaceVariant,
+            labels.surface,
+            still,
+            load,
+            keep,
+            fade,
+            if (editing && radius > 1f)
+                Modifier.align(Alignment.TopCenter)
+                    .padding(top = top + midpoint - baseRadius * 1.40f)
+                    .size(width = baseRadius * 4.4f, height = baseRadius * 2.8f)
+            else null,
+        ) {
+            consumed = task?.token
         }
         if (editing && composerWidth > 0 && space > gap) {
             val limit = with(density) { minOf(320.dp, composerWidth.toDp()) }
@@ -158,36 +151,62 @@ internal fun CompressionTimeline(
 }
 
 @Composable
-private fun Collapse(
-    event: CompressionEvent,
+private fun GravityLens(
     field: GravityField,
+    event: CompressionEvent?,
     pole: Offset,
     radius: Float,
     bounds: Rect,
     origin: Offset,
     viewport: Size,
     sources: InkRegistry?,
-    sheets: List<ImageBitmap>,
     tint: Color,
     ground: Color,
     still: Boolean,
+    load: State<Float>,
+    keep: State<Float>,
+    fade: State<Float>,
+    handle: Modifier?,
     finished: () -> Unit,
 ) {
     val center by rememberUpdatedState(pole)
-    val r by rememberUpdatedState(radius)
     val screen by rememberUpdatedState(viewport)
-    var elapsed by remember { mutableFloatStateOf(0f) }
-    var beat by remember { mutableStateOf(gravityBeat(0f, null, 0f)) }
-    val outcome = event.success
-    DisposableEffect(field) { onDispose { field.well = null } }
-    LaunchedEffect(outcome, still) {
+    val r by rememberUpdatedState(radius)
+    val done by rememberUpdatedState(finished)
+    val active = event != null
+    val outcome = event?.success
+    var beat by
+        remember(field, event?.token) { mutableStateOf(gravityBeat(0f, null, 0f, load.value)) }
+    var elapsed by remember(field, event?.token) { mutableFloatStateOf(0f) }
+    var angle by remember(field) { mutableFloatStateOf(0f) }
+    var seconds by remember(field) { mutableFloatStateOf(0f) }
+    var longitude by remember(field) { mutableFloatStateOf(0f) }
+    var pitch by remember(field) { mutableFloatStateOf(0f) }
+    var held by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var glide by remember { mutableStateOf<Job?>(null) }
+    val press =
+        animateFloatAsState(
+            if (held && !still) 1f else 0f,
+            if (still) snap() else if (held) InfosetMotion.press() else InfosetMotion.release(),
+            label = "Orbit depth",
+        )
+    DisposableEffect(field, still, active) {
+        onDispose {
+            glide?.cancel()
+            held = false
+            field.well = null
+        }
+    }
+    LaunchedEffect(field, event?.token, outcome, still) {
         if (still) {
             field.well = null
-            if (outcome != null) finished()
+            if (outcome != null) done()
             return@LaunchedEffect
         }
         val base = elapsed
         var start = -1L
+        var previous = -1L
         val limit =
             when (outcome) {
                 true -> RELEASE_SECONDS
@@ -196,18 +215,36 @@ private fun Collapse(
             }
         while (true) {
             val now = withFrameNanos { it }
-            if (start < 0) start = now
+            if (start < 0) {
+                start = now
+                previous = now
+            }
             val dt = (now - start) * 1e-9f
             if (dt >= limit) break
-            elapsed = base + dt
-            beat = gravityBeat(elapsed, outcome, dt)
+            val step = ((now - previous) * 1e-9f).coerceIn(0f, .065f)
+            previous = now
+            seconds += step
+            if (active) elapsed = base + dt
+            val frame = gravityBeat(elapsed, outcome, dt, load.value)
+            beat = frame
+            val speed =
+                if (active)
+                    1.32f + frame.mass * 1.94f + (1f - frame.core) * 7.9f * (1f - frame.lift)
+                else .35f + frame.mass * .37f
+            if (!held) angle += step * speed
+            val stretch = frame.weight * (if (active) 1f else fade.value)
             field.well =
-                if (beat.weight > .001f && r > 1f)
-                    GravityWell(center + Offset(0f, .34f * r * beat.weight), r, beat.weight, screen)
+                if (stretch > .002f && r > 1f)
+                    GravityWell(
+                        center - Offset(0f, r * frame.altitude(seconds)),
+                        r,
+                        stretch,
+                        screen,
+                    )
                 else null
         }
         field.well = null
-        finished()
+        done()
     }
     val status =
         when (outcome) {
@@ -217,22 +254,21 @@ private fun Collapse(
         }
     Canvas(
         Modifier.fillMaxSize()
-            .graphicsLayer { alpha = if (still) 1f else beat.opacity * window(elapsed, 0f, .21f) }
-            .semantics {
-                liveRegion = LiveRegionMode.Polite
-                contentDescription = status
-            }
+            .graphicsLayer { alpha = if (still) 1f else if (active) beat.opacity else fade.value }
+            .then(
+                if (active)
+                    Modifier.semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        contentDescription = status
+                    }
+                else Modifier
+            )
     ) {
         if (radius <= 1f || bounds.isEmpty) return@Canvas
-        val p = beat
-        val at =
-            pole +
-                Offset(
-                    0f,
-                    radius *
-                        (.34f * p.weight - .66f * p.lift + .039f * sin(elapsed * 3.8f) * p.lift),
-                )
+        val p = if (still) gravityBeat(0f, null, 0f, load.value) else beat
+        val at = pole - Offset(0f, radius * p.altitude(if (still) 0f else seconds))
         clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
+            val contrast = if (active) .33f else .17f
             drawRect(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
@@ -242,106 +278,57 @@ private fun Collapse(
                     startY = bounds.top,
                     endY = bounds.bottom,
                 ),
-                alpha = .31f,
+                alpha = contrast,
             )
-            halo(at, radius * 3.85f, ground, .96f)
-            if (!still && sources != null)
+            halo(at, radius * (2.14f + 1.56f * p.mass), ground, .95f)
+            if (active && !still && sources != null)
                 inkStreams(sources, origin, bounds, at, radius, p.flow, p.mass, p.intake, tint)
-            formStar(at, radius, p, elapsed, sheets, tint, still)
+            formStar(pole, at, radius, p, angle, tint, longitude, pitch, keep.value, press.value)
         }
     }
-}
-
-@Composable
-private fun OrbitHandle(
-    modifier: Modifier,
-    r: Float,
-    scale: Animatable<Float, AnimationVector1D>,
-    still: Boolean,
-    keep: Float,
-    sheets: List<ImageBitmap>,
-    tint: Color,
-    ground: Color,
-) {
-    var longitude by remember { mutableFloatStateOf(0f) }
-    var pitch by remember { mutableFloatStateOf(0f) }
-    var held by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    var glide by remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(still) {
-        onDispose {
-            glide?.cancel()
-            held = false
-        }
-    }
-    val drag by
-        animateFloatAsState(
-            if (held) 1f else 0f,
-            when {
-                still -> snap()
-                held -> InfosetMotion.press()
-                else -> InfosetMotion.release()
-            },
-            label = "Lens depth",
-        )
-
-    val clock = rememberAmbientSeconds(paused = still || held)
-    Canvas(
-        modifier
-            .semantics { contentDescription = "拖动行星，转动星环" }
-            .testTag("chat.compression.lens")
-            .pointerInput(still) {
-                val tracker = VelocityTracker()
-                detectDragGestures(
-                    onDragStart = {
-                        glide?.cancel()
-                        tracker.resetTracking()
-                        held = true
-                    },
-                    onDragEnd = {
-                        held = false
-                        val velocity =
-                            (tracker.calculateVelocity().x * 6.2831855f /
-                                    size.width.coerceAtLeast(1))
-                                .coerceIn(-8f, 8f)
-                        if (!still)
-                            glide =
-                                scope.launch {
-                                    animate(
-                                        longitude,
-                                        longitude + velocity * .105f,
-                                        velocity,
-                                        InfosetMotion.share(.001f),
-                                    ) { v, _ ->
-                                        longitude = v
+    if (handle != null) {
+        Box(
+            handle
+                .semantics { contentDescription = "拖动黑洞，转动吸积盘" }
+                .testTag("chat.compression.lens")
+                .pointerInput(still) {
+                    val tracker = VelocityTracker()
+                    detectDragGestures(
+                        onDragStart = {
+                            glide?.cancel()
+                            tracker.resetTracking()
+                            held = true
+                        },
+                        onDragEnd = {
+                            held = false
+                            val velocity =
+                                (tracker.calculateVelocity().x * 6.2831855f /
+                                        size.width.coerceAtLeast(1))
+                                    .coerceIn(-8f, 8f)
+                            if (!still)
+                                glide =
+                                    scope.launch {
+                                        animate(
+                                            longitude,
+                                            longitude + velocity * .105f,
+                                            velocity,
+                                            InfosetMotion.share(.001f),
+                                        ) { v, _ ->
+                                            longitude = v
+                                        }
                                     }
-                                }
-                    },
-                    onDragCancel = { held = false },
-                ) { change, delta ->
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    change.consume()
-                    longitude =
-                        (longitude + delta.x / size.width.coerceAtLeast(1) * 6.2831855f) %
-                            6.2831855f
-                    pitch = (pitch + delta.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-1f, 1f)
+                        },
+                        onDragCancel = { held = false },
+                    ) { change, delta ->
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        longitude =
+                            (longitude + delta.x / size.width.coerceAtLeast(1) * 6.2831855f) %
+                                6.2831855f
+                        pitch =
+                            (pitch + delta.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-1f, 1f)
+                    }
                 }
-            }
-    ) {
-        halo(center, r * 2.8f, ground, .96f)
-        val phase = pearlPhase(clock.value, longitude, pitch, drag, still)
-        planetAt(
-            center,
-            r * scale.value,
-            phase.copy(
-                bind = phase.bind * .33f,
-                light = 0f,
-                wave = 0f,
-                radius = 1f + .024f * sin(phase.angle) + .05f * drag,
-            ),
-            keep,
-            sheets,
-            tint,
         )
     }
 }
