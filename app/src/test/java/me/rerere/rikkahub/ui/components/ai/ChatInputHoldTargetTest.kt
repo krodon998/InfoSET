@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.aperture
+import me.rerere.rikkahub.ui.components.message.OrbitContact
+import me.rerere.rikkahub.ui.components.message.lensRupture
+import me.rerere.rikkahub.ui.components.message.orbitHandoff
+import me.rerere.rikkahub.ui.components.message.ORBIT_HANDOFF
 import me.rerere.rikkahub.ui.components.message.orbitFieldGeometry
 import me.rerere.rikkahub.ui.components.message.focus
 import androidx.compose.ui.geometry.Offset
@@ -218,5 +223,85 @@ class ChatInputHoldTargetTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun planetStaysWherePressedWithEveryGlassTargetClear() {
+        for (d in listOf(1f, 2.625f, 3.5f)) {
+            val w = 390f * d
+            val h = 780f * d
+            for (y in listOf(.13f, .47f, .8f)) {
+                val pole = Offset(w * .4f, h * y)
+                val rect =
+                    androidx.compose.ui.geometry.Rect(
+                        16f * d,
+                        pole.y - 21f * d,
+                        w * .8f,
+                        pole.y + 21f * d,
+                    )
+                val field = orbitFieldGeometry(pole, w, h, d, 10, rect)
+                val sky = field.aperture(pole, d)
+                assertEquals(sky, field.aperture(pole, d))
+                assertTrue(sky.radius >= 32f * d)
+                assertTrue(sky.center.y + sky.radius < h - 63f * d)
+                assertTrue(sky.center.y - sky.radius > 37f * d)
+                assertEquals(pole, sky.center)
+                field.slots.forEachIndexed { index, slot ->
+                    assertTrue((slot - sky.center).getDistance() >= sky.radius + 36f * d)
+                    val label = field.focus(index, d, sky)
+                    assertTrue((label - sky.center).getDistance() > sky.radius + 19f * d)
+                    assertEquals(index, orbitSelection(slot, field.slots, 37f * d))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun fullHeightMessageStillHasAPreview() {
+        val pole = Offset(150f, 120f)
+        val rect = androidx.compose.ui.geometry.Rect(0f, 0f, 300f, 240f)
+        val field = orbitFieldGeometry(pole, 300f, 240f, 1f, 7, rect)
+        assertEquals(pole, field.aperture(pole, 1f).center)
+        assertEquals(7, field.slots.size)
+    }
+
+    @Test
+    fun fingerCanDriftBeforeLongPressWithoutMovingThePlanet() {
+        val contact = OrbitContact()
+        val start = Offset(82f, 179f)
+        contact.down = start
+        contact.finger = start + Offset(8f, -4f)
+        contact.open()
+        contact.finger = Offset(182f, 384f)
+        assertEquals(start, contact.origin)
+        contact.down = null
+        assertEquals(start, contact.origin)
+    }
+
+    @Test
+    fun edgesScaleOnlyTheOrbitAndNeverMoveItsCenter() {
+        for (d in listOf(1f, 2.75f, 3.5f)) {
+            val w = 338f * d
+            val h = 493f * d
+            for (x in listOf(14f * d, w - 18f * d)) for (y in listOf(13f * d, h - 24f * d)) {
+                val pole = Offset(x, y)
+                val field = orbitFieldGeometry(pole, w, h, d, 10)
+                val globe = field.aperture(pole, d)
+                assertEquals(pole, globe.center)
+                assertTrue(globe.radius in (14f * d)..(21f * d))
+                assertNull(orbitSelection(pole, field.slots, 37f * d))
+            }
+        }
+    }
+
+    @Test
+    fun allOtherLensesFinishPoppingBeforeThePlanetResponds() {
+        for (i in 0..9) for (distance in listOf(0f, 79f, 176f, 270f, 705f)) {
+            assertEquals(0f, lensRupture(0f, distance, i), 0f)
+            assertEquals(1f, lensRupture(ORBIT_HANDOFF, distance, i), 0f)
+        }
+        assertTrue(lensRupture(.12f, 71f, 1) > lensRupture(.12f, 246f, 2))
+        assertEquals(0f, orbitHandoff(ORBIT_HANDOFF), 0f)
+        assertEquals(1f, orbitHandoff(1f), 0f)
     }
 }

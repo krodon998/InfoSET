@@ -67,6 +67,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
@@ -77,7 +78,6 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
-import me.rerere.rikkahub.ui.components.ai.ContextOrbit
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
@@ -128,8 +128,8 @@ fun ChatList(
     onClickSuggestion: (String) -> Unit = {},
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
-    onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, messageId: Uuid) -> Unit)? = null,
+    onToolAnswer: ((toolCallId: String, answer: String, messageId: Uuid) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTimelineRegenerate: (Uuid, UIMessage) -> Unit = { _, _ -> },
@@ -247,8 +247,8 @@ private fun ChatListNormal(
     onClickSuggestion: (String) -> Unit,
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)?,
     onClearTranslation: (UIMessage) -> Unit,
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
-    onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, messageId: Uuid) -> Unit)? = null,
+    onToolAnswer: ((toolCallId: String, answer: String, messageId: Uuid) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTimelineRegenerate: (Uuid, UIMessage) -> Unit,
@@ -320,6 +320,21 @@ private fun ChatListNormal(
         else -> ChatSpeakerGap
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val activeCalls = remember(conversation.id, conversation.messageNodes.lastOrNull()?.currentMessage) {
+        conversation.messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(conversation.id)
+            .orEmpty().map { it.toolCallId }
+    }
+    // The provider may reuse call ids in different replies. Bind to the live owner at composition.
+    fun approvalFor(node: MessageNode): ((String, Boolean, String) -> Unit)? {
+        val decide = onToolApproval ?: return null
+        if (activeCalls.isEmpty() || node !== conversation.messageNodes.lastOrNull()) return null
+        return { call, approved, reason -> decide(call, approved, reason, node.currentMessage.id) }
+    }
+    fun answerFor(node: MessageNode): ((String, String) -> Unit)? {
+        val answer = onToolAnswer ?: return null
+        if (activeCalls.isEmpty() || node !== conversation.messageNodes.lastOrNull()) return null
+        return { call, payload -> answer(call, payload, node.currentMessage.id) }
+    }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
@@ -393,7 +408,7 @@ private fun ChatListNormal(
         val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
         val waitingForText = motion != null && loading && !compressing && processingStatus.isNullOrBlank() &&
             lastLiveMessage?.role != MessageRole.ASSISTANT
-        val showLoadingRow = loading && (motion == null || compressing ||
+        val showLoadingRow = loading && !compressing && (motion == null ||
             waitingForText || !processingStatus.isNullOrBlank())
         LaunchedEffect(
             settings.displaySetting.enableAutoScroll,
@@ -569,8 +584,9 @@ private fun ChatListNormal(
                                         onTapAssistant = onTapAssistant,
                                         onTranslate = onTranslate.takeIf { currentSource },
                                         onClearTranslation = if (currentSource) onClearTranslation else ({}),
-                                        onToolApproval = onToolApproval.takeIf { currentSource },
-                                        onToolAnswer = onToolAnswer.takeIf { currentSource },
+                                        activeCalls = if (currentSource) activeCalls else emptyList(),
+                                        onToolApproval = if (currentSource) approvalFor(node) else null,
+                                        onToolAnswer = if (currentSource) answerFor(node) else null,
                                     )
                                 }
                             }
@@ -681,8 +697,9 @@ private fun ChatListNormal(
                                                     onTapAssistant = onTapAssistant,
                                                     onTranslate = onTranslate,
                                                     onClearTranslation = onClearTranslation,
-                                                    onToolApproval = onToolApproval,
-                                                    onToolAnswer = onToolAnswer,
+                                                    activeCalls = activeCalls,
+                                                    onToolApproval = approvalFor(node),
+                                                    onToolAnswer = answerFor(node),
                                                     lastMessage = false,
                                                 )
                                             }
@@ -714,8 +731,9 @@ private fun ChatListNormal(
                                             onTapAssistant = onTapAssistant,
                                             onTranslate = onTranslate,
                                             onClearTranslation = onClearTranslation,
-                                            onToolApproval = onToolApproval,
-                                            onToolAnswer = onToolAnswer,
+                                            activeCalls = activeCalls,
+                                            onToolApproval = approvalFor(node),
+                                            onToolAnswer = answerFor(node),
                                             lastMessage = index == lastMessageIndex,
                                         )
                                     }
@@ -784,8 +802,9 @@ private fun ChatListNormal(
                                     onTapAssistant = onTapAssistant,
                                     onTranslate = onTranslate,
                                     onClearTranslation = onClearTranslation,
-                                    onToolApproval = onToolApproval,
-                                    onToolAnswer = onToolAnswer,
+                                    activeCalls = activeCalls,
+                                    onToolApproval = approvalFor(live),
+                                    onToolAnswer = answerFor(live),
                                 )
                             }
                         }
@@ -810,24 +829,8 @@ private fun ChatListNormal(
                     }
                 }
 
-                // 压缩时也用这一行，processingStatus 显示的是压缩中
                 if (showLoadingRow) {
                     item(LoadingIndicatorKey) {
-                        if (compressing) {
-                            Column(
-                                Modifier.widthIn(max = 452.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.28f))
-                                Text(
-                                    text = processingStatus?.takeIf { it.isNotBlank() } ?: "正在压缩历史",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            return@item
-                        }
                         Row(
                             modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
                                 else Modifier.padding(8.dp),

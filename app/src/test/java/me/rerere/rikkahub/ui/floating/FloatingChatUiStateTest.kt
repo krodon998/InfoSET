@@ -11,6 +11,7 @@ import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.service.InboxState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.uuid.Uuid
 
@@ -65,7 +66,7 @@ class FloatingChatUiStateTest {
         assertEquals("正文", state(regenerated(withText), reply.id, hideThinking = true).preview)
         val tool = pendingToolReply()
         val pending = tool.copy(parts = listOf(thinking) + tool.parts)
-        assertEquals(listOf("1"), state(regenerated(pending), pending.id, hideThinking = true).pendingTools.map { it.toolCallId })
+        assertTrue(state(regenerated(pending), pending.id, hideThinking = true).pendingTools.isEmpty())
     }
 
     @Test
@@ -84,12 +85,25 @@ class FloatingChatUiStateTest {
     }
 
     @Test
-    fun `pending approval in an earlier node is reported`() {
-        val reply = pendingToolReply()
-        val conversation = regenerated(reply)
-        assertEquals(listOf("1"), state(conversation, reply.id).pendingTools.map { it.toolCallId })
-        // 即使不知道本轮写的是哪条消息，审批也不能漏
-        assertEquals(1, state(conversation, replyMessageId = null).pendingTools.size)
+    fun `only current approval has a card and no secret is exported to the overlay`() {
+        val earlier = pendingToolReply()
+        val conversation = regenerated(earlier)
+        assertTrue(state(conversation, earlier.id).pendingTools.isEmpty())
+        assertTrue(state(conversation, null).pendingTools.isEmpty())
+        val latest = pendingToolReply()
+        val tool = latest.getTools().single().copy(
+            toolName = "mailbox_write_letter",
+            input = """{"body":"secret"}""",
+            partId = Uuid.random(),
+        )
+        val active = latest.copy(parts = listOf(tool)).toMessageNode()
+        val current = conversation.copy(messageNodes = conversation.messageNodes + active)
+        val card = state(current, null).pendingTools.single()
+        assertEquals(active.id, card.nodeId)
+        assertEquals(latest.id, card.messageId)
+        assertEquals(tool.partId, card.partId)
+        assertFalse(card.toString().contains("secret"))
+        assertFalse(state(current, active.currentMessage.id).toString().contains("secret"))
     }
 
     @Test

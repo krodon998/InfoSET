@@ -514,6 +514,10 @@ class StreamTraceReplayTest {
                         put("previousDisplayCount", annotation.previousDisplayParts.size)
                         put("revisedAtEpochMillis", annotation.revisedAtEpochMillis)
                     })
+                    is UIMessageAnnotation.MomentReference -> add(buildJsonObject {
+                        put("type", "moment_reference")
+                        put("postId", annotation.postId)
+                    })
                     is UIMessageAnnotation.ReplyReference -> add(buildJsonObject {
                         put("type", "reply_reference")
                         put("targetMessageId", annotation.targetMessageId.toString())

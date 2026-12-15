@@ -266,6 +266,23 @@ class RuntimeModelExecutor(
     suspend fun markToolFinished(taskId: String, toolKey: String) =
         routingEngine.markToolFinished(taskId, toolKey)
 
+    suspend fun acceptRecoveredDecision(taskId: String, conversationId: kotlin.uuid.Uuid) {
+        val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (task.conversationId == conversationId && task.operation == ModelOperation.CHAT &&
+            task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+            task.waitingReason == "process_interrupted_tool_confirmation"
+        ) routingEngine.readyInterruptedTool(taskId, claimedByApproval = true)
+    }
+
+    suspend fun cancelWaitingApproval(taskId: String, conversationId: kotlin.uuid.Uuid) {
+        val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return
+        if (task.operation != ModelOperation.CHAT || task.conversationId != conversationId) return
+        if (task.status == RuntimeExecutionStatus.RUNNING ||
+            (task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                task.waitingReason == "process_interrupted_tool_confirmation")
+        ) routingEngine.failTask(taskId, "user_stopped", cancelled = true)
+    }
+
     suspend fun readyInterruptedTool(taskId: String) =
         routingEngine.readyInterruptedTool(taskId)
 

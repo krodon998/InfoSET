@@ -47,6 +47,13 @@ import kotlin.uuid.Uuid
 internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
     private val drafts = mutableMapOf<Uuid, ChatInputState>()
     private var keyboardTarget: Uuid? = null
+    // The destination ViewModel owns the live input. Keep it only if a share replaces its route.
+    private var currentInput: Pair<Uuid, java.lang.ref.WeakReference<ChatInputState>>? = null
+
+    fun keepDisplacedDraft(chatId: String) {
+        val (id, input) = currentInput ?: return
+        if (id.toString() == chatId) input.get()?.let { leave(id, it, null) }
+    }
 
     fun leave(id: Uuid, input: ChatInputState, resumeTypingIn: Uuid?) {
         keyboardTarget = resumeTypingIn
@@ -56,6 +63,7 @@ internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
 
     fun enter(id: Uuid, current: ChatInputState): ChatInputState {
         val input = drafts.remove(id) ?: current
+        currentInput = id to java.lang.ref.WeakReference(input)
         input.resumeTypingOnAttach = keyboardTarget == id
         keyboardTarget = null
         return input

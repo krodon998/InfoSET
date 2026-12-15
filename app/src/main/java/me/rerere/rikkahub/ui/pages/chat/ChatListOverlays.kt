@@ -79,6 +79,8 @@ internal fun BoxScope.MessageJumper(
     scope: CoroutineScope,
     state: LazyListState
 ) {
+    val p = chatJumpPalette()
+    val button = p.jumpButton(MaterialTheme.colorScheme.surfaceColorAtElevation(4.dp))
     AnimatedVisibility(
         visible = show,
         modifier = Modifier.align(if (onLeft) Alignment.CenterStart else Alignment.CenterEnd),
@@ -101,9 +103,8 @@ internal fun BoxScope.MessageJumper(
                 },
                 shape = CircleShape,
                 tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surfaceColorAtElevation(
-                    4.dp
-                ).copy(alpha = 0.65f)
+                color = button,
+                contentColor = p.ink
             ) {
                 Icon(
                     imageVector = HugeIcons.ArrowUpDouble,
@@ -124,9 +125,8 @@ internal fun BoxScope.MessageJumper(
                 },
                 shape = CircleShape,
                 tonalElevation = 4.dp,
-                color = MaterialTheme.colorScheme.surfaceColorAtElevation(
-                    4.dp
-                ).copy(alpha = 0.65f)
+                color = button,
+                contentColor = p.ink
             ) {
                 Icon(
                     imageVector = HugeIcons.ArrowUp01,
@@ -142,9 +142,8 @@ internal fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceColorAtElevation(
-                    4.dp
-                ).copy(alpha = 0.65f)
+                color = button,
+                contentColor = p.ink
             ) {
                 Icon(
                     imageVector = HugeIcons.ArrowDown01,
@@ -160,9 +159,8 @@ internal fun BoxScope.MessageJumper(
                     }
                 },
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceColorAtElevation(
-                    4.dp
-                ).copy(alpha = 0.65f),
+                color = button,
+                contentColor = p.ink,
             ) {
                 Icon(
                     imageVector = HugeIcons.ArrowDownDouble,

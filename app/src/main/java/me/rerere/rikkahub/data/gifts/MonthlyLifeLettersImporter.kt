@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.gifts
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -37,7 +40,6 @@ private data class MonthlyLifeLettersManifest(
     @SerialName("schema_version") val schemaVersion: Int,
     val source: String,
     val timezone: String,
-    @SerialName("import_root") val importRoot: String,
     val kind: String,
     val entries: List<MonthlyLifeLetterManifestEntry>,
 )
@@ -70,24 +72,25 @@ data class MailboxArchiveImportReport(
     val operationId: String,
 )
 
-class MonthlyLifeLettersImporter(
-    private val insertIfAbsent: suspend (MailboxLetterEntity) -> Long,
-) {
-    constructor(dao: MailboxLetterDAO) : this(dao::insertIfAbsent)
+class MonthlyLifeLettersImporter private constructor(private val batch: Batch) {
+    private fun interface Batch {
+        suspend fun insert(letters: List<MailboxLetterEntity>): Int
+    }
+
+    constructor(dao: MailboxLetterDAO) : this(Batch(dao::insertMonthlyArchive))
+
+    internal constructor(insertIfAbsent: suspend (MailboxLetterEntity) -> Long) :
+        this(Batch { letters -> letters.count { insertIfAbsent(it) != -1L } })
 
     suspend fun importZip(
         input: InputStream,
         importedAt: Long = System.currentTimeMillis(),
     ): MonthlyLifeLettersImportReport {
         val parsed = MonthlyLifeLettersArchiveParser.parse(input, importedAt)
-        var imported = 0
-        var duplicates = 0
-        parsed.letters.forEach { letter ->
-            if (insertIfAbsent(letter) == -1L) duplicates++ else imported++
-        }
+        val imported = batch.insert(parsed.letters)
         return MonthlyLifeLettersImportReport(
             imported = imported,
-            duplicates = duplicates,
+            duplicates = parsed.letters.size - imported,
             ignored = parsed.ignored,
             totalEntries = parsed.totalEntries,
             metadataEntries = parsed.metadataEntries,
@@ -138,6 +141,40 @@ object MonthlyLifeLettersArchiveParser {
         val modifiedAt: Long,
     )
 
+    /** Recognize the source before looking for generic historical collections. The
+     * alternate marker also routes malformed manifests through the same validation. */
+    internal fun isMonthlyManifest(manifestText: String): Boolean {
+        val document = runCatching {
+            monthlyManifestJson.parseToJsonElement(manifestText.removePrefix("\uFEFF")) as? JsonObject
+        }.getOrNull() ?: return false
+        return (document["source"] as? JsonPrimitive)?.content == monthlyLifeLettersSource ||
+            (document["kind"] as? JsonPrimitive)?.content == monthlyLifeLettersKind
+    }
+
+    /** The caller binds all reads to one repository and commit. Only the real parent directory
+     * determines where to read a body. The historical import_root field is advisory. */
+    internal suspend fun parseManifest(
+        manifestPath: String,
+        manifestText: String,
+        readBytes: suspend (String) -> ByteArray,
+    ): List<MailboxLetterEntity> {
+        require(manifestPath.substringAfterLast('/') == "manifest.json") { "请选择生活信 manifest.json。" }
+        val root = safeRelativePath(manifestPath).removeSuffix("manifest.json")
+        val manifest = decodeManifest(manifestText)
+        val importedAt = System.currentTimeMillis()
+        return coroutineScope {
+            manifest.entries.chunked(3).flatMap { group ->
+                group.map { item ->
+                    async {
+                        val path = root + safeRelativePath(item.path)
+                        val entry = TextEntry(path, readBytes(path), 0L)
+                        buildLetter(manifest, item, entry, importedAt)
+                    }
+                }.awaitAll()
+            }
+        }.also(::validateVersions)
+    }
+
     fun parse(
         input: InputStream,
         importedAt: Long = System.currentTimeMillis(),
@@ -177,12 +214,9 @@ object MonthlyLifeLettersArchiveParser {
 
         val manifestCandidates = textEntries.mapNotNull { entry ->
             if (entry.path.substringAfterLast('/') != "manifest.json") return@mapNotNull null
-            val declaredSource = runCatching {
-                val document = monthlyManifestJson.parseToJsonElement(entry.bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
-                ((document as? JsonObject)?.get("source") as? JsonPrimitive)?.content
-            }.getOrNull()
-            val legacyRoot = manifestRoot(entry.path)
-            if (legacyRoot == null && declaredSource != monthlyLifeLettersSource) return@mapNotNull null
+            if (manifestRoot(entry.path) == null && !isMonthlyManifest(entry.bytes.toString(Charsets.UTF_8))) {
+                return@mapNotNull null
+            }
             entry.path.removeSuffix("manifest.json") to entry
         }
         if (manifestCandidates.isEmpty()) {
@@ -195,26 +229,23 @@ object MonthlyLifeLettersArchiveParser {
         }
         require(manifestCandidates.size == 1) { "压缩包中存在多个生活信 manifest.json。" }
         val (root, manifestEntry) = manifestCandidates.single()
-        val manifest = monthlyManifestJson.decodeFromString<MonthlyLifeLettersManifest>(
-            manifestEntry.bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
-        )
-        validateManifest(manifest)
+        val manifest = decodeManifest(manifestEntry.bytes.decodeToString(throwOnInvalidSequence = true))
 
         val entriesByPath = textEntries.groupBy(TextEntry::path)
         val letters = manifest.entries.map { item ->
             val relativePath = safeRelativePath(item.path)
             val archivePath = root + relativePath
             val matches = entriesByPath[archivePath].orEmpty()
-            require(matches.size == 1) { "生活信文件缺失或重复：$relativePath" }
+            require(matches.size == 1) { "生活信文件缺失或重复。" }
             buildLetter(
                 manifest = manifest,
                 item = item,
-                relativePath = relativePath,
                 entry = matches.single(),
                 importedAt = importedAt,
             )
         }
 
+        validateVersions(letters)
         return ParsedMonthlyLifeLettersArchive(
             letters = letters,
             ignored = (fileCount - letters.size - 1).coerceAtLeast(0),
@@ -223,30 +254,46 @@ object MonthlyLifeLettersArchiveParser {
         )
     }
 
-    private fun validateManifest(manifest: MonthlyLifeLettersManifest) {
+    private fun validateVersions(letters: List<MailboxLetterEntity>) {
+        require(letters.distinctBy { it.id }.size == 12) { "生活信包含重复版本。" }
+    }
+
+    private fun decodeManifest(text: String): MonthlyLifeLettersManifest {
+        require(text.toByteArray().size <= maxMonthlyTextFileBytes) { "生活信清单过大。" }
+        val manifest = try {
+            monthlyManifestJson.decodeFromString<MonthlyLifeLettersManifest>(text.removePrefix("\uFEFF"))
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("生活信清单缺项或格式无效。")
+        }
         require(manifest.schemaVersion == 1) { "不支持的生活信 manifest 版本。" }
         require(manifest.source == monthlyLifeLettersSource) { "生活信 source 不匹配。" }
         require(manifest.kind == monthlyLifeLettersKind) { "生活信 kind 不匹配。" }
         require(manifest.timezone == monthlyLifeLettersTimezone) { "生活信时区必须为 Asia/Shanghai。" }
-        require(manifest.importRoot.isNotBlank()) { "生活信缺少原始目录信息。" }
         require(manifest.entries.size == 12) { "生活信 manifest 必须包含十二项。" }
         val paths = manifest.entries.map { safeRelativePath(it.path) }
         require(paths.distinct().size == paths.size) { "生活信 manifest 存在重复路径。" }
+        manifest.entries.forEach {
+            require(runCatching { LocalDate.parse(it.unlockDate) }.isSuccess) { "生活信解锁日期无效。" }
+        }
+        return manifest
     }
 
     private fun buildLetter(
         manifest: MonthlyLifeLettersManifest,
         item: MonthlyLifeLetterManifestEntry,
-        relativePath: String,
         entry: TextEntry,
         importedAt: Long,
     ): MailboxLetterEntity {
         val unlockDate = LocalDate.parse(item.unlockDate)
-        val rawContent = entry.bytes.toString(Charsets.UTF_8)
+        val relativePath = safeRelativePath(item.path)
+        require(entry.bytes.size <= maxMonthlyTextFileBytes) { "生活信正文过大。" }
+        val rawContent = entry.bytes.decodeToString(throwOnInvalidSequence = true)
         val content = rawContent.removePrefix("\uFEFF")
-        require(content.isNotBlank()) { "生活信正文为空：$relativePath" }
+        require(content.isNotBlank() && '\u0000' !in content) { "生活信正文为空或无效。" }
         val contentHash = sha256(entry.bytes)
-        val stableIdHash = sha256("$relativePath\u0000$contentHash".toByteArray())
+        // Legacy ZIP rows used the path in their primary key. The existing DAO also
+        // matches source + unlock instant + byte hash, so those rows need no rewrite.
+        val stableIdHash = sha256("${manifest.source}\u0000$unlockDate\u0000$contentHash".toByteArray())
         val locator = MonthlyLifeLetterLocator(
             year = unlockDate.year,
             month = unlockDate.monthValue,
@@ -277,7 +324,7 @@ object MonthlyLifeLettersArchiveParser {
                 }
                 ?.take(240),
             salutation = null,
-            body = content,
+            body = rawContent,
             signature = null,
             unlockAt = unlockDate.atStartOfDay(monthlyLifeLettersZone).toInstant().toEpochMilli(),
             writtenAt = writtenAt,
@@ -304,13 +351,11 @@ object MonthlyLifeLettersArchiveParser {
     }
 
     private fun safeRelativePath(rawPath: String): String {
-        val normalized = rawPath.replace('\\', '/')
-        require(!normalized.startsWith('/')) { "生活信路径必须是相对路径。" }
-        val segments = normalized.split('/').filter(String::isNotBlank)
-        require(segments.isNotEmpty() && segments.none { it == "." || it == ".." || it.startsWith('.') }) {
-            "生活信路径无效。"
-        }
-        return segments.joinToString("/")
+        val segments = rawPath.split('/')
+        require(segments.none { segment ->
+            segment.isBlank() || segment.startsWith('.') || segment.any { it.isISOControl() || it == '\\' || it == ':' }
+        }) { "生活信路径无效。" }
+        return rawPath
     }
 
     private fun readEntry(input: InputStream, limit: Int): ByteArray? {

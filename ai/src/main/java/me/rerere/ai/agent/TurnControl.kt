@@ -7,9 +7,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 
+@kotlinx.serialization.Serializable
 enum class TurnPhase {
     STREAMING_TEXT, BUILDING_TOOL_CALL, AWAITING_APPROVAL, TOOL_IN_FLIGHT,
-    APPLYING_RESULT, COMPLETED, INTERRUPTED
+    APPLYING_RESULT, COMPLETED, INTERRUPTED, CANCELLED
 }
 
 // Only these labels may leave an interrupted generation. Never retain tool output in TurnControl.
@@ -44,7 +45,7 @@ class TurnControl(val turnId: String, private val onLate: (String, String) -> Un
     private var pendingReceipt: ToolReceipt? = null
 
     @Synchronized fun requireOpen() {
-        if (phase == TurnPhase.INTERRUPTED || phase == TurnPhase.COMPLETED)
+        if (phase == TurnPhase.INTERRUPTED || phase == TurnPhase.CANCELLED || phase == TurnPhase.COMPLETED)
             throw CancellationException("Closed generation")
     }
 

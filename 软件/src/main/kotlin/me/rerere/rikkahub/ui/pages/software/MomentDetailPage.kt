@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -13,13 +15,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.pages.software.visual.CommentUi
 import me.rerere.rikkahub.ui.pages.software.visual.DetailComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -45,11 +51,16 @@ fun MomentDetailPage(
     onOpenTask: (String) -> Unit = {},
     source: String = ObjectSource.TIMELINE,
     backLabel: String = "此间",
+    onShareToChat: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
-    val keyboard = WindowInsets.ime.getBottom(density)
-    val navInset = with(density) { (maxOf(WindowInsets.navigationBars.getBottom(this), keyboard)).toDp() }
+    val navInset = with(density) {
+        maxOf(
+            WindowInsets.navigationBars.getBottom(this).toDp() + LocalSoftwareDockInset.current,
+            WindowInsets.ime.getBottom(this).toDp(),
+        )
+    }
     val list = rememberLazyListState()
     val state by vm.detail.collectAsStateWithLifecycle()
     val text by vm.text.collectAsStateWithLifecycle()
@@ -98,6 +109,9 @@ fun MomentDetailPage(
     }
     val parent = lines.firstOrNull { it.row.id == target }?.row
     val available = target == null || (parent != null && parent.deletedAt == null)
+    BackHandler(enabled = open != null && target != null && !vm.busy && deleteTarget == null) {
+        vm.choose(null)
+    }
     val moment = open?.post?.let { post ->
         MomentUi(
             id = post.id,
@@ -135,7 +149,14 @@ fun MomentDetailPage(
                 dismissButton = { QuietAction("取消", { deleteTarget = null }, enabled = !vm.changing) },
             )
         }
+        val backdrop = rememberHazeState()
+        val env = Infoset.env
+        val glass = Build.VERSION.SDK_INT >= 33 && !env.lowGpu && !env.thermalSevere && !env.reducedMotion
         MomentDetailScreen(
+            discussionSource = if (glass) Modifier.hazeSource(backdrop) else Modifier,
+            commentGlass = if (glass) {
+                { shape -> Modifier.clip(shape).chatSurfaceGlass(backdrop, Infoset.palette.sheet, shape) }
+            } else null,
             historicalTimes = remember(lines) {
                 lines.mapNotNull { line ->
                     val row = line.row
@@ -161,6 +182,7 @@ fun MomentDetailPage(
             source = source,
             backLabel = backLabel,
             onBack = onBack,
+            onShareToChat = onShareToChat,
             comments = comments,
             onReply = { c ->
                 vm.choose(c.id)
@@ -172,6 +194,7 @@ fun MomentDetailPage(
                 text = text,
                 onText = vm::edit,
                 targetLabel = if (target == null) null else parent?.actorLabel.orEmpty(),
+                targetId = target,
                 targetAvailable = available,
                 onCancelTarget = { vm.choose(null) },
                 busy = vm.busy,

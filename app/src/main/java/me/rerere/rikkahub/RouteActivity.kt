@@ -125,7 +125,9 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
+import me.rerere.rikkahub.ui.pages.chat.ChatBranchDrafts
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
+import me.rerere.rikkahub.ui.floating.FloatingApproval
 import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
@@ -227,6 +229,9 @@ private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATIN
 private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
+private const val EXTRA_REQUEST_NODE = "request.nodeId"
+private const val EXTRA_REQUEST_MESSAGE = "request.messageId"
+private const val EXTRA_REQUEST_PART = "request.partId"
 private const val OPENING_LAST_SHOWN_DATE = "infoset.opening.lastShownDate"
 private const val CHAT_SURFACE = "infoset.chatSurface"
 
@@ -237,8 +242,30 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
 
-internal fun floatingConversationIntent(context: Context, conversationId: String): Intent =
-    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+internal fun floatingConversationIntent(
+    context: Context,
+    conversationId: String,
+    request: FloatingApproval? = null,
+): Intent = conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION).apply {
+    if (request != null) {
+        putExtra(EXTRA_REQUEST_NODE, request.nodeId.toString())
+        putExtra(EXTRA_REQUEST_MESSAGE, request.messageId.toString())
+        putExtra(EXTRA_REQUEST_PART, request.partId.toString())
+    }
+}
+
+private fun Intent.chatDestination(): Screen.Chat? {
+    fun uuid(extra: String): String? = getStringExtra(extra)?.let { raw -> runCatching { Uuid.parse(raw).toString() }.getOrNull() }
+    val chat = uuid(EXTRA_CONVERSATION_ID) ?: return null
+    if (action != ACTION_FLOATING_CONVERSATION || !hasExtra(EXTRA_REQUEST_PART)) return Screen.Chat(chat)
+    return Screen.Chat(
+        id = chat,
+        nodeId = uuid(EXTRA_REQUEST_NODE),
+        messageId = uuid(EXTRA_REQUEST_MESSAGE),
+        partId = uuid(EXTRA_REQUEST_PART),
+        requestToken = Uuid.random().toString(),
+    )
+}
 
 class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
@@ -364,7 +391,7 @@ class RouteActivity : ComponentActivity() {
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
             )
             else -> mediaCreationDestination(intent)
-                ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
+                ?: intent.chatDestination()
         }
         if (destination is Screen.Chat && intent.action == ACTION_FLOATING_CONVERSATION) {
             openSoftwareChat?.let { open ->
@@ -475,6 +502,35 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        val narrationDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
+            viewModelStoreOwner = this@RouteActivity,
+        )
+        var pendingMomentIds by remember(inSet, settings.assistantId) {
+            mutableStateOf(emptyList<String>())
+        }
+        fun returnToNarration(postId: String? = null) {
+            if (!inSet || backStack !== stacks[axis] ||
+                settingsStore.settingsFlow.value.assistantId != settings.assistantId
+            ) return
+            val source = backStack.lastOrNull()
+            if (postId != null) {
+                if (source !is Screen.SoftwareMoment || source.postId != postId || postId.isBlank()) return
+                if (postId !in pendingMomentIds) pendingMomentIds = pendingMomentIds + postId
+            } else if (source != Screen.SetMoments) return
+            val chatStack = stacks.getValue(SetAxis.CHAT)
+            val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
+            focusMomentChat(
+                home = shellStack,
+                origin = backStack,
+                chat = chatStack,
+                primaryId = readStringPreference("infoset.primaryConversationIdV2.${settings.assistantId}"),
+            )
+            if (previous != null && previous != chatStack.lastOrNull()) {
+                narrationDrafts.keepDisplacedDraft(previous.id)
+            }
+            axisOrigin = null
+            axis = SetAxis.CHAT
+        }
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
             while (chatStack.size > 2) chatStack.removeLastOrNull()
@@ -859,10 +915,7 @@ class RouteActivity : ComponentActivity() {
                                                 Screen.SoftwareMoment(id, source)
                                             )
                                         },
-                                        onOpenChat = {
-                                            axisOrigin = axis
-                                            axis = SetAxis.CHAT
-                                        },
+                                        onOpenChat = { returnToNarration() },
                                         onOpenHabitat = { backStack.add(Screen.Habitat) },
                                         onOpenMailbox = { backStack.add(Screen.Mailbox) },
                                     )
@@ -881,6 +934,7 @@ class RouteActivity : ComponentActivity() {
                                         postId = key.postId,
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                        onShareToChat = if (inSet) ({ returnToNarration(key.postId) }) else null,
                                         onOpenTask = { id -> backStack.add(Screen.TaskSource(key.postId, id)) },
                                         source = key.source,
                                         backLabel = when (key.source) {
@@ -984,10 +1038,15 @@ class RouteActivity : ComponentActivity() {
                                 } else {
                                     null
                                 }
+                                val shares = pendingMomentIds.takeIf {
+                                    axis == SetAxis.CHAT && key.unifiedTimeline &&
+                                        backStack.size == 2 && backStack.lastOrNull() == key
+                                }.orEmpty()
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
                                         branchOffset = key.branchOffset,
+                                        requestToken = key.requestToken,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
                                         pagedTimeline = Screen.SoftwareHome in backStack &&
@@ -1001,9 +1060,14 @@ class RouteActivity : ComponentActivity() {
                                             )
                                         },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        pendingMomentIds = shares,
+                                        onMomentsAttached = {
+                                            originMessage = null
+                                            pendingMomentIds = pendingMomentIds - shares.toSet()
+                                        },
                                         onMomentOriginHandled = { originMessage = null },
                                         momentOrigin = originMessage?.takeIf {
-                                            backStack.lastOrNull() == key
+                                            shares.isEmpty() && backStack.lastOrNull() == key
                                         }?.let {
                                             Uuid.parse(
                                                 it
@@ -1618,6 +1682,7 @@ sealed interface Screen : NavKey {
         @kotlinx.serialization.Transient
         val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
         val unifiedTimeline: Boolean = false,
+        val requestToken: String? = null,
     ) : Screen
 
     @Serializable

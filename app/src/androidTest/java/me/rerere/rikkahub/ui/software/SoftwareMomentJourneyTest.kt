@@ -399,9 +399,41 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("收藏").performClick()
             awaitText("已收藏")
             compose.onNodeWithText("评论 1").assertExists()
-            compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
+            val discussion = compose.onNodeWithTag("software.discussion")
+            discussion.performScrollToKey("comment:c5")
+            val controls = compose.onNodeWithTag("software.comment.controls")
+            val editor = compose.onNodeWithTag("software.comment.editor")
+            fun checkFloatingTail() {
+                val feedBounds = discussion.fetchSemanticsNode().boundsInRoot
+                val barBounds = controls.fetchSemanticsNode().boundsInRoot
+                val editorBounds = editor.fetchSemanticsNode().boundsInRoot
+                org.junit.Assert.assertTrue(feedBounds.bottom >= editorBounds.bottom)
+                org.junit.Assert.assertTrue(
+                    compose.onNodeWithText("第一条").fetchSemanticsNode().boundsInRoot.bottom <= barBounds.top
+                )
+            }
+            checkFloatingTail()
+            val commentOffset = editor.fetchSemanticsNode().boundsInRoot.top -
+                controls.fetchSemanticsNode().boundsInRoot.top
             compose.onNodeWithText("回复").performClick()
-            compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")
+            compose.onNodeWithText("取消回复").assertDoesNotExist()
+            compose.onNodeWithText("回复 Aire").assertDoesNotExist()
+            compose.onNodeWithContentDescription("写回复").assertExists()
+            assertEquals(
+                commentOffset,
+                editor.fetchSemanticsNode().boundsInRoot.top - controls.fetchSemanticsNode().boundsInRoot.top,
+                1f,
+            )
+            editor.performTextInput("在同一条下面")
+            checkFloatingTail()
+            compose.onNodeWithText("回复").performClick()
+            compose.onNodeWithContentDescription("写评论").assertExists()
+            compose.runOnIdle {
+                assertEquals(null, detail.target.value)
+                assertEquals("在同一条下面", detail.text.value)
+            }
+            compose.onNodeWithText("回复").performClick()
+            compose.runOnIdle { assertEquals("c5", detail.target.value) }
             compose.onNodeWithTag("software.comment.send").performClick()
             compose.waitUntil(10_000) {
                 runBlocking { posts.observePublishedRows().first().single { it.post.id == "p5" }.commentCount == 2 }

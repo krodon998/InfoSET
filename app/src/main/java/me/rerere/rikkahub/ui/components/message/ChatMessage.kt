@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.components.ai.inkBounds
+import me.rerere.rikkahub.ui.components.ai.rememberInkSource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
@@ -107,9 +109,12 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.ui.pages.chat.LocalRequestFocus
+import me.rerere.rikkahub.ui.pages.chat.RequestMarker
 import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.partIdAt
+import me.rerere.ai.ui.partIndexOf
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.File02
@@ -179,8 +184,13 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     readOnly: Boolean = false,
     highlighted: Boolean = false,
+    activeCalls: List<String> = emptyList(),
 ) {
-    val message = node.currentMessage
+    val source = node.currentMessage
+    val selectedFocus = LocalRequestFocus.current?.takeIf {
+        it.target.node == node.id && it.target.message == source.id
+    }
+    val message = source
         .forOrdinaryChat(keepPendingApproval = true)
         .normalizeGitHubArchiveMarkdownEnvelope()
         .normalizeChatGptDisplayArtifacts()
@@ -319,8 +329,10 @@ fun ChatMessage(
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
             LocalBubbleHighlight provides highlighted,
+            LocalRequestFocus provides selectedFocus,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
         ) {
+            SentMomentShares(message)
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
                 ChatReplyReferenceBlock(reference = reference, onClick = { onOpenReplyReference(reference) })
             }
@@ -339,6 +351,7 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
+                activeCalls = if (lastMessage) activeCalls else emptyList(),
                 menuTarget = actionTarget,
                 menuContent = actionMenu,
                 restore = { onBubbleVisibility?.invoke(it, false) },
@@ -579,6 +592,7 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    activeCalls: List<String>,
     menuTarget: MessageBubbleTarget?,
     menuContent: @Composable () -> Unit,
     restore: (String) -> Unit,
@@ -588,6 +602,8 @@ private fun MessagePartsBlock(
 ) {
     val role = message.role
     val parts = message.parts
+    val requestFocus = LocalRequestFocus.current
+    val requestPart = requestFocus?.target?.part?.let(message::partIndexOf)
     val context = LocalContext.current
     // 消息输出HapticFeedback
     val hapticFeedback = LocalHapticFeedback.current
@@ -711,23 +727,29 @@ private fun MessagePartsBlock(
 
                             is ThinkingStep.ToolStep -> {
                                 key(message.id, step.tool.toolCallId, step.tool.partId) {
-                                    ChatMessageToolStep(
-                                        tool = step.tool,
-                                        sourceMessageId = message.id.toString(),
-                                        onQuestionnaireLongPress = {
-                                            val partIndex = parts.indexOf(step.tool)
-                                            if (partIndex >=
-                                                0) {
-                                                onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
-                                            }
-                                        },
-                                        loading = loading,
-                                        assistant = assistant,
-                                        onToolApproval = onToolApproval,
-                                        onToolAnswer = onToolAnswer,
-                                    )
-                                    if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
-                                        menuContent()
+                                    if (requestFocus != null && requestPart != null && parts[requestPart] == step.tool) {
+                                        RequestMarker(requestFocus)
+                                    }
+                                    if (step.tool.isPending && step.tool.toolCallId !in activeCalls) {
+                                        ChainOfThoughtStep(label = { Text(step.tool.displayName() + " · 请求已失效") })
+                                    } else {
+                                        ChatMessageToolStep(
+                                            tool = step.tool,
+                                            sourceMessageId = message.id.toString(),
+                                            onQuestionnaireLongPress = {
+                                                val partIndex = parts.indexOf(step.tool)
+                                                if (partIndex >= 0) {
+                                                    onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
+                                                }
+                                            },
+                                            loading = loading,
+                                            assistant = assistant,
+                                            onToolApproval = onToolApproval,
+                                            onToolAnswer = onToolAnswer,
+                                        )
+                                        if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
+                                            menuContent()
+                                        }
                                     }
                                 }
                             }
@@ -750,6 +772,7 @@ private fun MessagePartsBlock(
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {
+                if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
                         val bubbleTarget = MessageBubbleTarget(partIndex = block.index)
@@ -773,6 +796,7 @@ private fun MessagePartsBlock(
                                         .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
                                 ) {
                                     ChatBubbleText(
+                                        sourceId = message.id.toString(),
                                         content = part.text.replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.USER,
@@ -796,9 +820,7 @@ private fun MessagePartsBlock(
                                         val keyId = segment.visibilityKey(message)
                                         if (keyId in message.hiddenSegments) {
                                             androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
-                                            return@fastForEach
-                                        }
-                                        key(segment.id) {
+                                        } else key(segment.id) {
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
                                                 segmentIndex = segment.index,
@@ -851,6 +873,7 @@ private fun MessagePartsBlock(
                                                     },
                                                 ) {
                                                     ChatBubbleText(
+                                                        sourceId = message.id.toString(),
                                                         content = segment.text.replaceRegexes(
                                                             assistant = assistant,
                                                             scope = AssistantAffectScope.ASSISTANT,
@@ -1004,13 +1027,21 @@ internal fun ChatBubbleText(
     onClickCitation: (String) -> Unit,
     streaming: Boolean = false,
     style: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
+    sourceId: String? = null,
 ) {
+    val native = canDrawNativeBubble(content, streaming)
+    val source = rememberInkSource(sourceId, native)
     // A single trailing space may be the latest token. Keep the same text layout until
     // real Markdown arrives, while still passing the unmodified text to the renderer.
-    if (canDrawNativeBubble(content, streaming)) {
-        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = style)
+    if (native) {
+        Text(
+            text = content,
+            modifier = Modifier.padding(horizontal = 4.dp).inkBounds(source),
+            style = style,
+            onTextLayout = { source?.layout = it },
+        )
     } else {
-        MarkdownBlock(content = content, style = style, streaming = streaming, onClickCitation = onClickCitation)
+        MarkdownBlock(content = content, modifier = Modifier.inkBounds(source), style = style, streaming = streaming, onClickCitation = onClickCitation)
     }
 }
 
@@ -1019,6 +1050,15 @@ internal fun ChatReplyReferenceBlock(
     reference: UIMessageAnnotation.ReplyReference,
     modifier: Modifier = Modifier,
     heading: String = reference.speakerSnapshot,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) = ChatReferenceBlock(heading, reference.previewSnapshot, modifier, onClick, trailing)
+
+@Composable
+internal fun ChatReferenceBlock(
+    heading: String,
+    preview: String,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -1043,7 +1083,7 @@ internal fun ChatReplyReferenceBlock(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = reference.previewSnapshot,
+                text = preview,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (trailing != null) 1 else 2,

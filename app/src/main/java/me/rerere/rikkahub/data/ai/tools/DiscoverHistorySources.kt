@@ -12,7 +12,7 @@ import me.rerere.ai.ui.UIMessagePart
  */
 internal fun discoverHistorySources(registered: List<Tool>) = Tool(
     name = "discover_history_sources",
-    description = "找以前的聊天、旧动态、未来信、待寄出草稿或来源文件；不知道路径时从这里开始。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. GitHub contentQuery searches text even when names change. Pass returned revision and next for subsequent pages. domain=files browses arbitrary authorized GitHub documents. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
+    description = "找以前的聊天、旧动态、未来信、待寄出草稿或来源文件。导入十二封生活信时用 domain=mailbox，选 manifest.json 交给 historical_import_github 整批处理。Discover bound repositories, current chat attachments, workspace and WebDAV sources. Compare candidates, follow the supplied read call, inspect the original author, window and times, then import that same fingerprint. Paths are provenance, not object identity. GitHub contentQuery searches text even when names change. Pass returned revision and next for subsequent pages. domain=files browses arbitrary authorized GitHub documents. For mailbox_draft, inspection returns metadata/fingerprint without exposing the private body.",
     needsApproval = { args ->
         val selected = args.jsonObject["source"]?.jsonPrimitive?.content
         (selected == null || selected == "workspace") && registered.any {
@@ -185,6 +185,11 @@ internal fun discoverHistorySources(registered: List<Tool>) = Tool(
                                             if (githubFiles) {
                                                 put("bindingId", binding)
                                                 folder?.get("revision")?.let { put("revision", it) }
+                                                if (domain == "mailbox") {
+                                                    folder?.get("repository")?.let { put("repository", it) }
+                                                    folder?.get("branch")?.let { put("branch", it) }
+                                                    row["blob"]?.let { put("blob", it) }
+                                                }
                                             }
                                         }
                                     }

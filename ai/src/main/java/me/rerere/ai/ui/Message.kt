@@ -62,6 +62,7 @@ data class UIMessage(
     @Transient val developerInstruction: Boolean = false,
     val interruption: String? = null,
     val hiddenSegments: Set<String> = emptySet(),
+    val toolLifecycle: ToolTurnSnapshot? = null,
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->

@@ -54,7 +54,6 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Alert01
 import me.rerere.hugeicons.stroke.ArrowUp02
@@ -75,7 +73,6 @@ import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
@@ -95,6 +92,16 @@ private val MorphSpring = spring<Float>(dampingRatio = 0.6f, stiffness = 200f, v
 private const val MORPH_INTERVAL_MILLIS = 650L
 private const val SPIN_DURATION_MILLIS = 4666
 
+/** A floating card carries identities and an ordinary-chat label, never arguments. */
+data class FloatingApproval(
+    val toolCallId: String,
+    val name: String,
+    val question: Boolean,
+    val nodeId: Uuid,
+    val messageId: Uuid,
+    val partId: Uuid,
+)
+
 /** 悬浮窗展示的会话状态 */
 data class FloatingChatUiState(
     val conversationId: Uuid,
@@ -109,7 +116,7 @@ data class FloatingChatUiState(
     /** 本轮回复的正文（Markdown），还没写正文时是思考内容 */
     val preview: String,
     val previewIsReasoning: Boolean,
-    val pendingTools: List<UIMessagePart.Tool>,
+    val pendingTools: List<FloatingApproval>,
     val queuedCount: Int,
     val queuePaused: Boolean,
     /** 这一轮出现的错误 */
@@ -194,9 +201,10 @@ fun ChatFloatingPanel(
     onCollapse: () -> Unit,
     onDismiss: () -> Unit,
     onOpenConversation: () -> Unit,
-    onToolApproval: (toolCallId: String, approved: Boolean) -> Unit,
+    onToolApproval: (request: FloatingApproval, approved: Boolean) -> Unit,
+    onOpenRequest: (FloatingApproval) -> Unit,
     onStop: () -> Unit,
-    onSend: (String) -> Unit,
+    onSend: (String) -> kotlinx.coroutines.Deferred<Boolean>,
     onResumeQueue: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
@@ -229,24 +237,33 @@ fun ChatFloatingPanel(
                 )
                 // 多个审批、横屏或大字体时放不下，中间这段滚动，标题和输入栏始终可见
                 if (state.preview.isNotEmpty() || state.pendingTools.isNotEmpty() || state.queuedCount > 0) {
+                    val requestScroll = androidx.compose.runtime.key(state.conversationId, state.pendingTools) {
+                        rememberScrollState()
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState()),
+                            .verticalScroll(requestScroll),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        state.pendingTools.forEach { tool ->
+                            androidx.compose.runtime.key(state.conversationId, tool.nodeId, tool.messageId, tool.partId) {
+                                PendingToolCard(
+                                    tool = tool,
+                                    onApproval = { approved -> onToolApproval(tool, approved) },
+                                    onOpenConversation = {
+                                        focus.clearFocus()
+                                        keyboard?.hide()
+                                        onOpenRequest(tool)
+                                    },
+                                )
+                            }
+                        }
                         if (state.preview.isNotEmpty()) {
                             MessagePreview(
                                 text = state.preview,
                                 isReasoning = state.previewIsReasoning,
                                 generating = state.generating,
-                            )
-                        }
-                        state.pendingTools.forEach { tool ->
-                            PendingToolCard(
-                                tool = tool,
-                                onApproval = { approved -> onToolApproval(tool.toolCallId, approved) },
-                                onOpenConversation = openChat,
                             )
                         }
                         if (state.queuedCount > 0) {
@@ -354,11 +371,11 @@ private fun MessagePreview(text: String, isReasoning: Boolean, generating: Boole
 
 @Composable
 private fun PendingToolCard(
-    tool: UIMessagePart.Tool,
+    tool: FloatingApproval,
     onApproval: (approved: Boolean) -> Unit,
     onOpenConversation: () -> Unit,
 ) {
-    val isAskUser = tool.toolName == ASK_USER_TOOL_NAME
+    val isAskUser = tool.question
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -371,22 +388,12 @@ private fun PendingToolCard(
                 text = if (isAskUser) {
                     stringResource(R.string.floating_chat_ask_user)
                 } else {
-                    stringResource(R.string.floating_chat_tool_request, tool.toolName.substringAfterLast("__"))
+                    stringResource(R.string.floating_chat_tool_request, tool.name)
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
-            if (!isAskUser && tool.input.isNotBlank()) {
-                Text(
-                    text = tool.input.take(300),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(
+            androidx.compose.foundation.layout.FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
@@ -394,6 +401,7 @@ private fun PendingToolCard(
                     // 问答有多个问题和选项，在应用里回答
                     Button(onClick = onOpenConversation) { Text(stringResource(R.string.floating_chat_answer)) }
                 } else {
+                    androidx.compose.material3.TextButton(onClick = onOpenConversation) { Text("回到消息") }
                     OutlinedButton(onClick = { onApproval(false) }) { Text(stringResource(R.string.chat_message_tool_deny)) }
                     Button(onClick = { onApproval(true) }) { Text(stringResource(R.string.chat_message_tool_approve)) }
                 }
@@ -424,18 +432,30 @@ private fun QueueRow(count: Int, paused: Boolean, onResume: () -> Unit) {
 private fun ReplyBar(
     conversationId: Uuid,
     generating: Boolean,
-    onSend: (String) -> Unit,
+    onSend: (String) -> kotlinx.coroutines.Deferred<Boolean>,
     onStop: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
     var text by rememberSaveable(conversationId) { mutableStateOf("") }
 
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var saving by androidx.compose.runtime.remember(conversationId) { mutableStateOf(false) }
     fun send() {
-        val content = text.trim()
-        if (content.isEmpty()) return
-        onSend(content)
-        text = ""
-        focusManager.clearFocus()
+        val original = text
+        val content = original.trim()
+        if (saving || content.isEmpty()) return
+        val receipt = onSend(content)
+        saving = true
+        scope.launch {
+            try {
+                if (receipt.await() && text == original) {
+                    text = ""
+                    focusManager.clearFocus()
+                }
+            } finally {
+                saving = false
+            }
+        }
     }
 
     Row(
@@ -487,7 +507,7 @@ private fun FloatingChatUiState.statusText(): String {
     if (!generating) {
         return when {
             error != null -> error.title ?: error.error.message ?: stringResource(R.string.floating_chat_status_failed)
-            pendingTools.any { it.toolName == ASK_USER_TOOL_NAME } -> stringResource(R.string.floating_chat_status_awaiting_answer)
+            pendingTools.any { it.question } -> stringResource(R.string.floating_chat_status_awaiting_answer)
             pendingTools.isNotEmpty() -> stringResource(R.string.floating_chat_status_awaiting_approval)
             hasReply -> stringResource(R.string.floating_chat_status_done)
             else -> stringResource(R.string.floating_chat_status_idle)

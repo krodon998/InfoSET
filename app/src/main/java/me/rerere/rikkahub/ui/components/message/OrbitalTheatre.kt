@@ -39,6 +39,9 @@ internal fun orbitFieldGeometry(
     val y1 = h - marginY
     val aim = Offset(pole.x.coerceIn(x0, x1), pole.y.coerceIn(y0, y1))
     val flip = if (pole.x > w * .5f) -1f else 1f
+    // Reserve room for the planet before placing the nearest lens. Small split windows
+    // and the last packing passes can fall back to the original reach.
+    val clearance = if (min(w, h) >= 300f * d) min(113f, min(w, h) * .30f / d) else 0f
     val points = ArrayList<Offset>()
     // Uniform low-discrepancy points remain well distributed after clipping at all four edges.
     val samples =
@@ -68,7 +71,7 @@ internal fun orbitFieldGeometry(
             var bestCost = Float.POSITIVE_INFINITY
             for (p in samples) {
                 val reach = (p - pole).getDistance() / d
-                if (reach < max(39f, gap + 4f)) continue
+                if (reach < max(39f, gap + 4f) || (gap >= 66f && reach < clearance)) continue
                 val near = points.minOfOrNull { (it - p).getDistance() / d } ?: 90f
                 if (near < gap) continue
                 val overlap = (38f - (bounds?.distance(p) ?: 40f) / d).coerceAtLeast(0f)
@@ -99,7 +102,7 @@ internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: In
     orbitFieldGeometry(pole, w, h, unit, count).slots
 
 /** Reserve a thumb-free area for the single active label. */
-internal fun OrbitField.focus(index: Int, d: Float): Offset {
+internal fun OrbitField.focus(index: Int, d: Float, sky: OrbitStage? = null): Offset {
     val item = slots[index]
     val mx = min(width * .45f, 56f * d)
     val my = min(height * .24f, 65f * d)
@@ -119,6 +122,8 @@ internal fun OrbitField.focus(index: Int, d: Float): Offset {
                 .toFloat()
         val value =
             overlaps * 6f +
+                (sky?.let { max(0f, (it.radius + 42 * d - (at - it.center).getDistance()) / d) }
+                    ?: 0f) * 9f +
                 max(0f, 35f - (bubble?.distance(at) ?: 35f * d) / d) * 4f +
                 max(0f, 76f - tip.getDistance()) * 8f +
                 tip.getDistance() +
@@ -130,3 +135,27 @@ internal fun OrbitField.focus(index: Int, d: Float): Offset {
     }
     return best
 }
+
+/** The origin belongs to the initial contact. Only the extent adapts to obstructions. */
+internal data class OrbitStage(val center: Offset, val radius: Float, val rim: Float)
+
+internal fun OrbitField.aperture(pole: Offset, d: Float): OrbitStage {
+    val nearest = slots.minOfOrNull { (it - pole).getDistance() } ?: width
+    val edge = minOf(pole.x, width - pole.x, pole.y, height - pole.y)
+    // A touch on the outermost pixel naturally cuts the outer rings at the edge.
+    // Keep even a full-height bubble interactive instead of suppressing its planet.
+    val rim = max(15f * d, edge * .85f)
+    val radius = minOf(50f * d, rim, max(15f * d, (nearest - 34f * d) / 1.34f))
+    return OrbitStage(pole, radius, rim)
+}
+
+// The whole release takes 700–790 ms. The last droplet vanishes before the star departs.
+internal const val ORBIT_HANDOFF = .35f
+
+internal fun lensRupture(exit: Float, separationDp: Float, index: Int): Float {
+    val delay = (separationDp / 350f).coerceIn(0f, 1f) * .118f + (index * 7 % 5) * .006f
+    return ((exit - delay) / .195f).coerceIn(0f, 1f)
+}
+
+internal fun orbitHandoff(exit: Float) =
+    ((exit - ORBIT_HANDOFF) / (1f - ORBIT_HANDOFF)).coerceIn(0f, 1f)

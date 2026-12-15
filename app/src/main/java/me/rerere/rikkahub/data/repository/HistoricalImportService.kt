@@ -27,6 +27,23 @@ internal data class HistoricalAdditions(
     val mailboxDraftConflicts: Int = 0,
     val mailboxDraftFailed: Int = 0,
     val comments: List<DynamicPostInteractionEntity> = emptyList(),
+    val monthlyPin: String? = null,
+    val monthlyVersions: List<MonthlyVersion> = emptyList(),
+)
+
+@Serializable
+internal data class MonthlyVersion(val unlockAt: Long, val hash: String)
+
+/** A receipt contains no message, title, path to a body or excerpt. */
+internal data class MonthlyReceipt(
+    val pin: String,
+    val total: Int,
+    val inserted: Int,
+    val existing: Int,
+    val verified: Int,
+    val unlockAt: List<Long>,
+    val rolledBack: Boolean,
+    val rollbackAvailable: Boolean,
 )
 
 @Serializable
@@ -321,9 +338,51 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
     suspend fun scanComments(posts: List<DynamicPostEntity>, comments: List<DynamicPostInteractionEntity>) =
         db.withTransaction { planComments(posts, comments).size }
 
+    private fun monthlyVersions(letters: List<MailboxLetterEntity>): List<MonthlyVersion> {
+        require(letters.size == 12) { "需要完整的十二封生活信。" }
+        return letters.map { letter ->
+            require(letter.source == "monthly_life_letters" && letter.openedAt == null)
+            val ref = Json.parseToJsonElement(requireNotNull(letter.sourceRef)).jsonObject
+            require(ref["kind"]?.jsonPrimitive?.content == "MONTHLY_LIFE_LETTER")
+            require(ref["timezone"]?.jsonPrimitive?.content == "Asia/Shanghai")
+            MonthlyVersion(letter.unlockAt, ref.getValue("contentHash").jsonPrimitive.content)
+        }.also { require(it.distinct().size == 12) { "生活信存在重复版本。" } }
+    }
+
+    suspend fun countExistingMonthly(letters: List<MailboxLetterEntity>): Int = db.withTransaction {
+        monthlyVersions(letters).count { db.mailboxLetterDao().hasMonthlyVersion(it.unlockAt, it.hash) }
+    }
+
+    /** Check recorded versions, including pre-existing rows. Neither verification nor rollback
+     * eligibility calls open() or projects unopened content out of the mailbox. */
+    suspend fun verifyMonthly(actor: String, operationId: String): MonthlyReceipt = db.withTransaction {
+        val id = UUID.fromString(operationId)
+        require(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        val snapshot = snapshots.read(id)
+        check(snapshot.actor == actor)
+        val pin = requireNotNull(snapshot.monthlyPin) { "请使用生活信导入批次。" }
+        val versions = snapshot.monthlyVersions
+        val rolledBack = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        val dao = db.mailboxLetterDao()
+        val verified = versions.count { dao.hasMonthlyVersion(it.unlockAt, it.hash) }
+        val reversible = !rolledBack && snapshot.letters.isNotEmpty() && snapshot.letters.all { row ->
+            !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, row.id) &&
+                dao.canRollbackMonthly(row.id, row.unlockAt, row.writtenAt, row.sourceRef, row.title, row.summary, row.body)
+        }
+        MonthlyReceipt(
+            pin, versions.size, snapshot.letters.size, versions.size - snapshot.letters.size, verified,
+            versions.map { it.unlockAt }, rolledBack, reversible,
+        )
+    }
+
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
                       objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap(),
-                      comments: List<DynamicPostInteractionEntity> = emptyList()): HistoricalImportResult {
+                      comments: List<DynamicPostInteractionEntity> = emptyList(),
+                      monthlyPin: String? = null): HistoricalImportResult {
+        val versions = if (monthlyPin == null) emptyList() else {
+            require(monthlyPin.isNotBlank() && posts.isEmpty() && comments.isEmpty() && objects.isEmpty())
+            monthlyVersions(letters)
+        }
         require(objects.keys.all { key -> posts.any { it.id == key } })
         val operation = UUID.randomUUID()
         return db.withTransaction {
@@ -364,7 +423,12 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             for (letter in letters) {
                 require(letter.openedAt == null && letter.source != "user_sent")
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
-                if (!db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, hash)) {
+                val exists = if (letter.source == "monthly_life_letters" && hash != null) {
+                    db.mailboxLetterDao().hasMonthlyVersion(letter.unlockAt, hash)
+                } else {
+                    db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, hash)
+                }
+                if (!exists) {
                     db.mailboxLetterDao().insert(letter)
                     newLetters += letter
                 } else if (letter.source == "historical_letter") {
@@ -379,6 +443,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 actor = actor,
                 posts = newPosts,
                 comments = additions,
+                monthlyPin = monthlyPin,
+                monthlyVersions = versions,
                 letters = newLetters,
                 objects = addedObjects,
                 postSourceUpdatesBefore = sourceUpdatesBefore,

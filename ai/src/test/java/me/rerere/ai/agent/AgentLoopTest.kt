@@ -20,10 +20,13 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
+import me.rerere.ai.provider.stream.onTransportClose
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.ai.ui.withToolLifecycle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,6 +38,191 @@ import java.io.IOException
 class AgentLoopTest {
     private val model = Model(modelId = "test-model")
     private val provider = FakeProvider()
+
+    @Test fun eofCannotCompleteAnOpenCallEvenIfItsCurrentArgumentsParse() = runTest {
+        var checks = 0
+        var runs = 0
+        val read = tool("read") { runs++; ok() }.copy(needsApproval = { checks++; true })
+        provider.stream {
+            text("prefix")
+            emit(StreamChunk.ToolCallStart("unfinished", read.name))
+            emit(StreamChunk.ToolCallDelta("unfinished", inputDelta = "{}"))
+            toolCall("complete", read.name)
+            // EOF makes the decoder close any remaining visual blocks.
+            listOf(StreamChunk.ToolCallEnd("unfinished"), StreamChunk.Finish())
+                .onTransportClose().forEach { emit(it) }
+        }
+        val finished = runToEnd(request(tools = listOf(read))).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("complete")), finished.reason)
+        assertEquals(listOf("prefix"), finished.message.texts())
+        assertEquals("interrupted_before_dispatch", finished.message.interruption)
+        assertEquals(listOf("complete"), finished.message.activeApprovalTools().map { it.toolCallId })
+        assertEquals(1, checks)
+        assertEquals(0, runs)
+    }
+
+    @Test fun syntheticEndWithExplicitFinishReasonAndIntentionalDoneAreValid() = runTest {
+        var calls = 0
+        val read = tool("read") { calls++; ok() }
+        provider.stream {
+            emit(StreamChunk.ToolCallStart("a", read.name))
+            emit(StreamChunk.ToolCallDelta("a", inputDelta = "{}"))
+            listOf(StreamChunk.ToolCallEnd("a"), StreamChunk.Finish("tool_calls"))
+                .onTransportClose().forEach { emit(it) }
+        }
+        provider.stream { toolCall("b", read.name); emit(StreamChunk.Finish()) }
+        provider.stream { text("done"); finish() }
+        val final = runToEnd(request(tools = listOf(read))).finished().message
+        assertEquals(2, calls)
+        assertNull(final.interruption)
+        assertTrue(final.getTools().all { it.isExecuted })
+    }
+
+    @Test fun incompleteResponseDoesNotDispatchEvenAfterArgumentEnd() = runTest {
+        var ran = false
+        val read = tool("read") { ran = true; ok() }
+        provider.stream {
+            toolCall("a", read.name)
+            emit(StreamChunk.Finish("incomplete:max_output_tokens"))
+        }
+        val result = runToEnd(request(tools = listOf(read))).finished().message
+        assertFalse(ran)
+        assertTrue(result.parts.isEmpty())
+        assertEquals("interrupted_before_dispatch", result.interruption)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test fun missingResponseBoundaryAndLateDeltasAreNotDispatchable() = runTest {
+        var ran = false
+        val read = tool("read") { ran = true; ok() }
+        provider.stream { toolCall("missing", read.name) }
+        provider.stream {
+            toolCall("late", read.name)
+            emit(StreamChunk.ToolCallDelta("late", inputDelta = " "))
+            finish()
+        }
+        repeat(2) {
+            val result = runToEnd(request(tools = listOf(read))).finished().message
+            assertTrue(result.parts.isEmpty())
+            assertEquals("interrupted_before_dispatch", result.interruption)
+        }
+        assertFalse(ran)
+    }
+
+    @Test fun cancellingTheCollectorDuringAssemblyRecordsPreDispatchInterruption() = runTest {
+        val building = CompletableDeferred<Unit>()
+        val control = TurnControl("collector")
+        val events = mutableListOf<AgentEvent>()
+        provider.stream {
+            emit(StreamChunk.ToolCallStart("id", "read"))
+            emit(StreamChunk.ToolCallDelta("id", inputDelta = "{\"draft\":"))
+            building.complete(Unit)
+            awaitCancellation()
+        }
+        val job = launch { runAgent(request().copy(control = control), hooks).toList(events) }
+        building.await()
+        job.cancelAndJoin()
+        assertEquals("interrupted_before_dispatch", control.interruption)
+        assertFalse(events.toString().contains("draft"))
+        assertTrue(events.filterIsInstance<AgentEvent.MessageUpdated>().all { it.message.getTools().isEmpty() })
+    }
+
+    @Test fun staleIdsAndMalformedProviderReceiptsCannotAlterExistingResults() = runTest {
+        val previous = assistant(UIMessagePart.Tool("prior", "read", "{}", output = ok()))
+        provider.stream {
+            toolCall("prior", "read", """{"attempt":"overwrite"}""")
+            emit(StreamChunk.ToolCallOutput("prior", "overwritten"))
+            toolCall("broken", "read", "null")
+            emit(StreamChunk.ToolCallOutput("broken", "result-on-invalid-input"))
+            toolCall("valid", "read")
+            finish()
+        }
+        provider.stream { text("done"); finish() }
+        var count = 0
+        val events = runToEnd(request(listOf(previous), listOf(tool("read") { count++; ok() })))
+        val sent = provider.requests.last().messages.last()
+        assertEquals(1, count)
+        assertEquals(listOf("prior", "valid"), sent.getTools().map { it.toolCallId })
+        assertEquals("{}", sent.tool("prior").input)
+        assertEquals("ok", sent.tool("prior").outputText())
+        assertFalse(events.toString().contains("overwrite"))
+        assertFalse(events.toString().contains("result-on-invalid-input"))
+    }
+
+    @Test fun duplicateNonStreamingIdsDoNotReceiveEachOthersApprovals() = runTest {
+        val tool = tool("read", needsApproval = true)
+        provider.result(assistant(
+            UIMessagePart.Tool("collision", tool.name, "{}"),
+            UIMessagePart.Tool("collision", tool.name, "{}"),
+            UIMessagePart.Tool("independent", tool.name, "{}"),
+        ))
+        val result = runToEnd(request(tools = listOf(tool), stream = false)).finished()
+        assertEquals("interrupted_before_dispatch", result.message.interruption)
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("independent")), result.reason)
+        assertEquals(listOf("independent"), result.message.getTools().map { it.toolCallId })
+    }
+
+    @Test fun providerThatBuffersAStreamKeepsTheInterruptionWhenStreamingIsOff() = runTest {
+        val empty = assistant()
+        val assembly = ToolAssembly(empty)
+        val handler = me.rerere.ai.ui.StreamChunkHandler(model)
+        val chunks = listOf(
+            StreamChunk.ToolCallStart("id", "read"),
+            StreamChunk.ToolCallDelta("id", inputDelta = "{}"),
+            StreamChunk.Finish(),
+        )
+        val message = chunks.filter(assembly::accept).fold(empty) { message, chunk ->
+            handler.handle(listOf(message), chunk).single()
+        }
+        provider.result(assembly.seal(message, chunks.last() as StreamChunk.Finish))
+        val final = runToEnd(request(stream = false)).finished().message
+        assertEquals("interrupted_before_dispatch", final.interruption)
+        assertTrue(final.parts.isEmpty())
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test fun restoredMalformedStartedCallNeverBecomesAnEmptyRequest() = runTest {
+        val marker = "partial-private-fixture"
+        var runs = 0
+        val read = tool("read") { runs++; ok() }
+        val previous = assistant(
+            UIMessagePart.Tool("bad", read.name, "{\"q\":\"$marker", startedAt = kotlin.time.Clock.System.now()),
+            UIMessagePart.Tool("empty", read.name, "", startedAt = kotlin.time.Clock.System.now()),
+            UIMessagePart.Tool("null", read.name, "null"),
+            UIMessagePart.Tool("ok", read.name, "{}"),
+        )
+        provider.stream { text("done"); finish() }
+        val events = runToEnd(request(listOf(previous), listOf(read)))
+        assertEquals(1, runs)
+        assertEquals(listOf("ok"), provider.requests.single().messages.last().getTools().map { it.toolCallId })
+        assertFalse(events.toString().contains(marker))
+        assertFalse(hooks.prepared.toString().contains(marker))
+        assertEquals("interrupted_before_dispatch", events.finished().message.interruption)
+    }
+
+    @Test fun cancellationOfOneSdkOperationSettlesOnlyThatCall() = runTest {
+        val calls = mutableListOf<String>()
+        val tools = listOf(
+            tool("before") { calls += "before"; ok() },
+            tool("cancel") { calls += "cancel"; throw kotlinx.coroutines.CancellationException("SDK") },
+            tool("after") { calls += "after"; ok() },
+        )
+        provider.stream { tools.forEach { toolCall(it.name, it.name) }; finish() }
+        provider.stream { text("done"); finish() }
+        val control = TurnControl("batch")
+        val result = runToEnd(request(tools = tools).copy(control = control)).finished().message
+        assertEquals(listOf("before", "cancel", "after"), calls)
+        assertTrue(result.getTools().all { it.isExecuted && it.finishedAt != null && !it.isPending })
+        assertEquals("ok", result.tool("before").outputText())
+        assertEquals("ok", result.tool("after").outputText())
+        assertEquals("""{"status":"cancelled"}""", result.tool("cancel").outputText())
+        assertEquals(TurnPhase.COMPLETED, control.phase)
+        val lifecycle = result.withToolLifecycle(kotlin.uuid.Uuid.random(), control.phase).toolLifecycle!!
+        assertEquals(TurnPhase.CANCELLED, lifecycle.calls["cancel"])
+        assertEquals(TurnPhase.COMPLETED, lifecycle.calls["after"])
+        assertTrue(provider.requests.last().messages.last().getTools().all { it.isExecuted })
+    }
+
     @Test fun interruptedDirectoryInputNeverDispatches() = runTest {
         var calls = 0
         val directory = tool("infoset_tool_directory") { calls++; ok() }
@@ -250,7 +438,8 @@ class AgentLoopTest {
         val result = runToEnd(request(tools = listOf(directory))).finished().message
         assertEquals(0, calls)
         assertTrue(result.getTools().isEmpty())
-        assertTrue("interrupted_before_dispatch" in result.texts())
+        assertEquals("interrupted_before_dispatch", result.interruption)
+        assertTrue(result.texts().isEmpty())
     }
 
     @Test
@@ -557,7 +746,7 @@ class AgentLoopTest {
     }
 
     @Test
-    fun `invalid arguments and unknown tools are reported instead of executed`() = runTest {
+    fun `invalid calls are dropped and well formed unknown tools are reported`() = runTest {
         var executed = false
         val tools = listOf(tool("search") {
             executed = true
@@ -575,7 +764,9 @@ class AgentLoopTest {
 
         val message = runToEnd(request(tools = tools)).finished().message
 
-        assertTrue(message.tool("call-1").outputText().contains("Invalid tool arguments JSON for search"))
+        assertEquals("interrupted_before_dispatch", message.interruption)
+        assertEquals(listOf("call-2"), message.getTools().map { it.toolCallId })
+        assertFalse(provider.requests.toString().contains("{bad"))
         assertTrue(message.tool("call-2").outputText().contains("Tool missing not found"))
         assertFalse(executed)
     }

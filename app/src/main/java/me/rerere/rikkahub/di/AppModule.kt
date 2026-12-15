@@ -185,6 +185,7 @@ val appModule = module {
             settingsStore = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            dynamicPostRepository = get(),
         )
     }
 

@@ -72,6 +72,11 @@ sealed class UIMessageAnnotation {
         val revisedAtEpochMillis: Long,
     ) : UIMessageAnnotation()
 
+    /** Reference only. Deleting or restricting the source must also remove its chat preview. */
+    @Serializable
+    @SerialName("moment_reference")
+    data class MomentReference(val postId: String) : UIMessageAnnotation()
+
     @Serializable
     @SerialName("reply_reference")
     data class ReplyReference(

@@ -8,6 +8,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
 
 /**
@@ -53,6 +56,38 @@ interface MailboxLetterDAO {
         (source = :source AND unlock_at = :unlockAt AND :hash IS NOT NULL AND
          CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash))""")
     suspend fun hasImported(id: String, source: String, unlockAt: Long, hash: String?): Boolean
+
+    /** ZIP imports before path-independent IDs still carry the raw-byte hash in the locator. */
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters
+        WHERE source = 'monthly_life_letters' AND unlock_at = :unlockAt
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash)""")
+    suspend fun hasMonthlyVersion(unlockAt: Long, hash: String): Boolean
+
+    /** Compatibility entry for callers of MonthlyLifeLettersImporter(dao). The app and
+     * GitHub tool use HistoricalImportService for their encrypted rollback receipts. */
+    @Transaction
+    suspend fun insertMonthlyArchive(letters: List<MailboxLetterEntity>): Int {
+        if (letters.isEmpty()) return 0
+        require(letters.size == 12)
+        var added = 0
+        for (letter in letters) {
+            require(letter.source == "monthly_life_letters" && letter.openedAt == null)
+            val hash = Json.parseToJsonElement(requireNotNull(letter.sourceRef)).jsonObject
+                .getValue("contentHash").jsonPrimitive.content
+            if (!hasMonthlyVersion(letter.unlockAt, hash)) {
+                insert(letter)
+                added++
+            }
+        }
+        return added
+    }
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND opened_at IS NULL
+        AND source = 'monthly_life_letters' AND unlock_at = :unlockAt AND written_at = :writtenAt
+        AND source_ref IS :ref AND title = :title AND summary IS :summary AND body = :body
+        AND salutation IS NULL AND signature IS NULL)""")
+    suspend fun canRollbackMonthly(id: String, unlockAt: Long, writtenAt: Long, ref: String?,
+                                   title: String, summary: String?, body: String): Boolean
 
     @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND title = :title AND
         body = :body AND written_at = :written AND unlock_at = :unlock AND signature IS :signature AND

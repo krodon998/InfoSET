@@ -295,7 +295,9 @@ fun Route.conversationRoutes(
 
             chatService.initializeConversation(uuid)
             if (folderId != null) chatService.updateDraftConversationFolder(uuid, folderId)
-            chatService.sendMessage(uuid, request.parts, answer = true)
+            if (!chatService.sendMessage(uuid, request.parts, answer = true).await()) {
+                throw BadRequestException("Message could not be queued")
+            }
 
             call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
         }
