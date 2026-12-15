@@ -144,7 +144,7 @@ internal fun OrbitPicker(
                 val touch = finger()
                 val tilt = if (still) 0f else (touch.x / orbit.extent).coerceIn(-1f, 1f)
                 val pitch = if (still) 0f else (-touch.y / orbit.extent).coerceIn(0f, 1f)
-                val sweep = 360f
+                val sweep = 96f
                 for (i in labels.indices) {
                     val radius = orbit.radius(i)
                     val color = orbitColors[i.coerceAtMost(orbitColors.lastIndex)]
@@ -172,14 +172,18 @@ internal fun OrbitPicker(
                         style = Stroke(.75.dp.toPx())
                     )
                     val phase = clock * (.27f + i * .043f) + i * 2.37f + .4f * tilt
-                    val angle = -.79f + .91f * sin(phase)
+                    val angle = -.79f + .69f * sin(phase)
                     val bead = anchor + Offset(cos(angle), sin(angle)) * radius
                     val shine = .65f + .35f * sin(clock * 2.8f + i)
                     val depth = .5f + .5f * cos(phase)
                     val width = (2.6f + 3f * shine + 1.8f * depth).dp.toPx()
                     val strength = (.46f + .54f * depth) * appear
+                    if (i==choice) {
+                        halo(bead, width*3.4f,color,.5f*strength)
+                        fourStar(bead,width*1.37f,Color.White,strength)
+                    }
                     for (k in 1..12) {
-                        val back = -.79f + .91f * sin(phase - k * .022f)
+                        val back = -.79f + .69f * sin(phase - k * .022f)
                         val at = anchor + Offset(cos(back), sin(back)) * radius
                         drawCircle(color, width * .24f, at, alpha = strength * (1f - k / 13f))
                     }
@@ -352,7 +356,7 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
         }
     }.drawWithCache {
         val path = Path().apply {
-            val inset = minOf(7.dp.toPx(), size.minDimension * .15f)
+            val inset = minOf(14.dp.toPx(), size.minDimension * .29f)
             addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset),
                 CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f) - inset)))
         }

@@ -63,7 +63,7 @@ internal fun MessageQueuePanel(
     val pending = state.items.isNotEmpty()
     var showQueue by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(pending, state.paused, paper) {
-        if (pending && !state.paused && paper) kotlinx.coroutines.delay(350)
+        if (pending && !state.paused && paper && state.messages.none { it.immediate }) kotlinx.coroutines.delay(350)
         showQueue = pending
     }
     if (pending && (!paper || state.paused || showQueue)) {
@@ -157,7 +157,7 @@ internal fun MessageQueuePanel(
                                 stringResource(R.string.chat_page_queue_video),
                             )
                             Text(
-                                text = "${index + 1}. " + message.parts.joinToString(" ") {
+                                text = (if (message.immediate) "插话中  " else "${index + 1}. ") + message.parts.joinToString(" ") {
                                     when (it) {
                                         is UIMessagePart.Text -> it.text
                                         is UIMessagePart.Image -> attachmentLabels[0]
@@ -178,7 +178,7 @@ internal fun MessageQueuePanel(
                             IconButton(onClick = { onRemove(message.id) }, enabled = !message.isEditing) {
                                 Icon(HugeIcons.Delete01, "移出队列")
                             }
-                            if (onDispatch != null) IconButton(onClick = { onDispatch(message.id) }, enabled = !message.isEditing) {
+                            if (onDispatch != null && (!message.immediate || state.paused)) IconButton(onClick = { onDispatch(message.id) }, enabled = !message.isEditing) {
                                 Icon(HugeIcons.ArrowUp02, "立即插话发送")
                             }
                         }

@@ -1,8 +1,9 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.graphics.TransformOrigin
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.semantics
@@ -72,9 +73,9 @@ fun ReadingShelfPage(
 ){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    val allItems by repository.observeItems().collectAsState(initial=emptyList())
-    val series by repository.observeSeries().collectAsState(initial=emptyList())
-    val groups by repository.observeGroups().collectAsState(initial=emptyList())
+    val allItems by remember(repository) { repository.observeItems() }.collectAsState(initial=emptyList())
+    val series by remember(repository) { repository.observeSeries() }.collectAsState(initial=emptyList())
+    val groups by remember(repository) { repository.observeGroups() }.collectAsState(initial=emptyList())
     var filter by rememberSaveable{mutableStateOf(FILTER_ALL)}
     var groupMemberIds by remember{mutableStateOf<Set<String>>(emptySet())}
     var query by rememberSaveable{mutableStateOf("")}
@@ -101,6 +102,7 @@ fun ReadingShelfPage(
             else->allItems
         }
     }
+    var tools by rememberSaveable { mutableStateOf(false) }
     var expandedImport by rememberSaveable { mutableStateOf(false) }
     var layout by rememberSaveable { mutableStateOf(0) }
     val actor = LocalSettings.current.getCurrentAssistant().id.toString()
@@ -129,12 +131,11 @@ fun ReadingShelfPage(
         topBar={TopAppBar(
             navigationIcon={BackButton()},
             title={Column{
-                Text("共读",fontWeight=FontWeight.Bold)
-                Text("我们的书架",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("书架",fontWeight=FontWeight.Bold,maxLines=1)
             }},
             actions={
-                TextButton(onClick={layout=(layout+1)%3}){Text(listOf("封面","列表","书脊")[layout])}
-                TextButton(onClick=onOpenSettings){Text("阅读设置")}
+                TextButton(onClick={tools=!tools}) { Text(if(tools) "收起" else "找书") }
+                TextButton(onClick={expandedImport=!expandedImport}) { Text(if(expandedImport) "关闭" else "＋ 导入") }
             },
         )}
     ){padding->
@@ -143,14 +144,9 @@ fun ReadingShelfPage(
             contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp),
         ){
-            item{
+            if (allItems.isEmpty() || expandedImport || notice!=null) item{
                 Surface(shape=CutCornerShape(topEnd=22.dp,bottomStart=8.dp),color=Infoset.palette.sheet){
-                    Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Row(Modifier.fillMaxWidth().clickable { expandedImport = !expandedImport },
-                            horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("藏书  ·  " + allItems.size, color = Infoset.palette.ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
-                            Text(if (expandedImport || allItems.isEmpty()) "藏书入册" else "＋  导入",color = Infoset.palette.accent)
-                        }
+                    Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         if (expandedImport || allItems.isEmpty()) {
                         Text("导入 Markdown、TXT、EPUB 或 PDF。旧作品会按系列排好。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -167,14 +163,37 @@ fun ReadingShelfPage(
                             }){Text("迁入旧作品")}
                         }
                         }
-                        notice?.let{Text(it,style=MaterialTheme.typography.labelMedium)}
+                        notice?.let{ msg ->
+                            Row(verticalAlignment=Alignment.CenterVertically) {
+                                Text(msg,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium)
+                                TextButton({notice=null}) { Text("关闭") }
+                            }
+                        }
                     }
                 }
             }
-            item{
+            item {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    listOf("书脊","封面","列表").forEachIndexed { i,label ->
+                        filterChip(label,layout==i) { layout=i; if(filter==FILTER_SERIES)filter=FILTER_ALL }
+                    }
+                    TextButton(onClick=onOpenSettings) { Text("阅读设置") }
+                    Text(visible.size.toString()+" 本",color=Infoset.palette.ink2,style=MaterialTheme.typography.labelMedium)
+                }
+            }
+            if(!tools && (query.isNotBlank() || filter!=FILTER_ALL)) item {
+                AssistChip(onClick={query="";filter=FILTER_ALL},label={Text((query.takeIf{it.isNotBlank()} ?: when(filter) {
+                    FILTER_SERIES -> "系列"
+                    FILTER_RECENT -> "最近阅读"
+                    FILTER_FAVORITE -> "收藏"
+                    else -> groups.find{filter=="group:"+it.groupId}?.name ?: "分组"
+                })+"  ×",maxLines=1)})
+            }
+            if(tools) item{
                 OutlinedTextField(query,{query=it},label={Text("搜书名、作者、正文")},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("reading.search"))
             }
-            item{
+            if(tools) item{
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     filterChip("全部",filter==FILTER_ALL){filter=FILTER_ALL;query=""}
                     filterChip("系列",filter==FILTER_SERIES){filter=FILTER_SERIES;query=""}
@@ -201,39 +220,13 @@ fun ReadingShelfPage(
                     }
                 }
             } else if (layout == 0 && visible.isNotEmpty()) {
-                val featured = visible.firstOrNull { it.readingItemId == focusId } ?: visible.first()
                 item("standing-books") {
-                    val palette = Infoset.palette
-                    Column(Modifier.fillMaxWidth().drawBehind {
-                        val edge = size.height - 7.dp.toPx()
-                        drawRect(Brush.verticalGradient(listOf(palette.line,Color.Transparent),edge,size.height),
-                            Offset(0f,edge),androidx.compose.ui.geometry.Size(size.width,size.height-edge))
-                        drawLine(palette.gold,Offset(0f,edge),Offset(size.width,edge),.8.dp.toPx())
-                    }) {
-                        LazyRow(Modifier.fillMaxWidth().height(242.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=8.dp),
-                            verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                            items(visible,key={it.readingItemId}) { book ->
-                                val rows = byBook[book.readingItemId].orEmpty()
-                                val selected = featured.readingItemId == book.readingItemId
-                                StandingBook(book, repository, selected,
-                                    rows.find { it.actorId == INFOSET_USER_ACTOR_ID }?.progress ?: 0f,
-                                    rows.find { it.actorId == actor }?.progress ?: 0f) {
-                                    if (selected) onOpenBook(book.readingItemId) else focusId = book.readingItemId
-                                }
-                            }
-                        }
+                    key(filter,query) {
+                        ShelfGallery(visible,byBook,actor,repository,focusId,{ focusId=it },
+                            { book -> book.seriesId?.let { seriesById[it]?.title } },onOpenBook,
+                            { book -> scope.launch { repository.setFavorite(book.readingItemId,!book.favorite) } },
+                            { book -> addGroupTarget=book })
                     }
-                }
-                item("current-volume") {
-                    val rows = byBook[featured.readingItemId].orEmpty()
-                    val mine = rows.find { it.actorId == INFOSET_USER_ACTOR_ID }?.progress ?: 0f
-                    val theirs = rows.find { it.actorId == actor }?.progress ?: 0f
-                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-                        Text("我  ·  " + (mine*100).toInt()+"%",color=Infoset.palette.accent)
-                        Text("Aire  ·  " + (theirs*100).toInt()+"%",color=Infoset.palette.gold)
-                    }
-                    bookCard(featured,featured.seriesId?.let{seriesById[it]?.title},{onOpenBook(featured.readingItemId)},
-                        {scope.launch{repository.setFavorite(featured.readingItemId,!featured.favorite)}},{addGroupTarget=featured})
                 }
             }else if (layout == 1) {
                 items(visible.chunked(2),key={ "shelf-" + it.first().readingItemId }) { pair ->
@@ -259,7 +252,7 @@ fun ReadingShelfPage(
                 }
             }
             if(visible.isEmpty())item{
-                Box(Modifier.fillMaxWidth().padding(vertical=48.dp),contentAlignment=Alignment.Center){Text("书架这里还空着。",color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                Box(Modifier.fillMaxWidth().padding(vertical=48.dp),contentAlignment=Alignment.Center){Text(if(allItems.isEmpty()) "书架这里还空着。" else "这里没有匹配的书",color=MaterialTheme.colorScheme.onSurfaceVariant)}
             }
         }
     }
@@ -346,7 +339,7 @@ fun ReadingBookPage(
     val scope=rememberCoroutineScope()
     var document by remember(itemId,documentVersion){mutableStateOf<ReadingDocument?>(null)}
     var loadError by remember{mutableStateOf<String?>(null)}
-    val observedPreference by repository.observePreference().collectAsState(initial=null)
+    val observedPreference by remember(repository) { repository.observePreference() }.collectAsState(initial=null)
     val prefs=observedPreference?:ReadingPreferenceEntity()
 
     LaunchedEffect(itemId,documentVersion){
@@ -379,7 +372,8 @@ fun ReadingBookPage(
 private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color){
     var saved by remember(document.item.readingItemId,document.documentVersion){mutableStateOf<me.rerere.rikkahub.data.db.entity.ReadingProgressEntity?>(null)}
     var search by rememberSaveable{mutableStateOf("")}
-    var jumpTo by remember{mutableStateOf<String?>(null)}
+    var jumpTo by remember(document){mutableStateOf<Pair<String,Int>?>(null)}
+    fun go(id:String) { jumpTo=id to ((jumpTo?.second ?: 0)+1) }
     var chapterMenu by remember{mutableStateOf(false)}
     val partner = LocalSettings.current.getCurrentAssistant().id.toString()
     var other by remember(document, partner) { mutableStateOf<me.rerere.rikkahub.data.db.entity.ReadingProgressEntity?>(null) }
@@ -390,7 +384,13 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
         ready = true
     }
     if (!ready) return
-    val annotations by repository.observeAnnotations(document.item.readingItemId,document.documentVersion).collectAsState(initial=emptyList())
+    if(document.sections.isEmpty()) {
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){ Text("这本书还没有正文",color=contentColor) }
+        return
+    }
+    val annotations by remember(document) { repository.observeAnnotations(document.item.readingItemId,document.documentVersion) }.collectAsState(initial=emptyList())
+    val liveMarks by remember(document,partner) { repository.observeMarks(document.item.readingItemId,document.documentVersion,partner) }
+        .collectAsState(initial=listOfNotNull(saved,other))
     val matches=remember(document.sections,search){if(search.isBlank())emptyList()else document.sections.filter{it.title?.contains(search,true)==true||it.text.contains(search,true)}}
 
     Column(Modifier.fillMaxSize()){
@@ -399,14 +399,14 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
             Box{
                 TextButton(onClick={chapterMenu=true}){Text("章节")}
                 DropdownMenu(chapterMenu,{chapterMenu=false}){
-                    document.sections.forEach{s->DropdownMenuItem(text={Text(s.title?:s.id)},onClick={jumpTo=s.id;chapterMenu=false})}
+                    document.sections.forEach{s->DropdownMenuItem(text={Text(s.title?:s.id)},onClick={go(s.id);chapterMenu=false})}
                 }
             }
         }
-        if (saved != null || other != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            listOf("我" to saved,"Aire" to other).forEach { (name, marker) ->
+        if (liveMarks.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            listOf("我" to liveMarks.find{it.actorId==INFOSET_USER_ACTOR_ID},"Aire" to liveMarks.find{it.actorId==partner}).forEach { (name, marker) ->
                 if (marker != null && document.sections.any { it.id == marker.sectionId }) {
-                    TextButton({ jumpTo = marker.sectionId }) {
+                    TextButton({ go(marker.sectionId) }) {
                         Text(name + "  ▾  " + (marker.progress * 100).toInt() + "%",
                             color = if (name == "我") Infoset.palette.accent else Infoset.palette.gold)
                     }
@@ -415,7 +415,7 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
         }
         if(search.isNotBlank())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
             Text(matches.size.toString()+" 处",style=MaterialTheme.typography.labelMedium)
-            matches.take(12).forEach{s->AssistChip(onClick={jumpTo=s.id},label={Text(s.title?:s.id)})}
+            matches.take(12).forEach{s->AssistChip(onClick={go(s.id)},label={Text(s.title?:s.id)})}
         }
         if(prefs.pageMode=="SCROLL")readingScrollMode(document,prefs,saved,annotations,repository,scope,contentColor,jumpTo)
         else readingPagedMode(document,prefs,saved,annotations,repository,scope,contentColor,jumpTo)
@@ -425,23 +425,38 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
 @Composable
 private fun readingPagedMode(
     document:ReadingDocument,prefs:ReadingPreferenceEntity,saved:me.rerere.rikkahub.data.db.entity.ReadingProgressEntity?,
-    annotations:List<ReadingAnnotationEntity>,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color,jumpTo:String?
+    annotations:List<ReadingAnnotationEntity>,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color,jumpTo:Pair<String,Int>?
 ){
     val initial=document.sections.indexOfFirst{it.id==saved?.sectionId}.takeIf{it>=0}?:0
     val pager=rememberPagerState(initialPage=initial){document.sections.size.coerceAtLeast(1)}
-    LaunchedEffect(jumpTo){val i=document.sections.indexOfFirst{it.id==jumpTo};if(i>=0)pager.animateScrollToPage(i)}
-    LaunchedEffect(pager.currentPage){
-        val s=document.sections.getOrNull(pager.currentPage)?:return@LaunchedEffect
-        repository.saveProgress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion,s.id,if(s.id==saved?.sectionId)saved.anchorOffset else 0,(pager.currentPage+1f)/document.sections.size.coerceAtLeast(1))
+    val quiet=Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    LaunchedEffect(jumpTo){
+        val i=document.sections.indexOfFirst{it.id==jumpTo?.first}
+        if(i>=0) { if(quiet) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
     }
-    LaunchedEffect(prefs.autoPageEnabled,pager.currentPage,prefs.autoPageIntervalMs){
-        if(prefs.autoPageEnabled&&pager.currentPage<document.sections.lastIndex){delay(prefs.autoPageIntervalMs);pager.animateScrollToPage(pager.currentPage+1)}
+    val offsets=remember(document){mutableMapOf<String,Int>().apply{saved?.let{put(it.sectionId,it.anchorOffset)}}}
+    LaunchedEffect(prefs.autoPageEnabled,pager.settledPage,prefs.autoPageIntervalMs,pager.isScrollInProgress){
+        if(prefs.autoPageEnabled && !pager.isScrollInProgress && pager.settledPage<document.sections.lastIndex){
+            delay(prefs.autoPageIntervalMs)
+            if(quiet) pager.scrollToPage(pager.settledPage+1) else pager.animateScrollToPage(pager.settledPage+1)
+        }
     }
     Column(Modifier.fillMaxSize()){
         if(prefs.progressVisible)Text((pager.currentPage+1).toString()+" / "+document.sections.size,Modifier.align(Alignment.End).padding(horizontal=16.dp,vertical=4.dp),style=MaterialTheme.typography.labelSmall,color=contentColor.copy(alpha=.6f))
         HorizontalPager(state=pager,modifier=Modifier.fillMaxSize()){page->
             val section=document.sections[page]
-            sectionPage(section,document,prefs,saved?.takeIf{it.sectionId==section.id}?.anchorOffset?:0,annotations.filter{it.sectionId==section.id},repository,scope,contentColor)
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                if(!quiet) {
+                    val turn=(page-pager.currentPage-pager.currentPageOffsetFraction).coerceIn(-1f,1f)
+                    transformOrigin=TransformOrigin(if(turn<0f) 1f else 0f,.5f)
+                    cameraDistance=16f*density
+                    rotationY=turn*24f
+                    alpha=1f-kotlin.math.abs(turn)*.4f
+                }
+            }) {
+            sectionPage(section,document,prefs,offsets[section.id]?:0,annotations.filter{it.sectionId==section.id},repository,scope,contentColor,
+                active=page==pager.settledPage && !pager.isScrollInProgress,onAnchor={offsets[section.id]=it})
+            }
         }
     }
 }
@@ -450,19 +465,22 @@ private fun readingPagedMode(
 private fun sectionPage(
     section:ReadingSection,document:ReadingDocument,prefs:ReadingPreferenceEntity,restoredAnchor:Int,
     annotations:List<ReadingAnnotationEntity>,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color,
+    active:Boolean,onAnchor:(Int)->Unit,
 ){
     val scroll=rememberScrollState()
     var restored by remember(section.id){mutableStateOf(false)}
     LaunchedEffect(scroll.maxValue,restoredAnchor,section.id){
-        if(!restored&&scroll.maxValue>0){
+        if(!restored&&scroll.maxValue in 1 until Int.MAX_VALUE){
             val target=if(section.text.isEmpty())0 else (scroll.maxValue*(restoredAnchor.toFloat()/section.text.length.coerceAtLeast(1))).toInt()
             scroll.scrollTo(target.coerceIn(0,scroll.maxValue));restored=true
         }else if(scroll.maxValue==0)restored=true
     }
-    LaunchedEffect(scroll.isScrollInProgress,restored){
-        if(restored&&!scroll.isScrollInProgress){
+    LaunchedEffect(scroll.isScrollInProgress,restored,active){
+        if(active && restored && !scroll.isScrollInProgress){
             val anchor=if(scroll.maxValue<=0)0 else (section.text.length*(scroll.value.toFloat()/scroll.maxValue)).toInt().coerceIn(0,section.text.length)
-            repository.saveProgress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion,section.id,anchor,(section.index+1f)/document.sections.size.coerceAtLeast(1))
+            onAnchor(anchor)
+            val progress=chapterProgress(section.index,document.sections.size,scroll.value,scroll.maxValue)
+            repository.saveProgress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion,section.id,anchor,progress)
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=20.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy((14f*prefs.paragraphSpacing).dp)){
@@ -477,15 +495,39 @@ private fun sectionPage(
 @Composable
 private fun readingScrollMode(
     document:ReadingDocument,prefs:ReadingPreferenceEntity,saved:me.rerere.rikkahub.data.db.entity.ReadingProgressEntity?,
-    annotations:List<ReadingAnnotationEntity>,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color,jumpTo:String?
+    annotations:List<ReadingAnnotationEntity>,repository:ReadingRepository,scope:kotlinx.coroutines.CoroutineScope,contentColor:Color,jumpTo:Pair<String,Int>?
 ){
     val initial=document.sections.indexOfFirst{it.id==saved?.sectionId}.takeIf{it>=0}?:0
     val state=rememberLazyListState(initialFirstVisibleItemIndex=initial)
-    LaunchedEffect(jumpTo){val i=document.sections.indexOfFirst{it.id==jumpTo};if(i>=0)state.animateScrollToItem(i)}
-    LaunchedEffect(state.isScrollInProgress){
-        if(!state.isScrollInProgress){
-            val i=state.firstVisibleItemIndex.coerceIn(0,document.sections.lastIndex.coerceAtLeast(0))
-            document.sections.getOrNull(i)?.let{s->repository.saveProgress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion,s.id,0,(i+1f)/document.sections.size.coerceAtLeast(1))}
+    val quiet=Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    var ready by remember(document) { mutableStateOf(false) }
+    LaunchedEffect(document) {
+        val first=snapshotFlow { state.layoutInfo.visibleItemsInfo.firstOrNull() }.first { it!=null }
+        if(first!=null && first.index==initial && saved!=null && saved.anchorOffset>0 && !state.isScrollInProgress) {
+            val n=document.sections[initial].text.length.coerceAtLeast(1)
+            val viewport=state.layoutInfo.viewportEndOffset-state.layoutInfo.viewportStartOffset
+            val range=(first.size-viewport).coerceAtLeast(0)
+            state.scrollToItem(initial,(range*(saved.anchorOffset.toFloat()/n).coerceIn(0f,1f)).toInt())
+        }
+        ready=true
+    }
+    LaunchedEffect(jumpTo,ready){
+        if(!ready) return@LaunchedEffect
+        val i=document.sections.indexOfFirst{it.id==jumpTo?.first}
+        if(i>=0) { if(quiet) state.scrollToItem(i) else state.animateScrollToItem(i) }
+    }
+    LaunchedEffect(state.isScrollInProgress,ready){
+        if(ready && !state.isScrollInProgress){
+            val layout=state.layoutInfo
+            val row=if(!state.canScrollForward) layout.visibleItemsInfo.lastOrNull() else layout.visibleItemsInfo.firstOrNull()
+            if(row!=null) {
+                val section=document.sections.getOrNull(row.index) ?: return@LaunchedEffect
+                val range=(row.size-(layout.viewportEndOffset-layout.viewportStartOffset)).coerceAtLeast(0)
+                val offset=if(!state.canScrollForward) range else state.firstVisibleItemScrollOffset
+                val anchor=if(range>0) (section.text.length*(offset.toFloat()/range).coerceIn(0f,1f)).toInt() else 0
+                repository.saveProgress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion,section.id,anchor,
+                    chapterProgress(row.index,document.sections.size,offset,range))
+            }
         }
     }
     LazyColumn(state=state,modifier=Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=20.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy((18f*prefs.paragraphSpacing).dp)){
@@ -547,7 +589,7 @@ private fun annotationThread(annotation:ReadingAnnotationEntity,repository:Readi
 @Composable
 fun ReadingSettingsPage(repository:ReadingRepository=koinInject()){
     val scope=rememberCoroutineScope()
-    val observed by repository.observePreference().collectAsState(initial=null)
+    val observed by remember(repository) { repository.observePreference() }.collectAsState(initial=null)
     val prefs=observed?:ReadingPreferenceEntity()
     var fontScale by remember(prefs.fontScale){mutableFloatStateOf(prefs.fontScale)}
     var lineSpacing by remember(prefs.lineSpacing){mutableFloatStateOf(prefs.lineSpacing)}
@@ -633,7 +675,7 @@ private fun ShelfCover(book: ReadingItemEntity, series: String?, read: () -> Uni
 }
 
 @Composable
-private fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository, selected: Boolean,
+internal fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository, selected: Boolean,
     mine: Float, theirs: Float, select: () -> Unit) {
     val bytes by produceState(0L, book.sourceObjectId, book.documentVersion) {
         value = repository.volumeBytes(book) ?: 0L
@@ -643,16 +685,16 @@ private fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository,
     val gold = Color(0xFFFFD490)
     val blue = Color(0xFF77CBFF)
     val thickness = (kotlin.math.ln(1.0 + bytes/12000.0) * 4).toInt().coerceIn(0,20)
-    val lift by animateDpAsState(if (selected) 16.dp else 0.dp, label="Pull book")
-    val width by animateDpAsState((48 + thickness + if (selected) 9 else 0).dp,label="Spine width")
+    val quiet=Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val width by animateDpAsState((48 + thickness + if (selected) 6 else 0).coerceAtMost(70).dp,
+        animationSpec=androidx.compose.animation.core.tween(if(quiet) 0 else 260),label="Spine width")
     val title = remember(book.title) {
         val chars = book.title.filterNot { it.isWhitespace() }.codePoints().toArray()
         chars.take(if(chars.size > 8) 7 else 8).joinToString("\n") { String(Character.toChars(it)) } +
             if (chars.size > 8) "\n…" else ""
     }
     Box(Modifier.width(width).height((185 + thickness).dp).graphicsLayer {
-        translationY = -lift.toPx()
-        rotationZ = -lift.toPx()/density * .12f
+        shadowElevation = if (selected) 8.dp.toPx() else 2.dp.toPx()
     }.semantics { contentDescription = book.title }.clickable(onClickLabel = if(selected) "开始阅读" else "抽出这本书", onClick = select)
         .drawBehind {
             val w = size.width
@@ -670,6 +712,11 @@ private fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository,
                 drawLine(ink, Offset(x,h*.88f),Offset(x,h*(.88f-.77f*fraction.coerceIn(0f,1f))),2.dp.toPx())
             }
             if (mine >= 1f && theirs >= 1f) drawLine(gold,Offset(w*.125f,h*.11f),Offset(w*.875f,h*.11f),2.dp.toPx())
+            if(selected) {
+                drawRoundRect(Brush.verticalGradient(listOf(gold.copy(.25f),Color.Transparent,blue.copy(.17f))),
+                    cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+                drawLine(gold,Offset(1.dp.toPx(),0f),Offset(1.dp.toPx(),h),1.dp.toPx())
+            }
             if(book.favorite) fourStar(Offset(w*.5f,h*.048f),5.dp.toPx(),gold)
         }, contentAlignment=Alignment.Center) {
         Text(title, color=Color(0xFFFFF1CB), fontSize=15.sp, lineHeight=17.sp,

@@ -40,6 +40,9 @@ interface ReadingDAO {
     @Query("SELECT byte_count FROM source_document_version WHERE object_id=:source AND document_version=:version LIMIT 1")
     suspend fun volumeBytes(source: String, version: Int): Long?
 
+    @Query("SELECT * FROM reading_progress WHERE reading_item_id=:item AND document_version=:version AND actor_id IN (:owner,:partner)")
+    fun observeMarks(item: String, version: Int, owner: String, partner: String): Flow<List<ReadingProgressEntity>>
+
     @Upsert suspend fun upsertProgress(progress: ReadingProgressEntity)
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId AND document_version = :version") suspend fun getProgress(actorId: String, itemId: String, version: Int): ReadingProgressEntity?
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId ORDER BY document_version DESC") suspend fun progressHistory(actorId: String, itemId: String): List<ReadingProgressEntity>

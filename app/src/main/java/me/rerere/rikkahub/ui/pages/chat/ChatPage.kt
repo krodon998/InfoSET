@@ -856,6 +856,10 @@ private fun ChatPageContent(
                                 JournalWriteControls(assistant.id, conversation.id, assistant.name)
                             },
                             onInterruptSend = {
+                                if (currentChatModel == null) {
+                                    toaster.show("请先选择模型", type = ToastType.Error)
+                                    return@ChatInput
+                                }
                                 val pending = conversation.currentMessages.lastOrNull()?.takeIf { msg ->
                                     msg.getTools().any { it.isPending }
                                 }
@@ -865,8 +869,12 @@ private fun ChatPageContent(
                                         inputState.getContents(),
                                         listOfNotNull(inputState.replyReference),
                                     )
-                                    inputState.clearInput()
+                                } else {
+                                    // Approval completed between pointer down and up. Deliver without cancelling a successor.
+                                    vm.handleMessageSend(inputState.getContents(),listOfNotNull(inputState.replyReference))
                                 }
+                                inputState.clearInput()
+                                chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
                             },
                             onCancelClick = {
                                 vm.stopGeneration()

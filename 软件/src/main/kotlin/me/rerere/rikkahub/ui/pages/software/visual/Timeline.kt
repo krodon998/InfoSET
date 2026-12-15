@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -316,6 +319,12 @@ fun MomentComposerFullScreen(
     val bodyFocused by bodyInput.collectIsFocusedAsState()
     val attachmentsOpen = remember { androidx.compose.runtime.mutableStateOf(false) }
     val previousHasAttachment = remember { androidx.compose.runtime.mutableStateOf(hasAttachment) }
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val opening = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(still) {
+        if (still) opening.snapTo(1f)
+        else opening.animateTo(1f, androidx.compose.animation.core.tween(360))
+    }
 
     androidx.compose.runtime.LaunchedEffect(hasAttachment) {
         if (attachmentsOpen.value && previousHasAttachment.value != hasAttachment) {
@@ -327,9 +336,12 @@ fun MomentComposerFullScreen(
     Column(
         Modifier
             .fillMaxSize()
+            .background(p.base.copy(alpha=1f))
+            .semantics { paneTitle = "写一条动态" }
             .background(Brush.verticalGradient(listOf(p.accent.copy(.085f), Color.Transparent, p.gold.copy(.045f))))
             .drawBehind {
-                val pole = Offset(size.width * .78f, 54.dp.toPx())
+                val sweep=opening.value
+                val pole = Offset(size.width * (.86f-.08f*sweep), 54.dp.toPx())
                 halo(pole, size.width * .62f, p.accent, .12f)
                 for (n in 0..2) {
                     drawCircle(
@@ -339,6 +351,13 @@ fun MomentComposerFullScreen(
                         style = Stroke(.6.dp.toPx())
                     )
                 }
+                if (sweep<1f) {
+                    val point=Offset((.94f-.86f*sweep)*size.width,statusInset.toPx()+68.dp.toPx())
+                    val alpha=kotlin.math.sin(sweep*TAU*.5f).coerceIn(0f,1f)
+                    halo(point,22.dp.toPx(),p.glow,.55f*alpha)
+                    drawLine(p.accent,point,Offset(size.width*.94f,point.y),.8.dp.toPx(),alpha=alpha)
+                    fourStar(point,9.dp.toPx(),p.accent,alpha)
+                }
                 for (n in 1..38) {
                     val point = Offset(size.width * (n * 23 % 41) / 41f, (n * 43 % 204).dp.toPx())
                     fourStar(point, (if (n % 9 == 0) 3f else 1f).dp.toPx(), p.accent, .4f)
@@ -346,6 +365,7 @@ fun MomentComposerFullScreen(
             }
             .paperGrain(.045f, p.night)
             .testTag("moment.composer.fullscreen")
+            .imePadding()
             .padding(top = statusInset),
     ) {
         Row(
@@ -364,7 +384,13 @@ fun MomentComposerFullScreen(
         Column(
             Modifier
                 .weight(1f)
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max=720.dp)
                 .fillMaxWidth()
+                .graphicsLayer {
+                    alpha=.68f+.32f*opening.value
+                    translationY=14.dp.toPx()*(1f-opening.value)
+                }
                 .fadingScroll(rememberScrollState())
                 .padding(horizontal = 22.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -378,6 +404,7 @@ fun MomentComposerFullScreen(
                 interactionSource = bodyInput,
                 modifier = fieldModifier.fillMaxWidth()
                     .hairlineGlass(RoundedCornerShape(28.dp), p, if (p.night) .45f else .68f, 5.dp)
+                    .background(p.paper.copy(alpha=1f),RoundedCornerShape(28.dp))
                     .padding(20.dp).heightIn(min = 196.dp).testTag("moment.composer.body"),
                 decorationBox = { field ->
                     Box(Modifier.fillMaxWidth()) {

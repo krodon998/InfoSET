@@ -223,7 +223,8 @@ fun ChatInput(
         allowedCandidates = chatCandidates,
     )
     val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
-    var queueNext by remember(state, loading, awaitingApproval) { mutableStateOf(false) }
+    var queueNext by remember(state) { mutableStateOf(false) }
+    LaunchedEffect(state.isEmpty()) { if(state.isEmpty()) queueNext=false }
     val interrupt = (loading || awaitingApproval) && onInterruptSend != null && !state.isEditing()
     fun sendMessage() {
         if (!paper) {
@@ -300,9 +301,13 @@ fun ChatInput(
             if (interrupt && !state.isEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     listOf("立即插话", "排队发送").forEachIndexed { index, label ->
-                        androidx.compose.material3.TextButton({ queueNext = index == 1 }) {
-                            Text(if ((index == 1) == queueNext) "●  $label" else label)
-                        }
+                        androidx.compose.material3.FilterChip(
+                            selected=(index==1)==queueNext,
+                            onClick={queueNext=index==1},
+                            label={ Text(label) },
+                            shape=CircleShape,
+                            modifier=Modifier.padding(horizontal=3.dp).testTag("chat.sendMode."+index)
+                        )
                     }
                 }
             }
@@ -432,7 +437,9 @@ fun ChatInput(
                                 queueMode = interrupt,
                                 empty = state.isEmpty(),
                                 onClick = { sendMessage() },
-                                onQueue = { if (interrupt) onSendClick() else sendMessageWithoutAnswer() },
+                                onQueue = {
+                                    if (interrupt) { onSendClick(); queueNext=false } else sendMessageWithoutAnswer()
+                                },
                             )
                             if (loading) {
                                 KeepScreenOn()
@@ -507,6 +514,7 @@ private fun ModelHoldPickerButton(
     val window = LocalWindowInfo.current.containerSize
     var anchor by remember { mutableStateOf(Offset.Zero) }
     var finger by remember { mutableStateOf(Offset.Zero) }
+    // Keep stable pointer input keys when the keyboard is settling under a held finger.
     val orbit = remember(choices, density, window, anchor, paper) {
         val unit = density.density
         // Reserve the popup's fading margins even on 340 dp screens.
@@ -518,6 +526,8 @@ private fun ModelHoldPickerButton(
             null
         }
     }
+    val currentOrbit by rememberUpdatedState(orbit)
+    var pinnedOrbit by remember { mutableStateOf<ReasoningOrbit?>(null) }
     var holding by remember { mutableStateOf(false) }
     var detailed by remember { mutableStateOf(false) }
     if (detailed &&
@@ -548,7 +558,7 @@ private fun ModelHoldPickerButton(
                     }
                 }
             }
-            .pointerInput(state, choices, orbit, model?.id, gapPx) {
+            .pointerInput(state, choices, model?.id, gapPx) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val press = PressInteraction.Press(down.position)
@@ -589,6 +599,8 @@ private fun ModelHoldPickerButton(
                             return@awaitEachGesture
                         }
 
+                        val heldOrbit = currentOrbit
+                        pinnedOrbit=heldOrbit
                         finger = Offset.Zero
                         holding = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -597,8 +609,8 @@ private fun ModelHoldPickerButton(
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == pointerId }
                             if (change == null || change.isConsumed) break
                             finger = change.position - Offset(size.width * .5f, size.height * .5f)
-                            val index = if (orbit != null) {
-                                orbit.hit(finger.x, finger.y)
+                            val index = if (heldOrbit != null) {
+                                heldOrbit.hit(finger.x, finger.y)
                             } else {
                                 resolveReasoningHoldIndex(
                                     x = change.position.x,
@@ -619,7 +631,7 @@ private fun ModelHoldPickerButton(
                                 released = true
                                 if (index != null) {
                                     currentUpdate(choices[index])
-                                } else if (orbit == null && finger.getDistance() <= size.width * .5f) {
+                                } else if (heldOrbit == null && finger.getDistance() <= size.width * .5f) {
                                     detailed = true
                                 }
                                 break
@@ -672,9 +684,10 @@ private fun ModelHoldPickerButton(
         }
         // Popup offsets are parent-relative. Keep it inside the anchor Box so the
         // visual rows and the pointer's local coordinates share the same origin.
-        if (orbit != null && reasoningEnabled) {
+        val displayedOrbit = if (holding) pinnedOrbit else orbit
+        if (displayedOrbit != null && reasoningEnabled) {
             OrbitPicker(
-                orbit,
+                displayedOrbit,
                 choices.map { reasoningHoldLabel(it) },
                 choices.indexOf(reasoningLevel),
                 highlightedIndex,
@@ -770,7 +783,7 @@ private fun SendButton(
     val showStop = loading && empty
     val canSend = showStop || !empty
     val actionFill = if (LocalSoftwareSurface.current) {
-        if (Infoset.palette.night) Color(0xFFB8CDF3) else Color(0xFF526E9B)
+        Infoset.palette.accent
     } else {
         MaterialTheme.colorScheme.primary
     }
@@ -888,7 +901,15 @@ private fun SendButton(
         }
         // Keep the clock Popup anchored to this button Box. Using a window
         // position as a parent-relative offset double-counts IME/layout movement.
-        if (pressed && !showStop) {
+        var revealClock by remember { mutableStateOf(false) }
+        LaunchedEffect(pressed,showStop) {
+            revealClock=false
+            if(pressed && !showStop) {
+                kotlinx.coroutines.delay(160)
+                revealClock=true
+            }
+        }
+        if (pressed && !showStop && (revealClock || selectedTarget==SendHoldTarget.QUEUE)) {
             Popup(
                 alignment = Alignment.TopStart,
                 offset = IntOffset(
@@ -922,7 +943,7 @@ private fun SendButton(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = HugeIcons.Clock01,
-                            contentDescription = "暂存气泡，暂不请求模型",
+                            contentDescription = if (queueMode) "排队发送" else "暂存气泡，暂不请求模型",
                             modifier = Modifier.size(18.dp),
                         )
                     }

@@ -56,7 +56,7 @@ fun CompressContextDialog(
             Column(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                ContextOrbit(fraction, false, Modifier.size(158.dp).align(Alignment.CenterHorizontally))
+                ContextOrbit(fraction, false, Modifier.size(158.dp).align(Alignment.CenterHorizontally), interactive = true)
                 fraction?.let { used ->
                     Text("当前上下文  ·  " + (used * 100).toInt() + "%", Modifier.align(Alignment.CenterHorizontally),
                         style = MaterialTheme.typography.labelMedium)

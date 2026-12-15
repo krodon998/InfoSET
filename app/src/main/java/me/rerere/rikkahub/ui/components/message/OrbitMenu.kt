@@ -207,10 +207,12 @@ internal fun OrbitMenu(
     val opening = remember { Animatable(if (still) 1f else 0f) }
     val burst = remember { Animatable(0f) }
     var chosen by remember { mutableStateOf<Int?>(null) }
-    val items = listOf(core) + satellites + delete
+    // Keep positions and action identity stable while the pending message streams.
+    val items = remember(contact) { listOf(core) + satellites + delete }
+    val current = listOf(core) + satellites + delete
     val count = items.size
     val haptic = LocalHapticFeedback.current
-    val pending by rememberUpdatedState(items)
+    val pending by rememberUpdatedState(current)
     val close by rememberUpdatedState(dismiss)
     var closing by remember { mutableStateOf(false) }
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -222,11 +224,12 @@ internal fun OrbitMenu(
     }
     LaunchedEffect(chosen) {
         val index = chosen ?: return@LaunchedEffect
-        val action = pending.getOrNull(index) ?: return@LaunchedEffect close()
+        val effect = items.getOrNull(index)?.effect ?: return@LaunchedEffect close()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (!still) burst.animateTo(1f, tween(680, easing = LinearEasing))
+        if (!still) burst.animateTo(1f, tween(if(effect==OrbitEffect.Remove) 440 else 310, easing = LinearEasing))
+        val action=pending.firstOrNull { it.effect==effect }
         close()
-        action.run()
+        action?.run?.invoke()
     }
     BackHandler { if (chosen == null) closing = true }
     Popup(
@@ -262,8 +265,13 @@ internal fun OrbitMenu(
                     if (hover == null) closing = true else if (!closing) chosen = hover
                 }
             }
+            val target=chosen ?: hover
+            val magnetic=key(target) { remember { Animatable(if(still) 1f else 0f) } }
+            LaunchedEffect(target) {
+                if(target!=null && !still) magnetic.animateTo(1f,tween(152))
+            }
             Canvas(Modifier.fillMaxSize()) {
-                val u = opening.value
+                val u = opening.value.coerceIn(0f,1f)
                 val exit = burst.value
                 val t = clock.value
                 val ink = if ((chosen ?: hover) == count - 1) p.signal else p.accent
@@ -289,12 +297,24 @@ internal fun OrbitMenu(
                             pole - Offset(a, b), Size(2 * a, 2 * b), alpha = .32f * u, style = Stroke(.85.dp.toPx()))
                     }
                 }
-                halo(pole, r * .7f, p.gold, .52f * u)
-                aireCore(pole, r * .31f, p, spin = t * .22f, ringTilt = -.34f, starAlpha = u,
+                val retreat = if(closing) 1f-u else 0f
+                val consume = if(chosen==count-1) exit*exit else 0f
+                val atCore = if(consume>0f) pole+(points.last()-pole)*consume else pole
+                val coreRadius = r*.31f*(1f-consume*.94f)*(1f-retreat*.83f)
+                halo(atCore,coreRadius*2.3f,p.gold,.52f*u)
+                if(closing) {
+                    repeat(if(still) 0 else 68) { i ->
+                        val angle=i*2.4f+retreat*2.2f
+                        val at=pole+Offset(cos(angle),sin(angle))*(r*(.4f+retreat*(1.5f+i%9*.27f)))
+                        fourStar(at,(1f+i%5*.88f).dp.toPx(),if(i%3==0)p.gold else p.accent,u)
+                    }
+                }
+                aireCore(atCore, coreRadius, p, spin = t * .22f + retreat*3f, ringTilt = -.34f, starAlpha = u,
                     detail = if (still) .65f else 1f)
                 (chosen ?: hover)?.let { index ->
                     val at = points[index]
-                    drawLine(ink, pole, at, 1.3.dp.toPx(), alpha = .6f * (1f - exit))
+                    projectOrbit(items[index].effect,pole,at,contact?.finger?.minus(screenOrigin) ?: at,p,
+                        t,magnetic.value*u,exit,still)
                     halo(at, 66.dp.toPx(), ink, .46f * (1f - exit))
                     if (exit > 0f) orbitFinish(items[index].effect, at, pole, ink, exit)
                 }
@@ -303,7 +323,7 @@ internal fun OrbitMenu(
                 val focus = (chosen ?: hover) == index
                 val scale =
                     animateFloatAsState(
-                        if (focus) 1.12f else 1f,
+                        if (focus) 1.09f else if (target!=null) .90f else 1f,
                         if (still) snap() else spring(.82f, 710f),
                         label = "Orbit node"
                     )
@@ -322,9 +342,15 @@ internal fun OrbitMenu(
                         IntOffset((at.x - half).roundToInt(), (at.y - half).roundToInt())
                     }.size(diameter).graphicsLayer {
                         val show = (opening.value * 1.22f - .022f * index).coerceIn(0f, 1f)
-                        alpha = show * (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
+                        alpha = (if(target!=null && !focus) .64f else 1f) * show * (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
                         scaleX = scale.value * (.65f + .35f * show)
                         scaleY = scaleX
+                        if(focus && !still) {
+                            val pull=(contact?.finger?.minus(screenOrigin) ?: at)-at
+                            rotationX=-pull.y.coerceIn(-(28f*this.density),(28f*this.density))/this.density*.24f
+                            rotationY=pull.x.coerceIn(-(28f*this.density),(28f*this.density))/this.density*.24f
+                            cameraDistance=9f*this.density
+                        }
                         rotationZ = if (closing) (1f - show) * 42f else 0f
                         translationX = (pole.x - at.x) * (1f - show) + if (closing) sin(show * 3.14159f) * (at.y - pole.y) * .35f else 0f
                         translationY = (pole.y - at.y) * (1f - show)
@@ -401,7 +427,12 @@ internal fun OrbitMenu(
                         count - 1) {
                         "移除"
                     } else {
-                        if (action.effect == OrbitEffect.Fork) "分支" else action.label
+                        when(action.effect) {
+                            OrbitEffect.Fork -> "分支"
+                            OrbitEffect.Renew -> "重答"
+                            OrbitEffect.Save -> if(action.label=="取消收藏") "已收藏" else "收藏"
+                            else -> action.label
+                        }
                     }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = if (focus && action.effect == OrbitEffect.Remove) Color.White else p.ink, maxLines = 1)
                 }
             }

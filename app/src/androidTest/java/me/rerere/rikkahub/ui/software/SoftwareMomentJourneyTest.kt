@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.software
 
+import androidx.compose.ui.test.performTextClearance
 import android.content.ContentValues
 import android.graphics.Bitmap
 import android.provider.MediaStore
@@ -271,6 +272,15 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithTag("software.timeline").performScrollToKey("composer")
             compose.onNodeWithText("写一条").performClick()
             compose.onNodeWithTag("moment.composer.fullscreen").assertExists()
+            compose.onNodeWithTag("software.timeline").assertDoesNotExist()
+            compose.captureJourneyFrame("InfoSET-Moment-isolated-editor.png")
+            compose.onNodeWithTag("moment.composer.body").performTextInput("草稿回到纸面")
+            compose.onNodeWithContentDescription("返回此刻").performClick()
+            compose.onNodeWithTag("software.timeline").assertExists()
+            compose.onNodeWithText("继续写").performClick()
+            compose.onNodeWithText("草稿回到纸面").assertExists()
+            compose.onNodeWithTag("software.timeline").assertDoesNotExist()
+            compose.onNodeWithTag("moment.composer.body").performTextClearance()
             val draftTop = compose.onNodeWithText("草稿箱").fetchSemanticsNode().boundsInRoot.top
             val scheduleTop = compose.onNodeWithText("定时发布").fetchSemanticsNode().boundsInRoot.top
             assertEquals(draftTop, scheduleTop, 1f)

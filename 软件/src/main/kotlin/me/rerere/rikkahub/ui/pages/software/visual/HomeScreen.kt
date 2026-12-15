@@ -101,6 +101,25 @@ fun InfosetHomeScreen(
     val p = Infoset.palette
     val t = Infoset.type
     Box(modifier.fillMaxSize().background(p.base).paperGrain(.045f, p.night), contentAlignment = Alignment.TopCenter) {
+        // The caller owns LazyListState. Detach the feed, including its hit targets and semantics,
+        // for the entire lifetime of the editor, even when an attachment dialog opens.
+        if (composer.composing) {
+            MomentComposerFullScreen(
+                draft = composer.draft,
+                onDraft = composer.onDraft,
+                publishing = composer.publishing,
+                failed = composer.failed,
+                onPublish = composer.onPublish,
+                hasAttachment = composer.hasPhoto,
+                attachmentPicker = composer.attachmentPicker,
+                editorTools = composer.editorTools,
+                onBack = composer.onClose,
+                statusInset = statusInset,
+                bottomInset = bottomInset,
+                fieldModifier = composerField,
+            )
+            return@Box
+        }
         FadingColumn(
             modifier = Modifier.testTag("software.timeline").fillMaxSize(),
             fadeInset = statusInset,
@@ -157,9 +176,7 @@ fun InfosetHomeScreen(
                         .graphicsLayer { alpha = window(reveal, .2f, 1f) },
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    val action = if (composer.composing) {
-                        "收起"
-                    } else if (composer.draft.isEmpty()) {
+                    val action = if (composer.draft.isEmpty() && !composer.hasPhoto) {
                         "写一条"
                     } else {
                         "继续写"
@@ -283,22 +300,6 @@ fun InfosetHomeScreen(
         }
         if (showHorizon) {
             HomeHorizon(Modifier.align(Alignment.BottomCenter), clearance = bottomInset)
-        }
-        if (composer.composing) {
-            MomentComposerFullScreen(
-                draft = composer.draft,
-                onDraft = composer.onDraft,
-                publishing = composer.publishing,
-                failed = composer.failed,
-                onPublish = composer.onPublish,
-                hasAttachment = composer.hasPhoto,
-                attachmentPicker = composer.attachmentPicker,
-                editorTools = composer.editorTools,
-                onBack = composer.onClose,
-                statusInset = statusInset,
-                bottomInset = bottomInset,
-                fieldModifier = composerField,
-            )
         }
     }
 }

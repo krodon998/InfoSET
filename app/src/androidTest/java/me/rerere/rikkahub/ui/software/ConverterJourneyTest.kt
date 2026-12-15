@@ -487,10 +487,13 @@ class ConverterJourneyTest {
             awaitNode(hasText("写一条"))
             compose.onNode(hasText("写一条")).performClick()
             compose.onNode(hasSetTextAction()).performTextInput(body)
+            compose.onNode(hasText("选择附件")).performScrollTo().performClick()
+            awaitNode(hasText("引用待办"))
             compose.onNode(hasText("引用待办")).performScrollTo().performClick()
             awaitNode(hasText(taskTitle))
             compose.onNode(hasText(taskTitle)).performClick()
-            compose.onNode(hasText("发布")).performScrollTo().performClick()
+            awaitNode(hasText("已添加附件"))
+            compose.onNode(hasText("记下此刻")).performClick()
             val repo = GlobalContext.get().get<me.rerere.rikkahub.data.repository.DynamicPostRepository>()
             var id: String? = null
             compose.waitUntil(10_000) {
