@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.compose.runtime.MonotonicFrameClock
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
@@ -15,23 +14,30 @@ class BookLiftTest {
 
     @Test
     fun shelfAndDetailUseRealBoundsIncludingPartlyScrolledRows() {
-        for (from in listOf(source, Rect(15f, -46f, 169f, 166f))) {
-            for (to in listOf(Rect(70f, 30f, 301f, 348f), Rect(673f, 48f, 827f, 260f))) {
-                assertEquals(from.center, jacketPose(from, to, -1f).center)
-                assertEquals(from.width, jacketPose(from, to, 0f).width, 0f)
-                assertEquals(to.center, jacketPose(from, to, 1f).center)
-                assertEquals(to.width, jacketPose(from, to, 1.5f).width, 0f)
-                for (i in 0..100) {
-                    val progress = i / 100f
-                    val pose = jacketPose(from, to, progress)
-                    assertTrue(pose.width in from.width..to.width)
-                    assertTrue(
-                        pose.center.y <=
-                            from.center.y + (to.center.y - from.center.y) * progress + .001f
-                    )
-                }
-            }
+        val screen = Rect(0f, 20f, 390f, 820f)
+        val destination = Rect(22f, 81f, 144f, 203f)
+        for (from in listOf(Rect(5f, -84f, 205f, 116f), Rect(120f, 388f, 360f, 628f))) {
+            assertEquals(from, travelPose(from, destination, screen, 0f))
+            assertEquals(destination, travelPose(from, destination, screen, 1f))
+            val hero = travelPose(from, destination, screen, .5f)
+            assertEquals(screen.center.x, hero.center.x, .001f)
+            assertTrue(hero.width > screen.width * .95f)
+            assertEquals(hero, travelPose(from, destination, screen, .52f))
+            val positions = (0..100).map { travelPose(from, destination, screen, it / 100f) }
+            assertTrue(positions.all { kotlin.math.abs(it.width - it.height) < .001f })
+            assertTrue(
+                positions.zipWithNext().all { (a, b) -> (a.center - b.center).getDistance() < 20f }
+            )
         }
+    }
+
+    @Test
+    fun phoneShelfUsesGridUnlessSpinesWereRequested() {
+        assertEquals(3, shelfColumns(BindingView.Flat, 390f, 1f))
+        assertEquals(2, shelfColumns(BindingView.Flat, 320f, 1.5f))
+        assertEquals(2, shelfColumns(BindingView.Large, 390f, 1f))
+        assertEquals(8, shelfColumns(BindingView.Spine, 390f, 1f))
+        assertEquals(1, shelfColumns(BindingView.List, 810f, 1.5f))
     }
 
     @Test
@@ -45,7 +51,7 @@ class BookLiftTest {
 
     @Test
     fun quietModeAndReorderKeepTheSameItem() = runBlocking {
-        val lift = BookLift(this, true, mutableStateOf(0f))
+        val lift = BookLift(this, true)
         lift.take("A", source)
         lift.settle(true)
         lift.take("B", Rect.Zero)
@@ -69,7 +75,7 @@ class BookLiftTest {
             }
         runBlocking(time) {
             withTimeout(3000) {
-                val lift = BookLift(this, false, mutableStateOf(0f))
+                val lift = BookLift(this, false)
                 lift.take("A", source)
                 lift.settle(true)
                 frames.send(0L)
@@ -100,9 +106,9 @@ class BookLiftTest {
 
     @Test
     fun sameSeriesKeepsItsClothAndVolumesHaveIndependentCrests() {
-        val volumes = (0..80).map { binding("volume" + it, "First edition") }
-        assertEquals(1, volumes.map { it.cloth }.distinct().size)
-        assertEquals(6, volumes.map { it.crest }.distinct().size)
-        assertEquals(binding("second", null), binding("second", null))
+        val volumes = (0..80).map { VolumeStock("volume" + it, "First edition") }
+        assertEquals(1, volumes.map { it.dye }.distinct().size)
+        assertEquals(8, volumes.map { it.scene }.distinct().size)
+        assertEquals(VolumeStock("second", null).scene, VolumeStock("second", null).scene)
     }
 }

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -811,15 +813,28 @@ private fun ChatListNormal(
                 // 压缩时也用这一行，processingStatus 显示的是压缩中
                 if (showLoadingRow) {
                     item(LoadingIndicatorKey) {
+                        if (compressing && LocalSoftwareSurface.current) {
+                            Column(
+                                Modifier.widthIn(max = 452.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.04f))
+                                Text(
+                                    text = processingStatus?.takeIf { it.isNotBlank() } ?: "正在压缩历史",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            return@item
+                        }
                         Row(
                             modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
                                 else Modifier.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (compressing && LocalSoftwareSurface.current) {
-                                ContextOrbit(null, true, Modifier.size(62.dp))
-                            } else if (waitingForText && motion != null) {
+                            if (waitingForText && motion != null) {
                                 ReplySeed(
                                     motion,
                                     branchBubbleFill(MessageRole.ASSISTANT, settings.displaySetting.bubbleOpacity),

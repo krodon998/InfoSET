@@ -148,4 +148,65 @@ class ReadingRepositoryTest {
         assertEquals(1, reading.groupMembers(mine.groupId).size)
         assertEquals(1, reading.groupMembers(aire.groupId).size)
     }
+
+    @Test
+    fun batchesKeepOrderAndRejectForeignGroupsOrUnknownBooksAtomically() = runBlocking {
+        val owner = INFOSET_USER_ACTOR_ID
+        val ids = listOf("a", "b", "c").map {
+            import(it, "$it.txt", "正文$it")
+            reading.materializeSourceObject(it).readingItemId
+        }
+        val group = reading.createGroup(owner, "待读").groupId
+        assertTrue(runCatching { reading.setGroupMembers(owner, group, ids + "missing", true) }.isFailure)
+        assertTrue(reading.observeGroupItemIds(group).first().isEmpty())
+        assertEquals(3, reading.setGroupMembers(owner, group, ids + ids, true))
+        assertEquals(0, reading.setGroupMembers(owner, group, ids.reversed(), true))
+        assertTrue(runCatching { reading.setGroupMembers("assistant:aire", group, ids, false) }.isFailure)
+        assertEquals(ids, reading.groupMembers(group).map { it.readingItemId })
+        assertEquals(2, reading.setGroupMembers(owner, group, ids.take(2), false))
+        assertEquals(setOf(ids.last()), reading.observeGroupItemIds(group).first())
+    }
+
+    @Test
+    fun removalAndRestorePreserveBothReadersAndOriginalNoteVersions() = runBlocking {
+        val owner = INFOSET_USER_ACTOR_ID
+        val partner = "assistant:aire"
+        import("novel", "小说.txt", "第一版")
+        val id = reading.materializeSourceObject("novel").readingItemId
+        val group = reading.createGroup(owner, "收藏").groupId
+        reading.addToGroup(owner, group, id)
+        reading.saveProgress(owner, id, 1, "text:0", 2, .5f)
+        for (actor in listOf(owner, partner, "assistant:other")) {
+            reading.addAnnotation(actor, id, 1, "text:0", 0, 2, "第一", actor)
+        }
+        import("novel", "小说.txt", "第二版", "commit-2")
+        reading.materializeSourceObject("novel")
+        assertEquals(1, reading.setShelfRemoved(owner, listOf(id, id), true))
+        assertTrue(reading.observeShelfNotes(partner).first().isEmpty())
+        assertEquals(setOf(id), reading.observeRemovedIds(owner).first())
+        assertTrue(reading.observeRemovedIds(partner).first().isEmpty())
+        assertEquals(group, reading.observeGroups().first().single().groupId)
+        assertTrue(runCatching { reading.deleteGroup(owner, removedReadingGroupId(owner)) }.isFailure)
+        assertEquals(1, reading.setShelfRemoved(owner, listOf(id), false))
+        assertEquals(setOf(id), reading.observeGroupItemIds(group).first())
+        assertEquals(2, reading.progress(owner, id, 1)?.anchorOffset)
+        val notes = reading.observeShelfNotes(partner).first()
+        assertEquals(setOf(owner, partner), notes.map { it.actorId }.toSet())
+        assertTrue(notes.all { it.documentVersion == 1 && it.readingItemId == id })
+        assertEquals("第一版", reading.openDocument(id, 1).sections.single().text)
+    }
+
+    @Test
+    fun pdfUsesTheExactRegisteredVersionAndRejectsNonPdfItems() = runBlocking {
+        val raw = "%PDF-1.7\n%%EOF"
+        import("pdf", "原件.pdf", raw)
+        val id = reading.materializeSourceObject("pdf").readingItemId
+        import("pdf", "原件.pdf", raw + "\n", "commit-2")
+        reading.materializeSourceObject("pdf")
+        assertArrayEquals(raw.toByteArray(), reading.pdfBytes(id, 1))
+        assertTrue(runCatching { reading.pdfBytes(id, 3) }.isFailure)
+        import("other", "原件.txt", raw)
+        val text = reading.materializeSourceObject("other")
+        assertTrue(runCatching { reading.pdfBytes(text.readingItemId, 1) }.isFailure)
+    }
 }

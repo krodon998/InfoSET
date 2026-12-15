@@ -98,4 +98,48 @@ class SkyMotionTest {
         assertTrue(SkyPhase.Writing.busy)
         assertFalse(SkyPhase.Open.busy)
     }
+
+    @Test
+    fun cameraDistanceChangesScaleAndDepthOrdering() {
+        val near = OrreryPoint(1f, 0f, 1f)
+        val far = OrreryPoint(1f, 0f, -1f)
+        assertTrue(near.scale() > 1f && far.scale() < 1f)
+        val origin = androidx.compose.ui.geometry.Offset(320f, 440f)
+        assertTrue(near.project(origin, 180f).x > far.project(origin, 180f).x)
+        assertEquals(origin.y, near.project(origin, 180f).y, .001f)
+    }
+
+    @Test
+    fun crystalKeepsDimensionsAndLightingThroughAReversedDrag() {
+        val axis = OrreryPoint(.38f, -.27f, .82f)
+        for (i in -55..55) {
+            val a = i * .073f
+            val p = axis.yaw(a).pitch(a * .6f).roll(-a * .19f)
+            assertEquals(axis.dot(axis), p.dot(p), .00001f)
+            val undo = p.roll(a * .19f).pitch(-a * .6f).yaw(-a)
+            assertEquals(axis.x, undo.x, .00001f)
+            assertEquals(axis.y, undo.y, .00001f)
+            assertEquals(axis.z, undo.z, .00001f)
+            val n = p.cross(OrreryPoint(0f, 1f, 0f)).unit()
+            assertEquals(0f, p.dot(n), .00001f)
+            assertEquals(1f, n.dot(n), .00001f)
+        }
+    }
+
+    @Test
+    fun fastSpinStopsOnTheNotchBeforeTheLastClick() {
+        fun angle(at: Float) = SkyCues.at(at * SkyCues.STOP).flight
+        assertTrue(angle(.50f) - angle(.40f) > 3f * (angle(.18f) - angle(.08f)))
+        assertEquals(angle(.84f), angle(.88f), 0f)
+        assertTrue(angle(.88f) < angle(.95f))
+        assertEquals(1f, angle(1f), 0f)
+    }
+
+    @Test
+    fun inkIsHeldOnlyUntilTheApertureOpens() {
+        fun ink(at: Float) = SkyCues.at(SkyCues.CRACK + at * (SkyCues.SKY - SkyCues.CRACK)).reveal
+        assertTrue(ink(.12f) < ink(.25f))
+        assertEquals(ink(.25f), ink(.30f), 0f)
+        assertTrue(ink(.53f) > ink(.30f))
+    }
 }

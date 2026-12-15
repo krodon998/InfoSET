@@ -1182,7 +1182,9 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Reading> {
                                 ReadingShelfPage(
-                                    onOpenBook = { itemId -> backStack.add(Screen.ReadingBook(itemId)) },
+                                    onOpenBook = { itemId, version, section, offset ->
+                                        backStack.add(Screen.ReadingBook(itemId, version, section, offset))
+                                    },
                                     onOpenSettings = { backStack.add(Screen.ReadingSettings) },
                                 )
                             }
@@ -1191,6 +1193,8 @@ class RouteActivity : ComponentActivity() {
                                 ReadingBookPage(
                                     itemId = key.itemId,
                                     documentVersion = key.documentVersion,
+                                    initialSectionId = key.sectionId,
+                                    initialOffset = key.offset,
                                     onOpenSettings = { backStack.add(Screen.ReadingSettings) },
                                 )
                             }
@@ -1723,6 +1727,8 @@ sealed interface Screen : NavKey {
     data class ReadingBook(
         val itemId: String,
         val documentVersion: Int? = null,
+        val sectionId: String? = null,
+        val offset: Int? = null,
     ) : Screen
 
     @Serializable

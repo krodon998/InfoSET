@@ -1,21 +1,384 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.unit.*
 import kotlin.math.*
 import me.rerere.rikkahub.ui.pages.software.visual.*
 
-private val cobalt = Color(0xFF639EFF)
-private val porcelain = Color(0xFFDEEEFF)
-private val brass = Color(0xFFFFCF86)
-private val space = Color(0xFF091528)
+private val frost = Color(0xFFB9EAFF)
+private val iridescent = Color(0xFF91A0FF)
+private val amber = Color(0xFFFFDCA0)
+private val deepSky = Color(0xFF07152F)
+private val white = Color.White
+internal const val PRISM_PERIOD = 5.6f
 
-/**
- * The usage dial reads the model's last known load. Only the cut between the two streams is
- * editable.
- */
+internal class PrismGlass(
+    val sky: ImageBitmap?,
+    val views: List<ImageBitmap>,
+    val ink: ImageBitmap?,
+) {
+    // Three projected meshes share a single scratch buffer and submit one draw per depth plane.
+    internal val dots = FloatArray(81 * 11 * 2)
+    internal val dotPaint = Paint().apply { strokeCap = StrokeCap.Round }
+}
+
+internal data class PrismPhase(
+    val angle: Float,
+    val bind: Float,
+    val flare: Float,
+    val shock: Float,
+    val radius: Float,
+    val roll: Float,
+    val sweep: Float,
+    val day: Float,
+    val recoil: Float,
+)
+
+/** One periodic clock for the cloth of dust, paths, shards and stone. No progress is fabricated. */
+internal fun prismPhase(
+    seconds: Float,
+    longitude: Float,
+    pitch: Float,
+    held: Float,
+    quiet: Boolean,
+): PrismPhase {
+    val p = if (quiet) 0f else seconds / PRISM_PERIOD
+    val t = p - floor(p)
+    // Spend the longest interval suspended in the facets, accelerate into the aperture,
+    // freeze at the point of compression, then break through into the backlit ink.
+    val drift =
+        .19f * t +
+            .17f * window(t, .034f, .347f) +
+            .24f * window(t, .311f, .474f) +
+            .318f * window(t, .50f, .711f) +
+            .082f * window(t, .70f, .984f)
+    val a = drift * TAU
+    val charge = .24f * window(t, .18f, .378f) + .76f * window(t, .34f, .467f)
+    val release = window(t, .503f, .662f)
+    val pulse = window(t, .436f, .488f) * (1f - window(t, .502f, .597f))
+    val wave = window(t, .483f, .798f)
+    val contraction = charge - release
+    val turn = drift + .229f * (charge - window(t, .53f, .84f))
+    val yaw = turn + longitude / (PI.toFloat())
+    return PrismPhase(
+        a,
+        contraction,
+        pulse,
+        wave,
+        .619f + .072f * cos(a) - contraction * .424f +
+            .161f * window(t, .517f, .65f) * (1f - window(t, .654f, .869f)) +
+            .036f * held,
+        -9f + 10f * sin(a) + pitch * 19f + 5f * sin(longitude) + 21f * contraction,
+        yaw - floor(yaw),
+        .11f +
+            .24f * window(t, .13f, .31f) * (1f - window(t, .31f, .46f)) +
+            .87f * window(t, .464f, .573f) * (1f - window(t, .663f, .952f)),
+        window(t, .49f, .636f) * (1f - window(t, .636f, .789f)),
+    )
+}
+
+private fun DrawScope.flare(at: Offset, r: Float, color: Color, alpha: Float) {
+    if (alpha < .007f || r < .25f) return
+    halo(at, r * 1.5f, color, alpha * .75f)
+    fourStar(at, r, white, alpha)
+    drawLine(
+        color,
+        at - Offset(r * 1.86f, 0f),
+        at + Offset(r * 1.86f, 0f),
+        r * .023f,
+        alpha = alpha * .75f,
+    )
+    drawCircle(white, .103f * r, at, alpha)
+    if (r > 7.dp.toPx()) {
+        rotate(37f, at) {
+            drawLine(
+                frost,
+                at - Offset(r * .71f, 0f),
+                at + Offset(r * .71f, 0f),
+                r * .013f,
+                alpha = .71f * alpha,
+            )
+            drawLine(
+                amber,
+                at - Offset(0f, r * .42f),
+                at + Offset(0f, r * .42f),
+                r * .014f,
+                alpha = .67f * alpha,
+            )
+        }
+        drawCircle(frost, r * .32f, at, .39f * alpha, style = Stroke(r * .011f))
+    }
+}
+
+internal fun DrawScope.cutStone(at: Offset, r: Float, pose: PrismPhase, glass: PrismGlass?) {
+    val count = glass?.views?.size ?: 0
+    val a = pose.angle
+    rotate(pose.roll, at) {
+        if (glass == null || count == 0) {
+            stellarLens(at, r * .7f, a, .28f, frost, amber)
+            return@rotate
+        }
+        val n = if (count == 1) 1 else count * 12
+        val frametime = pose.sweep * n
+        val current = frametime.toInt() % n
+        val phase = frametime - floor(frametime)
+        val d = max(1, (r * 2f).roundToInt())
+        val origin = IntOffset((at.x - r).roundToInt(), (at.y - r).roundToInt())
+        fun frame(index: Int, opacity: Float) {
+            val sheet = glass.views[index / 12]
+            val square = sheet.width / 4
+            drawImage(
+                sheet,
+                IntOffset(index % 4 * square, index % 12 / 4 * square),
+                IntSize(square, square),
+                origin,
+                IntSize(d, d),
+                alpha = opacity,
+                filterQuality = FilterQuality.Low,
+            )
+        }
+        // Crossfade over the last quarter of the view spacing to keep sharp facet edges.
+        frame(current, 1f)
+        if (n > 1 && phase > .65f) frame((current + 1) % n, window(phase, .65f, 1f))
+        val highlight = at + Offset(-.54f + .21f * cos(2 * a), -.48f + .16f * sin(a)) * r
+        val shimmer = .5f + .5f * sin(TAU * pose.sweep * 3f)
+        halo(at, r * .83f, Color(0xFF659AFF), .19f)
+        flare(highlight, r * (.14f + .27f * shimmer), frost, .61f + .39f * shimmer)
+        flare(
+            at + Offset(.48f, .54f) * r,
+            r * (.08f + .19f * (1f - shimmer)),
+            amber,
+            .96f - .45f * shimmer,
+        )
+        flare(at + Offset(-.21f, .883f) * r, .112f * r, white, .65f)
+        repeat(9) { j ->
+            val t = j * 2.399963f
+            val glint = (.5f + .5f * cos(4f * a + t)).pow(13f)
+            if (glint > .08f) {
+                val xy = at + Offset(.55f * cos(t), .79f * sin(t)) * r
+                flare(xy, r * (.08f + .19f * glint), if (j % 3 == 0) amber else frost, glint)
+            }
+        }
+    }
+}
+
+private fun DrawScope.sky(
+    at: Offset,
+    r: Float,
+    glass: PrismGlass?,
+    phase: PrismPhase,
+    longitude: Float,
+    pitch: Float,
+    quiet: Boolean,
+) {
+    val a = phase.angle
+    drawRect(deepSky)
+    glass?.sky?.let { cloud ->
+        val w = (max(size.width, size.height * .94f) * 1.11f)
+        val h = w * cloud.height / cloud.width
+        val delta = Offset(r * .045f * sin(longitude + a), r * (.033f * cos(a) + pitch * .041f))
+        drawImage(
+            cloud,
+            dstOffset =
+                IntOffset(
+                    (at.x - w * .5f + delta.x).roundToInt(),
+                    (at.y - h * .5f + delta.y).roundToInt(),
+                ),
+            dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+            alpha = .87f,
+        )
+    }
+    halo(at + Offset(-.65f, .39f) * r, r * 1.34f, Color(0xff1685FF), .45f)
+    halo(at + Offset(.51f, -.43f) * r, r * 1.12f, Color(0xff8662FB), .5f)
+    // The bright side rotates out from behind the collapsing core.
+    glass?.ink?.let { ink ->
+        val dim = hypot(size.width, size.height) * (1.12f + .23f * phase.bind + .21f * phase.recoil)
+        val roll = -57.29578f * (a - .28f * sin(a) + .27f * sin(longitude)) - .8f * phase.roll
+        val delta = Offset(sin(a + longitude), cos(a) + pitch * .2f) * r * .09f
+        rotate(roll, at) {
+            drawImage(
+                ink,
+                dstOffset =
+                    IntOffset(
+                        (at.x - dim * .5f + delta.x).roundToInt(),
+                        (at.y - dim * .5f + delta.y).roundToInt(),
+                    ),
+                dstSize = IntSize(dim.roundToInt(), dim.roundToInt()),
+                alpha = phase.day,
+            )
+        }
+    }
+    if (glass != null && !quiet) printedLight(glass, at, r, phase, longitude, pitch)
+    // Far objects rotate more slowly than material in the focal plane.
+    val specks = if (quiet) 90 else 358
+    for (i in 1..specks) {
+        val orbital = (i * 2.399963f) + .07f * sin(a + i * .008f) + .062f * sin(longitude)
+        val radius = r * (.38f + 1.53f * sqrt(((i * 317) % 373) / 373f)) * (1 - .21f * phase.bind)
+        val xy = at + Offset(cos(orbital), sin(orbital)) * radius
+        val brightness = .57f + .42f * sin(a * (1 + (i % 3)) + i * .69f)
+        val color =
+            when (i % 6) {
+                0 -> amber
+                1 -> iridescent
+                else -> frost
+            }
+        if (i % 27 == 0) flare(xy, r * (.009f + .034f * brightness), color, brightness)
+        else drawCircle(color, r * (.0016f + .0033f * brightness), xy, brightness)
+    }
+}
+
+/** A halftone ribbon wraps around the optical axis. View-space depth determines dot pitch. */
+private fun DrawScope.printedLight(
+    glass: PrismGlass,
+    at: Offset,
+    r: Float,
+    phase: PrismPhase,
+    longitude: Float,
+    pitch: Float,
+) {
+    val angle = phase.angle
+    val points = glass.dots
+    val paint = glass.dotPaint
+    rotate(-25f + 12f * sin(angle) + pitch * 8f, at) {
+        for (layer in 0..2) {
+            val z0 = 1.36f - layer * .197f
+            val b = angle + longitude + layer * .24f
+            val eccentricity = .39f + .113f * sin(b)
+            var ix = 0
+            for (i in -40..40) {
+                val u = i * .046f
+                val x0 = u + .025f * sin(b + u * 5f)
+                val z = z0 + .14f * cos(u * 3f + b)
+                val projection = 1f / (z - .109f * phase.bind)
+                val arch = sin(u * 2.91f + b) * .074f + cos(5f * u - b) * .035f
+                val shadow = sin(2f * b + .48f * u) * .058f
+                val y0 = (if (layer == 1) -1f else 1f) * eccentricity + arch + shadow
+                for (j in -5..5) {
+                    val y = y0 + j * .046f * (1f + .35f * u * u)
+                    val lens = projection * (1f + .116f / (x0 * x0 + y * y + .48f))
+                    points[ix++] = at.x + r * x0 * lens
+                    points[ix++] = at.y + r * y * lens
+                }
+            }
+            paint.strokeWidth = max(.63f, r * (.0055f + .0021f * layer))
+            paint.color =
+                if (phase.day > .6f) deepSky.copy(.32f * (phase.day - .6f) / .4f)
+                else frost.copy((.34f + .074f * layer) * (1f - phase.day / .6f))
+            drawContext.canvas.drawRawPoints(PointMode.Points, points, paint)
+        }
+    }
+}
+
+/** Foreshortened ellipses recede into the same focus while each near rim passes the viewer. */
+private fun DrawScope.lensWell(
+    at: Offset,
+    r: Float,
+    phase: PrismPhase,
+    tilt: Float,
+    longitude: Float,
+) {
+    val a = phase.angle
+    val axis = Offset(sin(a + longitude), cos(2f * a) + tilt * .45f) * r * .18f
+    val azimuth = cos(a + longitude) * 19f + tilt * 9f
+    rotate(azimuth, at) {
+        for (i in 0 until 13) {
+            val s = (i / 13f + a / TAU) % 1f
+            val scale = .17f / (1.08f - s)
+            val anchor = at + axis * (1f - s)
+            val w = r * scale
+            val h = w * (.8f + .12f * cos(a))
+            val box = anchor - Offset(w, h)
+            val extent = Size(w * 2, h * 2)
+            val fade = (sin(s * PI.toFloat()).coerceIn(0f, 1f) * (.39f + .44f * phase.bind))
+            val tone = if (i % 3 == 0) amber else frost
+            drawOval(tone, box, extent, alpha = fade, style = Stroke(r * .0028f))
+            drawArc(
+                tone,
+                i * 27f + a * 57.29578f,
+                49f,
+                false,
+                box,
+                extent,
+                fade,
+                style = Stroke(r * .009f),
+            )
+        }
+    }
+}
+
+/** Transparent fragments use one three-dimensional rotation before perspective division. */
+private fun DrawScope.shards(
+    center: Offset,
+    r: Float,
+    pose: PrismPhase,
+    longitude: Float,
+    pitch: Float,
+    front: Boolean,
+    kept: Float,
+) {
+    val a = pose.angle
+    val count = if (r < 80.dp.toPx()) 23 else 89
+    val contour = Path()
+    val light = Path()
+    for (i in 0 until count) {
+        val seed = i * 2.399963f
+        val amberShard = i < round(kept * count)
+        val collapse = if (amberShard) 0f else pose.bind
+        val t = seed + a + longitude + collapse * 2.86f
+        val spin = seed * .92f + a * (2 + i % 3) + longitude
+        val z = sin(t)
+        if ((z >= 0f) != front) continue
+        val depth = 1f / (1.5f - .75f * z)
+        val span =
+            (.74f + (i * 71 % 23) * .039f) * (1 - .885f * collapse) * (1f + .45f * pose.recoil)
+        val y = sin(t) * (.21f + .16f * pitch) + cos(seed * 2.05f) * .54f
+        val q = center + Offset(cos(t), y) * r * (span * depth)
+        val size =
+            r *
+                (.027f + .012f * (i % 5)) *
+                (if (i % 7 == 0) 2.62f else 1f) *
+                depth *
+                (1 - .5f * collapse)
+        val long = Offset(cos(spin), sin(spin)) * size
+        val across =
+            Offset(-sin(spin), cos(spin)) * (size * .62f * (.22f + .72f * abs(cos(t * 3 + seed))))
+        val tip = q + long
+        val base = q - long * .78f
+        val side = q + across
+        val tint =
+            when {
+                amberShard -> amber
+                i % 4 == 0 -> iridescent
+                else -> frost
+            }
+        val alpha = (.74f + .22f * z) * (1 - collapse * .67f)
+        contour.rewind()
+        contour.moveTo(tip.x, tip.y)
+        contour.lineTo(side.x, side.y)
+        contour.lineTo(base.x, base.y)
+        contour.lineTo(q.x - across.x * .72f, q.y - across.y * .72f)
+        contour.close()
+        drawPath(contour, deepSky, alpha * .79f)
+        light.rewind()
+        light.moveTo(tip.x, tip.y)
+        light.lineTo(side.x, side.y)
+        light.lineTo(base.x, base.y)
+        light.close()
+        drawPath(light, tint, alpha * (.57f + .43f * cos(spin)))
+        val ridge = q + across * .19f + long * .31f
+        light.rewind()
+        light.moveTo(tip.x, tip.y)
+        light.lineTo(ridge.x, ridge.y)
+        light.lineTo(q.x - across.x * .72f, q.y - across.y * .72f)
+        light.close()
+        drawPath(light, if (amberShard) amber else white, alpha * (.54f + .44f * sin(spin)))
+        drawPath(contour, tint, alpha, style = Stroke(max(.33f, r * .00298f)))
+        if (i % 5 == 0) flare(tip, size * .72f, tint, alpha * (.5f + .5f * cos(3 * a + seed)))
+    }
+}
+
 internal fun DrawScope.archiveLens(
     time: Float,
     longitude: Float,
@@ -24,180 +387,145 @@ internal fun DrawScope.archiveLens(
     usage: Float?,
     strength: Float,
     quiet: Boolean,
+    glass: PrismGlass? = null,
 ) {
-    val r = min(size.height * .427f, size.width * .299f)
-    if (r <= .01f) return
-    val focus = center + Offset(0f, .02f * r)
-    val unit = r / 100f
-    val angle = longitude + time * .17f
-    drawRect(Brush.verticalGradient(listOf(space, Color(0xff102d58), Color(0xff071326))))
-    halo(focus + Offset(-r * .81f, .15f * r), 1.7f * r, Color(0xff2544a3), .55f)
-    halo(focus + Offset(1.34f * r, -.25f * r), 1.26f * r, Color(0xff23739a), .26f)
-    // Deterministic sky in three planes. Dragging the instrument never reseeds it.
-    val parallax = sin(longitude)
-    for (i in 1..if (quiet) 55 else 154) {
-        val x = ((i * 137) % 307) / 307f
-        val y = ((i * i * 23 + i * 17) % 223) / 223f
-        val depth = (i % 11) * .1f
-        val at =
-            Offset(x * size.width, y * size.height) +
-                Offset(parallax * depth, tilt * depth) * (.092f * r)
-        val brightness = .45f + .24f * sin(time * (.3f + depth) + i * 2f)
-        drawCircle(
-            if (i % 5 == 0) brass else porcelain,
-            unit * (.35f + .69f * depth),
-            at,
-            brightness,
-        )
-        if (i % 23 == 0) fourStar(at, unit * 4, porcelain, brightness)
-    }
-    fun track(ratio: Float, ink: Color, width: Float, alpha: Float) {
-        drawCircle(ink, r * ratio, focus, alpha, style = Stroke(unit * width))
-    }
-    track(1.06f, porcelain, .45f, .45f)
-    track(1.018f, cobalt, .8f, .58f)
-    track(.892f, porcelain, .6f, .32f)
-    val used = usage?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
-    val tip = if (used != null) (used * 120).roundToInt() else 0
-    for (i in 0 until 120) {
-        val v = Offset(sin(i * TAU / 120), -cos(i * TAU / 120))
-        val major = i % 10 == 0
-        val ratio = if (major) .903f else if (i % 2 == 0) .932f else .955f
-        drawLine(
-            if (i < tip) brass else porcelain,
-            focus + v * r * ratio,
-            focus + v * r * .985f,
-            unit * if (major) 1.6f else .8f,
-            alpha = if (i < tip) .96f else .32f,
-        )
-    }
-    if (used != null) {
-        val v = Offset(sin(used * TAU), -cos(used * TAU))
-        drawArc(
-            brass,
-            -90f,
-            used * 360f,
-            false,
-            focus - Offset(r, r),
-            Size(2 * r, 2 * r),
-            style = Stroke(unit * 1.4f),
-        )
-        if (used > 0f) fourStar(focus + v * r, unit * 7, Color.White, .98f, brass)
-    }
-    for (i in -1..1 step 2) {
-        val pivot = focus + Offset(i * r * 1.06f, 0f)
-        drawLine(
-            porcelain,
-            pivot,
-            Offset(center.x + i * size.width * .46f, pivot.y),
-            unit * .56f,
-            alpha = .42f,
-        )
-        drawCircle(space, unit * 4, pivot)
-        drawCircle(brass, unit * 3, pivot, style = Stroke(unit * .8f))
-    }
-    val pitch = .33f + tilt * .22f
-    fun band(front: Boolean) {
-        val start = if (front) 0f else 180f
-        for (i in 0..5) {
-            val x = r * (.72f + i * .114f)
-            val y = x * pitch
-            drawArc(
-                if (i == 4) brass else cobalt,
-                start,
-                180f,
-                false,
-                focus - Offset(x, y),
-                Size(2 * x, 2 * y),
-                alpha = if (i == 4) .66f else .39f,
-                style = Stroke(unit * (if (i == 4) 1.28f else .72f)),
+    val r = min(size.width * .433f, size.height * .436f)
+    if (r < 1f) return
+    val f = prismPhase(time, longitude, tilt, strength, quiet)
+    val at = center + Offset(sin(longitude + f.angle), sin(f.angle * 2f) + tilt * .5f) * r * .04f
+    val a = f.angle
+    val heat = f.flare
+    val collapse = f.bind
+    sky(at, r, glass, f, longitude, tilt, quiet)
+    if (!quiet) lensWell(at, r, f, tilt, longitude)
+    // Uncompressed objects stay on the outer orbit. The other filaments sink into the caustic.
+    rotate(-26f + sin(a) * 9f + tilt * 13f, at) {
+        shards(at, r, f, longitude, tilt, false, kept)
+        for (i in 0..4) {
+            val h = .23f + .14f * sin(a + i * .17f + longitude)
+            val w = r * (.99f + i * .109f) * (1 - .64f * collapse)
+            drawOval(
+                if (i == 0) amber else frost,
+                at - Offset(w, w * h),
+                Size(2 * w, 2 * w * h),
+                if (i == 0) .53f else .24f,
+                style = Stroke(max(.38f, r * .00212f)),
             )
         }
-        // A paper-thin page turns edge-on in perspective before falling into the core.
-        val n = if (quiet) 12 else 26
-        for (i in 0 until n) {
-            val keep = i < (kept * n).roundToInt()
-            val age = if (keep) 0f else (time * .18f + i * .61803f) % 1f
-            val a = i * 2.39996f + angle + age * age * 4f
-            val z = sin(a)
-            if ((z >= 0f) != front) continue
-            val distance = if (keep) 1.21f else 1.21f - age * age * .99f
-            val pos = focus + Offset(cos(a), pitch * z) * (distance * r)
-            val light = if (keep) brass else porcelain
-            val opacity =
-                if (keep) .94f
-                else (.22f + .63f * sin(age * PI.toFloat())) * (1f - window(age, .8f, 1f))
-            val width = unit * (if (keep) 5f else 8f) * (1f + z * .32f)
-            val height = width * (1.1f + cos(a * 2f) * .45f)
-            rotate(a * 57.29578f + 28f, pos) {
-                val top = pos - Offset(width, height) * .5f
-                drawRect(if (keep) brass else cobalt, top, Size(width, height), opacity * .64f)
-                drawRect(light, top, Size(width, height), opacity, style = Stroke(unit * .68f))
-                drawLine(
-                    light,
-                    top + Offset(.2f * width, .28f * height),
-                    top + Offset(.79f * width, .28f * height),
-                    unit * .65f,
-                    alpha = opacity,
+    }
+    val ring = r * (.88f - .417f * collapse)
+    drawCircle(frost, ring, at, .63f, style = Stroke(r * .0031f))
+    drawCircle(frost, ring * .977f, at, .32f, style = Stroke(r * .002f))
+    drawCircle(iridescent, ring * 1.09f, at, .48f, style = Stroke(r * .002f))
+    val sweeps = if (quiet) 24 else 96
+    for (i in 0 until sweeps) {
+        val t = i * TAU / sweeps + a + longitude
+        val extent = if (i % 8 == 0) .068f else if (i % 2 == 0) .021f else .012f
+        val dir = Offset(cos(t), sin(t))
+        drawLine(
+            if (i % 8 == 0) amber else frost,
+            at + dir * ring,
+            at + dir * ring * (1 + extent),
+            r * .003f,
+            alpha = .68f,
+        )
+    }
+    usage
+        ?.takeIf { it.isFinite() }
+        ?.let {
+            val span = it.coerceIn(0f, 1f)
+            drawArc(
+                amber,
+                -90f,
+                360f * span,
+                false,
+                at - Offset(ring, ring),
+                Size(ring * 2, ring * 2),
+                .76f,
+                style = Stroke(r * .006f),
+            )
+            flare(at + Offset(sin(span * TAU), -cos(span * TAU)) * ring, .073f * r, amber, .9f)
+        }
+    val fan = r * (1f - .8f * collapse)
+    val rays = if (quiet) 24 else 144
+    for (i in 1..rays) {
+        val u = (i * .6180339f + a / TAU * (if (i % 2 == 0) 1 else 2)) % 1f
+        val t = i * 2.399963f + longitude + .71f * sin(a) + u * 1.78f
+        val k = Offset(cos(t), sin(t))
+        val radius = fan * (1.68f - u * 1.44f)
+        val len = r * (.028f + .24f * collapse + .06f * sin(t)) * sin(u * 3.141593f)
+        val tang = Offset(-k.y, k.x)
+        val opacity = sin(u * 3.141593f).coerceIn(0f, 1f)
+        drawLine(
+            if (i % 5 == 0) amber else frost,
+            at + k * radius,
+            at + k * (radius + len) - tang * (len * .44f),
+            r * (.0019f + .002f * sin(t).absoluteValue),
+            alpha = opacity * (.19f + .49f * collapse),
+        )
+    }
+    if (f.day > .2f) halo(at, r * 1.1f, deepSky, f.day * .64f)
+    halo(at, r * .98f, Color(0xff84DAFF), .39f + .35f * collapse)
+    halo(at, r * .61f, white, .28f + .6f * collapse)
+    cutStone(at, r * f.radius, f, glass)
+    // Thin double caustics cross the foreground as the outer facets close.
+    if (!quiet) {
+        rotate(31f - tilt * 16f + sin(a) * 12f, at) {
+            for (i in 0..2) {
+                val rx = r * (1.16f - .34f * collapse + i * .043f)
+                val ry = rx * (.18f + .092f * sin(a + longitude))
+                val point = at - Offset(rx, ry)
+                val extent = Size(rx * 2, ry * 2)
+                drawArc(
+                    frost,
+                    11f,
+                    151f,
+                    false,
+                    point,
+                    extent,
+                    alpha = .18f,
+                    style = Stroke(r * .0023f),
                 )
+                val theta = TAU * (i / 3f) + a + longitude
+                val pulse = sin(theta).coerceAtLeast(0f)
+                if (pulse > 0f) {
+                    val pos = at + Offset(rx * cos(theta), ry * sin(theta))
+                    drawArc(
+                        frost,
+                        theta * 57.296f - 28f,
+                        28f,
+                        false,
+                        point,
+                        extent,
+                        .71f * pulse,
+                        style = Stroke(r * .0032f),
+                    )
+                    flare(pos, r * (.067f + .035f * collapse), if (i == 1) amber else frost, pulse)
+                }
             }
         }
     }
-    val rotation = -23f + tilt * 18f
-    rotate(rotation, focus) { band(false) }
-    val power = strength.coerceIn(0f, 1f)
-    val glassRadius = r * (.49f - .18f * power)
-    halo(focus, glassRadius * 1.67f, cobalt, .65f)
-    val highlight = focus + Offset(-.38f + sin(angle) * .16f, -.48f) * glassRadius
-    drawCircle(
-        Brush.radialGradient(
-            listOf(Color(0xffc2ebff), Color(0xff4486d9), Color(0xff10325d), space),
-            highlight,
-            glassRadius * 1.47f,
-        ),
-        glassRadius,
-        focus,
-    )
-    // Project meridians on the visible hemisphere, using their depth for brightness.
-    for (i in 0 until 18) {
-        val a = i * TAU / 18 + angle
-        val z = cos(a)
-        if (z < 0) continue
-        val pts = Path()
-        for (j in 0..26) {
-            val lat = (j / 26f - .5f) * TAU * .5f
-            val p = focus + Offset(sin(a) * cos(lat), sin(lat)) * glassRadius
-            if (j == 0) pts.moveTo(p.x, p.y) else pts.lineTo(p.x, p.y)
+    rotate(-26f + sin(a) * 9f + tilt * 13f, at) { shards(at, r, f, longitude, tilt, true, kept) }
+    if (f.shock in 0.0001f..0.9999f) {
+        val v = f.shock
+        val alpha = (4 * v * (1 - v)).coerceIn(0f, 1f)
+        drawCircle(frost, r * (.27f + 1.33f * v), at, alpha * .74f, style = Stroke(r * .012f))
+        drawCircle(white, r * (.24f + 1.30f * v), at, alpha * .81f, style = Stroke(r * .002f))
+    }
+    if (heat > .001f) {
+        halo(at, r * 2f, iridescent, heat * .53f)
+        halo(at, r * 1.21f, white, heat * .77f)
+        for (i in 0..25) {
+            val t = i * 2.39996f + .18f * a
+            val k = Offset(cos(t), sin(t))
+            drawLine(
+                frost,
+                at,
+                at + k * r * (.5f + .12f * (i % 8)),
+                r * (if (i % 3 == 0) .029f else .006f),
+                alpha = .32f * heat,
+            )
         }
-        drawPath(pts, porcelain, .17f + .37f * z, style = Stroke(.65f * unit))
-    }
-    for (i in -4..4) {
-        val y = i * .2f
-        val half = sqrt(1 - y * y) * glassRadius
-        drawLine(
-            porcelain,
-            focus + Offset(-half, glassRadius * y),
-            focus + Offset(half, glassRadius * y),
-            unit * .58f,
-            alpha = .35f,
-        )
-    }
-    drawCircle(porcelain, glassRadius, focus, style = Stroke(unit * .95f))
-    stellarLens(
-        focus,
-        glassRadius * .73f,
-        angle * 1.6f + power * 1.4f,
-        pitch,
-        porcelain,
-        brass,
-        .94f,
-    )
-    rotate(rotation, focus) { band(true) }
-    fourStar(highlight, r * (.099f + .043f * sin(time * 1.15f)), Color.White, .97f, cobalt)
-    if (power > 0f) {
-        val wave = sin(power * PI.toFloat()).coerceIn(0f, 1f)
-        halo(focus, r * (.7f + power), cobalt, wave * .9f)
-        drawCircle(brass, r * (.27f + power), focus, wave, style = Stroke(unit * 1.5f))
-        fourStar(focus, r * .55f, Color.White, power, brass)
+        rotate(f.roll * .4f, at) { flare(at, r * .71f, white, heat) }
     }
 }

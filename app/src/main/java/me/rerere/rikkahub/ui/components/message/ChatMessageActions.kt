@@ -315,6 +315,7 @@ internal fun UIMessage.textForBubbleTarget(
 @Composable
 internal fun ChatMessageContextMenu(
     contact: OrbitContact? = null,
+    excerpt: String = "",
     isFavorite: Boolean,
     onCopy: () -> Unit,
     onToggleFavorite: (() -> Unit)?,
@@ -384,6 +385,7 @@ internal fun ChatMessageContextMenu(
         LocalDensity.current.fontScale <= 1.16f && window.locales[0].language == "zh") {
         OrbitMenu(
             contact = contact,
+            excerpt = excerpt,
             core = OrbitAction(OrbitEffect.Copy, HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
             satellites = listOfNotNull(
                 OrbitAction(OrbitEffect.Quote, HugeIcons.MessageAdd01, "引用", onReply),

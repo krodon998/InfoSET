@@ -1,5 +1,7 @@
 # Claude Visual Pass · START HERE
 
+**Current visual direction · 2026-12-15** — Read the [current rendering and motion guidance](../../软件/README.md#视觉执行规则) before these snapshots. It supersedes the old 3D information-gain test, per-page effect prohibitions, limits on motion layers and camera moves, first-view gate, duration cap and 24-hour cooldown. These historical references keep their original wording.
+
 > Branch: `visual/claude-software-finish`
 > Base: `feature/atlas-twist-diorama@d7fd088c8832ccc4d207b4b873064a0e48ae96d7`
 > Source design snapshot: `krodon998/Aire-memory@5699dd204d666000d1853479863f4b585506617f`

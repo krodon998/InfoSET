@@ -1,13 +1,16 @@
 package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -38,9 +41,18 @@ internal fun ContextOrbit(
     val p = Infoset.palette
     val quiet = Infoset.env.lowGpu || Infoset.env.thermalSevere || Infoset.env.reducedMotion
     val clock = if (!quiet) rememberAmbientSeconds() else null
+    if (compressing) {
+        val glass = rememberPrismGlass(quiet, inline = true)
+        val cut = RoundedCornerShape(27.dp)
+        Canvas(modifier.clip(cut).border(.9.dp, Color(0x6681D3FF), cut)) {
+            archiveLens(clock?.value ?: 0f, 0f, 0f, 0f, fraction, 0f, quiet, glass)
+        }
+        return
+    }
+    val thumbnail = if (!interactive) rememberPrismGlass(still = true, inline = true) else null
     var longitude by remember { mutableFloatStateOf(0f) }
     val rotatePlanet =
-        if (interactive && !compressing)
+        if (interactive)
             Modifier.pointerInput(Unit) {
                 detectHorizontalDragGestures { change, dx ->
                     longitude = (longitude + TAU * dx / size.width.coerceAtLeast(1)) % TAU
@@ -78,6 +90,10 @@ internal fun ContextOrbit(
                 fourStar(tip, 2.7.dp.toPx(), p.accent, glow = p.glow)
             }
         }
+        if (thumbnail != null) {
+            cutStone(center, r * .84f, prismPhase(elapsed, 0f, 0f, 0f, quiet), thumbnail)
+            return@Canvas
+        }
         halo(center, r, p.accent, .29f)
         rotate(-24f) {
             val radius = r * if (used == null) 1.04f else .83f
@@ -101,47 +117,6 @@ internal fun ContextOrbit(
                     alpha = sin(distance * TAU * .5f).coerceIn(0f, 1f),
                 )
             }
-        }
-        if (compressing) {
-            // Grow the pair from the remnant, then merge them. Position, brightness and
-            // angular velocity all agree across the loop boundary, including the tails.
-            val phase = if (quiet) .45f else (elapsed / 5.2f) % 1f
-            fun separation(t: Float) = .5f - .5f * cos(t * TAU)
-            val spread = separation(phase)
-            val energy = 1f - spread
-            for (i in 0..1) {
-                val color = if (i == 0) p.gold else p.accent
-                for (j in (if (quiet) 0 else 35) downTo 0) {
-                    val u = phase - j * .0048f
-                    val d = separation(u)
-                    val angle = u * TAU * 3f + sin(u * TAU) * .82f + i * TAU * .5f
-                    val at = center + Offset(cos(angle), .63f * sin(angle)) * r * .78f * d
-                    val fade = (1f - j / 36f) * d
-                    if (j == 0) {
-                        halo(at, r * .34f, color, .8f * fade)
-                        drawCircle(color, r * .113f, at, alpha = fade)
-                        fourStar(at, r * .18f, Color.White, fade)
-                    } else drawCircle(color, r * .039f, at, alpha = fade)
-                }
-            }
-            val wave = 1f - energy * energy
-            drawCircle(
-                p.gold,
-                r * (.2f + .82f * wave),
-                alpha = wave * energy * 1.8f,
-                style = Stroke(1.2.dp.toPx()),
-            )
-            halo(center, r * .71f, p.glow, energy * .8f)
-            stellarLens(
-                center,
-                r * (.11f + .22f * energy),
-                phase * TAU * 2f,
-                .36f,
-                p.accent,
-                p.gold,
-            )
-            fourStar(center, r * .68f, p.gold, energy * energy * energy)
-            return@Canvas
         }
         if (used != null) {
             val tilt = sin(elapsed * .8f + longitude)

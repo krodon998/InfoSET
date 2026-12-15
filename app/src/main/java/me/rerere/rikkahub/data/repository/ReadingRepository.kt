@@ -1,12 +1,14 @@
 package me.rerere.rikkahub.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import me.rerere.document.EpubParser
 import me.rerere.document.PdfParser
@@ -60,6 +62,28 @@ class ReadingRepository(
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
     fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()
+    fun observeRemovedIds(actorId: String): Flow<Set<String>> =
+        dao.observeGroupItemIds(removedReadingGroupId(actorId), actorId).map { it.toSet() }
+
+    fun observeGroupItemIds(groupId: String): Flow<Set<String>> =
+        dao.observeGroupItemIds(ordinaryReadingGroup(groupId), null).map { it.toSet() }
+
+    // Historical quotes stay linked to their own version, including after a newer edition arrives.
+    fun observeShelfNotes(actor: String): Flow<List<ReadingAnnotationEntity>> =
+        dao.observeShelfNotes(INFOSET_USER_ACTOR_ID, actor, removedReadingGroupId(INFOSET_USER_ACTOR_ID))
+
+    /** Resolve only a shelf entry's registered original version. Never accept a path from the caller. */
+    suspend fun pdfBytes(itemId: String, version: Int): ByteArray = withContext(Dispatchers.IO) {
+        require(version > 0)
+        val item = requireNotNull(dao.getItem(itemId)) { "Reading item not found" }
+        require(item.sourceKind.equals("pdf", ignoreCase = true)) { "Reading item is not a PDF" }
+        val original = requireNotNull(sourceDao.getVersion(item.sourceObjectId, version)) {
+            "Reading source version not found"
+        }
+        require(original.sourceKind.equals("pdf", ignoreCase = true)) { "Source version is not a PDF" }
+        original.bytes
+    }
+
     fun observePreference(): Flow<ReadingPreferenceEntity?> = dao.observePreference()
     fun observeAnnotations(itemId: String, version: Int): Flow<List<ReadingAnnotationEntity>> = dao.observeAnnotations(itemId, version)
     fun observeComments(annotationId: String): Flow<List<ReadingCommentEntity>> = dao.observeComments(annotationId)
@@ -69,7 +93,7 @@ class ReadingRepository(
     suspend fun progress(actorId: String, itemId: String, version: Int): ReadingProgressEntity? =
         dao.getProgress(actorId, itemId, version)
             ?: dao.progressHistory(actorId, itemId).firstOrNull()?.copy(documentVersion = version)
-    suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(groupId)
+    suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity> = dao.groupMembers(ordinaryReadingGroup(groupId))
     suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity> = dao.seriesMembers(seriesId)
 
     suspend fun materializeSourceObject(
@@ -246,22 +270,78 @@ class ReadingRepository(
     suspend fun setFavorite(itemId:String,favorite:Boolean,now:Long=System.currentTimeMillis()) { check(dao.setFavorite(itemId,favorite,now)==1) }
 
     suspend fun createGroup(actorId:String,name:String,now:Long=System.currentTimeMillis()):ReadingGroupEntity {
+        require(actorId.isNotBlank())
         val clean=name.trim(); require(clean.isNotEmpty())
         val group=ReadingGroupEntity(UUID.randomUUID().toString(),actorId,clean,dao.nextGroupSortIndex(actorId),now,now)
         dao.upsertGroup(group); return group
     }
-    suspend fun deleteGroup(actorId:String,groupId:String) {
-        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId)
-        dao.deleteMembershipsForGroup(groupId); check(dao.deleteGroup(groupId)==1)
+    suspend fun deleteGroup(actorId: String, groupId: String) {
+        db.withTransaction {
+            val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
+            requireReadingGroupOwner(actorId, group.ownerActorId)
+            dao.deleteMembershipsForGroup(groupId)
+            check(dao.deleteGroup(groupId) == 1)
+        }
     }
-    suspend fun addToGroup(actorId:String,groupId:String,itemId:String) {
-        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId); requireNotNull(dao.getItem(itemId))
-        val next=dao.groupMembers(groupId).maxOfOrNull{it.sortIndex}?.plus(1)?:0
-        dao.upsertGroupMembership(ReadingGroupMembershipEntity(groupId,itemId,next))
+
+    suspend fun addToGroup(actorId: String, groupId: String, itemId: String) {
+        setGroupMembers(actorId, groupId, listOf(itemId), included = true)
     }
-    suspend fun removeFromGroup(actorId:String,groupId:String,itemId:String) {
-        val group=requireNotNull(dao.getGroup(groupId)); requireOwner(group.ownerActorId,actorId); dao.removeGroupMembership(groupId,itemId)
+
+    suspend fun removeFromGroup(actorId: String, groupId: String, itemId: String) {
+        setGroupMembers(actorId, groupId, listOf(itemId), included = false)
     }
+
+    suspend fun setGroupMembers(
+        actorId: String,
+        groupId: String,
+        itemIds: Collection<String>,
+        included: Boolean,
+    ): Int {
+        val ids = itemIds.distinct()
+        return db.withTransaction {
+            val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
+            requireReadingGroupOwner(actorId, group.ownerActorId)
+            changeMemberships(group.groupId, ids, included)
+        }
+    }
+
+    /** Only affect the calling actor's placement. Restoring a book also restores its existing groups. */
+    suspend fun setShelfRemoved(actorId: String, itemIds: Collection<String>, removed: Boolean): Int {
+        val id = removedReadingGroupId(actorId)
+        val ids = itemIds.distinct()
+        if (ids.isEmpty()) return 0
+        return db.withTransaction {
+            val group = dao.getGroup(id)
+            if (group == null) {
+                if (!removed) return@withTransaction 0
+                val now = System.currentTimeMillis()
+                dao.upsertGroup(ReadingGroupEntity(id, actorId, "已从书架移除", -1, now, now))
+            } else {
+                requireReadingGroupOwner(actorId, group.ownerActorId)
+            }
+            changeMemberships(id, ids, removed)
+        }
+    }
+
+    // The caller holds the transaction. Validate the complete batch before touching any membership.
+    private suspend fun changeMemberships(groupId: String, ids: List<String>, included: Boolean): Int {
+        if (ids.isEmpty()) return 0
+        // Keep bind counts below older SQLite limits even for select-all on large libraries.
+        val pages = ids.chunked(800)
+        if (!included) {
+            var removed = 0
+            for (page in pages) removed += dao.removeMemberships(groupId, page)
+            return removed
+        }
+        for (page in pages) {
+            require(dao.countItems(page) == page.size) { "Reading item not found" }
+        }
+        val added = addedReadingMemberships(groupId, dao.groupMembers(groupId), ids)
+        if (added.isNotEmpty()) dao.upsertMemberships(added)
+        return added.size
+    }
+
     suspend fun createSeries(actorId:String,title:String,seriesId:String=UUID.randomUUID().toString(),now:Long=System.currentTimeMillis()):ReadingSeriesEntity {
         val clean=title.trim(); require(clean.isNotEmpty()); val prior=dao.getSeries(seriesId); val owner=prior?.ownerActorId?:actorId; requireOwner(owner,actorId)
         val series=ReadingSeriesEntity(seriesId,clean,owner,ReadingSeriesStates.ONGOING,prior?.createdAt?:now,now); dao.upsertSeries(series); return series

@@ -4,7 +4,8 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,11 +13,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,6 +75,7 @@ internal fun ShakeLifeSurface(
     onImport: () -> Unit,
     repository: LifeRandomRepository = koinInject(),
 ) {
+    val atlas = rememberObservatoryAtlas()
     val scope = rememberCoroutineScope()
     val pools by
         remember(repository) { repository.observePools() }.collectAsState(initial = emptyList())
@@ -279,12 +280,7 @@ internal fun ShakeLifeSurface(
                 }
             val ended = phase == SkyPhase.Open
             val settle = remember { derivedStateOf { frame.value.settle } }
-            val sheet =
-                Modifier.hairlineGlass(
-                    CutCornerShape(topEnd = 23.dp, bottomStart = 9.dp),
-                    palette,
-                    .86f,
-                )
+            val sheet = Modifier.hairlineGlass(RoundedCornerShape(28.dp), palette, .86f)
             Surface(Modifier.fillMaxSize(), color = midnight, contentColor = Color.White) {
                 Column(
                     Modifier.fillMaxSize()
@@ -294,29 +290,17 @@ internal fun ShakeLifeSurface(
                                     listOf(midnight, midnight, Color(0xFF0A1831))
                                 )
                             )
-                            val ground = Offset(center.x, size.height + size.width * 1.17f)
-                            repeat(5) { i ->
-                                drawCircle(
-                                    moonlight,
-                                    size.width * (1.31f + i * .017f),
-                                    ground,
-                                    alpha = .14f,
-                                    style = Stroke(.62.dp.toPx()),
-                                )
-                            }
-                            repeat(if (quiet) 34 else 126) { i ->
-                                val at =
-                                    Offset(
-                                        size.width * ((i * 43 % 127) / 127f),
-                                        size.height * ((i * 79 % 167) / 167f),
+                            skyMap(atlas?.dust, center, size.maxDimension * 1.17f, alpha = .39f)
+                            drawRect(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        midnight.copy(.28f),
+                                        midnight,
+                                        midnight.copy(.32f),
+                                        midnight.copy(.8f),
                                     )
-                                drawCircle(
-                                    moonlight,
-                                    (.39f + .18f * (i % 3)).dp.toPx(),
-                                    at,
-                                    alpha = .36f,
                                 )
-                            }
+                            )
                         }
                         .safeDrawingPadding()
                 ) {
@@ -363,14 +347,17 @@ internal fun ShakeLifeSurface(
                         val height = maxHeight
                         val span =
                             if (wide) minOf(width * .55f, height)
-                            else (height - 205.dp).coerceIn(248.dp, maxOf(510.dp, width * 1.31f))
+                            else (height - 196.dp).coerceIn(224.dp, maxOf(548.dp, width * 1.5f))
                         val lens: @Composable () -> Unit = {
                             val edge =
                                 if (wide) span
                                 else
                                     span +
-                                        (minOf(span, maxOf(224.dp, height * .42f)) - span) *
-                                            settle.value
+                                        (minOf(span, maxOf(190.dp, height * .414f)) - span) *
+                                            settle.value +
+                                        79.dp *
+                                            frame.value.flight.rise(0f, .72f) *
+                                            (1f - settle.value)
                             Box(
                                 Modifier.fillMaxWidth().height(edge).clipToBounds().graphicsLayer {
                                     alpha = 1f - .045f * settle.value
@@ -378,6 +365,7 @@ internal fun ShakeLifeSurface(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 TimeWheel(
+                                    atlas,
                                     hour,
                                     displayHour,
                                     destination?.let(::skyFor),
@@ -404,7 +392,7 @@ internal fun ShakeLifeSurface(
                                     if (scrubbing) "松手继续"
                                     else
                                         sky?.title
-                                            ?: if (busy) "寻找天象"
+                                            ?: if (busy) "星轨交汇中"
                                             else if (selected.isEmpty()) "选择观测池" else "转动星盘，松手观测"
                                 if (
                                     sky != null && Infoset.env.fontScale <= 1.3f && width >= 304.dp
@@ -468,99 +456,88 @@ internal fun ShakeLifeSurface(
                                                                 settle.value
                                                             )) * -17f
                                                 }
-                                                .clip(
-                                                    CutCornerShape(
-                                                        topEnd = 26.dp,
-                                                        bottomStart = 10.dp,
+                                                .clip(RoundedCornerShape(28.dp))
+                                                .drawBehind {
+                                                    // Re-sample the sky under the glass, compress
+                                                    // the edge and keep the body reading-safe.
+                                                    val accent =
+                                                        when (sky) {
+                                                            SkyEvent.Aurora -> Color(0xff69eddf)
+                                                            SkyEvent.Eclipse -> Color(0xffffa085)
+                                                            SkyEvent.Pair -> sun
+                                                            else -> moonlight
+                                                        }
+                                                    val curvature = frame.value.scan
+                                                    val width = size.maxDimension * 1.43f
+                                                    drawRect(midnight.copy(.8f))
+                                                    skyMap(atlas?.dust, center, width, alpha = .35f)
+                                                    val lensCenter =
+                                                        Offset(
+                                                            size.width * 1.05f,
+                                                            -size.height * .08f,
+                                                        )
+                                                    skyMap(
+                                                        atlas?.lens,
+                                                        lensCenter,
+                                                        size.width * 1.46f,
+                                                        alpha = .33f,
                                                     )
-                                                )
-                                                .background(
+                                                    drawRect(
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color(0xffa7d7ff).copy(.17f),
+                                                                midnight.copy(.45f),
+                                                                Color(0xff3f6fab).copy(.19f),
+                                                                accent.copy(.2f),
+                                                            )
+                                                        )
+                                                    )
+                                                    drawRect(
+                                                        Brush.verticalGradient(
+                                                            listOf(
+                                                                Color.White.copy(.24f),
+                                                                Color.Transparent,
+                                                            ),
+                                                            0f,
+                                                            18.dp.toPx(),
+                                                        )
+                                                    )
+                                                    skySeal(sky, accent, curvature)
+                                                    val lightAt =
+                                                        Offset(
+                                                            size.width * (.17f + .67f * curvature),
+                                                            0f,
+                                                        )
+                                                    diffraction(lightAt, 42.dp.toPx(), .75f, accent)
+                                                    if (curvature < 1f) {
+                                                        val x = size.width * curvature
+                                                        val d = 56.dp.toPx()
+                                                        drawRect(
+                                                            Brush.horizontalGradient(
+                                                                listOf(
+                                                                    Color.Transparent,
+                                                                    accent.copy(.29f),
+                                                                    Color.Transparent,
+                                                                ),
+                                                                x - d,
+                                                                x + d,
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                                .border(
+                                                    1.dp,
                                                     Brush.linearGradient(
                                                         listOf(
-                                                            Color(0xFFF8FBFF),
-                                                            Color(0xFFEAF0FA),
-                                                            Color(0xFFCCDBF1),
+                                                            Color.White.copy(.9f),
+                                                            moonlight.copy(.18f),
+                                                            Color.White.copy(.36f),
+                                                            moonlight.copy(.06f),
+                                                            Color.White.copy(.8f),
                                                         )
-                                                    )
+                                                    ),
+                                                    RoundedCornerShape(28.dp),
                                                 )
-                                                .drawBehind {
-                                                    val blue = Color(0xFF234682)
-                                                    val pole =
-                                                        Offset(
-                                                            size.width * .96f,
-                                                            size.height * .12f,
-                                                        )
-                                                    repeat(8) { k ->
-                                                        drawCircle(
-                                                            blue,
-                                                            (26f + 4 * k).dp.toPx(),
-                                                            pole,
-                                                            alpha = .13f,
-                                                            style = Stroke(.6.dp.toPx()),
-                                                        )
-                                                    }
-                                                    repeat(64) { k ->
-                                                        val dir =
-                                                            Offset(
-                                                                cos(k * TAU / 64),
-                                                                sin(k * TAU / 64),
-                                                            )
-                                                        val d =
-                                                            if (k % 4 == 0) 45.dp.toPx()
-                                                            else 52.dp.toPx()
-                                                        drawLine(
-                                                            blue,
-                                                            pole + dir * d,
-                                                            pole + dir * 57.dp.toPx(),
-                                                            .6.dp.toPx(),
-                                                            alpha = .23f,
-                                                        )
-                                                    }
-                                                    val left = 5.dp.toPx()
-                                                    drawLine(
-                                                        blue,
-                                                        Offset(left, 0f),
-                                                        Offset(left, size.height),
-                                                        .76.dp.toPx(),
-                                                        alpha = .36f,
-                                                    )
-                                                    fourStar(
-                                                        pole - Offset(24.dp.toPx(), -15.dp.toPx()),
-                                                        6.dp.toPx(),
-                                                        blue,
-                                                        .68f,
-                                                    )
-                                                }
-                                                .drawWithContent {
-                                                    drawContent()
-                                                    val t = frame.value.scan
-                                                    if (t < 1f) {
-                                                        val y = size.height * t
-                                                        drawRect(
-                                                            midnight,
-                                                            Offset(0f, y),
-                                                            androidx.compose.ui.geometry.Size(
-                                                                size.width,
-                                                                size.height - y,
-                                                            ),
-                                                        )
-                                                        drawLine(
-                                                            sun,
-                                                            Offset(0f, y),
-                                                            Offset(size.width, y),
-                                                            .72.dp.toPx(),
-                                                        )
-                                                        fourStar(
-                                                            Offset(
-                                                                size.width * (.08f + .84f * t),
-                                                                y,
-                                                            ),
-                                                            7.dp.toPx(),
-                                                            sun,
-                                                            glow = moonlight,
-                                                        )
-                                                    }
-                                                }
                                                 .padding(18.dp),
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
@@ -568,12 +545,14 @@ internal fun ShakeLifeSurface(
                                                 pools
                                                     .filter { it.poolId in reward.poolIds }
                                                     .joinToString(" · ") { it.label },
-                                                color = Color(0xFF315485),
+                                                modifier = Modifier.padding(end = 46.dp),
+                                                color = moonlight,
                                                 style = MaterialTheme.typography.labelMedium,
                                             )
                                             Text(
                                                 reward.title,
-                                                color = Color(0xFF0C203C),
+                                                modifier = Modifier.padding(end = 46.dp),
+                                                color = Color.White,
                                                 style = MaterialTheme.typography.headlineSmall,
                                                 fontFamily = FontFamily.Serif,
                                             )
@@ -589,12 +568,12 @@ internal fun ShakeLifeSurface(
                                                 ) {
                                                     Text(
                                                         reward.text,
-                                                        color = Color(0xFF182D47),
+                                                        color = Color(0xffe5f1ff),
                                                         style = MaterialTheme.typography.bodyLarge,
                                                         lineHeight = 26.sp,
                                                     )
                                                 }
-                                            HorizontalDivider(color = Color(0x22214576))
+                                            HorizontalDivider(color = Color.White.copy(.23f))
                                             Row(
                                                 Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -605,7 +584,7 @@ internal fun ShakeLifeSurface(
                                                 ) {
                                                     Text(
                                                         if (source) "收起来源" else "来源",
-                                                        color = Color(0xFF3C577C),
+                                                        color = moonlight,
                                                     )
                                                 }
                                                 TextButton(
@@ -642,9 +621,8 @@ internal fun ShakeLifeSurface(
                                                         if (reward.draw.favorite) "★ 已收藏"
                                                         else "☆ 收藏",
                                                         color =
-                                                            if (reward.draw.favorite)
-                                                                Color(0xFF794508)
-                                                            else Color(0xFF315485),
+                                                            if (reward.draw.favorite) sun
+                                                            else moonlight,
                                                     )
                                                 }
                                             }
@@ -652,13 +630,15 @@ internal fun ShakeLifeSurface(
                                                 Text(
                                                     if (reward.sourceAvailable) reward.sourcePath
                                                     else "原来源已不可用，当前为观测时的快照",
-                                                    color = Color(0xFF3C577C),
+                                                    color = moonlight,
                                                     style = MaterialTheme.typography.bodySmall,
                                                 )
                                         }
                                     }
                                 }
-                                if (phase.canSeek && !quiet && !skip && !scrubbing) {
+                                if (
+                                    phase.canSeek && reward == null && !quiet && !skip && !scrubbing
+                                ) {
                                     Text(
                                         "转动星盘可回拨",
                                         style = MaterialTheme.typography.labelMedium,
@@ -685,17 +665,68 @@ internal fun ShakeLifeSurface(
                                         enabled = enabled,
                                         colors =
                                             ButtonDefaults.buttonColors(
-                                                containerColor = moonlight,
-                                                contentColor = midnight,
+                                                containerColor = Color.Transparent,
+                                                contentColor = Color.White,
                                             ),
                                         modifier =
-                                            Modifier.heightIn(min = 50.dp)
-                                                .widthIn(min = 162.dp)
+                                            Modifier.heightIn(min = 52.dp)
+                                                .widthIn(min = 204.dp)
+                                                .clip(CircleShape)
+                                                .drawBehind {
+                                                    drawRect(
+                                                        Brush.linearGradient(
+                                                            listOf(
+                                                                Color(0xff428dec),
+                                                                Color(0xff204792),
+                                                                Color(0xff406aba),
+                                                            )
+                                                        )
+                                                    )
+                                                    skyMap(
+                                                        atlas?.lens,
+                                                        center,
+                                                        size.width * 1.47f,
+                                                        alpha = .31f,
+                                                    )
+                                                    drawRect(
+                                                        Brush.verticalGradient(
+                                                            0f to Color.White.copy(.57f),
+                                                            .082f to moonlight.copy(.16f),
+                                                            .39f to Color.Transparent,
+                                                            .72f to Color.Transparent,
+                                                            1f to moonlight.copy(.43f),
+                                                        )
+                                                    )
+                                                    diffraction(
+                                                        Offset(
+                                                            size.width * .13f,
+                                                            size.height * .17f,
+                                                        ),
+                                                        size.height * .77f,
+                                                        .84f,
+                                                        sun,
+                                                        -10f,
+                                                    )
+                                                }
+                                                .border(
+                                                    1.dp,
+                                                    Brush.linearGradient(
+                                                        listOf(
+                                                            Color.White,
+                                                            moonlight.copy(.35f),
+                                                            Color.White.copy(.57f),
+                                                            sun.copy(.7f),
+                                                        )
+                                                    ),
+                                                    CircleShape,
+                                                )
                                                 .testTag("sky.observe"),
                                     ) {
                                         Text(
                                             if (selected.isEmpty()) "选择天象"
-                                            else if (ended) "再看一次" else "现在观测"
+                                            else if (ended) "再看一次" else "现在观测",
+                                            fontSize = 16.sp,
+                                            letterSpacing = 2.sp,
                                         )
                                     }
                                 }
@@ -703,15 +734,19 @@ internal fun ShakeLifeSurface(
                                     TextButton(onClick = { error = null }) {
                                         Text("返回", color = moonlight)
                                     }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(enabled = enabled, onClick = { tray = Tray.Pools }) {
-                                        Text("观测池  ·  " + selected.size, color = moonlight)
-                                    }
-                                    if (error == null)
-                                        TextButton(enabled = enabled, onClick = onImport) {
-                                            Text("迁入", color = moonlight)
+                                if (!busy)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TextButton(
+                                            enabled = enabled,
+                                            onClick = { tray = Tray.Pools },
+                                        ) {
+                                            Text("观测池  ·  " + selected.size, color = moonlight)
                                         }
-                                }
+                                        if (error == null)
+                                            TextButton(enabled = enabled, onClick = onImport) {
+                                                Text("迁入", color = moonlight)
+                                            }
+                                    }
                                 Spacer(Modifier.height(10.dp))
                             }
                         }
@@ -727,7 +762,7 @@ internal fun ShakeLifeSurface(
                             else
                                 Column(
                                     Modifier.fillMaxSize().verticalScroll(scroll),
-                                    verticalArrangement = Arrangement.Center,
+                                    verticalArrangement = Arrangement.Top,
                                 ) {
                                     lens()
                                     detail()
@@ -831,13 +866,14 @@ private fun ClockLabel(hour: State<Float>) {
         skyTime(hour.value),
         color = sun,
         fontFamily = FontFamily.Monospace,
-        fontSize = 24.sp,
+        fontSize = 27.sp,
         letterSpacing = 3.sp,
     )
 }
 
 @Composable
 private fun TimeWheel(
+    atlas: ObservatoryAtlas?,
     hour: MutableFloatState,
     displayHour: State<Float>,
     sky: SkyEvent?,
@@ -934,19 +970,20 @@ private fun TimeWheel(
             .semantics { contentDescription = if (seek) "转动星盘可回拨，松手继续" else sky?.title ?: "时间星盘" }
     ) {
         val moment = frame.value
-        observatory(displayHour.value, sky, clock.value, moment.flight, moment.reveal, quiet)
-        val open = moment.reveal.rise(.16f, .83f)
+        observatory(displayHour.value, sky, clock.value, moment.flight, moment.reveal, quiet, atlas)
+        val open = moment.reveal.rise(.12f, .68f)
         if (numerals && open < 1f && size.minDimension >= 284.dp.toPx()) {
             val radius =
                 size.minDimension *
                     .43f *
-                    (1f + .11f * sin(moment.flight * TAU * .5f) + .85f * open) *
+                    (1f + .22f * sin(moment.flight * TAU * .5f) + 1.28f * open) *
                     .823f
             val turn = -displayHour.value * TAU / 24f
             labels.forEachIndexed { i, label ->
                 val theta = turn + i * TAU / 8f - TAU * .25f
                 val at = center + Offset(cos(theta), sin(theta)) * radius
                 val half = Offset(label.size.width * .5f, label.size.height * .5f)
+                drawCircle(midnight, maxOf(half.x, half.y) * 1.26f, at, alpha = .81f * (1f - open))
                 drawText(label, topLeft = at - half, alpha = 1f - open)
             }
         }

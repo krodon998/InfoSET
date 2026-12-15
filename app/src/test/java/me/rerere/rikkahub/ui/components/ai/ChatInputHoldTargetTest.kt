@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.orbitFieldGeometry
 import androidx.compose.ui.geometry.Offset
 import me.rerere.rikkahub.ui.components.message.orbitSlots
 import me.rerere.rikkahub.ui.components.message.orbitSelection
@@ -192,6 +193,23 @@ class ChatInputHoldTargetTest {
             val f = i / 100f
             assertTrue(archiveEdge(f) in 0f..1f)
             assertEquals(archiveEdge(f), archiveEdge(1f - f), .00001f)
+        }
+    }
+
+    @Test fun selectedProjectionAndMessageRemainClearOfAllButtons() {
+        for (density in listOf(1f, 2.75f, 3.5f)) for (height in listOf(475, 680, 822)) {
+            val w=352f*density
+            val h=height*density
+            for (y in listOf(.05f,.32f,.5f,.91f)) for (n in 7..10) {
+                val f=orbitFieldGeometry(Offset(w*.5f,y*h),w,h,density,n)
+                assertEquals(n,f.slots.size)
+                assertTrue(f.centre.y-f.radius>f.message)
+                assertTrue(f.centre.y+f.radius<f.label)
+                for(p in f.slots) {
+                    if(f.controlsBelow)assertTrue(p.y-f.label>48f*density)
+                    else assertTrue(f.message-p.y>48f*density)
+                }
+            }
         }
     }
 }

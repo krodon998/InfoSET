@@ -265,6 +265,11 @@ fun ChatMessage(
         actionTarget?.let { target ->
             ChatMessageContextMenu(
                 contact = contact,
+                excerpt = if (target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
+                    message.textForBubbleTarget(
+                        target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments
+                    ).take(120)
+                } else "",
                 isFavorite = isFavorite,
                 onCopy = {
                     context.writeClipboardText(

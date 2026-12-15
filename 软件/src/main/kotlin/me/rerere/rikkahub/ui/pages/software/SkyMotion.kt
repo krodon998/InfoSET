@@ -54,11 +54,22 @@ internal object SkyCues {
 
     fun at(ms: Float): SkyFrame {
         val turn = (ms / STOP).coerceIn(0f, 1f)
-        // Cubic deceleration, starting with the release velocity direction.
-        val remaining = 1f - turn
+        // Wind up, sprint, then catch the detent. The last click follows a short hold.
+        val rotation =
+            if (turn >= 1f) 1f
+            else
+                .14f * turn.rise(0f, .28f) +
+                    .785f * turn.rise(.215f, .684f) +
+                    .067f * turn.rise(.64f, .825f) +
+                    .008f * turn.rise(.89f, 1f)
+        // The half-beat after fracture separates the ink front from the approaching sky.
+        val gap = ((ms - CRACK) / (SKY - CRACK)).coerceIn(0f, 1f)
+        val bloom =
+            if (gap >= 1f) 1f
+            else .22f * gap.rise(0f, .235f) + .47f * gap.rise(.31f, .62f) + .31f * gap.rise(.6f, 1f)
         return SkyFrame(
-            flight = 1f - remaining * remaining * (1f + 1.55f * turn),
-            reveal = ((ms - CRACK) / (SKY - CRACK)).coerceIn(0f, 1f),
+            flight = rotation.coerceIn(0f, 1f),
+            reveal = bloom.coerceIn(0f, 1f),
             settle = ms.rise(LIFT.toFloat(), (LIFT + InfosetMotion.MID).toFloat()),
             scan = ms.rise(SCAN.toFloat(), (SCAN + InfosetMotion.MID).toFloat()),
             body = ms.rise(BODY.toFloat(), END.toFloat()),
