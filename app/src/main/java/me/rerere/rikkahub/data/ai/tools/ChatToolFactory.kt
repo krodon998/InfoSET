@@ -363,7 +363,7 @@ class ChatToolFactory internal constructor(
                 daddyHome,
                 File(context.noBackupFilesDir, "favorite-revisions/" + assistant.id),
             ))
-            addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
+            addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome, objectReferenceRepository))
             addAll(buildHabitatMaintenanceTools(assistant.id.toString(), crossAppOperationRepository, daddyHome))
             addAll(buildContextWorkbenchTools(assistant, settingsStore, daddyHome) {
                 lazyChatService.value.getConversation(conversationId)?.takeIf { it.assistantId == assistant.id }

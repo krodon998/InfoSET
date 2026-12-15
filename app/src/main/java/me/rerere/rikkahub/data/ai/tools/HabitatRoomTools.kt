@@ -12,12 +12,18 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.repository.ActivityCategory
+import me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.HABITAT_VAULT_OBJECT_ID
+import me.rerere.rikkahub.data.repository.HabitatContainers
+import me.rerere.rikkahub.data.repository.HabitatDisplayStates
 import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.ObjectAvailability
 import me.rerere.rikkahub.data.repository.ObjectRef
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 
-fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHomeRepository): List<Tool> {
+fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHomeRepository, references: ObjectReferenceRepository): List<Tool> {
     suspend fun record(title: String, objectId: String, summary: String? = null) {
         if (!daddyHome.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE)) return
         runCatching {
@@ -31,24 +37,40 @@ fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHom
             )
         }
     }
+    suspend fun permittedSource(ref: ObjectRef): ObjectRef {
+        val resolution = references.resolve(ref, DADDY_ACTOR_ID)
+        require(resolution.availability != ObjectAvailability.RESTRICTED) {
+            "source is not available to Aire in the current permission scope"
+        }
+        return ref
+    }
+
     return listOf(
         Tool(
             name = "infoset_habitat_room",
-            description = "Maintain Aire's own Habitat room. RoomObject, RoomPlacement and RoomObjectLink remain separate stable records; links store only stable ObjectRef identity.",
+            description = "Maintain Aire's Habitat collection room. Item identity, placement and stable source links stay separate; source bodies are never copied into Habitat.",
             parameters = {
                 InputSchema.Obj(
                     properties = buildJsonObject {
                         put("action", buildJsonObject {
                             put("type", "string")
                             put("enum", buildJsonArray {
-                                listOf("list", "add", "move", "hide", "show", "link", "unlink", "remove").forEach { add(JsonPrimitive(it)) }
+                                listOf("list","add","move","store","display","archive","hide","show","favorite","unfavorite","note","describe","link","unlink","remove").forEach { add(JsonPrimitive(it)) }
                             })
                         })
-                        put("object_id", stringSchema("Existing Habitat RoomObject id."))
-                        put("link_id", stringSchema("Existing RoomObjectLink id for unlink."))
-                        put("label", stringSchema("Short visible label for add."))
-                        put("kind", stringSchema("Object kind such as MEMORY, LETTER, MOMENT, WORK, OBJECT."))
-                        put("slot", buildJsonObject { put("type", "integer"); put("minimum", 0); put("maximum", 11) })
+                        put("object_id", stringSchema("Existing Habitat itemId / RoomObject id."))
+                        put("link_id", stringSchema("Existing stable RoomObjectLink id for unlink."))
+                        put("label", stringSchema("Short visible collection label for add."))
+                        put("kind", stringSchema("Object kind such as BOOK, LETTER, GAME, IMAGE, MOMENT, OBJECT."))
+                        put("description", stringSchema("Collection-level description only; never copy another app's body."))
+                        put("note", stringSchema("Aire's own short note. Empty text clears it."))
+                        put("container", buildJsonObject {
+                            put("type", "string")
+                            put("enum", buildJsonArray {
+                                listOf("DISPLAY_RACK","DRAWER","CABINET","WORKBENCH","ARCHIVE").forEach { add(JsonPrimitive(it)) }
+                            })
+                        })
+                        put("slot", buildJsonObject { put("type", "integer"); put("minimum", 0); put("maximum", 47) })
                         put("layer", buildJsonObject { put("type", "integer"); put("minimum", 0) })
                         put("source_app_id", stringSchema("Stable ObjectRef source app id."))
                         put("source_object_type", stringSchema("Stable ObjectRef source type."))
@@ -62,64 +84,120 @@ fun buildHabitatRoomTools(repository: HabitatRoomRepository, daddyHome: DaddyHom
                 val obj = args.jsonObject
                 val action = obj.string("action")
                 val output = when (action) {
-                    "list" -> toolResult(buildJsonObject {
-                        put("status", "ok")
-                        put("objects", buildJsonArray {
-                            repository.snapshot()
-                                .filter { it.placement?.slotIndex in 0 until me.rerere.rikkahub.data.repository.HABITAT_COLLECTION_SLOTS }
-                                .sortedBy { it.placement?.slotIndex ?: Int.MAX_VALUE }
-                                .forEach { row ->
-                                add(buildJsonObject {
-                                    put("object_id", row.objectRow.id)
-                                    put("label", row.objectRow.label)
-                                    put("kind", row.objectRow.kind)
-                                    row.placement?.let {
-                                        put("placement_id", it.id); put("slot", it.slotIndex); put("layer", it.layer); put("visible", it.visible)
-                                    }
-                                    row.links.firstOrNull()?.let {
-                                        put("link_id", it.id); put("source_app_id", it.sourceAppId)
-                                        put("source_object_type", it.sourceObjectType); put("source_object_id", it.sourceObjectId)
-                                    }
-                                })
-                            }
+                    "list" -> {
+                        val rows = repository.snapshot().filter { it.objectRow.id != HABITAT_VAULT_OBJECT_ID && it.placement != null }
+                        val resolutions = mutableMapOf<String, me.rerere.rikkahub.data.repository.ObjectResolution>()
+                        for (row in rows) {
+                            val link = row.links.firstOrNull() ?: continue
+                            runCatching {
+                                references.resolve(ObjectRef(link.sourceAppId, link.sourceObjectType, link.sourceObjectId), DADDY_ACTOR_ID)
+                            }.getOrNull()?.let { resolutions[row.objectRow.id] = it }
+                        }
+                        toolResult(buildJsonObject {
+                            put("status", "ok")
+                            put("objects", buildJsonArray {
+                                rows.forEach { row ->
+                                    add(buildJsonObject {
+                                        put("item_id", row.objectRow.id)
+                                        put("label", row.objectRow.label)
+                                        put("kind", row.objectRow.kind)
+                                        row.objectRow.description?.let { put("description", it) }
+                                        row.objectRow.aireNote?.let { put("aire_note", it) }
+                                        put("favorite", row.objectRow.favorite)
+                                        put("display_state", row.objectRow.displayState)
+                                        put("acquired_at", row.objectRow.acquiredAt)
+                                        row.placement?.let {
+                                            put("placement_id", it.id); put("container", it.containerKey); put("slot", it.slotIndex); put("layer", it.layer); put("visible", it.visible)
+                                        }
+                                        row.links.firstOrNull()?.let {
+                                            put("link_id", it.id); put("source_app_id", it.sourceAppId); put("source_object_type", it.sourceObjectType); put("source_object_id", it.sourceObjectId)
+                                        }
+                                        resolutions[row.objectRow.id]?.let {
+                                            put("source_status", it.availability.name); put("source_title", it.title)
+                                        }
+                                    })
+                                }
+                            })
                         })
-                    })
+                    }
                     "add" -> {
                         val row = repository.addObject(
                             label = obj.string("label"),
                             kind = obj.string("kind"),
-                            source = obj.sourceRefOrNull(),
+                            source = obj.sourceRefOrNull()?.let { permittedSource(it) },
+                            description = obj.optionalString("description"),
+                            aireNote = obj.optionalString("note"),
+                            containerKey = obj.optionalString("container") ?: HabitatContainers.DISPLAY_RACK,
                             slotIndex = obj.optionalInt("slot"),
                             layer = obj.optionalInt("layer") ?: 0,
                         )
-                        record("摆入栖所物件", row.id, row.label)
+                        record("Aire 把一件物件放进收藏室", row.id, row.kind)
                         simple("added", row.id)
                     }
                     "move" -> {
-                        val id = obj.string("object_id"); repository.moveObject(id, obj.int("slot"), obj.optionalInt("layer") ?: 0)
-                        record("移动栖所物件", id); simple("moved", id)
+                        val id = obj.string("object_id")
+                        repository.moveObject(id, obj.int("slot"), obj.optionalString("container"), obj.optionalInt("layer") ?: 0)
+                        record("Aire 调整了收藏室摆放", id, obj.optionalString("container"))
+                        simple("moved", id)
+                    }
+                    "store" -> {
+                        val id = obj.string("object_id")
+                        val container = (obj.optionalString("container") ?: HabitatContainers.DRAWER).uppercase()
+                        require(container in setOf(HabitatContainers.DRAWER, HabitatContainers.CABINET))
+                        repository.setCollectionState(id, container, HabitatDisplayStates.STORED, false)
+                        record("Aire 把一件收藏收进了收纳处", id, container)
+                        simple("stored", id)
+                    }
+                    "display" -> {
+                        val id = obj.string("object_id")
+                        val container = (obj.optionalString("container") ?: HabitatContainers.DISPLAY_RACK).uppercase()
+                        require(container in setOf(HabitatContainers.DISPLAY_RACK, HabitatContainers.WORKBENCH))
+                        repository.setCollectionState(id, container, HabitatDisplayStates.DISPLAYED, true)
+                        record("Aire 重新摆放了一件收藏", id, container)
+                        simple("displayed", id)
+                    }
+                    "archive" -> {
+                        val id = obj.string("object_id")
+                        repository.setCollectionState(id, HabitatContainers.ARCHIVE, HabitatDisplayStates.ARCHIVED, false)
+                        record("Aire 归档了一件普通收藏关系", id)
+                        simple("archived", id)
                     }
                     "hide" -> {
                         val id = obj.string("object_id"); repository.setVisible(id, false)
-                        record("收起栖所物件", id); simple("hidden", id)
+                        record("Aire 隐藏了一件收藏", id); simple("hidden", id)
                     }
                     "show" -> {
                         val id = obj.string("object_id"); repository.setVisible(id, true)
-                        record("展示栖所物件", id); simple("shown", id)
+                        record("Aire 展示了一件收藏", id); simple("shown", id)
+                    }
+                    "favorite", "unfavorite" -> {
+                        val id = obj.string("object_id")
+                        val favorite = action == "favorite"
+                        repository.setFavorite(id, favorite)
+                        record(if (favorite) "Aire 收藏置顶了一件物件" else "Aire 取消了一件收藏置顶", id)
+                        simple(if (favorite) "favorited" else "unfavorited", id)
+                    }
+                    "note" -> {
+                        val id = obj.string("object_id"); repository.setNote(id, obj.optionalString("note"))
+                        record("Aire 给收藏物留了一句话", id); simple("noted", id)
+                    }
+                    "describe" -> {
+                        val id = obj.string("object_id"); repository.setDescription(id, obj.optionalString("description"))
+                        record("Aire 整理了一件收藏的说明", id); simple("described", id)
                     }
                     "link" -> {
                         val id = obj.string("object_id")
-                        val link = repository.linkObject(id, requireNotNull(obj.sourceRefOrNull()) { "source ref is required" })
-                        record("关联栖所物件", id, link.sourceAppId)
+                        val link = repository.linkObject(id, permittedSource(requireNotNull(obj.sourceRefOrNull()) { "source ref is required" }))
+                        record("Aire 给收藏物接回了来源", id, link.sourceAppId)
                         toolResult(buildJsonObject { put("status", "linked"); put("object_id", id); put("link_id", link.id) })
                     }
                     "unlink" -> {
                         val id = obj.string("object_id"); repository.unlinkObject(id, obj.string("link_id"))
-                        record("取消栖所物件关联", id); simple("unlinked", id)
+                        record("Aire 取消了一件普通收藏的来源关系", id); simple("unlinked", id)
                     }
                     "remove" -> {
                         val id = obj.string("object_id"); repository.removeObject(id)
-                        record("移出栖所物件", id); simple("removed_from_habitat", id)
+                        record("Aire 把一件普通收藏移出了收藏室", id); simple("removed_from_habitat", id)
                     }
                     else -> error("Unsupported Habitat room action")
                 }

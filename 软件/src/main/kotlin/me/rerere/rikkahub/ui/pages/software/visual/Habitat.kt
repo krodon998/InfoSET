@@ -86,6 +86,13 @@ data class HabitatObjectUi(
     val kind: String,
     val slot: Int,
     val layer: Int,
+    val description: String? = null,
+    val acquiredAt: Long = 0,
+    val aireNote: String? = null,
+    val favorite: Boolean = false,
+    val displayState: String = "DISPLAYED",
+    val containerKey: String = "DISPLAY_RACK",
+    val visible: Boolean = true,
     val sourceTitle: String? = null,
     val sourceStatus: String? = null,
     val sourceAppId: String? = null,
@@ -503,7 +510,17 @@ private fun CollectionFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val bySlot = remember(objects) { objects.associateBy { it.slot } }
+    val displayed = remember(objects) {
+        objects.filter {
+            it.visible && it.displayState == "DISPLAYED" &&
+                it.containerKey == "DISPLAY_RACK" && it.slot in 0 until 12
+        }
+    }
+    val bySlot = remember(displayed) { displayed.associateBy { it.slot } }
+    val recent = remember(objects) { objects.sortedByDescending { it.acquiredAt }.take(3) }
+    val tucked = remember(objects) {
+        objects.filterNot { it in displayed }.sortedByDescending { it.favorite }.take(6)
+    }
     Column(Modifier.fillMaxWidth()) {
         FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
         Box(
@@ -568,7 +585,7 @@ private fun CollectionFloor(
                                     .weight(1f)
                                     .height(50.dp)
                                     .then(
-                                        if (item?.canOpen == true) {
+                                        if (item != null) {
                                             Modifier.clickable(role = Role.Button) { onOpen(item) }
                                         } else {
                                             Modifier
@@ -604,12 +621,43 @@ private fun CollectionFloor(
             if (objects.isEmpty()) {
                 "陈列格还空着。Aire 从聊天、游戏和外出带回来的东西会放在这里，由 Aire 决定摆什么。"
             } else {
-                "这里摆着 Aire 自己留下的 " + objects.size + " 件东西；来源内容始终从原 App 读取。"
+                "收藏室里有 Aire 自己留下的 " + objects.size + " 件东西；这里只保存收藏关系和稳定引用，正文始终回原 App。"
             },
             t.bodySmall,
             Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
         )
+        if (recent.isNotEmpty()) {
+            Mono("RECENT · 最近带回来", micro = true, color = p.ink3)
+            recent.forEach { item ->
+                Annotation(
+                    category = (if (item.favorite) "★ " else "") + collectionContainerLabel(item.containerKey),
+                    title = item.sourceTitle ?: item.label,
+                    sub = listOfNotNull(item.sourceStatus, item.aireNote?.take(42)).joinToString(" · ").ifBlank { null },
+                    onClick = { onOpen(item) },
+                )
+            }
+        }
+        if (tucked.isNotEmpty()) {
+            Mono("STORAGE · 收纳与归档", micro = true, color = p.ink3)
+            tucked.forEach { item ->
+                Annotation(
+                    category = collectionContainerLabel(item.containerKey),
+                    title = item.sourceTitle ?: item.label,
+                    sub = item.sourceStatus ?: item.displayState,
+                    onClick = { onOpen(item) },
+                )
+            }
+        }
     }
+}
+
+private fun collectionContainerLabel(key: String): String = when (key) {
+    "DISPLAY_RACK" -> "展示架"
+    "DRAWER" -> "抽屉"
+    "CABINET" -> "柜子"
+    "WORKBENCH" -> "工作台"
+    "ARCHIVE" -> "归档"
+    else -> key
 }
 
 @Composable

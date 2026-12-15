@@ -59,6 +59,7 @@ fun HabitatPage(
     val nav = me.rerere.rikkahub.ui.context.LocalNavController.current
     val settings = me.rerere.rikkahub.ui.context.LocalSettings.current
     val scope = rememberCoroutineScope()
+    var selectedObjectId by remember { mutableStateOf<String?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -97,8 +98,7 @@ fun HabitatPage(
 
     val roomObjects = roomRows.mapNotNull { bundle ->
         val placement = bundle.placement ?: return@mapNotNull null
-        if (!placement.visible ||
-            placement.slotIndex !in 0 until me.rerere.rikkahub.data.repository.HABITAT_COLLECTION_SLOTS) {
+        if (bundle.objectRow.id == me.rerere.rikkahub.data.repository.HABITAT_VAULT_OBJECT_ID) {
             return@mapNotNull null
         }
         val link = bundle.links.firstOrNull()
@@ -120,6 +120,13 @@ fun HabitatPage(
             kind = bundle.objectRow.kind,
             slot = placement.slotIndex,
             layer = placement.layer,
+            description = bundle.objectRow.description,
+            acquiredAt = bundle.objectRow.acquiredAt,
+            aireNote = bundle.objectRow.aireNote,
+            favorite = bundle.objectRow.favorite,
+            displayState = bundle.objectRow.displayState,
+            containerKey = placement.containerKey,
+            visible = placement.visible,
             sourceTitle = resolution?.title,
             sourceStatus = status,
             sourceAppId = link?.sourceAppId,
@@ -127,7 +134,13 @@ fun HabitatPage(
             sourceObjectId = link?.sourceObjectId,
             canOpen = resolution?.availability == me.rerere.rikkahub.data.repository.ObjectAvailability.AVAILABLE,
         )
-    }.sortedWith(compareBy({ it.slot }, { it.layer }, { it.id }))
+    }.sortedWith(
+        compareByDescending<me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi> { it.favorite }
+            .thenByDescending { it.acquiredAt }
+            .thenBy { it.containerKey }
+            .thenBy { it.slot }
+    )
+    val selectedObject = roomObjects.firstOrNull { it.id == selectedObjectId }
 
     val activities by remember(home) {
         home.observeActivities(
@@ -215,7 +228,7 @@ fun HabitatPage(
         else -> "运行中 · " + autonomous.heartbeatIntervalMinutes + " 分钟 heartbeat"
     }
 
-    fun openRoomObject(item: me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi) {
+    fun openRoomSource(item: me.rerere.rikkahub.ui.pages.software.visual.HabitatObjectUi) {
         val appId = item.sourceAppId ?: return
         val objectType = item.sourceObjectType ?: return
         val objectId = item.sourceObjectId ?: return
@@ -235,9 +248,7 @@ fun HabitatPage(
                     destination = destination,
                     requestingActorId = me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID,
                 )
-            }.onSuccess { origin ->
-                nav.navigateCrossApp(origin.entity.id)
-            }
+            }.onSuccess { origin -> nav.navigateCrossApp(origin.entity.id) }
         }
     }
 
@@ -249,7 +260,7 @@ fun HabitatPage(
             compactObjectLabels = settings.habitatSetting.compactObjectLabels,
             maintenance = maintenance,
             autonomousStatus = autonomousStatus,
-            onOpenObject = ::openRoomObject,
+            onOpenObject = { selectedObjectId = it.id },
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = {
@@ -270,6 +281,117 @@ fun HabitatPage(
             runtime = runtime,
             onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )
+        selectedObject?.let { item ->
+            var noteDraft by remember(item.id, item.aireNote) { mutableStateOf(item.aireNote.orEmpty()) }
+            me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+                onDismissRequest = { selectedObjectId = null },
+                title = { Text((if (item.favorite) "★ " else "") + item.label) },
+                text = {
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        IText(
+                            item.kind + " · " + when (item.containerKey) {
+                                "DISPLAY_RACK" -> "展示架"
+                                "DRAWER" -> "抽屉"
+                                "CABINET" -> "柜子"
+                                "WORKBENCH" -> "工作台"
+                                "ARCHIVE" -> "归档"
+                                else -> item.containerKey
+                            },
+                            Infoset.type.bodySmall,
+                        )
+                        item.description?.let { IText(it, Infoset.type.bodySmall) }
+                        item.sourceStatus?.let {
+                            IText("来源 · " + it, Infoset.type.bodySmall, color = Infoset.palette.ink2)
+                        }
+                        OutlinedTextField(
+                            value = noteDraft,
+                            onValueChange = { noteDraft = it },
+                            label = { Text("Aire 留言") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2,
+                            maxLines = 4,
+                        )
+                        QuietAction("保存这句话") { scope.launch { room.setNote(item.id, noteDraft) } }
+                        QuietAction(if (item.favorite) "取消置顶收藏" else "置顶收藏") {
+                            scope.launch { room.setFavorite(item.id, !item.favorite) }
+                        }
+                        if (item.containerKey != me.rerere.rikkahub.data.repository.HabitatContainers.DISPLAY_RACK ||
+                            item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.DISPLAYED ||
+                            !item.visible
+                        ) {
+                            QuietAction("摆到展示架") {
+                                scope.launch {
+                                    room.setCollectionState(
+                                        item.id,
+                                        me.rerere.rikkahub.data.repository.HabitatContainers.DISPLAY_RACK,
+                                        me.rerere.rikkahub.data.repository.HabitatDisplayStates.DISPLAYED,
+                                        true,
+                                    )
+                                }
+                            }
+                        }
+                        QuietAction("收进抽屉") {
+                            scope.launch {
+                                room.setCollectionState(
+                                    item.id,
+                                    me.rerere.rikkahub.data.repository.HabitatContainers.DRAWER,
+                                    me.rerere.rikkahub.data.repository.HabitatDisplayStates.STORED,
+                                    false,
+                                )
+                            }
+                        }
+                        QuietAction("收进柜子") {
+                            scope.launch {
+                                room.setCollectionState(
+                                    item.id,
+                                    me.rerere.rikkahub.data.repository.HabitatContainers.CABINET,
+                                    me.rerere.rikkahub.data.repository.HabitatDisplayStates.STORED,
+                                    false,
+                                )
+                            }
+                        }
+                        QuietAction("放到工作台") {
+                            scope.launch {
+                                room.setCollectionState(
+                                    item.id,
+                                    me.rerere.rikkahub.data.repository.HabitatContainers.WORKBENCH,
+                                    me.rerere.rikkahub.data.repository.HabitatDisplayStates.DISPLAYED,
+                                    true,
+                                )
+                            }
+                        }
+                        if (item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.ARCHIVED) {
+                            QuietAction("归档这件收藏") {
+                                scope.launch {
+                                    room.setCollectionState(
+                                        item.id,
+                                        me.rerere.rikkahub.data.repository.HabitatContainers.ARCHIVE,
+                                        me.rerere.rikkahub.data.repository.HabitatDisplayStates.ARCHIVED,
+                                        false,
+                                    )
+                                }
+                            }
+                        }
+                        if (item.canOpen) {
+                            QuietAction("回到原对象") {
+                                selectedObjectId = null
+                                openRoomSource(item)
+                            }
+                        }
+                        QuietAction("移出收藏室") {
+                            scope.launch {
+                                room.removeObject(item.id)
+                                selectedObjectId = null
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { selectedObjectId = null }) { Text("收好") } },
+            )
+        }
         if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
     }
 }

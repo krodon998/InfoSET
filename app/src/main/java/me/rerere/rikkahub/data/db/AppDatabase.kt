@@ -105,7 +105,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 56
+const val APP_DATABASE_VERSION = 57
 
 @Database(
     entities = [

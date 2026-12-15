@@ -28,6 +28,11 @@ data class HabitatRoomObjectEntity(
     @ColumnInfo("owner_actor_id") val ownerActorId: String,
     val kind: String,
     val label: String,
+    val description: String? = null,
+    @ColumnInfo(name = "acquired_at", defaultValue = "0") val acquiredAt: Long = 0,
+    @ColumnInfo("aire_note") val aireNote: String? = null,
+    @ColumnInfo(name = "favorite", defaultValue = "0") val favorite: Boolean = false,
+    @ColumnInfo(name = "display_state", defaultValue = "'DISPLAYED'") val displayState: String = "DISPLAYED",
     @ColumnInfo("created_at") val createdAt: Long,
     @ColumnInfo("updated_at") val updatedAt: Long,
 )
@@ -49,7 +54,7 @@ data class HabitatRoomObjectEntity(
         ),
     ],
     indices = [
-        Index(value = ["layout_id", "slot_index"], unique = true),
+        Index(value = ["layout_id", "container_key", "slot_index"], unique = true),
         Index(value = ["object_id"], unique = true),
     ],
 )
@@ -57,6 +62,7 @@ data class HabitatRoomPlacementEntity(
     @PrimaryKey val id: String,
     @ColumnInfo("layout_id") val layoutId: String,
     @ColumnInfo("object_id") val objectId: String,
+    @ColumnInfo(name = "container_key", defaultValue = "'DISPLAY_RACK'") val containerKey: String = "DISPLAY_RACK",
     @ColumnInfo("slot_index") val slotIndex: Int,
     val layer: Int = 0,
     val visible: Boolean = true,
