@@ -54,6 +54,35 @@ class SoftwareVisualSettingsTest {
         }
     }
 
+    @Test
+    fun armillaryTitleTogglesTheInstrumentInPlace() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use {
+            fun click(matcher: SemanticsMatcher) {
+                waitFor(matcher)
+                compose.onNode(matcher).performClick()
+            }
+            click(hasText("打开 Infoset 软件"))
+            click(hasTestTag("software.axis.armillary"))
+            val instrument = hasTestTag("software.armillary.instrument")
+            val title = hasTestTag("software.armillary.title") and hasText("万象") and hasClickAction()
+            val compact = instrument and androidx.compose.ui.test.hasStateDescription("同心圆")
+            val separated = instrument and androidx.compose.ui.test.hasStateDescription("分离圆环")
+            waitFor(instrument)
+            val initiallyCompact = compose.onAllNodes(compact).fetchSemanticsNodes().isNotEmpty()
+            repeat(2) { turn ->
+                waitFor(hasContentDescription("万象节点"), visible = false)
+                waitFor(hasText("万象") and hasAnyAncestor(instrument), visible = false)
+                click(title)
+                waitFor(if (initiallyCompact == (turn == 0)) separated else compact)
+            }
+            click(hasTestTag("software.armillary.searchToggle"))
+            waitFor(hasTestTag("software.armillary.search"))
+        }
+    }
+
     @Test fun settingsOne() = walkCatalog(0)
 
     @Test fun statusBarFollowsAppearanceAndForegroundRoute() {

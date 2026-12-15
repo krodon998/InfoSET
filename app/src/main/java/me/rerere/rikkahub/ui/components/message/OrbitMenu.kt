@@ -177,10 +177,7 @@ internal fun OrbitInteraction(
             if (drag == null && contact?.moved != true) kotlinx.coroutines.delay(110)
             burst.animateTo(
                 1f,
-                tween(
-                    if (effect == OrbitEffect.Remove) 440 else 310,
-                    easing = CubicBezierEasing(.53f, .08f, .78f, .68f),
-                ),
+                tween(if (effect == OrbitEffect.Remove) 590 else 510, easing = LinearEasing),
             )
         }
         val action = pending.firstOrNull { it.effect == effect }
@@ -298,7 +295,9 @@ private fun OrbitAction.shortName() =
         else -> label
     }
 
-/** The same optical surface is used by the inline gesture layer and the device-independent preview. */
+/**
+ * The same optical surface is used by the inline gesture layer and the device-independent preview.
+ */
 @Composable
 internal fun BoxScope.OrbitSelectionSurface(
     items: List<OrbitAction>,
@@ -342,15 +341,31 @@ internal fun BoxScope.OrbitSelectionSurface(
             if (still) snap() else InfosetMotion.press(),
             label = "Refraction y",
         )
+    val stage = remember(field, pole, density.density) { field.aperture(pole, density.density) }
     val focusAt =
         remember(field, target, density.density) {
-            target?.let { field.focus(it, density.density) }
+            target?.let { field.focus(it, density.density, stage) }
         }
     Canvas(Modifier.fillMaxSize()) {
         val u = opening.value.coerceIn(0f, 1f)
         val exit = burst.value.coerceIn(0f, 1f)
         val a = u * (1f - exit)
         drawRect(paper, alpha = (if (still) .47f else .35f) * a)
+        if (stage != null) {
+            val slot = target?.let { field.slots[it] }
+            drawCelestial(
+                stage,
+                pulls,
+                target?.let { items[it].effect },
+                slot,
+                Offset(aimX.value, aimY.value),
+                clock.value,
+                u,
+                exit,
+                still,
+                night,
+            )
+        }
         field.bubble?.let { rect ->
             val shape =
                 Path().apply {
@@ -417,26 +432,37 @@ internal fun BoxScope.OrbitSelectionSurface(
                 )
                 .coerceAtLeast(44.dp)
         val hit = maxOf(48.dp, diameter)
+        // Include the whole cast shadow in the fading layer. Keep the padding outside
+        // clickable so neither the touch area nor the accessibility bounds move.
+        val gutter =
+            with(density) {
+                ((minOf(field.width, field.height).toDp() - hit) * .5f).coerceIn(0.dp, 22.dp)
+            }
+        val layerSize = hit + gutter * 2
         val pen = if (action.effect == OrbitEffect.Remove) danger else ink
         val shimmer = if (action.effect == OrbitEffect.Remove) danger else tint
         Box(
             modifier =
                 Modifier.absoluteOffset {
                         IntOffset(
-                            (at.x - hit.toPx() * .5f).roundToInt(),
-                            (at.y - hit.toPx() * .5f).roundToInt(),
+                            (at.x - layerSize.toPx() * .5f).roundToInt(),
+                            (at.y - layerSize.toPx() * .5f).roundToInt(),
                         )
                     }
-                    .size(hit)
+                    .size(layerSize)
                     .zIndex(if (focus) 1f else 0f)
                     .graphicsLayer {
-                        compositingStrategy =
-                            androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val pressure = scale.value.coerceIn(0f, 1f)
                         val show =
                             if (still) 1f
                             else window(opening.value, index * .019f, .82f + index * .019f)
                         val exit = burst.value.coerceIn(0f, 1f)
+                        // Fade the assembled optic, not its separate backdrop samples. Otherwise
+                        // a second copy of the original text becomes visible on the way out.
+                        compositingStrategy =
+                            if (exit > 0f || closing)
+                                androidx.compose.ui.graphics.CompositingStrategy.Auto
+                            else androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
                         val phase = clock.value * 1.45f + index * 2.4f
                         val curl = sin((1f - show) * 3.14159f) * (if (closing) .14f else .215f)
                         val pointer = Offset(aimX.value, aimY.value)
@@ -454,12 +480,14 @@ internal fun BoxScope.OrbitSelectionSurface(
                             Offset(cos(phase), sin(phase * .71f)) *
                                 (1.9.dp.toPx() * (1f - pressure))
                         val move = if (still) Offset.Zero else force + idle
-                        val fall = (1f - show) + exit * exit * (if (focus) .64f else .83f)
+                        // Keep the selected lens in place until its star arrives.
+                        val release = if (focus) window(exit, .74f, 1f) else window(exit, 0f, .61f)
+                        val fall = (1f - show) + if (focus) 0f else release * release * .38f
                         translationX = (pole.x - at.x) * fall + (at.y - pole.y) * curl + move.x
                         translationY = (pole.y - at.y) * fall - (at.x - pole.x) * curl + move.y
-                        alpha = show * (1f - exit) * (if (target != null && !focus) .89f else 1f)
+                        alpha = show * (1f - release) * (if (target != null && !focus) .89f else 1f)
                         val zoom = 1f + .235f * pressure - .065f * wake * (1f - pressure)
-                        scaleX = (.26f + .74f * show) * zoom * (1f - .45f * exit)
+                        scaleX = (.26f + .74f * show) * zoom * (1f - .57f * release)
                         scaleY = scaleX
                         if (!still) {
                             rotationX = -move.y / this.density * 1.3f
@@ -467,6 +495,7 @@ internal fun BoxScope.OrbitSelectionSurface(
                             cameraDistance = 10f * this.density
                         }
                     }
+                    .padding(gutter)
                     .testTag("chat.orbit." + action.effect.name)
                     .clickable(role = Role.Button, onClickLabel = action.label) { choose(index) },
             contentAlignment = Alignment.Center,

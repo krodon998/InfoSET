@@ -34,9 +34,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -134,8 +134,9 @@ import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.ai.ChatInput
 import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
 import me.rerere.rikkahub.ui.components.ai.CompressionShortcut
-import me.rerere.rikkahub.ui.components.ai.CompressionStage
 import me.rerere.rikkahub.ui.components.ai.CompressionTimeline
+import me.rerere.rikkahub.ui.components.ai.GravityField
+import me.rerere.rikkahub.ui.components.ai.gravity
 import me.rerere.rikkahub.ui.components.ai.CompressionWindow
 import me.rerere.rikkahub.ui.components.ai.FilesPicker
 import me.rerere.rikkahub.ui.components.ai.SearchMode
@@ -175,6 +176,8 @@ fun ChatPage(
     partId: Uuid? = null,
     momentOrigin: Uuid? = null,
     onMomentOriginHandled: () -> Unit = {},
+    pendingMomentIds: List<String> = emptyList(),
+    onMomentsAttached: () -> Unit = {},
     pagedTimeline: Boolean = false,
     branchOffset: Int? = null,
     requestToken: String? = null,
@@ -215,6 +218,13 @@ fun ChatPage(
     val view = LocalView.current
     val inputState = remember(vm) {
         branchDrafts.enter(id, vm.inputState).also { vm.inputState = it }
+    }
+
+    LaunchedEffect(inputState, pendingMomentIds) {
+        if (pendingMomentIds.isNotEmpty()) {
+            pendingMomentIds.forEach(inputState::attachMoment)
+            onMomentsAttached()
+        }
     }
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
@@ -729,13 +739,19 @@ private fun ChatPageContent(
     var showFilesSheet by remember { mutableStateOf(false) }
     val canCompress = assistant.contextMessageLimit <= 0 && LocalChatBranchUi.current.archivedInto == null
     var compressionOpen by remember(conversation.id, canCompress) { mutableStateOf(false) }
+    val composerWidth = remember { mutableStateOf(0) }
+    val compressionEvent by vm.compressionFlow.collectAsStateWithLifecycle()
+    val compressingNow = compressionEvent?.let { it.success == null } == true
+    LaunchedEffect(compressingNow) {
+        if (compressingNow) compressionOpen = false
+    }
     val used = remember(conversation.messageNodes, currentChatModel?.contextLength, canCompress) {
         val length = currentChatModel?.contextLength?.takeIf { it > 0 }
         if (canCompress && length != null) conversation.lastContextTokens()?.toFloat()?.div(length) else null
     }
     fun setCompression(open: Boolean) {
         leaveComposer()
-        compressionOpen = canCompress && open
+        compressionOpen = canCompress && !compressingNow && open
     }
     BackHandler(enabled = compressionOpen && !showFilesSheet) { setCompression(false) }
     var showStickersSheet by remember { mutableStateOf(false) }
@@ -834,7 +850,8 @@ private fun ChatPageContent(
         } else {
             null
         }
-        val background = Modifier.hazeSource(hazeState)
+        val field = remember(conversation.id) { GravityField() }
+        val background = Modifier.gravity(field).hazeSource(hazeState)
         AssistantBackground(
             setting = setting,
             modifier = if (bubbleSource == null) background else background.hazeSource(bubbleSource),
@@ -853,13 +870,13 @@ private fun ChatPageContent(
         fun submitInput(send: () -> kotlinx.coroutines.Deferred<Boolean>) {
             if (savingInput) return
             val before = inputState.getContents()
-            val refs = listOfNotNull(inputState.replyReference)
+            val refs = inputState.outgoingAnnotations()
             val receipt = send()
             savingInput = true
             scope.launch {
                 try {
                     if (receipt.await() && !inputState.isEditing() &&
-                        inputState.getContents() == before && listOfNotNull(inputState.replyReference) == refs
+                        inputState.getContents() == before && inputState.outgoingAnnotations() == refs
                     ) {
                         inputState.clearInput()
                     }
@@ -877,6 +894,7 @@ private fun ChatPageContent(
                     assistant = assistant,
                     hazeState = hazeState,
                     showCapsuleBackground = listScrolledUnderTopBar,
+                    compressing = compressingNow,
                     compressionShortcut = {
                         if (canCompress) CompressionShortcut(used, compressionOpen) { setCompression(!compressionOpen) }
                     },
@@ -926,6 +944,7 @@ private fun ChatPageContent(
                     } else {
                         CompositionLocalProvider(LocalBubbleMotion provides arrivals) {
                             ChatInput(
+                                onComposerWidth = { composerWidth.value = it },
                                 onStartVoiceMode = onStartVoiceMode,
                                 voiceState = voiceState,
                                 onStopVoiceMode = vm.voiceSession::stop,
@@ -990,11 +1009,11 @@ private fun ChatPageContent(
                                             vm.interruptAndSend(
                                                 loadingJob, pending?.id,
                                                 outgoing(),
-                                                listOfNotNull(inputState.replyReference),
+                                                inputState.outgoingAnnotations(),
                                             )
                                         } else {
                                             // Approval completed between pointer down and up. Deliver without cancelling a successor.
-                                            vm.handleMessageSend(outgoing(), listOfNotNull(inputState.replyReference))
+                                            vm.handleMessageSend(outgoing(), inputState.outgoingAnnotations())
                                         }
                                     }
                                     chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
@@ -1019,7 +1038,7 @@ private fun ChatPageContent(
                                         submitInput {
                                             vm.handleMessageSend(
                                                 content = outgoing(queued = queued),
-                                                annotations = listOfNotNull(inputState.replyReference),
+                                                annotations = inputState.outgoingAnnotations(),
                                             )
                                         }
                                         if (!queued && !chatListState.isScrollInProgress) {
@@ -1043,7 +1062,7 @@ private fun ChatPageContent(
                                         submitInput {
                                             vm.handleMessageSend(
                                                 content = outgoing(),
-                                                annotations = listOfNotNull(inputState.replyReference),
+                                                annotations = inputState.outgoingAnnotations(),
                                                 answer = false,
                                             )
                                         }
@@ -1076,27 +1095,25 @@ private fun ChatPageContent(
                 LocalBubbleBackdrop provides bubbleSource,
                 LocalChatQuestionnaireHandler provides questionnaireHandler,
             ) {
+                val range = remember(conversation.messageNodes) {
+                    lazy(LazyThreadSafetyMode.NONE) { compressionRange(conversation) }
+                }
                 CompressionTimeline(
+                    field = field,
                     visible = compressionOpen,
                     insets = innerPadding,
-                    controls = { slot ->
-                        val range = remember(conversation.messageNodes) {
-                            lazy(LazyThreadSafetyMode.NONE) { compressionRange(conversation) }
+                    event = compressionEvent,
+                    reduceMotion = systemReducedMotion(),
+                    composerWidth = composerWidth.value,
+                    usage = used,
+                    window = { range.value },
+                    busy = loadingJob != null,
+                    onDismiss = { setCompression(false) },
+                    onConfirm = { prompt, keep ->
+                        if (compressionOpen && loadingJob == null) {
+                            setCompression(false)
+                            vm.handleCompressContext(prompt, keep)
                         }
-                        CompressionStage(
-                            visible = compressionOpen,
-                            usage = used,
-                            window = { range.value },
-                            busy = loadingJob != null,
-                            modifier = slot,
-                            onDismiss = { setCompression(false) },
-                            onConfirm = { prompt, keep ->
-                                if (compressionOpen && loadingJob == null) {
-                                    setCompression(false)
-                                    vm.handleCompressContext(prompt, keep)
-                                }
-                            },
-                        )
                     },
                 ) { timelineInsets ->
                     ChatList(
@@ -1417,6 +1434,7 @@ private fun TopBar(
     hazeState: HazeState,
     showCapsuleBackground: Boolean,
     compressionShortcut: @Composable () -> Unit,
+    compressing: Boolean,
     loading: Boolean,
     processingStatus: String?,
     activeRequestModel: ActiveChatRequestModel?,
@@ -1489,6 +1507,7 @@ private fun TopBar(
                         .joinToString(" · ")
                 }
                 val status = when {
+                    compressing -> "正在压缩历史"
                     LocalSoftwareSurface.current -> (aireMood ?: if (aireMoment == null) "查看此刻状态" else "此刻") +
                         if (aireMoment == null) "" else " …"
                     running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"

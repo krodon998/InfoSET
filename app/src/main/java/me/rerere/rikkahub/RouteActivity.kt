@@ -125,6 +125,7 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantMemoryPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
+import me.rerere.rikkahub.ui.pages.chat.ChatBranchDrafts
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
 import me.rerere.rikkahub.ui.floating.FloatingApproval
 import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
@@ -501,6 +502,35 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        val narrationDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
+            viewModelStoreOwner = this@RouteActivity,
+        )
+        var pendingMomentIds by remember(inSet, settings.assistantId) {
+            mutableStateOf(emptyList<String>())
+        }
+        fun returnToNarration(postId: String? = null) {
+            if (!inSet || backStack !== stacks[axis] ||
+                settingsStore.settingsFlow.value.assistantId != settings.assistantId
+            ) return
+            val source = backStack.lastOrNull()
+            if (postId != null) {
+                if (source !is Screen.SoftwareMoment || source.postId != postId || postId.isBlank()) return
+                if (postId !in pendingMomentIds) pendingMomentIds = pendingMomentIds + postId
+            } else if (source != Screen.SetMoments) return
+            val chatStack = stacks.getValue(SetAxis.CHAT)
+            val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
+            focusMomentChat(
+                home = shellStack,
+                origin = backStack,
+                chat = chatStack,
+                primaryId = readStringPreference("infoset.primaryConversationIdV2.${settings.assistantId}"),
+            )
+            if (previous != null && previous != chatStack.lastOrNull()) {
+                narrationDrafts.keepDisplacedDraft(previous.id)
+            }
+            axisOrigin = null
+            axis = SetAxis.CHAT
+        }
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
             while (chatStack.size > 2) chatStack.removeLastOrNull()
@@ -885,10 +915,7 @@ class RouteActivity : ComponentActivity() {
                                                 Screen.SoftwareMoment(id, source)
                                             )
                                         },
-                                        onOpenChat = {
-                                            axisOrigin = axis
-                                            axis = SetAxis.CHAT
-                                        },
+                                        onOpenChat = { returnToNarration() },
                                         onOpenHabitat = { backStack.add(Screen.Habitat) },
                                         onOpenMailbox = { backStack.add(Screen.Mailbox) },
                                     )
@@ -907,6 +934,7 @@ class RouteActivity : ComponentActivity() {
                                         postId = key.postId,
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                        onShareToChat = if (inSet) ({ returnToNarration(key.postId) }) else null,
                                         onOpenTask = { id -> backStack.add(Screen.TaskSource(key.postId, id)) },
                                         source = key.source,
                                         backLabel = when (key.source) {
@@ -1010,6 +1038,10 @@ class RouteActivity : ComponentActivity() {
                                 } else {
                                     null
                                 }
+                                val shares = pendingMomentIds.takeIf {
+                                    axis == SetAxis.CHAT && key.unifiedTimeline &&
+                                        backStack.size == 2 && backStack.lastOrNull() == key
+                                }.orEmpty()
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
@@ -1028,9 +1060,14 @@ class RouteActivity : ComponentActivity() {
                                             )
                                         },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        pendingMomentIds = shares,
+                                        onMomentsAttached = {
+                                            originMessage = null
+                                            pendingMomentIds = pendingMomentIds - shares.toSet()
+                                        },
                                         onMomentOriginHandled = { originMessage = null },
                                         momentOrigin = originMessage?.takeIf {
-                                            backStack.lastOrNull() == key
+                                            shares.isEmpty() && backStack.lastOrNull() == key
                                         }?.let {
                                             Uuid.parse(
                                                 it

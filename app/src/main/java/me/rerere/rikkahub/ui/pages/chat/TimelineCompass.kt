@@ -9,29 +9,60 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.pages.software.visual.*
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
+
+// The appearance switch and a pure-black chat surface can change independently of the
+// software palette. Resolve the entire floating control against the current chat.
+internal fun jumpPalette(darkMode: Boolean, surface: Color): InfosetPalette =
+    if (darkMode || surface.luminance() < .4f) NightPalette else DayPalette
+
+@Composable
+internal fun chatJumpPalette() = jumpPalette(LocalDarkMode.current, MaterialTheme.colorScheme.surface)
+
+internal val InfosetPalette.jumpTint get() = if (night) .91f else .84f
+
+// Keep a custom Material surface if the arrows stay readable even over a contrasting bubble.
+internal fun InfosetPalette.jumpButton(elevated: Color): Color {
+    val button = elevated.copy(alpha = jumpTint)
+    val worst = button.compositeOver(if (night) Color.White else Color.Black).luminance() + .05f
+    val foreground = ink.luminance() + .05f
+    val ratio = if (night) foreground / worst else worst / foreground
+    return if (ratio >= 4.5f) button else sheet.copy(alpha = jumpTint)
+}
+
+internal fun InfosetPalette.jumpArrow(available: Boolean): Color =
+    when {
+        !available -> ink.copy(alpha = .56f)
+        night -> lerp(accent, ink, .45f)
+        else -> lerp(accent, ink, .18f)
+    }
 
 @Composable
 internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: LazyListState) {
-    val p = Infoset.palette
+    val p = chatJumpPalette()
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     val scope = rememberCoroutineScope()
     val specs = if (still) snap<Float>() else tween<Float>(165)
@@ -41,7 +72,7 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
         enter = fadeIn(specs) + scaleIn(specs, initialScale = .91f),
         exit = fadeOut(specs) + scaleOut(specs, targetScale = .94f),
     ) {
-        Column(Modifier.hairlineGlass(CircleShape, p, .84f, 5.dp).padding(vertical = 3.dp)) {
+        Column(Modifier.hairlineGlass(CircleShape, p, p.jumpTint, 5.dp).padding(vertical = 3.dp)) {
             listOf("最上方", "最下方").forEachIndexed { i, label ->
                 val press = remember { MutableInteractionSource() }
                 val dir = if (i == 0) -1f else 1f
@@ -56,15 +87,15 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Canvas(Modifier.size(36.dp).pressSink(press)) {
-                        val ink = if (!available) p.ink3 else p.accent
+                    Canvas(Modifier.size(36.dp).indication(press, GlassPress(still, p.accent))) {
+                        val ink = p.jumpArrow(available)
                         val d = 6.dp.toPx()
-                        drawCircle(ink, alpha = .075f)
+                        drawCircle(ink.copy(alpha = if (available) .075f else .035f))
                         val apex = center + Offset(0f, dir * d * .45f)
                         for (side in listOf(-1f, 1f)) {
                             drawLine(ink, apex, apex + Offset(side * d, -dir * d), 1.55.dp.toPx(), StrokeCap.Round)
                         }
-                        fourStar(center + Offset(0f, dir * d * 1.5f), 3.dp.toPx(), p.gold)
+                        fourStar(center + Offset(0f, dir * d * 1.5f), 3.dp.toPx(), if (available) p.gold else ink)
                     }
                 }
             }

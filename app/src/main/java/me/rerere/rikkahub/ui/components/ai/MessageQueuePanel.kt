@@ -1,9 +1,5 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.material3.IconButton
-import me.rerere.hugeicons.stroke.Edit01
-import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.ArrowUp02
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +11,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,13 +30,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Clock01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.service.InboxState
@@ -45,9 +49,23 @@ import me.rerere.rikkahub.service.QueuedMessage
 import me.rerere.rikkahub.service.QueuedNotice
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
-import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
+import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.uuid.Uuid
+
+// The composer may be hosted outside SoftwareVisualHost. Resolve the glass and all
+// of its content together, even when the ambient software palette is still day.
+internal class QueueGlass(darkMode: Boolean, surface: Color) {
+    val palette: InfosetPalette = if (darkMode || surface.luminance() < .4f) NightPalette else DayPalette
+    val tint = if (palette.night) .91f else .88f
+    val body = palette.ink
+    val label = body.copy(alpha = .75f)
+    val action = lerp(palette.accent, body, if (palette.night) .32f else .12f)
+    val disabled = body.copy(alpha = .52f)
+}
 
 @Composable
 internal fun MessageQueuePanel(
@@ -67,17 +85,32 @@ internal fun MessageQueuePanel(
         showQueue = pending
     }
     if (pending && (!paper || state.paused || showQueue)) {
+        val scheme = MaterialTheme.colorScheme
+        val glass = if (paper) QueueGlass(LocalDarkMode.current, scheme.surface) else null
+        val body = glass?.body ?: scheme.onSurface
+        val label = glass?.label ?: scheme.onSurfaceVariant
+        val action = glass?.action ?: scheme.primary
+        val icons = IconButtonDefaults.iconButtonColors(
+            contentColor = body,
+            disabledContentColor = glass?.disabled ?: body.copy(alpha = .38f),
+        )
+        val send = IconButtonDefaults.iconButtonColors(
+            contentColor = action,
+            disabledContentColor = icons.disabledContentColor,
+        )
+        val buttons = ButtonDefaults.textButtonColors(contentColor = action)
         Surface(
             shape = RoundedCornerShape(26.dp),
-            color = if (paper) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+            color = if (glass != null) Color.Transparent else scheme.surfaceContainer,
+            contentColor = body,
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
-                    if (paper) {
+                    if (glass != null) {
                         Modifier.hairlineGlass(
                             RoundedCornerShape(26.dp),
-                            Infoset.palette,
-                            .82f,
+                            glass.palette,
+                            glass.tint,
                             5.dp
                         )
                     } else {
@@ -93,7 +126,7 @@ internal fun MessageQueuePanel(
                             HugeIcons.Clock01,
                             null,
                             Modifier.padding(end = 8.dp).size(18.dp),
-                            tint = Infoset.palette.accent
+                            tint = action
                         )
                     }
                     Text(
@@ -106,13 +139,13 @@ internal fun MessageQueuePanel(
                             state.items.size,
                         ),
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = label,
                         modifier = Modifier
                             .weight(1f)
                             .padding(vertical = 8.dp),
                     )
                     if (state.paused) {
-                        TextButton(onClick = onResume) { Text(stringResource(R.string.chat_page_queue_resume)) }
+                        TextButton(onClick = onResume, colors = buttons) { Text(stringResource(R.string.chat_page_queue_resume)) }
                     }
                 }
                 LazyColumn(modifier = Modifier.heightIn(max = 180.dp)) {
@@ -130,16 +163,17 @@ internal fun MessageQueuePanel(
                                     imageVector = HugeIcons.Notification01,
                                     contentDescription = null,
                                     modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = label,
                                 )
                                 Text(
                                     text = item.notice.title,
                                     modifier = Modifier.weight(1f),
+                                    color = body,
                                     style = MaterialTheme.typography.bodySmall,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                TextButton(onClick = { onRemove(item.id) }) {
+                                TextButton(onClick = { onRemove(item.id) }, colors = buttons) {
                                     Text(stringResource(R.string.chat_page_queue_remove))
                                 }
                             }
@@ -168,18 +202,21 @@ internal fun MessageQueuePanel(
                                     }
                                 },
                                 modifier = Modifier.weight(1f),
+                                color = body,
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            IconButton(onClick = { editing = onBeginEdit(message.id) }, enabled = !message.isEditing) {
+                            IconButton(onClick = { editing = onBeginEdit(message.id) }, enabled = !message.isEditing, colors = icons) {
                                 Icon(HugeIcons.Edit01, "编辑待发送消息")
                             }
-                            IconButton(onClick = { onRemove(message.id) }, enabled = !message.isEditing) {
+                            IconButton(onClick = { onRemove(message.id) }, enabled = !message.isEditing, colors = icons) {
                                 Icon(HugeIcons.Delete01, "移出队列")
                             }
-                            if (onDispatch != null && (!message.immediate || state.paused)) IconButton(onClick = { onDispatch(message.id) }, enabled = !message.isEditing) {
-                                Icon(HugeIcons.ArrowUp02, "立即插话发送")
+                            if (onDispatch != null && (!message.immediate || state.paused)) {
+                                IconButton(onClick = { onDispatch(message.id) }, enabled = !message.isEditing, colors = send) {
+                                    Icon(HugeIcons.ArrowUp02, "立即插话发送")
+                                }
                             }
                         }
                     }

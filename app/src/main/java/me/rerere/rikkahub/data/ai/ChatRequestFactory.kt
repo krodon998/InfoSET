@@ -42,6 +42,7 @@ import me.rerere.rikkahub.data.ai.transformers.OcrTransformer
 import me.rerere.rikkahub.data.ai.transformers.OutputMessageTransformer
 import me.rerere.rikkahub.data.ai.transformers.PlaceholderTransformer
 import me.rerere.rikkahub.data.ai.transformers.RegexOutputTransformer
+import me.rerere.rikkahub.data.ai.transformers.MomentReferenceTransformer
 import me.rerere.rikkahub.data.ai.transformers.ReplyReferenceTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
@@ -74,6 +75,7 @@ import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -132,6 +134,7 @@ class ChatRequestFactory(
     private val settingsStore: SettingsStore,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
+    dynamicPostRepository: DynamicPostRepository,
 ) {
     private val consumedOnceSlots = ConcurrentHashMap.newKeySet<String>()
     private val projectionTransformers: List<InputMessageTransformer> = listOf(
@@ -140,6 +143,8 @@ class ChatRequestFactory(
         DocumentAsPromptTransformer,
         OcrTransformer,
         templateTransformer,
+        // Keep user-shared post excerpts out of placeholder/template evaluation.
+        MomentReferenceTransformer(dynamicPostRepository),
     )
     private val workspaceContextTransformer = WorkspaceReminderTransformer(workspaceRepository)
     private val archiveRawRecallEngine = ArchiveRawRecallEngine(conversationRepository)

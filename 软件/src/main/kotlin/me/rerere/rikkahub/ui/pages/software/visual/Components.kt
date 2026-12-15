@@ -71,7 +71,13 @@ fun IText(
 
 /** Keep the Chinese name and date/action slots intact before fitting a script signature. */
 @Composable
-internal fun PlateTitle(title: String, signature: String, modifier: Modifier = Modifier, compact: Boolean = false) {
+internal fun PlateTitle(
+    title: String,
+    signature: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    titleModifier: Modifier = Modifier,
+) {
     val type = Infoset.type
     val scale = Infoset.env.fontScale
     val name = if (compact) type.section else type.heading
@@ -81,7 +87,7 @@ internal fun PlateTitle(title: String, signature: String, modifier: Modifier = M
             (title.length * name.fontSize.value + signature.length * script.fontSize.value * .55f + 16f) * scale
         val fits = maxWidth.value >= measure
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IText(title, name, Modifier.semantics { heading() }, maxLines = 1)
+            IText(title, name, titleModifier.semantics { heading() }, maxLines = 1)
             if (fits) {
                 Spacer(Modifier.width(9.dp))
                 IText(

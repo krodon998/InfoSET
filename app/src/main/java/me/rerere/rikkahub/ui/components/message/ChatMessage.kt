@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.components.ai.inkBounds
+import me.rerere.rikkahub.ui.components.ai.rememberInkSource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
@@ -330,6 +332,7 @@ fun ChatMessage(
             LocalRequestFocus provides selectedFocus,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
         ) {
+            SentMomentShares(message)
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
                 ChatReplyReferenceBlock(reference = reference, onClick = { onOpenReplyReference(reference) })
             }
@@ -794,6 +797,7 @@ private fun MessagePartsBlock(
                                         .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
                                 ) {
                                     ChatBubbleText(
+                                        sourceId = message.id.toString(),
                                         content = part.text.replaceRegexes(
                                             assistant = assistant,
                                             scope = AssistantAffectScope.USER,
@@ -872,6 +876,7 @@ private fun MessagePartsBlock(
                                                     },
                                                 ) {
                                                     ChatBubbleText(
+                                                        sourceId = message.id.toString(),
                                                         content = segment.text.replaceRegexes(
                                                             assistant = assistant,
                                                             scope = AssistantAffectScope.ASSISTANT,
@@ -1025,13 +1030,21 @@ internal fun ChatBubbleText(
     onClickCitation: (String) -> Unit,
     streaming: Boolean = false,
     style: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
+    sourceId: String? = null,
 ) {
+    val native = canDrawNativeBubble(content, streaming)
+    val source = rememberInkSource(sourceId, native)
     // A single trailing space may be the latest token. Keep the same text layout until
     // real Markdown arrives, while still passing the unmodified text to the renderer.
-    if (canDrawNativeBubble(content, streaming)) {
-        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = style)
+    if (native) {
+        Text(
+            text = content,
+            modifier = Modifier.padding(horizontal = 4.dp).inkBounds(source),
+            style = style,
+            onTextLayout = { source?.layout = it },
+        )
     } else {
-        MarkdownBlock(content = content, style = style, streaming = streaming, onClickCitation = onClickCitation)
+        MarkdownBlock(content = content, modifier = Modifier.inkBounds(source), style = style, streaming = streaming, onClickCitation = onClickCitation)
     }
 }
 
@@ -1040,6 +1053,15 @@ internal fun ChatReplyReferenceBlock(
     reference: UIMessageAnnotation.ReplyReference,
     modifier: Modifier = Modifier,
     heading: String = reference.speakerSnapshot,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) = ChatReferenceBlock(heading, reference.previewSnapshot, modifier, onClick, trailing)
+
+@Composable
+internal fun ChatReferenceBlock(
+    heading: String,
+    preview: String,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -1064,7 +1086,7 @@ internal fun ChatReplyReferenceBlock(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = reference.previewSnapshot,
+                text = preview,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = if (trailing != null) 1 else 2,

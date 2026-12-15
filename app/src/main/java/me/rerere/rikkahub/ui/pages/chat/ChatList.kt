@@ -78,7 +78,6 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
-import me.rerere.rikkahub.ui.components.ai.ContextOrbit
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
@@ -409,7 +408,7 @@ private fun ChatListNormal(
         val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
         val waitingForText = motion != null && loading && !compressing && processingStatus.isNullOrBlank() &&
             lastLiveMessage?.role != MessageRole.ASSISTANT
-        val showLoadingRow = loading && (motion == null || compressing ||
+        val showLoadingRow = loading && !compressing && (motion == null ||
             waitingForText || !processingStatus.isNullOrBlank())
         LaunchedEffect(
             settings.displaySetting.enableAutoScroll,
@@ -830,24 +829,8 @@ private fun ChatListNormal(
                     }
                 }
 
-                // 压缩时也用这一行，processingStatus 显示的是压缩中
                 if (showLoadingRow) {
                     item(LoadingIndicatorKey) {
-                        if (compressing) {
-                            Column(
-                                Modifier.widthIn(max = 452.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.28f))
-                                Text(
-                                    text = processingStatus?.takeIf { it.isNotBlank() } ?: "正在压缩历史",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            return@item
-                        }
                         Row(
                             modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
                                 else Modifier.padding(8.dp),

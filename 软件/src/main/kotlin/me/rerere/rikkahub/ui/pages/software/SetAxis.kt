@@ -252,6 +252,16 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 }
                 val store = koinInject<SettingsStore>()
                 val writes = koinInject<AppScope>()
+                fun setExpanded(next: Boolean) {
+                    if (expanded == next) return
+                    chosen = true
+                    expanded = next
+                    writes.launch {
+                        store.update {
+                            it.copy(infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next))
+                        }
+                    }
+                }
                 var query by rememberSaveable { mutableStateOf("") }
                 var searching by rememberSaveable { mutableStateOf(false) }
                 val focusManager = LocalFocusManager.current
@@ -274,7 +284,19 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         )
                     } else {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            PlateTitle(tab.label, "Atlas", Modifier.weight(1f))
+                            val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            PlateTitle(
+                                tab.label, "Atlas", Modifier.weight(1f),
+                                titleModifier = Modifier.testTag("software.armillary.title")
+                                    .pressSink(press)
+                                    .clickable(
+                                        interactionSource = press,
+                                        indication = null,
+                                        enabled = !searching,
+                                        role = Role.Button,
+                                        onClickLabel = if (expanded) "切换到同心圆" else "切换到层级圆",
+                                    ) { setExpanded(!expanded) },
+                            )
                             RoundSearch(
                                 "搜索万象",
                                 Modifier.testTag("software.armillary.searchToggle")
@@ -301,17 +323,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                 } else {
                     Column(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(clearance).padding(bottom = 12.dp)) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            ArmillaryInstrument(expanded, { next ->
-                                chosen = true
-                                expanded = next
-                                writes.launch {
-                                    store.update {
-                                        it.copy(
-                                            infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)
-                                        )
-                                    }
-                                }
-                            }, open, switch) { shakeOpen = true }
+                            ArmillaryInstrument(expanded, ::setExpanded, open, switch) { shakeOpen = true }
                         }
                     }
                 }
@@ -535,7 +547,6 @@ private fun ArmillaryInstrument(
             OrbitNode("书架", 3, -48) { open(Screen.Reading) },
             OrbitNode("摇一摇", 3, 40) { shake() },
             OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
-            OrbitNode("万象", 3, 175) { setExpanded(!expanded) },
         )
         val groups = nodes.groupBy { it.ring }
         val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")

@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.animation.core.animateFloatAsState
@@ -315,6 +318,8 @@ fun MomentComposerFullScreen(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
+    val keyboard = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+    val tail = (bottomInset - keyboard).coerceAtLeast(0.dp)
     val bodyInput = remember { MutableInteractionSource() }
     val bodyFocused by bodyInput.collectIsFocusedAsState()
     val attachmentsOpen = remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -392,7 +397,7 @@ fun MomentComposerFullScreen(
                     translationY=14.dp.toPx()*(1f-opening.value)
                 }
                 .fadingScroll(rememberScrollState())
-                .padding(horizontal = 22.dp, vertical = 12.dp),
+                .padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 12.dp + tail),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             BasicTextField(
@@ -426,7 +431,6 @@ fun MomentComposerFullScreen(
             editorTools()
             if (failed) IText("没有记下，内容还在这里。", t.label.copy(color = p.signal))
         }
-        Spacer(Modifier.height(bottomInset))
     }
 
     if (attachmentsOpen.value) {

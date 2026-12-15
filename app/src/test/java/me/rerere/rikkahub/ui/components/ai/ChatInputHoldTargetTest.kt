@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.aperture
 import me.rerere.rikkahub.ui.components.message.orbitFieldGeometry
 import me.rerere.rikkahub.ui.components.message.focus
 import androidx.compose.ui.geometry.Offset
@@ -218,5 +219,39 @@ class ChatInputHoldTargetTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun planetLeavesBothThePressedTextAndEveryGlassTargetClear() {
+        for (d in listOf(1f, 2.625f, 3.5f)) {
+            val w = 390f * d
+            val h = 780f * d
+            for (y in listOf(.13f, .47f, .8f)) {
+                val pole = Offset(w * .4f, h * y)
+                val rect = androidx.compose.ui.geometry.Rect(16f * d, pole.y - 21f * d, w * .8f, pole.y + 21f * d)
+                val field = orbitFieldGeometry(pole, w, h, d, 10, rect)
+                val sky = requireNotNull(field.aperture(pole, d))
+                assertEquals(sky, field.aperture(pole, d))
+                assertTrue(sky.radius >= 50f * d)
+                assertTrue(sky.center.y + sky.radius < h - 63f * d)
+                assertTrue(sky.center.y - sky.radius > 37f * d)
+                assertTrue(!rect.inflate(sky.radius).contains(sky.center))
+                field.slots.forEachIndexed { index, slot ->
+                    assertTrue((slot - sky.center).getDistance() >= sky.radius + 36f * d)
+                    val label = field.focus(index, d, sky)
+                    assertTrue((label - sky.center).getDistance() > sky.radius + 19f * d)
+                    assertEquals(index, orbitSelection(slot, field.slots, 37f * d))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun fullHeightMessageKeepsItsTextWhenTheSkyCannotFit() {
+        val pole = Offset(150f, 120f)
+        val rect = androidx.compose.ui.geometry.Rect(0f, 0f, 300f, 240f)
+        val field = orbitFieldGeometry(pole, 300f, 240f, 1f, 7, rect)
+        assertNull(field.aperture(pole, 1f))
+        assertEquals(7, field.slots.size)
     }
 }

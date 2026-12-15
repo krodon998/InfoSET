@@ -99,7 +99,7 @@ internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: In
     orbitFieldGeometry(pole, w, h, unit, count).slots
 
 /** Reserve a thumb-free area for the single active label. */
-internal fun OrbitField.focus(index: Int, d: Float): Offset {
+internal fun OrbitField.focus(index: Int, d: Float, sky: OrbitStage? = null): Offset {
     val item = slots[index]
     val mx = min(width * .45f, 56f * d)
     val my = min(height * .24f, 65f * d)
@@ -119,6 +119,8 @@ internal fun OrbitField.focus(index: Int, d: Float): Offset {
                 .toFloat()
         val value =
             overlaps * 6f +
+                (sky?.let { max(0f, (it.radius + 42 * d - (at - it.center).getDistance()) / d) }
+                    ?: 0f) * 9f +
                 max(0f, 35f - (bubble?.distance(at) ?: 35f * d) / d) * 4f +
                 max(0f, 76f - tip.getDistance()) * 8f +
                 tip.getDistance() +
@@ -126,6 +128,39 @@ internal fun OrbitField.focus(index: Int, d: Float): Offset {
         if (value < score) {
             score = value
             best = at
+        }
+    }
+    return best
+}
+
+/** A single stable aperture for this press. Never move the targets to fit the planet. */
+internal data class OrbitStage(val center: Offset, val radius: Float)
+
+internal fun OrbitField.aperture(pole: Offset, d: Float): OrbitStage? {
+    var best: OrbitStage? = null
+    var score = Float.NEGATIVE_INFINITY
+    // A clipped, very long message may occupy the whole screen. Its text takes precedence.
+    // Sample from the centre of the window out rather than tracking the moving thumb.
+    for (y in 1..32) for (x in 1..18) {
+        val p = Offset(width * x / 19, height * y / 33)
+        val room =
+            minOf(
+                min(p.x, width - p.x) - d * 6f,
+                min(p.y - d * 37f, height - p.y - d * 63f),
+                (slots.minOfOrNull { (p - it).getDistance() } ?: width) - 36f * d,
+                (bubble?.distance(p) ?: width) - 9f * d,
+                (p - pole).getDistance() - 47f * d,
+            )
+        val r = min(94f * d, room / 1.17f)
+        if (r < 20f * d) continue
+        val value =
+            r -
+                abs(p.x - width * .5f) * .12f -
+                (p - pole).getDistance() * .07f -
+                max(0f, p.y - pole.y) * .075f
+        if (value > score) {
+            score = value
+            best = OrbitStage(p, r)
         }
     }
     return best

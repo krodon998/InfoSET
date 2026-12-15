@@ -18,6 +18,22 @@ class ChatInputState {
     var editingMessage by mutableStateOf<Uuid?>(null)
     var replyReference by mutableStateOf<UIMessageAnnotation.ReplyReference?>(null)
 
+    var momentIds by mutableStateOf(emptyList<String>())
+        private set
+
+    fun attachMoment(id: String) {
+        if (id.isNotBlank() && id !in momentIds) momentIds = momentIds + id
+    }
+
+    fun removeMoment(id: String) {
+        momentIds = momentIds - id
+    }
+
+    fun outgoingAnnotations(): List<UIMessageAnnotation> = buildList {
+        replyReference?.let { add(it) }
+        if (!isEditing()) momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
+    }
+
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
     var editingReasoning by mutableStateOf<TextFieldState?>(null)
         private set
@@ -26,6 +42,8 @@ class ChatInputState {
     private var inlineParts: List<UIMessagePart> = emptyList()
 
     fun clearInput() {
+        // A share received while editing is for the next new turn, never the old message.
+        if (!isEditing()) momentIds = emptyList()
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
         editingMessage = null
@@ -113,6 +131,11 @@ class ChatInputState {
             }
             return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
+        if (momentIds.isNotEmpty() && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
+            // The inbox rejects empty turns. A short caption keeps a reference-only turn valid
+            // without persisting a second copy of the source post.
+            return listOf(UIMessagePart.Text("分享此刻"))
+        }
         if (inlineParts.isNotEmpty()) {
             val availableInlineParts = inlineParts.filter { it in messageContent }
             val remainingAttachments = messageContent.toMutableList().apply { removeAll(availableInlineParts) }
@@ -133,7 +156,8 @@ class ChatInputState {
         splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent
 
     fun isEmpty(): Boolean {
-        return textContent.text.toString().replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()
+        return (isEditing() || momentIds.isEmpty()) &&
+            textContent.text.toString().replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()
     }
 
     /** Inserts a rich part at the current text cursor while keeping a plain TextFieldState. */

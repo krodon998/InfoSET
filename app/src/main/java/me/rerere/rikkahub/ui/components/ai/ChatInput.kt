@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.ai
 
 import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
 import me.rerere.rikkahub.ui.components.message.captureOrigin
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -143,6 +144,7 @@ import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionItem
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionList
 import me.rerere.rikkahub.ui.components.ai.completion.ChatCompletionProvider
 import me.rerere.rikkahub.ui.components.message.ChatReplyReferenceBlock
+import me.rerere.rikkahub.ui.components.message.PendingMomentShares
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
@@ -194,6 +196,7 @@ fun ChatInput(
     onInterruptSend: (() -> Unit)? = null,
     awaitingApproval: Boolean = false,
     toolControls: @Composable () -> Unit = {},
+    onComposerWidth: (Int) -> Unit = {},
 ) {
     val paper = LocalSoftwareSurface.current
     val containerColor = if (paper) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow
@@ -320,6 +323,7 @@ fun ChatInput(
                 modifier = Modifier
                     .padding(horizontal = safeComposerInset(composerInset.value).dp)
                     .fillMaxWidth()
+                    .onSizeChanged { onComposerWidth(it.width) }
                     .captureOrigin(LocalBubbleMotion.current)
                     .composerLight(paper)
                     .clip(containerShape)
@@ -369,6 +373,7 @@ fun ChatInput(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
+                    PendingMomentShares(state)
                     state.replyReference?.let { reference ->
                         ChatReplyReferenceBlock(
                             reference = reference,

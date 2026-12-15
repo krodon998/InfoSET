@@ -399,9 +399,23 @@ class SoftwareMomentJourneyTest {
             compose.onNodeWithText("收藏").performClick()
             awaitText("已收藏")
             compose.onNodeWithText("评论 1").assertExists()
-            compose.onNodeWithTag("software.discussion").performScrollToKey("comment:c5")
+            val discussion = compose.onNodeWithTag("software.discussion")
+            discussion.performScrollToKey("comment:c5")
+            val controls = compose.onNodeWithTag("software.comment.controls")
+            val editor = compose.onNodeWithTag("software.comment.editor")
+            fun checkFloatingTail() {
+                val feedBounds = discussion.fetchSemanticsNode().boundsInRoot
+                val barBounds = controls.fetchSemanticsNode().boundsInRoot
+                val editorBounds = editor.fetchSemanticsNode().boundsInRoot
+                org.junit.Assert.assertTrue(feedBounds.bottom >= editorBounds.bottom)
+                org.junit.Assert.assertTrue(
+                    compose.onNodeWithText("第一条").fetchSemanticsNode().boundsInRoot.bottom <= barBounds.top
+                )
+            }
+            checkFloatingTail()
             compose.onNodeWithText("回复").performClick()
-            compose.onNodeWithTag("software.comment.editor").performTextInput("在同一条下面")
+            editor.performTextInput("在同一条下面")
+            checkFloatingTail()
             compose.onNodeWithTag("software.comment.send").performClick()
             compose.waitUntil(10_000) {
                 runBlocking { posts.observePublishedRows().first().single { it.post.id == "p5" }.commentCount == 2 }
