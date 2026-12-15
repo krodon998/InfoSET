@@ -138,6 +138,7 @@ class RikkaHubApp : Application() {
         }
         resumeRecoveryScheduler(restored)
         resumeRuntime(restored)
+        resumeAireNudgeScheduler()
         resumeCrossAppIncidentRecovery(restored)
 
         // Increment launch count
@@ -223,6 +224,20 @@ class RikkaHubApp : Application() {
                 if (restored) engine.reconcile(RuntimeReconcileTrigger.RESTORE)
             }.onFailure {
                 Log.e(TAG, "resumeRuntime failed", it)
+            }
+        }
+    }
+
+    private fun resumeAireNudgeScheduler() {
+        get<AppScope>().launch(Dispatchers.IO) {
+            runCatching {
+                me.rerere.rikkahub.service.observeAireNudgeSchedule(
+                    context = this@RikkaHubApp,
+                    store = get(),
+                    runtime = get(),
+                )
+            }.onFailure {
+                Log.e(TAG, "observeAireNudgeSchedule failed", it)
             }
         }
     }

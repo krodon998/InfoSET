@@ -54,6 +54,7 @@ import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
+import me.rerere.rikkahub.service.AireNudgeRuntime
 import me.rerere.rikkahub.service.memoryDreamKeepAlive
 import me.rerere.search.SearchService
 import okhttp3.MediaType.Companion.toMediaType
@@ -379,6 +380,18 @@ val dataSourceModule = module {
             usageRecorder = get(),
             routingEngine = get(),
             runtimeFacts = get(),
+        )
+    }
+
+    single {
+        AireNudgeRuntime(
+            context = get(),
+            settingsStore = get(),
+            home = get(),
+            habitat = get(),
+            tasks = get(),
+            sharedState = get(),
+            runtimeModels = get(),
         )
     }
 
