@@ -332,7 +332,7 @@ fun ChatPage(
     val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
     // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
     // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
-    var archiveInitialKey by remember(vm) { mutableStateOf<Int?>(null) }
+    var archiveInitialKey by rememberSaveable(id.toString()) { mutableStateOf<Int?>(null) }
     val archive = if (pagedTimeline) {
         remember(
             repository,
@@ -374,6 +374,7 @@ fun ChatPage(
         owner = conversation.assistantId,
         state = chatListState,
         archive = archive,
+        memory = vm.readingPosition,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
         explicitJump = messageId != null || nodeId != null || momentOrigin != null || pendingReply != null,
         initialKey = archiveInitialKey,

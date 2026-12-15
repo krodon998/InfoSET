@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.ui.geometry.Offset
+import me.rerere.rikkahub.ui.components.message.orbitSlots
+import me.rerere.rikkahub.ui.components.message.orbitSelection
+import me.rerere.rikkahub.ui.pages.chat.timelinePosition
+import me.rerere.rikkahub.ui.pages.software.universe.archiveEdge
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -108,6 +114,54 @@ class ChatInputHoldTargetTest {
                 assertNull(orbit.hit(0f, orbit.radius(0)))
                 assertNull(orbit.hit(Float.NaN, 0f))
             }
+        }
+    }
+
+    @Test
+    fun focusRetargetCannotProduceNegativeOrUnboundedPadding() {
+        for (input in listOf(-.01f, -1f, Float.NEGATIVE_INFINITY, Float.NaN, 0f, Float.POSITIVE_INFINITY)) {
+            assertEquals(0f, safeComposerInset(input), 0f)
+        }
+        assertEquals(7f, safeComposerInset(7f), 0f)
+        assertEquals(16f, safeComposerInset(17f), 0f)
+    }
+
+    @Test
+    fun copyAndDeleteAreSatellitesEvenAtWindowEdges() {
+        for (u in listOf(1f, 2.75f, 3.5f)) {
+            val w = 340f * u
+            val h = 475f * u
+            for (x in listOf(0f, w * .5f, w)) for (y in listOf(0f, h * .5f, h)) {
+                val pole = Offset(x, y)
+                val points = orbitSlots(pole, w, h, u, 10)
+                assertEquals(10, points.size)
+                assertNull(orbitSelection(pole, points, 37f * u))
+                points.forEachIndexed { i, at ->
+                    assertTrue(at.x in (35f * u)..(w - 35f * u))
+                    assertTrue(at.y in (51f * u)..(h - 51f * u))
+                    assertEquals(i, orbitSelection(at, points, 37f * u))
+                    for (j in 0 until i) assertTrue((at - points[j]).getDistance() >= 65.9f * u)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun resumeLocatesTheLiveTailAndFallsBackToTheFooterForRemovedRows() {
+        assertEquals(22, timelinePosition(64, 22, -1, 69))
+        assertEquals(66, timelinePosition(64, -1, 2, 69))
+        assertEquals(68, timelinePosition(64, -1, -1, 69))
+        assertEquals(0, timelinePosition(0, -1, -1, 0))
+    }
+
+    @Test
+    fun archiveEdgeKeepsTheReadingBandStillAndBothEndsSymmetric() {
+        assertEquals(0f, archiveEdge(.4f), 0f)
+        assertTrue(archiveEdge(.1f) > archiveEdge(.2f))
+        for (i in -20..120) {
+            val f = i / 100f
+            assertTrue(archiveEdge(f) in 0f..1f)
+            assertEquals(archiveEdge(f), archiveEdge(1f - f), .00001f)
         }
     }
 }

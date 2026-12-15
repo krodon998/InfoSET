@@ -23,6 +23,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -97,7 +99,7 @@ internal fun OrbitPicker(
     if (!holding && reveal.value < .005f) return
     val time = rememberAmbientSeconds(paused = still)
     val density = LocalDensity.current
-    val rim = 40f * orbit.unit
+    val rim = 64f * orbit.unit
     val span = (orbit.extent + rim + 18f * orbit.unit).roundToInt()
     val side = with(density) { span.toDp() }
     val choice = (hover ?: selected).coerceIn(labels.indices)
@@ -110,7 +112,7 @@ internal fun OrbitPicker(
     val ink = orbitColors[choice.coerceAtMost(orbitColors.lastIndex)]
     Popup(
         alignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
-        offset = IntOffset((-16f * orbit.unit).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
+        offset = IntOffset((24f * orbit.unit - rim).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
         properties = PopupProperties(
             focusable = false,
             dismissOnBackPress = false,
@@ -119,7 +121,12 @@ internal fun OrbitPicker(
         ),
     ) {
         Box(Modifier.size(side).testTag("chat.reasoning.orbits")) {
-            Canvas(Modifier.matchParentSize().drawWithCache {
+            // Fade just the sky. The orbits, labels and the moving star have their own clear margin.
+            Canvas(Modifier.matchParentSize().graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }.drawWithCache {
+                val left = Brush.horizontalGradient(listOf(Color.Transparent, Color.White), 0f, rim)
+                val bottom = Brush.verticalGradient(listOf(Color.White, Color.Transparent), anchor.y, size.height)
                 val veil = Brush.radialGradient(
                     0f to Color(0xF008194A),
                     .8f to Color(0xDF101B43),
@@ -134,10 +141,13 @@ internal fun OrbitPicker(
                 )
                 onDrawBehind {
                     val progress = reveal.value.coerceIn(0f, 1f)
-                    drawRoundRect(veil, cornerRadius = CornerRadius(34.dp.toPx()), alpha = progress)
+                    drawRect(veil, alpha = progress)
+                    drawRect(left, blendMode = BlendMode.DstIn)
+                    drawRect(bottom, blendMode = BlendMode.DstIn)
                     drawCircle(bloom, 42.dp.toPx(), anchor, alpha = .72f * progress)
                 }
-            }) {
+            }) {}
+            Canvas(Modifier.matchParentSize()) {
                 val progress = reveal.value.coerceIn(0f, 1f)
                 val clock = time.value
                 val touch = finger()
@@ -241,7 +251,9 @@ internal fun OrbitPicker(
                 )
                 val ray = touch.getDistance()
                 if (hover != null && ray > 0f) {
-                    val point = anchor + touch * (r / ray)
+                    // Hit slop extends past both ends. Keep the flare on the actual arc.
+                    val direction = Offset(touch.x.coerceAtLeast(0f), touch.y.coerceAtMost(0f))
+                    val point = anchor + direction * (r / direction.getDistance().coerceAtLeast(1f))
                     drawLine(ink, anchor, point, 1.dp.toPx(), alpha = .73f * progress)
                     twinkle(point, Color.White, 10.dp.toPx(), progress)
                 }

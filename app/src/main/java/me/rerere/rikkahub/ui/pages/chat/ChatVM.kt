@@ -131,6 +131,7 @@ class ChatVM(
         }
     }
 
+    internal val readingPosition = ReadingPosition()
     var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException

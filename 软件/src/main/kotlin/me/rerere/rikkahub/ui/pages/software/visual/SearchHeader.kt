@@ -10,6 +10,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -195,13 +199,24 @@ internal fun SearchCapsule(
             },
         )
         if (clearLabel != null && value.isNotEmpty()) {
-            IconButton(
-                onClick = {
+            val clear = remember { MutableInteractionSource() }
+            Box(
+                Modifier.size(48.dp).clickable(clear, null, role = Role.Button) {
                     edit("")
                     focus.requestFocus()
-                },
-                modifier = Modifier.semantics { contentDescription = clearLabel },
-            ) { Text("×", color = p.ink) }
+                }.semantics { contentDescription = clearLabel },
+                contentAlignment = Alignment.Center,
+            ) {
+                ToolFace(clear, 40.dp) {
+                    Canvas(Modifier.size(16.dp)) {
+                        val d = size.width * .28f
+                        for (sign in listOf(-1f, 1f)) {
+                            val delta = Offset(d, sign * d)
+                            drawLine(p.ink, center - delta, center + delta, 1.25.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                }
+            }
         }
         extra?.invoke()
         RoundBack({

@@ -307,21 +307,7 @@ private fun ChatListNormal(
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
-    val archiveNodeIds = loadedArchiveNodes.mapTo(hashSetOf()) { it.id }
-    val latestLoadedGlobalTime = loadedArchiveNodes.lastOrNull()?.currentMessage?.createdAt
-    val latestLoadedCurrentIndex = conversation.messageNodes.indexOfLast { it.id in archiveNodeIds }
-    val liveUnifiedTail = if (archive == null) {
-        emptyList()
-    } else {
-        conversation.messageNodes
-            .drop(latestLoadedCurrentIndex + 1)
-            .filter { node ->
-                node.id !in archiveNodeIds &&
-                    !node.currentMessage.isHiddenFromTimeline &&
-                    !node.currentMessage.isPermanentlyDeleted &&
-                    (latestLoadedGlobalTime == null || node.currentMessage.createdAt >= latestLoadedGlobalTime)
-            }
-    }
+    val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup =
@@ -840,14 +826,14 @@ private fun ChatListNormal(
             val captureProgress = LocalScrollCaptureInProgress.current
 
             // 消息快速跳转
-            MessageJumper(
-                show =
-                isRecentScroll && !state.isScrollInProgress && settings.displaySetting.showMessageJumper &&
-                    !captureProgress,
-                onLeft = settings.displaySetting.messageJumperOnLeft,
-                scope = scope,
-                state = state
-            )
+            val showJump = isRecentScroll && !state.isScrollInProgress &&
+                settings.displaySetting.showMessageJumper && !captureProgress
+            val onLeft = settings.displaySetting.messageJumperOnLeft
+            if (LocalSoftwareSurface.current) {
+                TimelineCompass(showJump, onLeft, state, innerPadding)
+            } else {
+                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
+            }
 
             // Suggestion
             if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
@@ -858,5 +844,14 @@ private fun ChatListNormal(
                 )
             }
         }
+    }
+}
+
+internal fun unifiedTail(history: List<MessageNode>, live: List<MessageNode>): List<MessageNode> {
+    val loaded = history.mapTo(hashSetOf()) { it.id }
+    val latest = history.lastOrNull()?.currentMessage?.createdAt
+    return live.drop(live.indexOfLast { it.id in loaded } + 1).filter { node ->
+        node.id !in loaded && !node.currentMessage.isHiddenFromTimeline &&
+            !node.currentMessage.isPermanentlyDeleted && (latest == null || node.currentMessage.createdAt >= latest)
     }
 }

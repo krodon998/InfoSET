@@ -1,6 +1,13 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -168,12 +175,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
                 ).forEach { choices ->
                     Row {
                         choices.forEach { (value, label) ->
-                            QuietAction(if (durationMs ==
-                                value) {
-                                "· $label ·"
-                            } else {
-                                label
-                            }, { durationMs = value }, enabled = !loading && !saving)
+                            DurationChoice(label, durationMs == value, !loading && !saving) { durationMs = value }
                         }
                     }
                 }
@@ -360,6 +362,7 @@ internal fun MomentSharedStateSummary(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SharedStateOverviewDialog(
     assistantMood: SharedStateEventEntity?,
@@ -461,18 +464,18 @@ private fun SharedStateOverviewDialog(
                     placeholder = "Moment · 正在做 / 想什么",
                     enabled = !saving,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    QuietAction(
-                        if (durationMs == 30L * 60_000L) "· 30 分钟 ·" else "30 分钟",
-                        { durationMs = 30L * 60_000L },
-                        enabled = !saving,
-                    )
-                    QuietAction(
-                        if (durationMs == 60L * 60_000L) "· 1 小时 ·" else "1 小时",
-                        { durationMs = 60L * 60_000L },
-                        enabled = !saving,
-                    )
-                    QuietAction("自填时间", {
+                val custom = durationMs != 30L * 60_000L && durationMs != DefaultSharedStateDuration
+                val customLabel = when {
+                    !custom -> "自填时间"
+                    durationMs % DefaultSharedStateDuration == 0L -> "${durationMs / DefaultSharedStateDuration} 小时"
+                    else -> "${durationMs / 60_000L} 分钟"
+                }
+                FlowRow(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    DurationChoice("30 分钟", durationMs == 30L * 60_000L, !saving) { durationMs = 30L * 60_000L }
+                    DurationChoice("1 小时", durationMs == DefaultSharedStateDuration, !saving) {
+                        durationMs = DefaultSharedStateDuration
+                    }
+                    DurationChoice(customLabel, custom, !saving) {
                         if (durationMs % (60L * 60_000L) == 0L) {
                             customDurationHours = true
                             customDurationValue = (durationMs / (60L * 60_000L)).coerceAtLeast(1L).toString()
@@ -481,7 +484,7 @@ private fun SharedStateOverviewDialog(
                             customDurationValue = (durationMs / 60_000L).coerceAtLeast(1L).toString()
                         }
                         customDurationOpen = true
-                    }, enabled = !saving)
+                    }
                 }
                 if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
 
@@ -536,8 +539,8 @@ private fun SharedStateOverviewDialog(
                         enabled = true,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        QuietAction(if (!customDurationHours) "· 分钟 ·" else "分钟", { customDurationHours = false })
-                        QuietAction(if (customDurationHours) "· 小时 ·" else "小时", { customDurationHours = true })
+                        DurationChoice("分钟", !customDurationHours) { customDurationHours = false }
+                        DurationChoice("小时", customDurationHours) { customDurationHours = true }
                     }
                 }
             },
@@ -605,5 +608,26 @@ private fun SharedStateSummaryActor(
             "设置我的状态"
         }
         IText(summary, Infoset.type.bodySmall, maxLines = 1)
+    }
+}
+
+@Composable
+private fun DurationChoice(label: String, selected: Boolean, enabled: Boolean = true, choose: () -> Unit) {
+    val p = Infoset.palette
+    val shape = RoundedCornerShape(50)
+    val fill by animateColorAsState(
+        p.accent.copy(alpha = if (selected) .16f else 0f),
+        if (Infoset.env.reducedMotion) snap() else tween(160),
+        label = "Status duration",
+    )
+    androidx.compose.foundation.layout.Box(
+        Modifier.heightIn(min = 48.dp).clip(shape)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = choose).padding(vertical = 6.dp)
+            .background(fill, shape)
+            .border(1.dp, p.accent.copy(alpha = if (selected) .48f else 0f), shape)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        IText(label, Infoset.type.label, color = if (selected) p.accent else p.ink2)
     }
 }

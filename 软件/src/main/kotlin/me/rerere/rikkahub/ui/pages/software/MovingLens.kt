@@ -245,13 +245,6 @@ internal fun GlassTabTrack(
                                 .78f to palette.accent.copy(alpha = .25f),
                                 1f to Color.White.copy(alpha = .95f),
                             )
-                            val innerLight = Brush.verticalGradient(
-                                listOf(
-                                    Color.White.copy(alpha = .18f),
-                                    Color.Transparent,
-                                    palette.glow.copy(alpha = .18f)
-                                )
-                            )
                             val gleamRadius = (size.width * .32f).coerceAtLeast(1f)
                             val caustic = Brush.radialGradient(
                                 listOf(palette.glow, Color.Transparent),
@@ -264,13 +257,11 @@ internal fun GlassTabTrack(
                             onDrawWithContent {
                                 drawContent()
                                 val held = travel.pressure.value.coerceIn(0f, 1f)
-                                drawRect(palette.accent, alpha =
-                                    (if (palette.night) .11f else .025f) * (1f - .58f * held))
-                                drawRect(innerLight, alpha = (.48f + .50f * held) * luminance)
+                                // The rail already supplies the backdrop. Keep the lens aperture clear.
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
                                 val sweep = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
                                 val x = size.width * (.36f + .23f * sweep)
-                                val flare = (.18f + .48f * held + .26f * abs(sweep)) * luminance
+                                val flare = (.48f * held + .26f * abs(sweep)) * luminance
                                 translate(size.width - x, size.height) {
                                     drawCircle(caustic, radius = gleamRadius, center = Offset.Zero, alpha = flare)
                                 }

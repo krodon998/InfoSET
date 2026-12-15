@@ -384,18 +384,18 @@ internal fun ChatMessageContextMenu(
         LocalDensity.current.fontScale <= 1.16f && window.locales[0].language == "zh") {
         OrbitMenu(
             contact = contact,
-            core = OrbitAction(HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
+            core = OrbitAction(OrbitEffect.Copy, HugeIcons.Copy01, stringResource(R.string.copy), onCopy),
             satellites = listOfNotNull(
-                OrbitAction(HugeIcons.MessageAdd01, "引用", onReply),
-                OrbitAction(HugeIcons.Smile, "回应", onReact),
-                onToggleFavorite?.let { OrbitAction(HugeIcons.FavouriteCircle, if (isFavorite) "取消收藏" else "收藏", it) },
-                onTranslate?.let { OrbitAction(HugeIcons.Translate, stringResource(R.string.translate), it) },
-                OrbitAction(HugeIcons.Refresh03, stringResource(R.string.regenerate), onRegenerate),
-                OrbitAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onFork),
-                OrbitAction(HugeIcons.Edit01, stringResource(R.string.edit), onEdit),
-                onMultiSelect?.let { OrbitAction(HugeIcons.Share04, "多选", it) },
+                OrbitAction(OrbitEffect.Quote, HugeIcons.MessageAdd01, "引用", onReply),
+                OrbitAction(OrbitEffect.React, HugeIcons.Smile, "回应", onReact),
+                onToggleFavorite?.let { OrbitAction(OrbitEffect.Save, HugeIcons.FavouriteCircle, if (isFavorite) "取消收藏" else "收藏", it) },
+                onTranslate?.let { OrbitAction(OrbitEffect.Translate, HugeIcons.Translate, stringResource(R.string.translate), it) },
+                OrbitAction(OrbitEffect.Renew, HugeIcons.Refresh03, stringResource(R.string.regenerate), onRegenerate),
+                OrbitAction(OrbitEffect.Fork, HugeIcons.GitFork, stringResource(R.string.create_fork), onFork),
+                OrbitAction(OrbitEffect.Edit, HugeIcons.Edit01, stringResource(R.string.edit), onEdit),
+                onMultiSelect?.let { OrbitAction(OrbitEffect.Select, HugeIcons.Share04, "多选", it) },
             ),
-            delete = OrbitAction(HugeIcons.Delete01, "隐藏 / 删除", onDelete),
+            delete = OrbitAction(OrbitEffect.Remove, HugeIcons.Delete01, "隐藏 / 删除", onDelete),
             dismiss = onDismissRequest,
         )
         return

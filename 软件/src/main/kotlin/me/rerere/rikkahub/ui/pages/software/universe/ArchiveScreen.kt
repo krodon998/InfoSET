@@ -28,6 +28,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -159,6 +163,7 @@ internal fun ArchiveScreen(
     val moving = remember(state.memoryId) { mutableStateMapOf<String, ChapterMotion>() }
     val scope = rememberCoroutineScope()
     val animate = Infoset.env.atlasMotion
+    val drift = rememberArchiveDrift(listState, animate)
     var opened by openChapters
     fun toggle(id: String) {
         val wasOpen = id in opened
@@ -262,6 +267,7 @@ internal fun ArchiveScreen(
                     ) { row ->
                         ArchiveAtomRowView(
                             list = listState,
+                            drift = drift,
                             row = row,
                             restoreRow = restoreRow,
                             selected = row.atom.id in state.selectedAtomIds,
@@ -291,6 +297,7 @@ internal fun ArchiveScreen(
                             ) { index, row ->
                                 ArchiveAtomRowView(
                                     list = listState,
+                                    drift = drift,
                                     row = row,
                                     restoreRow = restoreRow,
                                     selected = row.atom.id in state.selectedAtomIds,
@@ -336,6 +343,7 @@ internal fun ArchiveScreen(
                         ) { row ->
                             ArchiveAtomRowView(
                                 list = listState,
+                                drift = drift,
                                 row = row,
                                 restoreRow = restoreRow,
                                 selected = row.atom.id in state.selectedAtomIds,
@@ -592,6 +600,7 @@ private fun ChapterArrow(expanded: Boolean) {
 @Composable
 private fun ArchiveAtomRowView(
     list: LazyListState,
+    drift: FloatState,
     row: ArchiveAtomRow,
     restoreRow: AtlasAddress?,
     selected: Boolean,
@@ -621,6 +630,7 @@ private fun ArchiveAtomRowView(
         if (row.groupGalaxyId != null) add(if (row.anchorInGroup) "主归属" else "次归属")
     }.joinToString("，")
     val flow = Infoset.env.atlasMotion
+    val searchKey = "search-${row.atom.id}"
     val itemKey = when {
         row.groupGalaxyId == null -> "drifting-${row.atom.id}"
         else -> "atom-${row.groupGalaxyId}-${row.atom.id}"
@@ -633,7 +643,7 @@ private fun ArchiveAtomRowView(
                 Modifier.graphicsLayer {
                     val view = list.layoutInfo
                     val visible = view.visibleItemsInfo.firstOrNull {
-                        it.key == itemKey || it.key == "search-${row.atom.id}"
+                        it.key == itemKey || it.key == searchKey
                     }
                     val height = (view.viewportEndOffset - view.viewportStartOffset).coerceAtLeast(1)
                     val position = if (visible ==
@@ -642,12 +652,18 @@ private fun ArchiveAtomRowView(
                     } else {
                         (visible.offset + visible.size * .5f - view.viewportStartOffset) / height
                     }
-                    val edge = ((kotlin.math.abs(position - .5f) - .32f) / .24f).coerceIn(0f, 1f)
-                    val ease = edge * edge * (3f - 2f * edge)
-                    scaleX = 1f - ease * .035f
-                    scaleY = scaleX
-                    alpha = 1f - ease * .30f
-                    translationY = (if (position > .5f) 1f else -1f) * ease * 7.dp.toPx()
+                    val depth = archiveEdge(position)
+                    val side = if (position > .5f) 1f else -1f
+                    val lag = drift.floatValue
+                    val incoming = (lag * side).coerceAtLeast(0f)
+                    val roll = depth * (.55f + .45f * incoming)
+                    scaleX = 1f - .095f * roll
+                    scaleY = 1f - .13f * roll
+                    alpha = 1f - .42f * roll
+                    cameraDistance = 22f * density
+                    rotationX = -side * roll * 13f
+                    translationX = side * roll * 13.dp.toPx()
+                    translationY = (side * roll * 11f + lag * (4f + depth * 9f)).dp.toPx()
                 }
             })
             .chapterHeight(motion, index)
@@ -962,4 +978,38 @@ private fun archiveGalaxyColor(
             palette[(colorKey ?: fallbackKey).hashCode().ushr(1) % palette.size]
         }
     }
+}
+
+// One clock for the list. Read the filtered velocity only in the rows' draw layers.
+@Composable
+private fun rememberArchiveDrift(list: LazyListState, enabled: Boolean): FloatState {
+    val drift = remember(list, enabled) { mutableFloatStateOf(0f) }
+    LaunchedEffect(list, enabled) {
+        if (!enabled) return@LaunchedEffect
+        snapshotFlow { list.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) return@collect
+            var prior = list.layoutInfo.visibleItemsInfo.firstOrNull()
+            var last = withFrameNanos { it }
+            do {
+                val now = withFrameNanos { it }
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(.001f, .06f)
+                last = now
+                val view = list.layoutInfo
+                val old = prior
+                val same = view.visibleItemsInfo.firstOrNull { it.key == old?.key }
+                val delta = if (same != null && old != null) old.offset - same.offset else 0
+                prior = view.visibleItemsInfo.firstOrNull()
+                val screens = delta / (dt * view.viewportSize.height.coerceAtLeast(1))
+                val target = if (list.isScrollInProgress) (screens / 1.65f).coerceIn(-1f, 1f) else 0f
+                drift.floatValue += (target - drift.floatValue) * (1f - kotlin.math.exp(-dt * 16f))
+            } while (list.isScrollInProgress || kotlin.math.abs(drift.floatValue) > .005f)
+            drift.floatValue = 0f
+        }
+    }
+    return drift
+}
+
+internal fun archiveEdge(position: Float): Float {
+    val edge = ((kotlin.math.abs(position - .5f) - .21f) / .31f).coerceIn(0f, 1f)
+    return edge * edge * (3f - 2f * edge)
 }

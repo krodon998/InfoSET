@@ -438,10 +438,13 @@ internal fun FilesPicker(
 
     // Compress Context Dialog
     if (showCompressDialog) {
-        CompressContextDialog(onDismiss = {
-            onShowCompressDialogChange(false)
-            onDismiss()
-        }, onConfirm = onCompressContext)
+        CompressContextDialog(
+            onDismiss = { onShowCompressDialogChange(false) },
+            onConfirm = { prompt, keep ->
+                onCompressContext(prompt, keep)
+                onDismiss()
+            },
+        )
     }
 }
 

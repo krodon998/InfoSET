@@ -15,6 +15,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,7 +42,9 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal data class OrbitAction(val icon: ImageVector, val label: String, val run: () -> Unit)
+internal enum class OrbitEffect { Copy, Quote, React, Save, Translate, Renew, Fork, Edit, Select, Remove }
+
+internal data class OrbitAction(val effect: OrbitEffect, val icon: ImageVector, val label: String, val run: () -> Unit)
 
 internal class OrbitContact {
     var layout: LayoutCoordinates? = null
@@ -99,6 +107,92 @@ private object WindowOrigin : PopupPositionProvider {
         IntOffset.Zero
 }
 
+// Work in physical pixels throughout. Only the satellites move when an arc meets a window edge.
+internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: Int): List<Offset> {
+    val step = .06544985f
+    val result = ArrayList<Offset>(count)
+    val first = if (pole.x in (w * .3f)..(w * .7f) && pole.y in (h * .3f)..(h * .7f)) {
+        -1.5707964f
+    } else {
+        kotlin.math.atan2(h * .5f - pole.y, w * .5f - pole.x)
+    }
+    val inset = 36f * unit
+    val gap = 66f * unit
+    for (ring in 0..6) {
+        val radius = (86f + 68f * ring) * unit
+        val candidates = (0 until 96).mapNotNull { i ->
+            val angle = first + step * (i + .5f * (ring % 2))
+            val at = pole + Offset(cos(angle), sin(angle)) * radius
+            at.takeIf { it.x in inset..(w - inset) && it.y in (52f * unit)..(h - 52f * unit) }
+        }
+        val occupied = mutableListOf<Offset>()
+        val limit = if (ring == 0) 4 else count
+        while (occupied.size < limit && result.size < count) {
+            val next = if (occupied.isEmpty()) candidates.firstOrNull() else candidates.maxByOrNull { at ->
+                occupied.minOf { (at - it).getDistanceSquared() }
+            }
+            if (next == null || occupied.any { (it - next).getDistanceSquared() < gap * gap }) break
+            occupied.add(next)
+            result.add(next)
+        }
+        if (result.size == count) return result
+    }
+    // Short landscape / multi-window popup. Keep the action count even with a very short viewport.
+    val grid = List(15) { i ->
+        Offset(w * ((i % 5) + .5f) / 5f, h * ((i / 5) + .5f) / 3f)
+    }
+    return grid.sortedByDescending { (it - pole).getDistanceSquared() }.take(count)
+        .sortedBy { (it - pole).getDistanceSquared() }
+}
+
+private fun DrawScope.orbitFinish(kind: OrbitEffect, at: Offset, pole: Offset, ink: Color, progress: Float) {
+    val t = progress.coerceIn(0f, 1f)
+    val fade = 1f - t
+    val r = 54.dp.toPx()
+    val line = 1.6.dp.toPx()
+    val gold = Color(0xFFFFCC82)
+    fun wave(center: Offset, size: Float, color: Color = ink) {
+        drawCircle(color, r * size, center, alpha = fade, style = Stroke(line))
+    }
+    fun comet(from: Offset, to: Offset, color: Color) {
+        val tip = from + (to - from) * t
+        drawLine(color, tip, from + (to - from) * (t - .38f).coerceAtLeast(0f), line, alpha = fade)
+        fourStar(tip, r * .25f, color, fade)
+    }
+    when (kind) {
+        OrbitEffect.Copy -> for (sign in listOf(-1, 1)) {
+            wave(at + Offset(1f, -.45f) * (sign * r * t), .52f, if (sign == 1) ink else gold)
+        }
+        OrbitEffect.Quote -> comet(at, pole, ink)
+        OrbitEffect.React -> for (i in 0..7) {
+            comet(at, at + Offset(cos(i * .7854f), sin(i * .7854f)) * r, gold)
+        }
+        OrbitEffect.Save -> {
+            fourStar(at, r * (.22f + .85f * sin(3.14159f * t)), gold, fade)
+            wave(at, .9f * fade, gold)
+        }
+        OrbitEffect.Translate -> for (i in 0..2) {
+            val c = listOf(Color(0xFF5AB9E1), gold, Color(0xFF9575DB))[i]
+            comet(at - Offset(r * .65f, 0f), at + Offset(r, (i - 1) * r * .66f), c)
+        }
+        OrbitEffect.Renew -> for (i in 0..1) {
+            drawArc(ink, i * 180f + t * 320f, 145f, false, at - Offset(r, r) * .68f,
+                Size(r * 1.36f, r * 1.36f), alpha = fade, style = Stroke(line, cap = StrokeCap.Round))
+        }
+        OrbitEffect.Fork -> for (sign in listOf(-1, 1)) {
+            comet(at + Offset(0f, r * .4f), at + Offset(sign * r, -r), ink)
+        }
+        OrbitEffect.Edit -> comet(at + Offset(-r, r * .65f), at + Offset(r, -r * .65f), gold)
+        OrbitEffect.Select -> for (i in 0..3) {
+            wave(at + Offset(cos(i * 1.57f), sin(i * 1.57f)) * (r * t), .22f)
+        }
+        OrbitEffect.Remove -> {
+            drawCircle(ink, r * .5f * fade, at, alpha = fade)
+            wave(at, fade)
+        }
+    }
+}
+
 @Composable
 internal fun OrbitMenu(
     core: OrbitAction,
@@ -113,8 +207,8 @@ internal fun OrbitMenu(
     val opening = remember { Animatable(if (still) 1f else 0f) }
     val burst = remember { Animatable(0f) }
     var chosen by remember { mutableStateOf<Int?>(null) }
-    val items = satellites + delete + core
-    val count = items.size - 1
+    val items = listOf(core) + satellites + delete
+    val count = items.size
     val haptic = LocalHapticFeedback.current
     val pending by rememberUpdatedState(items)
     val close by rememberUpdatedState(dismiss)
@@ -123,10 +217,9 @@ internal fun OrbitMenu(
         val index = chosen ?: return@LaunchedEffect
         val action = pending.getOrNull(index) ?: return@LaunchedEffect close()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (index == count) action.run()
-        if (!still) burst.animateTo(1f, tween(if (index == count) 345 else 165))
+        if (!still) burst.animateTo(1f, tween(275, easing = LinearEasing))
         close()
-        if (index != count) action.run()
+        action.run()
     }
     BackHandler { close() }
     Popup(
@@ -141,17 +234,9 @@ internal fun OrbitMenu(
             val density = LocalDensity.current
             val w = constraints.maxWidth.toFloat()
             val h = constraints.maxHeight.toFloat()
-            val radius =
-                minOf(
-                    with(density) { 129.dp.toPx() },
-                    (minOf(w, h) * .5f - with(density) { 41.dp.toPx() }).coerceAtLeast(1f)
-                )
-            val mx = minOf(w * .5f, radius + with(density) { 38.dp.toPx() })
-            val my = minOf(h * .5f, radius + with(density) { 56.dp.toPx() })
-            val anchor = contact?.origin ?: Offset(w / 2, h / 2)
-            val pole = Offset(anchor.x.coerceIn(mx, w - mx), anchor.y.coerceIn(my, h - my))
-            val points = remember(pole, count, radius) {
-                List(count) { i -> pole + Offset(nodeX(i, count), nodeY(i, count)) * radius } + pole
+            val pole = contact?.origin ?: Offset(w * .5f, h * .5f)
+            val points = remember(pole, count, w, h, density.density) {
+                orbitSlots(pole, w, h, density.density, count)
             }
             val hover = if (contact?.moved == true) {
                 contact.finger?.let {
@@ -173,46 +258,36 @@ internal fun OrbitMenu(
                 val exit = burst.value
                 val t = clock.value
                 val ink = if ((chosen ?: hover) == count - 1) p.signal else p.accent
-                val r = radius * (.6f + .4f * u)
-                halo(pole, r * 1.74f, ink, .28f * u)
-                if (anchor != pole) {
-                    drawLine(p.line2, anchor, pole, .7.dp.toPx(), alpha = u)
-                    fourStar(anchor, 6.dp.toPx(), p.gold, u)
+                val r = 86.dp.toPx() * (.7f + .3f * u)
+                halo(pole, r * 2.6f, p.accent, .24f * u)
+                // Dust lanes of a tilted spiral galaxy, with a luminous central bulge.
+                rotate(-24f, pole) {
+                    for (i in 0 until (if (still) 90 else 250)) {
+                        val f = (i * 73 % 251) / 251f
+                        val angle = f * 5.8f + i % 2 * 3.14159f + t * .085f
+                        val distance = r * (.2f + 2.15f * f)
+                        val scatter = r * (.03f + f * .17f) * sin(i * 47f)
+                        val at = pole + Offset(cos(angle) * distance, sin(angle) * distance * .54f + scatter)
+                        val color = if (i % 6 == 0) p.gold else ink
+                        drawCircle(color, (.55f + .7f * (1f - f)).dp.toPx(), at,
+                            alpha = u * (.24f + .56f * (1f - f)))
+                        if (i % 23 == 0) fourStar(at, 3.6.dp.toPx(), color, u * (.72f + .26f * sin(t + i)))
+                    }
+                    for (i in 0..2) {
+                        val a = r * (.64f + i * .72f)
+                        val b = a * .52f
+                        drawArc(ink, 18f + i * 151f + t * 4f, 224f, false,
+                            pole - Offset(a, b), Size(2 * a, 2 * b), alpha = .32f * u, style = Stroke(.85.dp.toPx()))
+                    }
                 }
-                for (track in 0..5) {
-                    val size = r * listOf(.35f, .53f, .66f, .72f, 1f, 1.29f)[track]
-                    drawCircle(if (track ==
-                        2) {
-                        p.gold
-                    } else {
-                        ink
-                    }, size, pole, alpha = u * (.19f + .12f * (track % 2)), style = Stroke(.7.dp.toPx()))
-                    val angle = t * (.16f + track * .09f) * (if (track % 2 == 0) -1f else 1f) + track
-                    fourStar(pole + Offset(cos(angle), sin(angle)) * size, 4.dp.toPx(), ink, u, p.glow)
-                }
-                for (i in 0 until 144) {
-                    val d = Offset(nodeX(i, 144), nodeY(i, 144))
-                    val long = i % 12 == 0
-                    drawLine(ink, pole + d * (r * .68f), pole + d * (r * if (long) .77f else .70f), .7.dp.toPx(), alpha =
-                        .54f * u)
-                    val phase = i * 2.399f + t * .045f
-                    val distance = r * (.4f + (i * 83 % 97) / 88f + exit * (i % 9) * .12f)
-                    val dust = pole + Offset(cos(phase), sin(phase)) * distance
-                    drawCircle(if (long) p.gold else ink, (.55f + exit * 1.1f).dp.toPx(), dust, alpha =
-                        u * (.56f + .3f * sin(i + t)))
-                    if (long) fourStar(dust, (3f + exit * 4f).dp.toPx(), p.gold, u)
-                }
-                for (i in 0 until count) {
-                    drawLine(ink, points[i], points[(i + 3) % count], .65.dp.toPx(), alpha = .28f * u)
-                }
+                halo(pole, r * .7f, p.gold, .52f * u)
+                aireCore(pole, r * .31f, p, spin = t * .22f, ringTilt = -.34f, starAlpha = u,
+                    detail = if (still) .65f else 1f)
                 (chosen ?: hover)?.let { index ->
                     val at = points[index]
-                    drawLine(ink, pole, at, 1.5.dp.toPx(), alpha = .7f)
-                    halo(at, 68.dp.toPx(), ink, .52f)
-                    if (exit > 0f) {
-                        drawCircle(ink, r * exit, at, style = Stroke(1.dp.toPx()), alpha = 1f - exit)
-                        fourStar(at, r * .88f * sin(exit * 3.14159f), p.gold, 1f - exit, p.glow)
-                    }
+                    drawLine(ink, pole, at, 1.3.dp.toPx(), alpha = .6f * (1f - exit))
+                    halo(at, 66.dp.toPx(), ink, .46f * (1f - exit))
+                    if (exit > 0f) orbitFinish(items[index].effect, at, pole, ink, exit)
                 }
             }
             items.forEachIndexed { index, action ->
@@ -224,19 +299,34 @@ internal fun OrbitMenu(
                         label = "Orbit node"
                     )
                 val at = points[index]
-                val diameter = if (index == count) 67.dp else 60.dp
+                val diameter = 60.dp
                 val ink = if (index == count - 1) p.signal else p.accent
                 Column(
                     Modifier.absoluteOffset {
                         val half = diameter.toPx() * .5f
                         IntOffset((at.x - half).roundToInt(), (at.y - half).roundToInt())
                     }.size(diameter).graphicsLayer {
-                        val show = opening.value
-                        alpha = show * (1f - burst.value)
+                        val show = (opening.value * 1.22f - .022f * index).coerceIn(0f, 1f)
+                        alpha = show * (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
                         scaleX = scale.value * (.65f + .35f * show)
                         scaleY = scaleX
                         translationX = (pole.x - at.x) * (1f - show)
                         translationY = (pole.y - at.y) * (1f - show)
+                    }.drawWithCache {
+                        val rim = Brush.radialGradient(
+                            listOf(Color.Transparent, ink.copy(alpha = .13f)),
+                            center = Offset(size.width * .35f, size.height * .28f),
+                            radius = size.width,
+                        )
+                        onDrawWithContent {
+                            drawContent()
+                            drawCircle(rim)
+                            val a = index * 2.4f + clock.value * .35f
+                            val moon = center + Offset(cos(a), sin(a)) * (size.width * .5f)
+                            drawCircle(p.sheet, 4.dp.toPx(), moon)
+                            drawCircle(if (focus) p.gold else ink, 2.45.dp.toPx(), moon)
+                            drawArc(ink, index * 137f, 83f, false, alpha = .63f, style = Stroke(1.3.dp.toPx()))
+                        }
                     }.hairlineGlass(CircleShape, p, if (focus) .91f else .82f, if (focus) 9.dp else 4.dp)
                         .clickable(role = Role.Button) { if (chosen == null) chosen = index },
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -248,7 +338,7 @@ internal fun OrbitMenu(
                         "移除"
                     } else {
                         action.label
-                    }, style = MaterialTheme.typography.labelSmall, color = p.ink, maxLines = 1)
+                    }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = p.ink, maxLines = 1)
                 }
             }
         }

@@ -128,7 +128,7 @@ fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) 
 /** One painted circle inside a separate 48dp target, shared by search and back.
  * No Material ripple, polygon shadow or indication stroke over the glass. */
 @Composable
-private fun ToolFace(
+internal fun ToolFace(
     source: MutableInteractionSource,
     diameter: Dp,
     content: @Composable () -> Unit,

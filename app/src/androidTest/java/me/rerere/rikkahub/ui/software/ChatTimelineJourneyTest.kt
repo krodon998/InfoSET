@@ -95,6 +95,9 @@ class ChatTimelineJourneyTest {
             val input = hasTestTag("chat_input")
             val draft = "第一行\n第二行\n第三行"
             awaitNode(input)
+            // A real tap drives the idle -> focused spring through every frame before typing.
+            compose.onNode(input, useUnmergedTree = true).performTouchInput { click() }
+            compose.waitForIdle()
             compose.onNode(input, useUnmergedTree = true).performTextReplacement(draft)
             val expand = hasContentDescription("展开详细编辑")
             compose.waitUntil(

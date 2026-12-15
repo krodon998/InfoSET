@@ -99,6 +99,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.Popup
@@ -246,10 +247,10 @@ fun ChatInput(
     val imeInsets = WindowInsets.ime
     var fieldFocused by remember(state) { mutableStateOf(state.composerFocused) }
     val composerInset by animateDpAsState(
-        if (paper && !fieldFocused) 16.dp else 0.dp,
+        if (paper && !fieldFocused && state.isEmpty()) 16.dp else 0.dp,
         if (paper &&
             !Infoset.env.reducedMotion) {
-            androidx.compose.animation.core.spring(.85f, 500f)
+            androidx.compose.animation.core.spring(1f, 500f)
         } else {
             androidx.compose.animation.core.snap()
         },
@@ -283,7 +284,7 @@ fun ChatInput(
             modifier = modifier
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = if (paper) 14.dp else 8.dp)
+                .padding(horizontal = if (paper) 15.dp else 8.dp)
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -310,7 +311,7 @@ fun ChatInput(
             )
             Surface(
                 modifier = Modifier
-                    .padding(horizontal = composerInset)
+                    .padding(horizontal = safeComposerInset(composerInset.value).dp)
                     .fillMaxWidth()
                     .composerLight(paper)
                     .clip(containerShape)
@@ -380,21 +381,10 @@ fun ChatInput(
                         MediaFileInputRow(state = state)
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ModelHoldPickerButton(
-                            state = modelListState,
-                            reasoningLevel = assistant.reasoningLevel,
-                            reasoningChoices = reasoningChoices,
-                            onUpdateReasoningLevel = {
-                                onUpdateAssistant(assistant.copy(reasoningLevel = it))
-                            },
-                        )
+                    // Keep the editor in one composition slot through IME and draft changes.
+                    val stacked = paper && (state.textContent.text.length >= 16 ||
+                        '\n' in state.textContent.text)
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                         TextInputRow(
                             state = state,
                             assistant = assistant,
@@ -403,25 +393,44 @@ fun ChatInput(
                             onFieldFocusChanged = { fieldFocused = it },
                             onStickersClick = onStickersClick,
                             onMoreClick = onMoreClick,
-                            modifier = Modifier.weight(1f),
+                            modifier = if (stacked) {
+                                Modifier.padding(start = 10.dp, end = 10.dp, bottom = 48.dp)
+                            } else {
+                                Modifier.padding(start = 50.dp, end = if (paper) 92.dp else 100.dp)
+                            },
                         )
-                        if (paper) {
-                            ActionIconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
-                                Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
+                        Row(
+                            Modifier.fillMaxWidth().align(if (stacked) Alignment.BottomCenter else Alignment.Center),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            ModelHoldPickerButton(
+                                state = modelListState,
+                                reasoningLevel = assistant.reasoningLevel,
+                                reasoningChoices = reasoningChoices,
+                                onUpdateReasoningLevel = {
+                                    onUpdateAssistant(assistant.copy(reasoningLevel = it))
+                                },
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (paper) {
+                                ActionIconButton(onClick = onMoreClick, modifier = Modifier.size(40.dp)) {
+                                    Icon(HugeIcons.Add01, contentDescription = stringResource(R.string.more_options))
+                                }
+                            } else {
+                                ActionIconButton(onClick = onStickersClick) {
+                                    Icon(HugeIcons.Smile, contentDescription = "表情包")
+                                }
                             }
-                        } else {
-                            ActionIconButton(onClick = onStickersClick) {
-                                Icon(HugeIcons.Smile, contentDescription = "表情包")
+                            SendButton(
+                                loading = loading,
+                                empty = state.isEmpty(),
+                                onClick = { sendMessage() },
+                                onQueue = { sendMessageWithoutAnswer() },
+                            )
+                            if (loading) {
+                                KeepScreenOn()
                             }
-                        }
-                        SendButton(
-                            loading = loading,
-                            empty = state.isEmpty(),
-                            onClick = { sendMessage() },
-                            onQueue = { sendMessageWithoutAnswer() },
-                        )
-                        if (loading) {
-                            KeepScreenOn()
                         }
                     }
                     if (!chatModelInPool) {
@@ -494,7 +503,8 @@ private fun ModelHoldPickerButton(
     var finger by remember { mutableStateOf(Offset.Zero) }
     val orbit = remember(choices, density, window, anchor, paper) {
         val unit = density.density
-        val space = minOf(window.width - anchor.x - 20f * unit, anchor.y - 54f * unit)
+        // Reserve the popup's fading margins even on 340 dp screens.
+        val space = minOf(window.width - maxOf(anchor.x + 20f * unit, 84f * unit), anchor.y - 54f * unit)
         val step = ((space - 35f * unit) / choices.size).coerceAtMost(36f * unit)
         if (paper && step >= 23f * unit * density.fontScale.coerceAtLeast(1f)) {
             ReasoningOrbit(choices.size, step, unit)
@@ -751,17 +761,27 @@ private fun SendButton(
     val gapPx = with(density) { HoldTargetGap.toPx() }
     val showStop = loading && empty
     val canSend = showStop || !empty
+    val actionFill = if (LocalSoftwareSurface.current) {
+        if (Infoset.palette.night) Color(0xFFB8CDF3) else Color(0xFF526E9B)
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val actionInk = if (LocalSoftwareSurface.current) {
+        if (Infoset.palette.night) Color(0xFF142747) else Color.White
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
     var pressed by remember { mutableStateOf(false) }
     var selectedTarget by remember { mutableStateOf(SendHoldTarget.NONE) }
     val containerColor = when {
         showStop -> MaterialTheme.colorScheme.errorContainer
         empty -> MaterialTheme.colorScheme.surfaceContainerHigh
-        else -> MaterialTheme.colorScheme.primary
+        else -> actionFill
     }
     val contentColor = when {
         showStop -> MaterialTheme.colorScheme.onErrorContainer
         empty -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        else -> MaterialTheme.colorScheme.onPrimary
+        else -> actionInk
     }
     Box(
         contentAlignment = Alignment.Center,
@@ -839,7 +859,7 @@ private fun SendButton(
                 buttonSize
             ).indication(
                 pressSource,
-                GlassPress(Infoset.env.reducedMotion, MaterialTheme.colorScheme.primary, lift = false)
+                GlassPress(Infoset.env.reducedMotion, actionFill, lift = false)
             ),
             contentAlignment = Alignment.Center
         ) {
@@ -879,12 +899,12 @@ private fun SendButton(
                         .hairlineGlass(CircleShape, Infoset.palette, tint = .84f, elevation = 0.dp),
                     shape = CircleShape,
                     color = if (picked) {
-                        MaterialTheme.colorScheme.primary
+                        actionFill
                     } else {
                         Color.Transparent
                     },
                     contentColor = if (selectedTarget == SendHoldTarget.QUEUE) {
-                        MaterialTheme.colorScheme.onPrimary
+                        actionInk
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
@@ -903,6 +923,9 @@ private fun SendButton(
         }
     }
 }
+
+internal fun safeComposerInset(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0f, 16f) else 0f
 
 internal enum class SendHoldTarget { SEND, QUEUE, NONE }
 
@@ -1157,7 +1180,7 @@ private fun TextInputRow(
                 onSendMessage()
             }
         }
-        val lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3)
+        val lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (LocalSoftwareSurface.current) 6 else 3)
         val quickAction: (@Composable () -> Unit)? = if (quickMessages.isEmpty()) {
             null
         } else {
@@ -1178,7 +1201,7 @@ private fun TextInputRow(
             stringResource(R.string.chat_input_placeholder)
         }
         if (LocalSoftwareSurface.current) {
-            val textStyle = MaterialTheme.typography.bodyMedium
+            val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
             BasicTextField(
                 state = state.textContent,
                 modifier = fieldModifier,

@@ -112,8 +112,9 @@ private class ImportedHistoryPagingSource(
     override fun getRefreshKey(state: androidx.paging.PagingState<Int, MessageNode>): Int? {
         val anchor = state.anchorPosition ?: return null
         val page = state.closestPageToPosition(anchor) ?: return null
-        return page.prevKey?.plus(page.data.size)
-            ?: page.nextKey?.minus(page.data.size)
+        // A short oldest page has prevKey = 0 on its neighbour. Adding 64 skips the
+        // visible message (e.g. page [8..71] in a 200-row timeline). load() records the exact offset.
+        return page.itemsBefore.coerceAtLeast(0)
     }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MessageNode> {

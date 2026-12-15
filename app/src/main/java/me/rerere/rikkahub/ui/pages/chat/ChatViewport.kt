@@ -20,6 +20,18 @@ import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.model.MessageNode
 import kotlin.uuid.Uuid
 
+internal class ReadingPosition {
+    var message: String? = null
+    var source: String? = null
+    var offset = 0
+}
+
+internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
+    historyIndex >= 0 -> historyIndex
+    tailIndex >= 0 -> historySize + tailIndex
+    else -> (itemCount - 1).coerceAtLeast(0)
+}
+
 /** Remember a message, never the index of a page that might be evicted while paused. */
 @Composable
 internal fun RestoreChatViewport(
@@ -28,6 +40,7 @@ internal fun RestoreChatViewport(
     state: LazyListState,
     archive: LazyPagingItems<MessageNode>?,
     live: List<MessageNode>,
+    memory: ReadingPosition,
     explicitJump: Boolean,
     initialKey: Int?,
     pageOf: suspend (Uuid, Uuid) -> Int?,
@@ -36,9 +49,9 @@ internal fun RestoreChatViewport(
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nodes by rememberUpdatedState(live)
-    var message by rememberSaveable(chatId.toString()) { mutableStateOf<String?>(null) }
-    var origin by rememberSaveable(chatId.toString()) { mutableStateOf<String?>(null) }
-    var offset by rememberSaveable(chatId.toString()) { mutableStateOf(0) }
+    var message by rememberSaveable(chatId.toString()) { mutableStateOf(memory.message) }
+    var origin by rememberSaveable(chatId.toString()) { mutableStateOf(memory.source) }
+    var offset by rememberSaveable(chatId.toString()) { mutableStateOf(memory.offset) }
 
     var followJump by remember(chatId) { mutableStateOf(false) }
     LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump) {
@@ -49,9 +62,10 @@ internal fun RestoreChatViewport(
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // The footer exists even before the first DB page. Never use it as proof of readiness.
             snapshotFlow {
-                val pageReady = archive == null || archive.loadState.refresh is LoadState.NotLoading
-                pageReady && ((archive?.itemCount ?: 0) > 0 || nodes.isNotEmpty()) &&
-                    state.layoutInfo.totalItemsCount > (archive?.itemCount ?: 0)
+                val rows = archive?.itemCount ?: nodes.size
+                val ready = archive == null || archive.loadState.refresh is LoadState.NotLoading
+                ready && (rows > 0 || nodes.isNotEmpty()) &&
+                    state.layoutInfo.totalItemsCount > rows && state.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
             withFrameNanos { }
             val skipRestore = followJump
@@ -59,12 +73,13 @@ internal fun RestoreChatViewport(
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
             val page = archive?.itemSnapshotList?.items.orEmpty()
-            val index = when {
-                id == null -> -1
-                archive == null -> nodes.indexOfFirst { it.currentMessage.id == id }
-                else -> page.indexOfFirst { it.currentMessage.id == id }
+            val tail = if (archive == null) nodes else unifiedTail(page, nodes)
+            val historyIndex = if (id == null) -1 else page.indexOfFirst {
+                it.currentMessage.id == id && (it.sourceConversationId ?: chatId) == source
             }
-            if (id != null && index < 0 && archive != null) {
+            val tailIndex = if (id == null || source != chatId) -1 else tail.indexOfFirst { it.currentMessage.id == id }
+            val found = historyIndex >= 0 || tailIndex >= 0
+            if (id != null && !found && archive != null) {
                 val key = pageOf(source, id)
                 if (key != null && key != initialKey && !state.isScrollInProgress) {
                     loadPage(key)
@@ -72,40 +87,38 @@ internal fun RestoreChatViewport(
                 }
             }
             if (!skipRestore && !state.isScrollInProgress) {
-                if (index >= 0) {
-                    state.scrollToItem(index, offset)
-                } else if (id == null) {
-                    state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
-                }
+                val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
+                state.scrollToItem(index, if (found) offset else 0)
             }
             initialized()
-            snapshotFlow {
-                if (state.isScrollInProgress || state.layoutInfo.visibleItemsInfo.isEmpty() ||
-                    archive?.loadState?.refresh is LoadState.Loading) {
-                    null
-                } else {
-                    Triple(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, state.canScrollForward)
+            snapshotFlow<Triple<String?, String?, Int>?> {
+                if (state.isScrollInProgress || archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
+                val view = state.layoutInfo
+                val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
+                if (!state.canScrollForward) {
+                    // A transient empty layout or placeholder must not overwrite a reading anchor.
+                    if (view.visibleItemsInfo.lastOrNull()?.key != "ScrollBottomKey") return@snapshotFlow null
+                    return@snapshotFlow Triple(null, null, 0)
                 }
+                val history = archive?.itemSnapshotList?.items.orEmpty()
+                val first = visible.index
+                val row = if (archive == null) {
+                    nodes.getOrNull(first)
+                } else {
+                    history.getOrNull(first) ?: unifiedTail(history, nodes).getOrNull(first - history.size)
+                } ?: return@snapshotFlow null
+                if (visible.key != row.id && visible.key != "archive-${row.sourceConversationId}-${row.id}") {
+                    return@snapshotFlow null
+                }
+                Triple(row.currentMessage.id.toString(), (row.sourceConversationId ?: chatId).toString(), -visible.offset)
             }.collect { position ->
                 if (position == null) return@collect
-                val (first, pixels, reading) = position
-                if (!reading) {
-                    message = null
-                    origin = null
-                    offset = 0
-                } else {
-                    val row = if (archive ==
-                        null) {
-                        nodes.getOrNull(first)
-                    } else {
-                        archive.itemSnapshotList.items.getOrNull(first)
-                    }
-                    if (row != null) {
-                        message = row.currentMessage.id.toString()
-                        origin = (row.sourceConversationId ?: chatId).toString()
-                        offset = pixels
-                    }
-                }
+                message = position.first
+                origin = position.second
+                offset = position.third
+                memory.message = message
+                memory.source = origin
+                memory.offset = offset
             }
         }
     }
