@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedGrantTest {
+    @Test fun emptyArgumentDirectoryReadMatchesItsDirectApproval() {
+        val direct = grantTarget("recent_chats", Json.parseToJsonElement("{}"))
+        fun wrapped(extra: String) = grantTarget("infoset_tool_directory", Json.parseToJsonElement(
+            """{"action":"execute","tool_name":"recent_chats"$extra}"""
+        ))
+        assertNotNull(direct)
+        assertEquals(direct, wrapped(""))
+        assertEquals(direct, wrapped(""","arguments":{}"""))
+        assertNull(wrapped(""","arguments":null"""))
+        assertNull(wrapped(""","arguments":[]"""))
+        assertNull(wrapped(""","arguments":{"action":"delete"}"""))
+    }
+
     @Test fun directoryAndDirectMatchOnlyAtSamePathAndAction() {
         val target = "infoset_source_migration"
         fun source(path: String, action: String = "import_document") =

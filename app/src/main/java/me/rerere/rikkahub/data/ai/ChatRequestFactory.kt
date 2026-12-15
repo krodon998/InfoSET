@@ -595,8 +595,9 @@ class ChatRequestFactory(
             memoryRecallHappened =
             turn.archiveRecall.isNotEmpty() || turn.passiveSurface?.injectedContent?.isNotBlank() == true,
         )
-        val effectiveSlots = settingsStore.awaitLoaded().contextConfiguration.effectiveSlots(slotEnvironment)
-        val resolvedSlots = turn.settings.contextConfiguration.resolvedSlots(slotEnvironment)
+        val latest = settingsStore.awaitLoaded().contextConfiguration
+        val configuration = turn.settings.contextConfiguration.forRequest(latest)
+        val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
         fun ContextLayer.configured(id: String): ContextLayer {
@@ -607,7 +608,8 @@ class ChatRequestFactory(
                 tokenBudget = slot.maxTokens ?: slot.tokenBudget ?: tokenBudget,
                 enabled = enabled && slot.enabled,
                 items = items.map { item -> item.copy(
-                    priority = slot.dropPriority, slotId = item.slotId ?: slot.id,
+                    priority = if (item.slotId != null) item.priority else slot.dropPriority,
+                    slotId = item.slotId ?: slot.id,
                     mappedRole = item.mappedRole ?: slot.role,
                     cachePolicy = if (item.slotId != null) item.cachePolicy else slot.cachePolicy,
                     scope = item.scope ?: slot.scope.toString()
@@ -836,8 +838,8 @@ class ChatRequestFactory(
                 lorebooks = turn.settings.lorebooks,
             ).forEach { injection ->
                 val slotId = "prompt-injection:${injection.id}"
-                val hasStoredSlot = turn.settings.contextConfiguration.slots.any { it.id == slotId }
-                val storedSlot = resolvedSlots.firstOrNull { it.id == slotId }
+                val hasStoredSlot = configuration.slots.any { it.id == slotId }
+                val storedSlot = activeSlot(slotId)
                 val configuredContent = (
                     storedSlot?.content?.takeIf(String::isNotBlank) ?: injection.content
                     ).limitContextSlot(storedSlot?.contentLimitTokens())
@@ -855,13 +857,14 @@ class ChatRequestFactory(
                             provenance = ContextProvenance("prompt_injection", injection.id.toString()),
                             content = configuredContent,
                             messages = listOf(UIMessage.system(configuredContent).copy(isSynthetic = true)),
-                            priority = ContextLayerKind.PROJECT_CONTEXT.retentionPriority +
-                                injection.priority.coerceIn(-40, 40),
+                            priority = storedSlot?.dropPriority ?: (
+                                ContextLayerKind.PROJECT_CONTEXT.retentionPriority + injection.priority.coerceIn(-40, 40)
+                            ),
                             insertionOrder = storedSlot?.order ?: size,
-                            slotId = storedSlot?.id,
-                            insertionPoint = storedSlot?.insertionPoint,
-                            mappedRole = storedSlot?.role ?: ContextSlotRole.DEVELOPER,
-                            scope = storedSlot?.scope?.toString(),
+                            slotId = slotId,
+                            insertionPoint = storedSlot?.insertionPoint ?: injection.position.toContextInsertionPoint(),
+                            mappedRole = storedSlot?.role ?: injection.role.toContextSlotRole(),
+                            scope = storedSlot?.scope?.toString() ?: "assistant:${assistant.id}",
                             depth = storedSlot?.depth ?: injection.injectDepth,
                             cachePolicy = storedSlot?.cachePolicy ?: ContextCachePolicy.FOLLOW_PROVIDER,
                         )
@@ -1344,9 +1347,18 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     toolRegistry = if (ModelAbility.TOOL in model.abilities) toolRegistry else ChatToolRegistry(),
     currentSharedState = currentSharedState,
     projectContext = projectContext,
-    resolvedStyleProfile = resolvedStyleProfile,
+    resolvedStyleProfile = if (projectContext == this.projectContext) resolvedStyleProfile else {
+        StyleProfileResolver.resolve(
+            userDefault = settings.styleProfile,
+            conversationMode = assistant.styleProfileOverride,
+            projectOverride = projectContext?.styleOverride,
+            currentTaskOverride = projectContext?.taskStyleOverride,
+        )
+    },
     recallQuery = recallQuery,
     contextSegmentId = contextSegmentId,
+    contextMode = contextMode,
+    windowTokenBudget = windowTokenBudget,
 )
 
 private fun ProjectContext.asContextText(): String = buildString {

@@ -87,4 +87,22 @@ class BookLiftTest {
             }
         }
     }
+
+    @Test
+    fun releaseFollowsSpeedAndRecoversAtRest() {
+        assertTrue(projectedLift(.28f, 3f))
+        assertFalse(projectedLift(.72f, -3f))
+        assertFalse(projectedLift(.49f, 0f))
+        assertTrue(projectedLift(.51f, 0f))
+        assertFalse(projectedLift(.05f, 90f))
+        assertTrue(projectedLift(.95f, -90f))
+    }
+
+    @Test
+    fun sameSeriesKeepsItsClothAndVolumesHaveIndependentCrests() {
+        val volumes = (0..80).map { binding("volume" + it, "First edition") }
+        assertEquals(1, volumes.map { it.cloth }.distinct().size)
+        assertEquals(6, volumes.map { it.crest }.distinct().size)
+        assertEquals(binding("second", null), binding("second", null))
+    }
 }

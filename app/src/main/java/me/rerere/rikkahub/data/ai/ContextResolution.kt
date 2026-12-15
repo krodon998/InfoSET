@@ -56,7 +56,7 @@ private fun ContextItem.isTranscript() =
 
 private fun ContextItem.isStyle() = layer == ContextLayerKind.STYLE_PROFILE || sourceType == "style_profile"
 
-private fun ContextItem.authority(): Int = when {
+private fun ContextItem.factRank(): Int = when {
     isStyle() -> 0
     layer == ContextLayerKind.TOOL_CONTRACT || layer == ContextLayerKind.RUNTIME_STATE ||
         type == ContextContentKind.TOOL || type == ContextContentKind.RUNTIME -> 0
@@ -72,7 +72,7 @@ private fun ContextItem.authority(): Int = when {
 
 /** Only InfoSET-owned candidates enter here. The Provider projection and its hidden system state are outside this pass. */
 internal fun resolveContextItems(items: List<ContextItem>): List<ContextResolution> {
-    val order = compareByDescending<ContextItem> { it.authority() }
+    val order = compareByDescending<ContextItem> { it.factRank() }
         .thenByDescending { if (it.type == ContextContentKind.RAW) it.sourceTimestamp ?: Long.MIN_VALUE else Long.MIN_VALUE }
         .thenByDescending { it.priority }
         .thenByDescending { it.sourceTimestamp ?: Long.MIN_VALUE }
@@ -82,12 +82,24 @@ internal fun resolveContextItems(items: List<ContextItem>): List<ContextResoluti
     val parent = IntArray(items.size) { it }
 
     fun groupBy(keyOf: (ContextItem) -> String?) {
-        val best = mutableMapOf<Pair<Boolean, String>, Int>()
+        val best = mutableMapOf<Pair<String, String>, Int>()
         for (i in indices) {
             if (parent[i] != i) continue
             val item = items[i]
             val key = keyOf(item) ?: continue
-            val domainKey = item.isStyle() to key
+            // A rule and an identically worded quote are not interchangeable. Keep explicit
+            // rule sources separate so that neither a user fact nor a newer file can erase
+            // instructions before the provider knows their role and scope.
+            val domain = when {
+                item.type == ContextContentKind.RULE &&
+                    (item.mappedRole != null || item.sourceType == "project_instructions") ->
+                    "rule:${item.id}"
+                item.layer == ContextLayerKind.CORE_BOND &&
+                    item.mappedRole == ContextSlotRole.DEVELOPER -> "bond:${item.id}"
+                item.isStyle() -> "style"
+                else -> "fact"
+            }
+            val domainKey = domain to key
             val winner = best.putIfAbsent(domainKey, i) ?: continue
             val retained = items[winner]
             // A real exchange may carry paired tool calls or belong to the guaranteed recent window.
@@ -120,7 +132,7 @@ internal fun resolveContextItems(items: List<ContextItem>): List<ContextResoluti
             ContextResolutionStatus.MERGED -> "内容完全相同，合用保留来源"
             ContextResolutionStatus.DROPPED_DUPLICATE -> "同一来源重复提供了相同条目"
             ContextResolutionStatus.DROPPED_CONFLICT -> when {
-                retained.authority() != original.authority() -> "同一语义发生冲突，保留更权威的来源"
+                retained.factRank() != original.factRank() -> "同一语义发生冲突，保留更权威的来源"
                 retained.type == ContextContentKind.RAW && retained.sourceTimestamp != original.sourceTimestamp -> "同一语义发生冲突，保留更新的原文"
                 retained.priority != original.priority -> "同一语义发生冲突，保留更高优先级"
                 else -> "同一语义发生冲突，按来源时间和稳定来源标识裁决"

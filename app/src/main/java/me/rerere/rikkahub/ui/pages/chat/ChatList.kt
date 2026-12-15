@@ -140,8 +140,10 @@ fun ChatList(
     onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
+    restoreHistory: Boolean = false,
 ) {
     ChatListNormal(
+        restoreHistory = restoreHistory,
         archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
@@ -212,6 +214,7 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    restoreHistory: Boolean,
     archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
@@ -338,11 +341,20 @@ private fun ChatListNormal(
         // If the user interrupts follow mode, stay with the reading position until they
         // return to the tail. A long reply can fill the viewport within a single list item.
         val dragging by state.interactionSource.collectIsDraggedAsState()
-        var readingHistory by remember(conversation.id) { mutableStateOf(false) }
-        LaunchedEffect(state, dragging) {
-            if (dragging) readingHistory = true
-            else snapshotFlow { !state.isScrollInProgress && !state.canScrollForward }.collect {
-                if (it) readingHistory = false
+        var readingHistory by remember(conversation.id) { mutableStateOf(restoreHistory) }
+        LaunchedEffect(state, dragging, focusMessageId, archive) {
+            if (dragging || focusMessageId != null) {
+                readingHistory = true
+                return@LaunchedEffect
+            }
+            snapshotFlow {
+                val layout = state.layoutInfo
+                !state.isScrollInProgress && !state.canScrollForward &&
+                    layout.totalItemsCount > 1 &&
+                    layout.visibleItemsInfo.lastOrNull()?.key == ScrollBottomKey &&
+                    (archive == null || archive.loadState.refresh is androidx.paging.LoadState.NotLoading)
+            }.collect { atTail ->
+                if (atTail) readingHistory = false
             }
         }
         val motion = LocalBubbleMotion.current

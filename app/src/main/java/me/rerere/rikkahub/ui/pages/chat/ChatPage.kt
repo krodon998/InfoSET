@@ -87,7 +87,6 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Model
@@ -152,7 +151,6 @@ import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 
 internal fun shouldReadImportedHistory(pagedTimeline: Boolean, reachedStart: Boolean): Boolean =
@@ -605,6 +603,12 @@ private fun ChatPageContent(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val filesManager: FilesManager = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val fieldFocus = LocalFocusManager.current
+    val ime = LocalSoftwareKeyboardController.current
+    fun leaveComposer() {
+        fieldFocus.clearFocus(force = true)
+        ime?.hide()
+    }
     val sharedStateRepository: SharedStateRepository = koinInject()
     val assistantActorId = assistant.id.toString()
     val liveStatus by remember(sharedStateRepository, assistantActorId) {
@@ -903,16 +907,14 @@ private fun ChatPageContent(
                                             toaster.show("请先选择模型", type = ToastType.Error)
                                             return@ChatInput
                                         }
+                                        val queued = loadingJob != null ||
+                                            conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true
                                         vm.handleMessageSend(
-                                            content = outgoing(queued = loadingJob != null ||
-                                                conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true),
+                                            content = outgoing(queued = queued),
                                             annotations = listOfNotNull(inputState.replyReference),
                                         )
-                                        scope.launch {
-                                            delay(100.milliseconds)
-                                            chatListState.requestScrollToItem(
-                                                (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                            )
+                                        if (!queued && !chatListState.isScrollInProgress) {
+                                            chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
                                         }
                                     }
                                     inputState.clearInput()
@@ -946,9 +948,11 @@ private fun ChatPageContent(
                                 onUpdateChatModel = vm::setChatModel,
                                 onUpdateAssistant = vm::updateAssistant,
                                 onStickersClick = {
+                                    leaveComposer()
                                     showStickersSheet = true
                                 },
                                 onMoreClick = {
+                                    leaveComposer()
                                     showFilesSheet = true
                                 },
                             )
@@ -975,6 +979,7 @@ private fun ChatPageContent(
                         conversation
                     },
                     state = chatListState,
+                    restoreHistory = vm.readingPosition.message != null || focusMessageId != null,
                     selectionState = selectionState,
                     loading = loadingJob != null,
                     compressing = sessionActivity == SessionActivity.Compressing,
@@ -1164,6 +1169,7 @@ private fun ChatPageContent(
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(
+                compressionBusy = loadingJob != null,
                 inputState = inputState,
                 setting = setting,
                 conversation = conversation,
@@ -1199,6 +1205,7 @@ private fun ChatPageContent(
 
 @Composable
 private fun ChatFilesPickerSheet(
+    compressionBusy: Boolean,
     inputState: ChatInputState,
     setting: Settings,
     conversation: Conversation,
@@ -1246,6 +1253,7 @@ private fun ChatFilesPickerSheet(
             onUpdateSearchService = { index ->
                 vm.updateSettings { it.copy(searchServiceSelected = index) }
             },
+            compressionBusy = compressionBusy,
             showCompressDialog = showCompressDialog,
             onShowCompressDialogChange = { showCompressDialog = it },
             onDismiss = { dismissAll() },

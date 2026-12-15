@@ -2,4 +2,16 @@
     <string name="memory_setting_compression">自动压缩与续接</string>
     <string name="memory_setting_context_threshold">上下文占用阈值</string>
     <string name="memory_setting_token_threshold">经济压缩阈值</string>
+    <string name="memory_settings_title">记忆设置</string>
+    <string name="memory_group_compression">历史压缩</string>
+    <string name="memory_windows_title">最近窗口</string>
+    <string name="memory_recall_request_control">请求上下文总预算</string>
+    <string name="memory_recall_atoms_control">召回原子记忆</string>
+    <string name="memory_recall_messages_control">召回聊天原文</string>
+    <string name="memory_recall_count_control">召回条数</string>
+    <string name="memory_recall_time_control">事件时间对排序的影响</string>
+    <string name="memory_recall_score_control">原子记忆最低匹配分</string>
+    <string name="memory_recall_budget_control">召回默认预算</string>
+    <string name="memory_recall_limit_control">召回预算上限</string>
+    <string name="memory_recall_turns_control">至少保留最近轮次</string>
 </resources>

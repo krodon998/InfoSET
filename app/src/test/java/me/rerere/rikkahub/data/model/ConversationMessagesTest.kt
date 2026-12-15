@@ -358,6 +358,18 @@ class ConversationMessagesTest {
     }
 
     @Test
+    fun interruptRegeneratedReplyLeavesNewerMessagesAlone() {
+        val partial = UIMessage.assistant("partial")
+        val next = toolReply(ToolApprovalState.Pending)
+        val chat = conversationOf(partial.toMessageNode(), next.toMessageNode())
+        val updated = chat.cancelInterruptedTools("interrupted", partial.id)!!
+        assertEquals("partial", updated.currentMessages.first().toText())
+        assertEquals("interrupted", updated.currentMessages.first().interruption)
+        assertEquals(next, updated.currentMessages.last())
+        assertNull(chat.cancelInterruptedTools("interrupted", Uuid.random()))
+    }
+
+    @Test
     fun userStopMarksOnlyInFlightToolsAsCancelRequested() {
         val pending = toolReply(ToolApprovalState.Approved)
         val started = pending.getTools().single().copy(startedAt = kotlin.time.Clock.System.now())

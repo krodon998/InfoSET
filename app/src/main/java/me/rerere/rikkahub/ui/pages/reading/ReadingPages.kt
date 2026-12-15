@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
@@ -192,11 +196,19 @@ fun ReadingShelfPage(
             item {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    listOf("书脊","封面","列表").forEachIndexed { i,label ->
-                        filterChip(label,layout==i) { layout=i; if(filter==FILTER_SERIES)filter=FILTER_ALL }
+                    val palette=Infoset.palette
+                    Row(Modifier.background(palette.lineFaint, RoundedCornerShape(26.dp)).padding(3.dp)) {
+                        listOf("书脊","封面","列表").forEachIndexed { i,label ->
+                            val shape=RoundedCornerShape(24.dp)
+                            val active=layout==i && filter!=FILTER_SERIES
+                            Text(label,Modifier.clip(shape).background(if(active) palette.ink else Color.Transparent)
+                                .clickable { layout=i; if(filter==FILTER_SERIES)filter=FILTER_ALL }
+                                .padding(horizontal=13.dp,vertical=11.dp),color=if(active)palette.base else palette.ink2,
+                                style=MaterialTheme.typography.labelLarge)
+                        }
                     }
-                    TextButton(onClick=onOpenSettings) { Text("阅读设置") }
-                    Text(visible.size.toString()+" 本",color=Infoset.palette.ink2,style=MaterialTheme.typography.labelMedium)
+                    TextButton(onClick=onOpenSettings) { Text("阅读设置",color=palette.ink) }
+                    Text(visible.size.toString()+" 本",color=palette.ink2,style=MaterialTheme.typography.labelMedium)
                 }
             }
             if(!tools && (query.isNotBlank() || filter!=FILTER_ALL)) item {
@@ -688,51 +700,34 @@ private fun ShelfCover(book: ReadingItemEntity, series: String?, lift: BookLift,
 
 @Composable
 internal fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository, selected: Boolean,
-    mine: Float, theirs: Float, select: () -> Unit) {
+    mine: Float, theirs: Float, clock:State<Float>, railHeight:androidx.compose.ui.unit.Dp, prominence:()->Float, select: () -> Unit) {
     val bytes by produceState(0L, book.sourceObjectId, book.documentVersion) {
         value = repository.volumeBytes(book) ?: 0L
     }
-    val hue = listOf(0xFF163560,0xFF426675,0xFF44345D,0xFF314568,0xFF623C41)
-    val leather = Color(hue[(book.seriesId ?: book.readingItemId).hashCode().ushr(1) % hue.size])
-    val gold = Color(0xFFFFD490)
-    val blue = Color(0xFF77CBFF)
+    val binding=remember(book.readingItemId,book.seriesId){ binding(book.readingItemId,book.seriesId) }
     val thickness = (kotlin.math.ln(1.0 + bytes/12000.0) * 4).toInt().coerceIn(0,20)
     val quiet=Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
-    val width by animateDpAsState((48 + thickness + if (selected) 6 else 0).coerceAtMost(70).dp,
+    val width by animateDpAsState((52 + thickness + if(selected) 9 else 0).coerceAtMost(74).dp,
         animationSpec=androidx.compose.animation.core.tween(if(quiet) 0 else InfosetMotion.SHORT,easing=InfosetMotion.Std),label="Spine width")
-    val title = remember(book.title) {
-        val chars = book.title.filterNot { it.isWhitespace() }.codePoints().toArray()
-        chars.take(if(chars.size > 8) 7 else 8).joinToString("\n") { String(Character.toChars(it)) } +
-            if (chars.size > 8) "\n…" else ""
+    val height=(railHeight-78.dp)*((186f+binding.seed%43+thickness/2)/240f)
+    val font=LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val lineSize=(height.value*.45f/6f).coerceIn(13.5f,21f)
+    val pointSize=(lineSize*.89f)/font
+    val limit=((height.value*.46f)/lineSize).toInt().coerceIn(4,7)
+    val title=remember(book.title,limit){
+        val glyphs=book.title.filterNot{it.isWhitespace()}.codePoints().toArray()
+        glyphs.take(if(glyphs.size>limit) limit-1 else limit).joinToString("\n"){String(Character.toChars(it))}+
+            if(glyphs.size>limit) "\n…" else ""
     }
-    Box(Modifier.width(width).height((185 + thickness).dp).graphicsLayer {
-        shadowElevation = if (selected) 8.dp.toPx() else 2.dp.toPx()
-    }.semantics { contentDescription = book.title }.clickable(onClickLabel = if(selected) "开始阅读" else "抽出这本书", onClick = select)
+    Box(Modifier.width(width).height(height)
+        .semantics { contentDescription=book.title }
+        .clickable(onClickLabel=if(selected) "开始阅读" else "抽出这本书",onClick=select)
         .drawBehind {
-            val w = size.width
-            val h = size.height
-            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF101725), leather,
-                androidx.compose.ui.graphics.lerp(leather,Color.White,.18f),leather,Color(0xFF101725))),
-                cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
-            for (y in listOf(.06f,.085f,.90f,.925f)) {
-                drawLine(gold.copy(alpha=.7f),Offset(.09f*w,y*h),Offset(.91f*w,y*h),.65.dp.toPx())
-            }
-            for (i in 1..3) drawLine(Color.White.copy(.24f),Offset(w-i*1.3.dp.toPx(),4f),Offset(w-i*1.3.dp.toPx(),h-4f),.4.dp.toPx())
-            listOf(mine to blue,theirs to gold).forEachIndexed { i,(fraction,ink) ->
-                val x = w*(if(i==0) .125f else .875f)
-                drawLine(ink.copy(.14f), Offset(x,h*.88f),Offset(x,h*.11f),2.dp.toPx())
-                drawLine(ink, Offset(x,h*.88f),Offset(x,h*(.88f-.77f*fraction.coerceIn(0f,1f))),2.dp.toPx())
-            }
-            if (mine >= 1f && theirs >= 1f) drawLine(gold,Offset(w*.125f,h*.11f),Offset(w*.875f,h*.11f),2.dp.toPx())
-            if(selected) {
-                drawRoundRect(Brush.verticalGradient(listOf(gold.copy(.25f),Color.Transparent,blue.copy(.17f))),
-                    cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
-                drawLine(gold,Offset(1.dp.toPx(),0f),Offset(1.dp.toPx(),h),1.dp.toPx())
-            }
-            if(book.favorite) fourStar(Offset(w*.5f,h*.048f),5.dp.toPx(),gold)
-        }, contentAlignment=Alignment.Center) {
-        Text(title, color=Color(0xFFFFF1CB), fontSize=15.sp, lineHeight=17.sp,
-            textAlign=androidx.compose.ui.text.style.TextAlign.Center,
-            fontFamily=androidx.compose.ui.text.font.FontFamily.Serif, maxLines=8)
+            val front=prominence()
+            boundVolume(binding,front,mine,theirs,book.favorite,if(front>.001f && !quiet) clock.value*.37f else 0f)
+        }.padding(end=if(selected)7.dp else 4.dp,top=16.dp),contentAlignment=Alignment.Center) {
+        Text(title,color=if(binding.ivory && binding.seed%3!=1)Color(0xff281d18) else Color(0xfffff0d4),
+            fontSize=pointSize.sp,lineHeight=(lineSize/font).sp,
+            textAlign=TextAlign.Center,fontFamily=FontFamily.Serif,maxLines=limit)
     }
 }

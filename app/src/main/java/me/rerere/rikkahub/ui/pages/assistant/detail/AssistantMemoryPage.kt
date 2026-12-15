@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.key
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import android.text.format.DateUtils
 import android.util.Log
 import android.widget.Toast
@@ -167,7 +173,7 @@ fun AssistantMemoryPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
-        mutableStateOf(initialSection)
+        mutableStateOf(initialSection?.substringBefore('/'))
     }
     val returnToMap: () -> Unit = {
         if (selectedSection != null && management) selectedSection = null else navController.popBackStack()
@@ -293,7 +299,7 @@ fun AssistantMemoryPage(
             if (management) {
                 LargeFlexibleTopAppBar(
                     title = {
-                        Text(stringResource(R.string.memory_universe_title))
+                        Text(stringResource(selectedSection?.let { memoryGroups[it] } ?: R.string.memory_settings_title))
                     },
                     navigationIcon = {
                         SoftwareVisualHost {
@@ -380,6 +386,7 @@ fun AssistantMemoryPage(
                     onRecallEdit = { edit -> vm.updateSettings { it.editRecallPolicy(assistant.id, edit) } },
                     onUpdateAssistant = { vm.update(it) },
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
+                    focus = initialSection?.substringAfter('/', ""),
                     group = selectedSection, select = { next ->
                         if (next == "grants") navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         else selectedSection = next
@@ -392,8 +399,11 @@ fun AssistantMemoryPage(
                             navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         }) { Text("管理授权与使用记录  ›") }
                         if (group == "organize") {
+                            if (assistant.enableMemory) MemoryConsolidationSection(
+                                status = consolidation,
+                                onOrganize = vm::organizeMemory,
+                            ) else Text("在「基础与共享」开启记忆后即可整理。")
                             AtomTagEditor(visibleMemoryAtoms, vm::updateMemoryAtom)
-                            TextButton(onClick = vm::organizeMemory, enabled = assistant.enableMemory) { Text("立即整理记忆") }
                         }
                         if (group == "sync") SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
@@ -401,14 +411,9 @@ fun AssistantMemoryPage(
                         if (group == "organize") SoftwareVisualHost {
                             MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms)
                         }
-                        if (group == "organize") consolidation.takeIf { assistant.enableMemory }?.let { status ->
-                            MemoryConsolidationSection(
-                                status = status,
-                                onOrganize = vm::organizeMemory,
-                            )
-                        }
                         if (group == "recall") CardGroup {
                             item(
+                                modifier = Modifier.testTag("memory.recall.inspector"),
                                 onClick = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
                                 headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
                                 supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
@@ -474,6 +479,17 @@ private fun MemoryManagementItems(
     }
 }
 
+private val memoryGroups = linkedMapOf(
+    "base" to R.string.memory_group_base,
+    "atoms" to R.string.memory_group_atoms,
+    "organize" to R.string.memory_group_organize,
+    "recall" to R.string.memory_group_recall,
+    "compression" to R.string.memory_group_compression,
+    "sync" to R.string.memory_group_sync,
+    "grants" to R.string.memory_group_grants,
+    "clock" to R.string.memory_group_clock,
+)
+
 @Composable
 private fun MemorySettingsTab(
     assistant: Assistant,
@@ -481,7 +497,7 @@ private fun MemorySettingsTab(
     onRecallEdit: ((RecallPolicy) -> RecallPolicy) -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateSettings: (Settings) -> Unit,
-    group: String?, select: (String?) -> Unit,
+    focus: String?, group: String?, select: (String?) -> Unit,
     management: @Composable (String) -> Unit,
 ) {
     var showTimeReminderIntervalDialog by remember(assistant.id) { mutableStateOf(false) }
@@ -524,28 +540,49 @@ private fun MemorySettingsTab(
         )
     }
 
+    val indexScroll = rememberScrollState()
+    val sectionScroll = key(group) { rememberScrollState() }
+    val target = remember(group, focus) { BringIntoViewRequester() }
+    val accent = MaterialTheme.colorScheme.primary
+    val active = focus?.takeIf { group == "recall" && it.isNotEmpty() && it != "inspector" }
+    var highlight by remember(group, active) { mutableStateOf(active) }
+    fun anchor(id: String): Modifier {
+        val row = Modifier.testTag("memory.recall.$id")
+        if (id != active) return row
+        val focused = row.bringIntoViewRequester(target)
+        return if (highlight != null) focused.border(1.dp, accent, RoundedCornerShape(14.dp)) else focused
+    }
+    LaunchedEffect(target, active) {
+        if (active == null) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        try {
+            target.bringIntoView()
+            kotlinx.coroutines.delay(1800L)
+        } finally {
+            highlight = null
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = group != null) { select(null) }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(if (group == null) indexScroll else sectionScroll)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        val groups = listOf("base" to "基础与共享", "atoms" to "窗口提取与审阅",
-            "organize" to "整理与打标", "recall" to "召回与上下文预算",
-            "compression" to "历史压缩", "sync" to "记忆模型与同步",
-            "grants" to "工具授权与记录", "clock" to "时间提醒")
-        androidx.activity.compose.BackHandler(enabled = group != null) { select(null) }
         if (group == null) {
             CardGroup {
-                groups.forEach { (id, label) ->
-                    item(onClick = { select(id) }, headlineContent = { Text(label) },
-                        trailingContent = { Text("›") })
+                memoryGroups.forEach { (id, label) ->
+                    item(
+                        modifier = Modifier.testTag("memory.settings.$id"),
+                        onClick = { select(id) },
+                        headlineContent = { Text(stringResource(label)) },
+                        trailingContent = { Text("›") },
+                    )
                 }
             }
         } else {
-            TextButton(onClick = { select(null) }) { Text("‹  记忆设置    /    " + groups.firstOrNull { it.first == group }?.second.orEmpty()) }
-            management(group.orEmpty())
+            management(group)
         }
         if (group == "base") CardGroup {
             switchItem(
@@ -651,7 +688,8 @@ private fun MemorySettingsTab(
 
         if (group == "recall") CardGroup {
             item(
-                headlineContent = { Text("请求上下文总预算") },
+                modifier = anchor("request"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_request_control)) },
                 supportingContent = { Text("窗口可单独设置。跟随助手的窗口会一起更新。") },
                 trailingContent = {
                     val open = remember { mutableStateOf(false) }
@@ -676,7 +714,8 @@ private fun MemorySettingsTab(
                         )
                     }
                 },
-                headlineContent = { Text("召回原子记忆") },
+                modifier = anchor("atoms"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_atoms_control)) },
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,
@@ -688,11 +727,13 @@ private fun MemorySettingsTab(
                         )
                     }
                 },
-                headlineContent = { Text("召回聊天原文") },
+                modifier = anchor("messages"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_messages_control)) },
                 supportingContent = { Text("允许自动浮现和主动搜索引用原始聊天记录") },
             )
             item(
-                headlineContent = { Text("召回条数") },
+                modifier = anchor("count"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_count_control)) },
                 trailingContent = {
                     TextButton(onClick = {
                         onRecallEdit { policy ->
@@ -704,7 +745,8 @@ private fun MemorySettingsTab(
                 },
             )
             formItem(
-                headlineContent = { Text("事件时间对排序的影响") },
+                modifier = anchor("time"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_time_control)) },
                 trailingContent = {
                     CardGroupValue(
                         "%.0f%%".format(assistant.recallPolicy.current.weights.chronology * 100)
@@ -745,7 +787,8 @@ private fun MemorySettingsTab(
                 }
             }
             formItem(
-                headlineContent = { Text("原子记忆最低匹配分") },
+                modifier = anchor("score"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_score_control)) },
                 trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.threshold)) },
             ) {
                 Slider(
@@ -762,7 +805,8 @@ private fun MemorySettingsTab(
                 )
             }
             item(
-                headlineContent = { Text("召回默认预算") },
+                modifier = anchor("budget"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_budget_control)) },
                 supportingContent = { Text("实际使用量受下方的预算上限约束") },
                 trailingContent = {
                     TextButton(onClick = {
@@ -785,7 +829,8 @@ private fun MemorySettingsTab(
                 )
             }
             formItem(
-                headlineContent = { Text("召回预算上限") },
+                modifier = anchor("limit"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_limit_control)) },
                 supportingContent = { Text("限制每轮自动浮现和主动召回可使用的记忆词元数") },
                 trailingContent = { CardGroupValue("${assistant.contextRecallTokenBudget / 1_000.0}K") },
             ) {
@@ -801,7 +846,8 @@ private fun MemorySettingsTab(
                 )
             }
             formItem(
-                headlineContent = { Text("至少保留最近轮次") },
+                modifier = anchor("turns"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_turns_control)) },
                 supportingContent = { Text("预算回落时仍完整保留的最近用户轮次") },
                 trailingContent = { CardGroupValue("${assistant.contextMinimumRecentTurns}") },
             ) {
@@ -1119,12 +1165,27 @@ private fun AtomTagEditor(atoms: List<MemoryAtom>, save: (MemoryAtom) -> Unit) {
     var editing by remember { mutableStateOf<String?>(null) }
     var limit by remember(query) { mutableIntStateOf(6) }
     val matches = remember(query, atoms) {
-        atoms.filter { it.statement.contains(query, true) || it.tags.any { tag -> tag.contains(query, true) } }
+        val term = query.trim().removePrefix("#").trim()
+        atoms.filter { atom ->
+            atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
+                (atom.statement.contains(term, true) || atom.tags.any { tag -> tag.contains(term, true) })
+        }
     }
     TextField(query, { query = it }, label = { Text("按原话或标签找原子") }, modifier = Modifier.fillMaxWidth())
-    matches.take(limit).forEach { atom ->
-        TextButton(onClick = { editing = atom.id }) {
-            Text(atom.statement.take(52) + "    " + atom.tags.joinToString(" ") { "#$it" } + "  ›")
+    if (matches.isEmpty()) {
+        Text(if (query.isBlank()) "还没有可打标的原子记忆" else "找不到符合条件的原子记忆",
+            style = MaterialTheme.typography.bodySmall)
+    } else CardGroup {
+        matches.take(limit).forEach { atom ->
+            item(
+                onClick = { editing = atom.id },
+                headlineContent = { Text(atom.statement, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                supportingContent = {
+                    Text(atom.tags.joinToString("  ") { "#$it" }.ifEmpty { "添加标签" },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
+                },
+                trailingContent = { Text("›") },
+            )
         }
     }
     if (limit < matches.size) TextButton(onClick = { limit += 12 }) { Text("更多原子") }

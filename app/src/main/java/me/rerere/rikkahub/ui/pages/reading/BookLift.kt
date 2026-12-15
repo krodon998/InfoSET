@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -19,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -98,7 +100,12 @@ internal class BookLift(
         progress = liftFraction(progress, delta, distance)
     }
 
-    fun settle(expand: Boolean) {
+    fun release(speedY: Float, distance: Float) {
+        val velocity = (-speedY / distance.coerceAtLeast(1f)).coerceIn(-4f, 4f)
+        settle(projectedLift(progress, velocity), velocity)
+    }
+
+    fun settle(expand: Boolean, velocity: Float = 0f) {
         job?.cancel()
         val end = if (expand) 1f else 0f
         if (quiet || progress == end) {
@@ -108,7 +115,12 @@ internal class BookLift(
         }
         job =
             scope.launch {
-                animate(progress, end, animationSpec = InfosetMotion.share(.001f)) { value, _ ->
+                animate(
+                    progress,
+                    end,
+                    initialVelocity = velocity,
+                    animationSpec = InfosetMotion.share(.001f),
+                ) { value, _ ->
                     progress = value.coerceIn(0f, 1f)
                 }
                 progress = end
@@ -117,21 +129,18 @@ internal class BookLift(
     }
 }
 
+internal fun projectedLift(fraction: Float, velocity: Float) =
+    fraction + velocity.coerceIn(-4f, 4f) * .10f >= .5f
+
 private const val JACKET_RATIO = 77f / 106f
 
 /** Same ID, angular phase and foil at all three scales. Text is measured once per physical size. */
 @Composable
 internal fun JacketArt(book: ReadingItemEntity, clock: State<Float>, modifier: Modifier) {
     val ink = Color(0xFFFFDB9B)
-    val seed = (book.seriesId ?: book.readingItemId).hashCode().ushr(1)
-    val dye =
-        when (seed % 5) {
-            0 -> Color(0xFF23477D)
-            1 -> Color(0xFF25636E)
-            2 -> Color(0xFF564078)
-            3 -> Color(0xFF774255)
-            else -> Color(0xFF344571)
-        }
+    val style =
+        remember(book.seriesId, book.readingItemId) { binding(book.readingItemId, book.seriesId) }
+    val dye = style.cloth
     val phase = book.readingItemId.hashCode().ushr(12) % 100 * .063f
     val measure = rememberTextMeasurer()
     Box(
@@ -174,7 +183,7 @@ internal fun JacketArt(book: ReadingItemEntity, clock: State<Float>, modifier: M
                     onDrawBehind {
                         drawRect(binding)
                         val inset = w * .076f
-                        val pole = Offset(w * .53f, h * .685f)
+                        val pole = Offset(w * .53f, h * .665f)
                         drawRect(
                             ink,
                             Offset(inset, inset),
@@ -191,13 +200,23 @@ internal fun JacketArt(book: ReadingItemEntity, clock: State<Float>, modifier: M
                                         .36f
                             drawCircle(ink, w * .006f, pos, alpha = .68f)
                         }
-                        ringedWorld(
-                            pole,
-                            w * .182f,
-                            clock.value * .28f + phase,
-                            Color(0xFF79BEFF),
+                        imprint(style, pole, w * .307f, clock.value * .28f + phase)
+                        repeat(14) { i ->
+                            val x = w * (.124f + i * .057f)
+                            drawLine(
+                                ink,
+                                Offset(x, .897f * h),
+                                Offset(x, h * (if (i % 3 == 0) .925f else .914f)),
+                                w * .003f,
+                                alpha = .82f,
+                            )
+                        }
+                        drawLine(
                             ink,
-                            1f,
+                            Offset(w * .11f, .099f * h),
+                            Offset(w * .11f, h * .901f),
+                            w * .003f,
+                            alpha = .6f,
                         )
                         fourStar(Offset(center.x, inset), w * .055f, ink)
                         drawText(text, topLeft = Offset(w * .142f, w * .168f))
@@ -233,11 +252,16 @@ internal fun LiftSource(
         else
             Modifier.pointerInput(lift, book.readingItemId) {
                 val distance = 128.dp.toPx()
+                val tracker = VelocityTracker()
                 detectVerticalDragGestures(
-                    onDragStart = { take() },
+                    onDragStart = {
+                        tracker.resetTracking()
+                        take()
+                    },
                     onDragCancel = { lift.settle(false) },
-                    onDragEnd = { lift.settle(lift.progress >= .5f) },
+                    onDragEnd = { lift.release(tracker.calculateVelocity().y, distance) },
                 ) { change, delta ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
                     change.consume()
                     lift.drag(delta, distance)
                 }
@@ -287,14 +311,17 @@ internal fun JacketDetails(
                 if (lift.quiet) return@pointerInput
                 val distance = minOf(size.height * .45f, 220.dp.toPx())
                 var origin = 0f
+                val tracker = VelocityTracker()
                 detectVerticalDragGestures(
                     onDragStart = {
+                        tracker.resetTracking()
                         origin = lift.progress
                         lift.drag(0f, distance)
                     },
                     onDragCancel = { lift.settle(origin >= .5f) },
-                    onDragEnd = { lift.settle(lift.progress >= .5f) },
+                    onDragEnd = { lift.release(tracker.calculateVelocity().y, distance) },
                 ) { change, dy ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
                     change.consume()
                     lift.drag(dy, distance)
                 }
@@ -303,11 +330,39 @@ internal fun JacketDetails(
         val wide = maxWidth >= 620.dp || (maxHeight < 416.dp && maxWidth > maxHeight)
         val width =
             if (wide) minOf(maxWidth * .39f, maxHeight * .66f, 295.dp)
-            else minOf(maxWidth * .65f, maxHeight * .342f, 271.dp)
+            else minOf(maxWidth * .68f, maxHeight * .37f, 284.dp)
         Box(
             Modifier.matchParentSize()
                 .graphicsLayer { alpha = window(lift.progress, 0f, .68f) }
                 .background(p.base)
+                .drawBehind {
+                    val at =
+                        Offset(
+                            size.width * (if (wide) .74f else .5f),
+                            size.height * (if (wide) .5f else .29f),
+                        )
+                    val r = width.toPx()
+                    halo(at, r * 1.24f, p.accent, .17f)
+                    for (i in 0..3) drawCircle(
+                        p.accent,
+                        r * (.72f + i * .062f),
+                        at,
+                        alpha = .15f,
+                        style = Stroke(.55.dp.toPx()),
+                    )
+                    repeat(96) { i ->
+                        val theta = i * TAU / 96f
+                        val ray = Offset(cos(theta), sin(theta)) * r
+                        drawLine(
+                            p.gold,
+                            at + ray * .865f,
+                            at + ray * (if (i % 6 == 0) .906f else .882f),
+                            .72.dp.toPx(),
+                            alpha = .68f,
+                        )
+                        if (i % 12 == 0) fourStar(at + ray * .866f, 4.dp.toPx(), p.gold)
+                    }
+                }
         )
         val readable by remember(lift) { derivedStateOf { lift.progress >= .96f } }
         val details: @Composable () -> Unit = {
@@ -348,7 +403,15 @@ internal fun JacketDetails(
                 Button(
                     onClick = read,
                     enabled = readable,
-                    modifier = Modifier.testTag("reading.open." + book.readingItemId),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = p.accent,
+                            contentColor = p.base,
+                        ),
+                    modifier =
+                        Modifier.widthIn(min = 150.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("reading.open." + book.readingItemId),
                 ) {
                     Text(if (mine == null) "开始读" else "继续读")
                 }
@@ -392,7 +455,7 @@ internal fun JacketDetails(
             }
         else
             Column(
-                Modifier.fillMaxSize().padding(top = 10.dp),
+                Modifier.fillMaxSize().padding(top = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Draw the book above the textual panel while both occupy the same path.

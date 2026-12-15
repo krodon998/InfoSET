@@ -1,5 +1,14 @@
 package me.rerere.rikkahub.service
 
+// A queued user message has priority at either automatic compression boundary.
+internal fun canAutoCompress(
+    paused: Boolean,
+    hasQueuedMessages: Boolean,
+    awaitingApproval: Boolean,
+    continuingTools: Boolean = false,
+    alreadyCompressed: Boolean = false,
+): Boolean = !paused && !hasQueuedMessages && !awaitingApproval && !continuingTools && !alreadyCompressed
+
 internal fun shouldCompressHistory(hot: Int, actual: Int?, window: Int?, budget: Int?): Boolean {
     if (hot <= 0) return false
     if (budget != null && hot >= budget) return true

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.data.model.updateBubbleVisibility
 import kotlinx.coroutines.ensureActive
 import me.rerere.ai.agent.TurnControl
 import me.rerere.ai.agent.TurnPhase
@@ -677,8 +678,9 @@ class ChatService(
                 val oldId = control?.turnId ?: session.state.value.currentMessages.lastOrNull()?.runtimeTaskId
                 if (reason == "cancel_requested") session.processingStatus.value = "取消中…"
                 session.cancelJobs(UserStoppedGeneration())
-                if (session.isInitialized && (pendingId != null || session.replyMessageId.value != null)) {
-                    session.tryUpdate { it.cancelInterruptedTools(reason) }
+                val interruptedReply = session.replyMessageId.value ?: pendingId
+                if (session.isInitialized && interruptedReply != null) {
+                    session.tryUpdate { it.cancelInterruptedTools(reason, interruptedReply) }
                 }
                 if (observed == null && oldId != null) appScope.launch { runtimeModelExecutor.endChatTask(oldId, cancelled = true) }
             }
@@ -1014,11 +1016,19 @@ class ChatService(
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
             val previousJob = session.getJob()
-            val approving = session.state.value.currentMessages.lastOrNull() ?: return
+            val atTap = session.state.value
+            val approving = atTap.currentMessages.lastOrNull() ?: return
             if (expectedMessage != null && approving.id != expectedMessage) return
             if (approving.getTools().none { it.toolCallId == toolCallId && it.isPending }) return
             val ids = if (batch.isEmpty()) setOf(toolCallId) else batch.map { it.toolCallId }.toSet()
-            val hasOtherPendingTools = session.state.value.currentMessages.any { message ->
+            if (toolCallId !in ids || (batch.isNotEmpty() && batch.size != ids.size)) return
+            val selected = approving.getTools().filter { it.isPending && it.toolCallId in ids }
+            if (selected.size != ids.size) return
+            // Sibling approvals can finish while this job waits. Only the selected calls must be unchanged.
+            fun Conversation.sameScope() = assistantId == atTap.assistantId &&
+                config?.projectContext == atTap.config?.projectContext &&
+                currentMessages.lastOrNull()?.id == approving.id
+            val hasOtherPendingTools = atTap.currentMessages.any { message ->
                 message.getTools().any { it.isPending && it.toolCallId !in ids }
             }
 
@@ -1036,10 +1046,10 @@ class ChatService(
                         }
 
                         val chat = session.state.value
-                        if (chat.currentMessages.lastOrNull()?.id != approving.id) return@afterPreviousGeneration
+                        if (!chat.sameScope()) return@afterPreviousGeneration
                         val decisions = chat.currentMessages.last().getTools()
                             .filter { it.isPending && it.toolCallId in ids }
-                        if (decisions.size != ids.size || decisions.map { it.toolCallId }.toSet() != ids)
+                        if (decisions != selected || decisions.map { it.toolCallId }.toSet() != ids)
                             return@afterPreviousGeneration
                         if (batch.isNotEmpty() && (!approved || answer != null || decisions.any {
                                 it !in batch || grantTarget(it.toolName, it.inputAsJson()) == null
@@ -1067,7 +1077,7 @@ class ChatService(
                         }
                         currentCoroutineContext().ensureActive()
                         val updated = session.tryUpdate { current ->
-                            if (current.currentMessages != chat.currentMessages) null else
+                            if (!current.sameScope() || current.currentMessages != chat.currentMessages) null else
                                 ids.fold(current as me.rerere.rikkahub.data.model.Conversation?) { state, id ->
                                     state?.withToolApproval(id, newApprovalState)
                                 }
@@ -1075,12 +1085,16 @@ class ChatService(
                         session.flush()
 
                         currentCoroutineContext().ensureActive()
+                        fun stillApproved(): Boolean {
+                            val current = session.state.value
+                            return current.sameScope() &&
+                                current.currentMessages.lastOrNull() == updated.currentMessages.lastOrNull()
+                        }
                         if (grants.isNotEmpty()) withContext(Dispatchers.IO) {
-                            if (session.state.value.currentMessages.lastOrNull()?.id == approving.id)
-                                ToolGrants.recordAll(context, grants)
+                            if (stillApproved()) ToolGrants.recordAll(context, grants)
                         }
                         // Only continue generation when all pending tools are handled
-                        if (!updated.isAwaitingToolApproval) {
+                        if (!updated.isAwaitingToolApproval && stillApproved()) {
                             runTurn(session, approvedMessage = approving.id)
                         }
 
@@ -1193,21 +1207,28 @@ class ChatService(
             var finishReason: AgentFinishReason? = null
             // 上一段是压缩后新开的；摘要加系统提示词本身就超过阈值时再压也没用，这一轮不再压缩
             var afterCompression = false
-            var compressionUseless = false
+            fun mayPauseForCompression(): Boolean {
+                val inbox = session.inbox.state.value
+                val current = session.state.value
+                return canCompress && current.config?.contextMode != ConversationContextMode.UNLIMITED &&
+                    canAutoCompress(
+                        paused = inbox.paused,
+                        hasQueuedMessages = inbox.messages.isNotEmpty(),
+                        awaitingApproval = current.isAwaitingToolApproval,
+                        continuingTools = continuing,
+                        alreadyCompressed = afterCompression,
+                    )
+            }
             try {
                 while (true) {
                     val replyNodeId = target.nodeId
-                    val freshReply = afterCompression
                     val (request, hooks) = requestFactory.createAgent(
                         turn = turn,
                         messages = target.history,
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
                         pauseAfterTools = pause@{ message ->
-                            if (!canCompress || continuing || afterCompression || compressionUseless ||
-                                session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
-                                return@pause false
-                            }
+                            if (!mayPauseForCompression()) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
                             if (!reachesAutoCompressThreshold(
@@ -1216,10 +1237,6 @@ class ChatService(
                                     cache = session.historyPressure,
                                     rawMessages = target.history.filterNot { it.id == message.id } + message,
                                 )) {
-                                return@pause false
-                            }
-                            if (freshReply && (message.stepCount ?: 0) <= 1) {
-                                compressionUseless = true
                                 return@pause false
                             }
                             true
@@ -1285,7 +1302,8 @@ class ChatService(
                     }
                     if (finishReason != AgentFinishReason.Paused) break
 
-                    afterCompression = compressMidTurn(session)
+                    // A message may have arrived while the pause event was crossing flowOn.
+                    afterCompression = mayPauseForCompression() && compressMidTurn(session)
                     // 压缩成功：检查点在末尾，新开一条回复；失败：接着刚才那条回复写
                     target = replyTargetOf(session.state.value, regenerateNodeId = null)
                     session.replyMessageId.value = target.continuedMessageId
@@ -1329,7 +1347,9 @@ class ChatService(
                 if (e is UserStoppedGeneration) {
                     session.turnControl?.takeIf { it.turnId == activeRuntimeTaskId }?.let { active ->
                         val status = active.interrupt()
-                        if (session.replyMessageId.value != null) session.tryUpdate { it.cancelInterruptedTools(status) }
+                        session.replyMessageId.value?.let { replyId ->
+                            session.tryUpdate { it.cancelInterruptedTools(status, replyId) }
+                        }
                         session.flush()
                     }
                     activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
@@ -1590,9 +1610,13 @@ class ChatService(
                 session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
                 return null
             }
-            if (!session.canStartNextTurn || session.inbox.state.value.paused ||
-                session.inbox.state.value.messages.isNotEmpty()) return null
+            val inbox = session.inbox.state.value
             val conversation = session.state.value
+            if (session.getJob() != null || !canAutoCompress(
+                    paused = inbox.paused,
+                    hasQueuedMessages = inbox.messages.isNotEmpty(),
+                    awaitingApproval = conversation.isAwaitingToolApproval,
+                )) return null
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (reply.id == session.autoCompressedReplyId) return null
             // 已经压缩过的话检查点在回复之后，这里取到的是 null
@@ -2459,12 +2483,15 @@ class ChatService(
             session.tryUpdate { chat ->
                 val node = chat.getMessageNodeByMessageId(messageId) ?: return@tryUpdate null
                 val message = node.currentMessage
-                if (message.id != messageId || message.isPermanentlyDeleted || session.isGenerating) return@tryUpdate null
-                val next = when {
-                    hide -> message.hiddenSegments + key
-                    key.isBlank() -> emptySet()
-                    else -> message.hiddenSegments - key
-                }
+                if (message.id != messageId || message.isPermanentlyDeleted) return@tryUpdate null
+                val next = updateBubbleVisibility(
+                    current = message.hiddenSegments,
+                    messageId = message.id.toString(),
+                    segmentKey = key,
+                    hide = hide,
+                    streamingTarget = session.isGenerating && session.replyMessageId.value == message.id,
+                )
+                if (next == message.hiddenSegments) return@tryUpdate null
                 chat.upsertMessage(node.id, message.copy(hiddenSegments = next))
             }
             session.flush()
@@ -2587,15 +2614,17 @@ class ChatService(
         val session = sessionManager.get(conversationId) ?: return
         val jobs = synchronized(session) {
             session.inbox.pause()
+            val status = if (session.getJob() != null) session.turnControl?.interrupt() else null
+            val replyId = session.replyMessageId.value
             session.cancelJobs(UserStoppedGeneration()).also {
-                if (it.isNotEmpty() &&
-                    session.isInitialized) {
-                    session.tryUpdate { current -> current.cancelInterruptedTools() }
+                if (it.isNotEmpty() && session.isInitialized && replyId != null) {
+                    session.tryUpdate { current -> current.cancelInterruptedTools(status, replyId) }
                 }
             }
         }
         if (jobs.isEmpty()) return
         jobs.forEach { it.join() }
-        if (session.isInitialized) finishInterruptedPendingTools(session)
+        // The next turn may already be running. Never cancel tools on the now-current last message.
+        if (session.isInitialized) session.flush()
     }
 }

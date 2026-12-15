@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.unit.toSize
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -123,6 +127,7 @@ internal fun FilesPicker(
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
     onUpdateSearchService: (Int) -> Unit,
+    compressionBusy: Boolean,
     showCompressDialog: Boolean,
     onShowCompressDialogChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
@@ -146,6 +151,7 @@ internal fun FilesPicker(
     }
     val showCwd = boundWorkspace != null && boundWorkspace.shellStatus == WorkspaceShellStatus.READY.name
     var showCwdSheet by remember { mutableStateOf(false) }
+    var compressionOrigin by remember { mutableStateOf(Rect.Zero) }
 
     var page by remember { mutableStateOf(FilesPickerPage.MAIN) }
     // 在子页面时，返回键回到上一级而不是关闭 sheet
@@ -378,7 +384,11 @@ internal fun FilesPicker(
                                     } else {
                                         null
                                     }
-                                    ContextOrbit(fraction, false, Modifier.size(48.dp))
+                                    ContextOrbit(
+                                        fraction, false, Modifier.size(48.dp).onGloballyPositioned {
+                                            compressionOrigin = Rect(it.positionOnScreen(), it.size.toSize())
+                                        },
+                                    )
                                 } else {
                                     Icon(imageVector = HugeIcons.Package01, contentDescription = null)
                                 }
@@ -438,16 +448,36 @@ internal fun FilesPicker(
 
     // Compress Context Dialog
     if (showCompressDialog) {
-        CompressContextDialog(
-            fraction = chatModel?.contextLength?.takeIf { it > 0 }?.let { limit ->
-                conversation.lastContextTokens()?.toFloat()?.div(limit)
-            },
-            onDismiss = { onShowCompressDialogChange(false) },
-            onConfirm = { prompt, keep ->
-                onCompressContext(prompt, keep)
-                onDismiss()
-            },
-        )
+        val tokens = remember(conversation.messageNodes) { conversation.lastContextTokens() }
+        val limit = chatModel?.contextLength?.takeIf { it > 0 }
+        val usage = if (tokens != null && limit != null) tokens.toFloat() / limit else null
+        val close = { onShowCompressDialogChange(false) }
+        val submit: (String, Int) -> Unit = { prompt, keep ->
+            onCompressContext(prompt, keep)
+            onDismiss()
+        }
+        if (LocalSoftwareSurface.current) {
+            val range = remember(conversation.messageNodes) {
+                val nodes = conversation.messageNodes
+                val start = nodes.indexOfLast { it.currentMessage.isContextCheckpoint } + 1
+                val tail = nodes.subList(start, nodes.size)
+                val pending = tail.indexOfFirst { node ->
+                    node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
+                }
+                val omitted = tail.indices.filter { tail[it].currentMessage.isPermanentlyDeleted }.toIntArray()
+                CompressionWindow(tail.size, pending, omitted)
+            }
+            CompressionStage(
+                origin = compressionOrigin,
+                usage = usage,
+                window = range,
+                busy = compressionBusy,
+                onDismiss = close,
+                onConfirm = submit,
+            )
+        } else {
+            CompressContextDialog(fraction = usage, onDismiss = close, onConfirm = submit)
+        }
     }
 }
 

@@ -61,7 +61,8 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
-import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.ai.toContextInsertionPoint
+import me.rerere.rikkahub.data.ai.toContextSlotRole
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
@@ -618,7 +619,7 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
                         enabled = injection.enabled,
                         content = injection.content,
                         sourceType = ContextSlotSourceType.MODE_INJECTION,
-                        role = ContextSlotRole.valueOf(injection.role.name),
+                        role = injection.role.toContextSlotRole(),
                         priority = (850 + injection.priority).coerceIn(0, 1_000),
                         dropPriority = (850 + injection.priority).coerceIn(0, 1_000),
                         order = 35 + injection.priority,
@@ -641,7 +642,7 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
                         enabled = lorebook.enabled && entry.enabled,
                         content = entry.content,
                         sourceType = ContextSlotSourceType.WORLDBOOK,
-                        role = ContextSlotRole.valueOf(entry.role.name),
+                        role = entry.role.toContextSlotRole(),
                         priority = (820 + entry.priority).coerceIn(0, 1_000),
                         dropPriority = (820 + entry.priority).coerceIn(0, 1_000),
                         order = 36 + entry.priority,
@@ -654,14 +655,6 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
         }
     }
     return base.copy(slots = base.slots + additions)
-}
-
-private fun InjectionPosition.toContextInsertionPoint() = when (this) {
-    InjectionPosition.BEFORE_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_START
-    InjectionPosition.AFTER_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_END
-    InjectionPosition.TOP_OF_CHAT -> ContextInsertionPoint.BEFORE_RECENT
-    InjectionPosition.BOTTOM_OF_CHAT -> ContextInsertionPoint.BEFORE_CURRENT_USER
-    InjectionPosition.AT_DEPTH -> ContextInsertionPoint.BEFORE_MESSAGE_DEPTH
 }
 
 private fun ContextSlot.displayContent(settings: Settings): String = when {

@@ -48,6 +48,30 @@ class SettingCatalogTest {
         }
     }
 
+    @Test fun recallItemsAreDiscoverableAndReopenAtTheirOwnControl() {
+        val index = SettingCatalog.SearchIndex { "" }
+        assertEquals("memory.recall", index.search("召回").first().id)
+        assertTrue(index.search("召回").size >= 5)
+        for ((q, route) in mapOf(
+            "原子记忆最低匹配分" to "recall/score",
+            "最低匹配分" to "recall/score",
+            "召回条数" to "recall/count",
+            "召回预算上限" to "recall/limit",
+            "召回默认预算" to "recall/budget",
+            "召回检查器" to "recall/inspector",
+            "请求上下文总预算" to "recall/request",
+            "回滚批次" to "windows",
+            "历史压缩" to "compression",
+            "同步目录" to "sync",
+            "原子打标" to "organize",
+        )) {
+            val entry = index.search(q).first()
+            assertEquals(q, route, entry.memoryRoute)
+            assertEquals(route, SettingCatalog.recentEntry(entry.id)?.memoryRoute)
+            assertEquals(R.string.memory_settings_title, entry.breadcrumbRes[2])
+        }
+    }
+
     @Test fun recallSearchOpensAireMemoryGroup() {
         for (q in listOf("召回", "召回条数", "最低匹配分", "召回检查器")) {
             val hit = SettingCatalog.search(q) { "" }.first()

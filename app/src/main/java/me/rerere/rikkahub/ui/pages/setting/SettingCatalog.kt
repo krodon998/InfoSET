@@ -646,39 +646,72 @@ object SettingCatalog {
         ),
         entry(
             "memory.page",
-            R.string.memory_universe_title,
+            R.string.memory_settings_title,
             SettingDestination.MEMORY,
             aire,
-            aliases = setOf("记忆设置", "记忆之宇", "忆脉", "记忆整理", "记忆提取", "memory")
+            aliases = setOf("记忆设置", "记忆之宇", "忆脉", "memory")
         ),
         entry("memory.base", R.string.memory_group_base, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("基础与共享", "记忆开关", "全局记忆", "共享记忆", "引用最近聊天", "自动做梦", "近期聊天")),
+            R.string.memory_settings_title, aliases = setOf("基础与共享", "记忆开关", "全局记忆", "共享记忆", "引用最近聊天", "自动做梦", "近期聊天", "参考历史聊天记录")),
         entry("memory.atoms", R.string.memory_group_atoms, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("窗口提取与审阅", "记忆提取", "窗口记忆", "原子化", "触发时机", "暂停", "冲突", "置信度", "批次", "回滚", "记忆模型辅助提取")),
+            R.string.memory_settings_title, aliases = setOf("窗口提取与审阅", "记忆提取", "从窗口提取记忆", "原子化", "触发时机", "自动范围", "自动保存", "置信度", "记忆模型辅助提取")),
+        entry("memory.windows", R.string.memory_windows_title, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_atoms,
+            aliases = setOf("最近窗口", "窗口与审阅", "窗口记忆", "暂停", "提取新消息", "待审", "提交记录", "冲突", "回滚批次")),
         entry("memory.grants", R.string.memory_group_grants, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("工具授权与记录", "永久批准", "永久授权", "始终允许", "批量授权", "撤销授权", "工具权限")),
+            R.string.memory_settings_title, aliases = setOf("工具授权与记录", "永久批准", "永久授权", "始终允许", "批量授权", "撤销授权", "工具权限")),
         entry("memory.recall", R.string.memory_group_recall, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("召回与上下文预算", "召回", "召回原子记忆", "召回聊天原文", "召回条数", "默认预算", "预算上限", "事件时间", "最低匹配分", "最近轮次", "请求上下文总预算", "召回检查器", "撤销上次召回设置", "recall")),
+            R.string.memory_settings_title, aliases = setOf("召回与上下文预算", "召回", "记忆召回", "召回设置", "撤销上次召回设置", "recall")),
+        entry("memory.recall.request", R.string.memory_recall_request_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("请求上下文总预算", "请求上下文", "上下文总预算")),
+        entry("memory.recall.atoms", R.string.memory_recall_atoms_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回原子记忆", "原子召回")),
+        entry("memory.recall.messages", R.string.memory_recall_messages_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回聊天原文", "原文召回", "聊天召回")),
+        entry("memory.recall.count", R.string.memory_recall_count_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回条数", "topk", "top k")),
+        entry("memory.recall.time", R.string.memory_recall_time_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("事件时间对排序的影响", "时间排序", "事件时间", "近期的事", "更早的往事")),
+        entry("memory.recall.score", R.string.memory_recall_score_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("原子记忆最低匹配分", "最低匹配分", "匹配度", "召回分数")),
+        entry("memory.recall.budget", R.string.memory_recall_budget_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回默认预算", "默认预算")),
+        entry("memory.recall.limit", R.string.memory_recall_limit_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回预算上限", "预算上限")),
+        entry("memory.recall.turns", R.string.memory_recall_turns_control, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("至少保留最近轮次", "最近轮次", "保留轮次")),
+        entry("memory.recall.inspector", R.string.memory_recall_inspector, SettingDestination.MEMORY, aire,
+            R.string.memory_settings_title, R.string.memory_group_recall,
+            aliases = setOf("召回检查器", "检查器", "recall inspector")),
         entry("memory.organize", R.string.memory_group_organize, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("整理与打标", "整理", "打标", "标签", "星系", "归属", "提案", "变更", "冲突", "做梦", "重试")),
+            R.string.memory_settings_title, aliases = setOf("整理与打标", "记忆整理", "立即整理记忆", "原子打标", "标签", "星系", "归属", "提案", "变更", "冲突", "做梦", "重试")),
         entry("memory.sync", R.string.memory_group_sync, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("记忆模型与同步", "忆脉处理", "同步时刻", "记忆模型", "提取模型", "整理模型", "记忆同步", "GitHub同步")),
+            R.string.memory_settings_title, aliases = setOf("记忆模型与同步", "忆脉处理", "同步时刻", "记忆模型", "提取模型", "整理模型", "记忆同步", "GitHub同步", "同步目录", "空闲同步", "多端同步", "向量模型", "共用记忆池", "同步设置")),
         entry("memory.clock", R.string.memory_group_clock, SettingDestination.MEMORY, aire,
-            R.string.memory_universe_title, aliases = setOf("时间提醒", "时间提醒", "时间间隔", "提醒间隔")),
+            R.string.memory_settings_title, aliases = setOf("时间提醒", "时间提醒间隔", "时间间隔", "提醒间隔")),
         entry(
             "general.auto_compress",
             R.string.memory_setting_compression,
             SettingDestination.MEMORY,
             aire,
-            R.string.memory_universe_title,
-            aliases = setOf("上下文压缩", "自动压缩", "auto compress")
+            R.string.memory_settings_title,
+            aliases = setOf("历史压缩", "上下文压缩", "自动压缩", "auto compress")
         ),
         entry(
             "general.compress_threshold",
             R.string.memory_setting_context_threshold,
             SettingDestination.MEMORY,
             aire,
-            R.string.memory_universe_title,
+            R.string.memory_settings_title,
             aliases = setOf("压缩阈值", "上下文阈值")
         ),
         entry(
@@ -686,7 +719,7 @@ object SettingCatalog {
             R.string.memory_setting_token_threshold,
             SettingDestination.MEMORY,
             aire,
-            R.string.memory_universe_title,
+            R.string.memory_settings_title,
             aliases = setOf("token阈值", "token threshold")
         ),
         entry(
@@ -1535,5 +1568,12 @@ internal val SettingSearchEntry.memorySection: String?
     get() = when (id) {
         "general.auto_compress", "general.compress_threshold", "memory.token_threshold" -> "compression"
         "memory.page" -> null
-        else -> id.removePrefix("memory.").takeIf { destination == SettingDestination.MEMORY }
+        else -> id.removePrefix("memory.").substringBefore('.').takeIf { destination == SettingDestination.MEMORY }
+    }
+
+// Persist the stable item ID in Recents. Route display labels can change with locale.
+internal val SettingSearchEntry.memoryRoute: String?
+    get() = when {
+        id.startsWith("memory.recall.") -> "recall/" + id.substringAfterLast('.')
+        else -> memorySection
     }

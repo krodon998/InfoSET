@@ -32,13 +32,23 @@ internal fun DrawScope.observatory(
     val turn = -hours * TAU / 24f
     val f = if (event == null) 0f else reveal
     val warp = sin(flight * TAU * .5f).coerceAtLeast(0f)
-    val scale = 1f + .11f * warp + .045f * f
-    val opacity = 1f - .51f * f
+    val aperture = f.rise(.16f, .83f)
+    val scale = 1f + .11f * warp + .85f * aperture
+    val opacity = 1f - aperture
     val line = .65.dp.toPx()
     val dial = r * scale
     halo(center, r * 1.3f, cobalt, .29f + .14f * warp)
+    val sky =
+        when (event) {
+            SkyEvent.Eclipse -> Color(0xFFB64B36)
+            SkyEvent.Aurora -> Color(0xFF31D7CB)
+            SkyEvent.Pair -> Color(0xFFFFC774)
+            else -> ice
+        }
+    val bottom = Offset(center.x, size.height * .75f)
+    halo(bottom, r * 1.6f, sky, .31f * aperture)
     // An inclined lane of interstellar dust with three depth planes.
-    rotate(-32f, center) {
+    rotate(-32f + .94f * sin(time * .33f) + turn * 1.7f, center) {
         for (i in 0 until (if (quiet) 110 else 370)) {
             val z = i % 3
             val x = 3.22f * ((i * 73 % 373) / 373f - .5f)
@@ -78,6 +88,8 @@ internal fun DrawScope.observatory(
         )
         if (i % 9 == 0) fourStar(at, r * (.016f + .015f * distance), Color.White, strength, ice)
     }
+    escapement(r, turn, time, false, quiet, opacity)
+    celestialSphere(r, turn, time, opacity, quiet)
     for (i in 0..3) {
         val ratio =
             when (i) {
@@ -137,14 +149,14 @@ internal fun DrawScope.observatory(
             )
             if (major) {
                 val star = center + dir * (dial * .823f)
-                fourStar(star, .045f * r, sun, opacity)
+                drawCircle(midnight, .052f * r, star, alpha = .75f * opacity)
                 drawCircle(sun, .056f * r, star, alpha = .5f * opacity, style = Stroke(line))
             }
         }
     }
     val zenith = center - Offset(0f, dial)
-    halo(zenith, r * .15f, sun, .5f)
-    fourStar(zenith, r * .074f, Color.White, 1f, sun)
+    halo(zenith, r * .15f, sun, .5f * opacity)
+    fourStar(zenith, r * .074f, Color.White, opacity, sun)
     repeat(3) { ring ->
         val a = dial * (.57f + .07f * ring)
         val b = a * (.37f + .22f * cos(turn * .41f + ring * .64f))
@@ -188,7 +200,7 @@ internal fun DrawScope.observatory(
         )
         stellarLens(
             center + Offset(0f, .025f * sin(time * 1.2f)) * r,
-            r * (.282f + warp * .11f) * lens,
+            r * (.349f + warp * .11f) * lens,
             turn * 1.5f + time * .56f,
             .36f + .26f * sin(time * .72f + turn),
             ice,
@@ -196,6 +208,7 @@ internal fun DrawScope.observatory(
             lens,
         )
     }
+    escapement(r, turn, time, true, quiet, opacity)
     val shock = f.rise(.08f, .69f)
     if (shock > 0f && shock < 1f) {
         val glow = sin(shock * TAU * .5f)
@@ -224,19 +237,40 @@ internal fun DrawScope.observatory(
         }
     }
     val light = f.rise(.21f, .64f)
-    if (light <= 0f) return
-    when (event) {
-        SkyEvent.Eclipse -> lunarShadow(r, f, light)
-        SkyEvent.Aurora -> polarLights(r, time, f, quiet)
-        SkyEvent.Shower -> meteors(r, time + f, light, quiet)
-        SkyEvent.Pair -> conjunction(r, time, f, light)
-        null -> Unit
+    if (light > 0f) {
+        // As the instrument opens, its optical plane becomes the entire sky.
+        translate(0f, -.06f * r * aperture) {
+            when (event) {
+                SkyEvent.Eclipse -> lunarShadow(r * 1.26f, f, light)
+                SkyEvent.Aurora -> polarLights(r, time, f, quiet)
+                SkyEvent.Shower -> meteors(r * 1.43f, time + f, light, quiet)
+                SkyEvent.Pair -> conjunction(r * 1.41f, time, f, light)
+                null -> Unit
+            }
+        }
     }
+    val terrain = if (event == SkyEvent.Aurora || event == SkyEvent.Shower) aperture else 0f
+    planetLimb(r, turn, time, 1f - terrain, quiet)
+    ridge(r, time, terrain, quiet)
+    val fade = r * .29f
+    drawRect(
+        Brush.verticalGradient(
+            listOf(Color.Transparent, midnight),
+            size.height - fade,
+            size.height,
+        ),
+        Offset(0f, size.height - fade),
+        Size(size.width, fade),
+    )
+    drawRect(
+        Brush.verticalGradient(listOf(midnight, Color.Transparent), 0f, fade * 1.21f),
+        size = Size(size.width, fade * 1.21f),
+    )
 }
 
 private fun DrawScope.lunarShadow(r: Float, f: Float, light: Float) {
     val red = Color(0xFFEA663C)
-    val moon = r * .43f
+    val moon = r * .435f
     halo(center, r * .76f, red, .78f * light)
     drawCircle(
         Brush.radialGradient(
@@ -265,11 +299,18 @@ private fun DrawScope.lunarShadow(r: Float, f: Float, light: Float) {
         )
         for (i in 1..80) {
             val p = center + ray(i * 2.39996f) * moon * sqrt(i / 81f)
-            drawCircle(
-                if (i % 4 == 0) sun else midnight,
-                moon * (.012f + .072f * abs(sin(i * 3.125f + i * i))),
-                p,
-                alpha = .14f * light,
+            val diameter = moon * (.009f + .074f * abs(sin(i * 3.125f + i * i)))
+            val point = p + ray(i * 3.8f) * moon * .093f
+            drawCircle(midnight, diameter, point, alpha = .26f * light)
+            drawArc(
+                sun,
+                40f,
+                115f,
+                false,
+                point - Offset(diameter, diameter),
+                Size(diameter * 2, diameter * 2),
+                alpha = .27f * light,
+                style = Stroke(.5.dp.toPx()),
             )
         }
     }
@@ -283,6 +324,17 @@ private fun DrawScope.conjunction(r: Float, t: Float, f: Float, light: Float) {
         for (i in 0..1) {
             val ink = if (i == 0) sun else ice
             val p = center + Offset(if (i == 0) -x else x, 0f)
+            for (j in 0..2) {
+                val rx = r * (.36f + j * .13f)
+                val ry = rx * (.28f + j * .036f)
+                drawOval(
+                    ink,
+                    center - Offset(rx, ry),
+                    Size(rx * 2f, ry * 2f),
+                    alpha = .49f * light,
+                    style = Stroke(.8.dp.toPx()),
+                )
+            }
             halo(p, r * .57f, ink, .92f * light)
             repeat(5) { j ->
                 val a = r * (.14f + j * .055f)
@@ -295,6 +347,17 @@ private fun DrawScope.conjunction(r: Float, t: Float, f: Float, light: Float) {
                     Size(2 * a, 2 * a),
                     alpha = .53f * light,
                     style = Stroke(.8.dp.toPx()),
+                )
+            }
+            repeat(42) { j ->
+                val a = j * 2.4f + t * .15f
+                val size = r * (.125f + .23f * abs(sin(j * 3.18f + t * .58f)))
+                drawLine(
+                    ink,
+                    p + ray(a) * (.103f * r),
+                    p + ray(a) * size,
+                    .77.dp.toPx(),
+                    alpha = light * .25f,
                 )
             }
             drawCircle(
@@ -343,44 +406,348 @@ private fun DrawScope.meteors(r: Float, t: Float, light: Float, quiet: Boolean) 
 }
 
 private fun DrawScope.polarLights(r: Float, t: Float, f: Float, quiet: Boolean) {
-    val light = f.rise(.21f, .64f)
-    rotate(-13f) {
-        val n = if (quiet) 40 else 100
-        repeat(3) { layer ->
-            val curtain = (f - layer * .091f).rise(.21f, .64f)
-            if (curtain <= 0f) return@repeat
-            val ink = listOf(Color(0xFF9772FC), ice, Color(0xFF52FFCD))[layer]
-            val brush =
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, ink, ink),
-                    center.y - r * .62f,
-                    center.y + r * .22f,
+    // Fold the curtains in depth. Lower edges are bright, emission trails towards the zenith.
+    val path = Path()
+    val n = if (quiet) 32 else 114
+    repeat(4) { layer ->
+        val come = (f - layer * .073f).rise(.17f, .68f)
+        if (come <= 0f) return@repeat
+        val ink =
+            when (layer) {
+                0 -> Color(0xFF8358EA)
+                1 -> Color(0xFF41AFFB)
+                2 -> Color(0xFF38CDB2)
+                else -> Color(0xFF89ECBA)
+            }
+        val brush =
+            Brush.verticalGradient(
+                listOf(Color.Transparent, ink.copy(.2f), ink),
+                center.y - r * .89f,
+                center.y + r * .13f,
+            )
+        path.reset()
+        for (i in 0..n) {
+            val u = i.toFloat() / n
+            val a = .67f * layer + t * (.41f + layer*.071f)
+            val x = size.width * (u * 1.26f - .13f + .062f * sin(u * 19f + a) + .006f*sin(i*5.14f+layer))
+            val y =
+                -.26f +
+                    layer * .148f +
+                    .186f * sin(u * 8f + a) +
+                    .06f * cos(u * 17f - t * .33f) +
+                    .035f * sin(27f * u + layer)
+            val start = Offset(x, center.y + r * y)
+            if (i == 0) path.moveTo(x, start.y) else path.lineTo(x, start.y)
+            val wave = (.63f + .28f*sin(u*18f-t*.86f+layer) + .17f*cos(u*39f+a) + .11f*sin(i*4.51f+a)).coerceIn(.11f,1f)
+            val height=.56f+.27f*wave+.17f*sin(17f*u+a)+.09f*sin(i*2.97f+layer*3.22f)
+            val end =
+                start + Offset((u - .59f) * .52f - .18f, -height) * r * come
+            drawLine(brush, start, end, size.width * (1.72f + wave) / n, alpha = .49f * wave * come)
+            if (wave>.69f) drawLine(brush, start, end, .63.dp.toPx(), alpha = .59f * wave * come)
+            if (i % (if (quiet) 12 else 9) == 0) halo(start, r * .38f, ink, .18f * come * wave)
+        }
+        drawPath(path, ink, alpha = .22f * come, style = Stroke(1.15.dp.toPx()))
+
+    }
+}
+
+// One inclined brass ring, projected from two flat faces. Divide at the equator so the
+// far edge passes behind the crystal while the front edge carries its own reflection.
+private fun DrawScope.escapement(
+    r: Float,
+    turn: Float,
+    time: Float,
+    front: Boolean,
+    quiet: Boolean,
+    opacity: Float,
+) {
+    if (opacity <= 0f) return
+    val pitch = .26f + .09f * sin(turn * .52f + time * .16f)
+    val metal =
+        Brush.linearGradient(
+            listOf(
+                Color(0xFFEADAAC),
+                Color(0xFF395475),
+                Color(0xFFBCCDDF),
+                Color.White,
+                Color(0xFF5F80A1),
+                Color(0xFFFFE9C0),
+            ),
+            center - Offset(r, r * .52f),
+            center + Offset(r, r * .52f),
+        )
+    val start = if (front) 0f else 180f
+    rotate(-19f + 9f * cos(turn * .71f + time * .24f)) {
+        repeat(4) { j ->
+            val a = r * (1.19f - j * .087f)
+            val b = a * pitch
+            val size = Size(a * 2f, b * 2f)
+            val edge = center - Offset(a, b)
+            if (j == 2) {
+                drawArc(
+                    midnight,
+                    start,
+                    180f,
+                    false,
+                    edge,
+                    size,
+                    alpha = .72f * opacity,
+                    style = Stroke(r * .044f),
                 )
-            var last = center
-            for (i in 0..n) {
-                val x = i.toFloat() / n
-                val a = sin(x * TAU * .5f).coerceAtLeast(0f) * curtain
-                val y =
-                    .1f * layer +
-                        .12f * sin(x * 8f + t * .84f + layer) +
-                        .042f * cos(x * 17f - t * .51f)
-                val p = center + Offset((x - .5f) * 1.53f, y) * r
-                val height = .54f + .16f * sin(t + 23f * x) + .09f * sin(47f * x - t)
-                drawLine(brush, p, p + Offset(.12f, -height) * r, r * 1.98f / n, alpha = a * .49f)
-                if (i > 0) drawLine(ink, last, p, 1.48.dp.toPx(), alpha = a)
-                last = p
+                drawArc(
+                    metal,
+                    start,
+                    180f,
+                    false,
+                    edge,
+                    size,
+                    alpha = .83f * opacity,
+                    style = Stroke(r * .019f),
+                )
+            } else
+                drawArc(
+                    metal,
+                    start,
+                    180f,
+                    false,
+                    edge,
+                    size,
+                    alpha = .7f * opacity,
+                    style = Stroke(.65.dp.toPx()),
+                )
+        }
+        val count = if (quiet) 48 else 192
+        repeat(count) { i ->
+            val a = turn * 1.15f + time * .072f + TAU * i / count
+            val depth = sin(a)
+            if ((depth >= 0f) != front) return@repeat
+            val dir = Offset(cos(a), depth * pitch)
+            val length = if (i % 8 == 0) .09f else .035f
+            val near = .66f + .33f * depth
+            val p = center + dir * r * 1.10f
+            drawLine(
+                if (i % 8 == 0) sun else ice,
+                p,
+                p - dir * (r * length),
+                (.55f + near * .59f).dp.toPx(),
+                alpha = opacity * near,
+            )
+            if (i % (if (quiet) 8 else 32) == 0) {
+                val gem = r * (.019f + .036f * near)
+                halo(p, gem * 2.5f, ice, .42f * opacity)
+                drawCircle(
+                    Brush.radialGradient(
+                        listOf(Color.White, ice, midnight),
+                        p - Offset(.28f, .38f) * gem,
+                        gem * 1.25f,
+                    ),
+                    gem,
+                    p,
+                    alpha = opacity,
+                )
+                drawCircle(sun, gem, p, alpha = opacity * .8f, style = Stroke(.71.dp.toPx()))
+                fourStar(p - Offset(.4f, .55f) * gem, gem * .55f, Color.White, opacity)
             }
         }
-        val globe = center + Offset(0f, 1.85f) * r
+    }
+}
+
+private fun DrawScope.celestialSphere(
+    r: Float,
+    turn: Float,
+    time: Float,
+    opacity: Float,
+    quiet: Boolean,
+) {
+    if (opacity <= 0f) return
+    val rim =
+        Brush.sweepGradient(
+            listOf(ice, midnight, sun, Color.White, cobalt, moonlight, midnight, ice),
+            center,
+        )
+    val a = r * .56f
+    drawCircle(
+        Brush.radialGradient(
+            0f to midnight.copy(.49f),
+            .71f to midnight.copy(.76f),
+            .94f to cobalt.copy(.38f),
+            1f to moonlight.copy(.47f),
+            center = center,
+            radius = a,
+        ),
+        a,
+        alpha = opacity,
+    )
+    drawCircle(rim, a, alpha = opacity, style = Stroke(1.35.dp.toPx()))
+    rotate(23f + sin(turn) * 11f) {
+        repeat(if (quiet) 4 else 11) { i ->
+            val theta = turn * .52f + i * TAU / 22f + time * .071f
+            val w = (a * abs(cos(theta))).coerceAtLeast(.1f)
+            drawOval(
+                ice,
+                center - Offset(w, a),
+                Size(w * 2, a * 2),
+                alpha = .28f * opacity,
+                style = Stroke(.51.dp.toPx()),
+            )
+        }
+        for (i in -3..3) {
+            val h = i * .24f * a
+            val w = sqrt(a * a - h * h)
+            drawOval(
+                moonlight,
+                center + Offset(-w, h - .14f * w),
+                Size(2f * w, .28f * w),
+                alpha = opacity * (if (i == 0) .48f else .19f),
+                style = Stroke(.58.dp.toPx()),
+            )
+        }
+        drawLine(
+            sun,
+            center - Offset(0f, a * 1.25f),
+            center + Offset(0f, a * 1.25f),
+            .8.dp.toPx(),
+            alpha = opacity * .8f,
+        )
+        for (sign in listOf(-1f, 1f)) {
+            val point = center + Offset(0f, a * 1.16f * sign)
+            drawCircle(midnight, .048f * r, point, alpha = opacity)
+            drawCircle(sun, .046f * r, point, alpha = opacity, style = Stroke(.84.dp.toPx()))
+            fourStar(point, r * .071f, Color.White, opacity, ice)
+        }
+    }
+    repeat(3) { i ->
+        val a = r * (.57f + i * .033f)
+        val deg = turn * 57.296f * (if (i % 2 == 0) 1f else -.74f) + i * 127f
         drawArc(
-            ice,
-            239f,
-            62f,
+            rim,
+            deg,
+            103f,
             false,
-            globe - Offset(1.4f, 1.4f) * r,
-            Size(2.8f * r, 2.8f * r),
-            alpha = light,
-            style = Stroke(1.7.dp.toPx()),
+            center - Offset(a, a),
+            Size(a * 2, a * 2),
+            alpha = .81f * opacity,
+            style = Stroke((.76f + i * .33f).dp.toPx()),
+        )
+    }
+}
+
+private fun DrawScope.planetLimb(r: Float, turn: Float, t: Float, visible: Float, quiet: Boolean) {
+    if (visible <= 0f) return
+    val planet = r * 3.5f
+    val c = Offset(center.x, size.height + planet - r * .29f)
+    drawCircle(
+        Brush.radialGradient(
+            0f to midnight,
+            .82f to midnight,
+            .89f to Color(0xFF0A1B40),
+            .96f to Color(0xFF294F87),
+            .993f to Color(0xFF91CAFA),
+            1f to Color(0xFFF8F1DF),
+            center = c,
+            radius = planet,
+        ),
+        planet,
+        c,
+        alpha = visible,
+    )
+    val sunrise = c + ray(-1.68f + .13f * sin(turn * .3f)) * planet
+    halo(sunrise, .69f * r, cobalt, .62f * visible)
+    halo(sunrise, .27f * r, sun, .47f * visible)
+    drawCircle(ice, planet * 1.005f, c, alpha = .62f * visible, style = Stroke(1.2.dp.toPx()))
+    repeat(if (quiet) 18 else 125) { i ->
+        val q = planet - r * .22f * ((i * 17 % 131) / 131f)
+        val a = 235f + ((i * 47 % 127) / 127f * 70f + sin(t * .12f + i) * 2f + 5f * sin(turn * .2f))
+        drawArc(
+            if (i % 3 == 0) Color.White else moonlight,
+            a,
+            .3f + 1.6f * abs(sin(i * 3.42f)),
+            false,
+            c - Offset(q, q),
+            Size(q * 2, q * 2),
+            alpha = .33f * visible,
+            style = Stroke((.42f + .44f * (i % 4)).dp.toPx()),
+        )
+    }
+    fourStar(sunrise, r * .069f, Color.White, visible, sun)
+    val dx = Offset(r * .62f, 0f)
+    drawLine(
+        Brush.horizontalGradient(
+            listOf(Color.Transparent, sun, Color.White, ice, Color.Transparent),
+            sunrise.x - dx.x,
+            sunrise.x + dx.x,
+        ),
+        sunrise - dx,
+        sunrise + dx,
+        .9.dp.toPx(),
+        alpha = visible,
+    )
+}
+
+private fun DrawScope.ridge(r: Float, t: Float, alpha: Float, quiet: Boolean) {
+    if (alpha <= 0f) return
+    val base = size.height - r * .26f
+    val field = Path()
+    val light = Path()
+    repeat(3) { j ->
+        val n = if (quiet) 54 else 155
+        fun contour(i: Int): Offset {
+            val x = i / n.toFloat()
+            val high =
+                abs(cos(x * 4.22f + j * 1.78f)) * .23f +
+                    .08f * sin(x * 35f + j) +
+                    .04f * cos(x * 76f + j) +
+                    .024f * sin(x * 161f + j)
+            return Offset(size.width * x, base - r * (high + .14f - j * .094f))
+        }
+        field.reset()
+        light.reset()
+        field.moveTo(0f, base)
+        var prev = contour(0)
+        for (i in 0..n) {
+            val p = contour(i)
+            field.lineTo(p.x, p.y)
+            if (p.y < prev.y) {
+                light.moveTo(prev.x, prev.y)
+                light.lineTo(p.x, p.y)
+                light.lineTo(p.x - r * .033f, p.y + r * (.023f + .084f * abs(sin(i * 31f))))
+                light.close()
+            }
+            prev = p
+        }
+        field.lineTo(size.width, base)
+        field.close()
+        drawPath(
+            field,
+            when (j) {
+                0 -> Color(0xFF3F6092)
+                1 -> Color(0xFF20375D)
+                else -> midnight
+            },
+            alpha = alpha,
+        )
+        drawPath(light, moonlight, alpha = (.29f - .09f * j) * alpha)
+    }
+    drawRect(
+        Brush.verticalGradient(listOf(Color(0xFF376588), midnight), base, size.height),
+        Offset(0f, base),
+        Size(size.width, size.height - base),
+        alpha = alpha,
+    )
+    repeat(if (quiet) 14 else 72) { i ->
+        val u = (i % 16) / 16f
+        val p =
+            Offset(
+                center.x + size.width * (.12f * sin(i * 1.24f + t * .55f) + .073f * sin(i * 4f)),
+                base + r * .26f * u,
+            )
+        val d = Offset((.014f + .079f * abs(sin(i * 1.42f))) * r, 0f)
+        drawLine(
+            if (i % 3 == 0) Color(0xFF72F7D8) else Color(0xFFA998FC),
+            p - d,
+            p + d,
+            .84.dp.toPx(),
+            alpha = .59f * alpha * (1f - u),
         )
     }
 }

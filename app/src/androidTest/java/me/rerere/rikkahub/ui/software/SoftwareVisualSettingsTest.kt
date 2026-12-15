@@ -128,6 +128,22 @@ class SoftwareVisualSettingsTest {
         open(hasTestTag("settings.result." + resultId))
     }
 
+    @Test fun recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            openSoftwareSetting("原子记忆最低匹配分", "memory.recall.score")
+            val matched = hasTestTag("memory.recall.score")
+            waitFor(matched)
+            compose.waitForIdle()
+            compose.onNode(matched).assertIsDisplayed()
+            activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitFor(hasTestTag("memory.settings.recall"))
+            compose.onNode(hasTestTag("memory.settings.recall")).assertIsDisplayed()
+        }
+    }
+
     @Test fun hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()

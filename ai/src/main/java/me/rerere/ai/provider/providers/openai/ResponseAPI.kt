@@ -852,13 +852,19 @@ internal fun resolveResponseProviderCapabilities(host: String): ResponseProvider
 }
 
 internal fun JsonObject.normalizeEffort(model: String): JsonObject {
-    if (!model.contains("gpt-6.3-astra", true)) return this
+    // A custom body can select a different model after routing. Normalize the payload
+    // that actually goes over the wire and leave explicit supported settings intact.
+    val target = (this["model"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: model
+    if (!target.contains("gpt-6.3-astra", ignoreCase = true)) return this
+    fun JsonObject.off(key: String) =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.trim().equals("none", ignoreCase = true)
+    val reasoning = this["reasoning"] as? JsonObject
+    if (!off("reasoning_effort") && reasoning?.off("effort") != true) return this
     val fields = toMutableMap()
-    val none = JsonPrimitive("none")
     val low = JsonPrimitive("low")
-    if (fields["reasoning_effort"] == none) fields["reasoning_effort"] = low
-    val reasoning = fields["reasoning"] as? JsonObject
-    if (reasoning != null && reasoning["effort"] == none)
+    if (off("reasoning_effort")) fields["reasoning_effort"] = low
+    if (reasoning != null && reasoning.off("effort")) {
         fields["reasoning"] = JsonObject(reasoning + ("effort" to low))
+    }
     return JsonObject(fields)
 }

@@ -147,6 +147,36 @@ class ChatInputHoldTargetTest {
     }
 
     @Test
+    fun orbitalPreviewReversesAndLetsGoInTheDeadZone() {
+        val pole = Offset(174f, 252f)
+        val slots = orbitSlots(pole, 348f, 504f, 1f, 10)
+        for (i in slots.indices + slots.indices.reversed()) {
+            assertEquals(i, orbitSelection(slots[i], slots, 37f))
+            assertNull(orbitSelection(pole, slots, 37f))
+        }
+        assertNull(orbitSelection(Offset(Float.NaN, 0f), slots, 37f))
+    }
+
+    @Test
+    fun shortViewportStillHasDistinctTargets() {
+        for (u in listOf(1f, 2.625f)) {
+            val w = 480f * u
+            val h = 214f * u
+            for (pole in listOf(Offset.Zero, Offset(w / 2f, h / 2f), Offset(w, h))) {
+                val slots = orbitSlots(pole, w, h, u, 10)
+                assertEquals(10, slots.size)
+                assertNull(orbitSelection(pole, slots, 37f * u))
+                slots.forEachIndexed { i, slot ->
+                    assertTrue(slot.x in 35f * u..w - 35f * u)
+                    assertTrue(slot.y in 35f * u..h - 35f * u)
+                    assertEquals(i, orbitSelection(slot, slots, 37f * u))
+                    for (j in 0 until i) assertTrue((slot - slots[j]).getDistance() >= 60f * u)
+                }
+            }
+        }
+    }
+
+    @Test
     fun resumeLocatesTheLiveTailAndFallsBackToTheFooterForRemovedRows() {
         assertEquals(22, timelinePosition(64, 22, -1, 69))
         assertEquals(66, timelinePosition(64, -1, 2, 69))

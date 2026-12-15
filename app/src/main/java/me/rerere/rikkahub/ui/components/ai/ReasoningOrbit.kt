@@ -2,11 +2,14 @@ package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,8 +26,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -47,7 +48,6 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.aireCore
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.halo
-import me.rerere.rikkahub.ui.pages.software.visual.lensHighlights
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -91,10 +91,10 @@ internal fun OrbitPicker(
 ) {
     val p = Infoset.palette
     val env = Infoset.env
-    val still = env.reducedMotion || env.lowGpu || !env.active
+    val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
     val reveal = animateFloatAsState(
         if (holding) 1f else 0f,
-        if (still) snap() else spring(if (holding) .83f else 1f, if (holding) 290f else 580f),
+        if (still) snap() else if (holding) InfosetMotion.release() else InfosetMotion.cancel(),
         label = "Orbit expansion",
     )
     if (!holding && reveal.value < .005f) return
@@ -104,10 +104,19 @@ internal fun OrbitPicker(
     val choice = (hover ?: selected).coerceIn(labels.indices)
     val focus = animateFloatAsState(
         orbit.radius(choice),
-        if (still) snap() else spring(.8f, 730f),
+        if (still) snap() else InfosetMotion.press(),
         label = "Orbit highlight"
     )
-    val ink = orbitColors[choice.coerceAtMost(orbitColors.lastIndex)]
+    val ink by animateColorAsState(
+        orbitColors[choice.coerceAtMost(orbitColors.lastIndex)],
+        if (still) snap() else InfosetMotion.press(),
+        label = "Orbit spectrum",
+    )
+    val lock = animateFloatAsState(
+        if (hover == null) 0f else 1f,
+        if (still) snap() else if (hover == null) InfosetMotion.cancel() else InfosetMotion.press(),
+        label = "Orbit lock",
+    )
     Popup(
         alignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
         offset = IntOffset((24f * orbit.unit - anchor.x).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
@@ -118,7 +127,9 @@ internal fun OrbitPicker(
             clippingEnabled = false,
         ),
     ) {
-        Box(Modifier.size(with(density) { window.width.toDp() }, with(density) { window.height.toDp() }).testTag("chat.reasoning.orbits")) {
+        Box(Modifier.size(with(density) { window.width.toDp() }, with(density) { window.height.toDp() }).testTag("chat.reasoning.orbits"),
+            contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
+        ) {
             Canvas(Modifier.matchParentSize().drawWithCache {
                 val veil = Brush.radialGradient(
                     0f to Color(0xF008194A),
@@ -138,7 +149,9 @@ internal fun OrbitPicker(
                     drawCircle(bloom, 42.dp.toPx(), anchor, alpha = .72f * progress)
                 }
             }) {}
-            Canvas(Modifier.matchParentSize()) {
+            Canvas(Modifier.matchParentSize().graphicsLayer {
+                alpha = reveal.value.coerceIn(0f, 1f)
+            }) {
                 val progress = reveal.value.coerceIn(0f, 1f)
                 val clock = time.value
                 val touch = finger()
@@ -221,6 +234,7 @@ internal fun OrbitPicker(
                         )
                     }
                 }
+                val grip = lock.value.coerceIn(0f, 1f)
                 val r = focus.value
                 val corner = anchor - Offset(r, r)
                 val box = Size(2f * r, 2f * r)
@@ -244,13 +258,18 @@ internal fun OrbitPicker(
                     alpha = .92f * progress,
                     style = Stroke(1.6.dp.toPx())
                 )
-                val ray = touch.getDistance()
-                if (hover != null && ray > 0f) {
-                    // Hit slop extends past both ends. Keep the flare on the actual arc.
+                if (grip > .001f) {
                     val direction = Offset(touch.x.coerceAtLeast(0f), touch.y.coerceAtMost(0f))
-                    val point = anchor + direction * (r / direction.getDistance().coerceAtLeast(1f))
-                    drawLine(ink, anchor, point, 1.dp.toPx(), alpha = .73f * progress)
-                    twinkle(point, Color.White, 10.dp.toPx(), progress)
+                    val axis = direction / direction.getDistance().coerceAtLeast(1f)
+                    val point = anchor + axis * r
+                    // A short parallax trail links the moving finger to the settling band.
+                    val depth = direction.getDistance().coerceIn(orbit.core, orbit.extent)
+                    val flare = anchor + axis * (r + (depth - r) * grip)
+                    drawLine(ink, anchor, point, 1.dp.toPx(), alpha = .73f * progress * grip)
+                    drawLine(Color.White, point, flare, 2.dp.toPx(), alpha = .82f * grip)
+                    halo(flare, 19.dp.toPx(), ink, .74f * grip)
+                    drawCircle(ink, orbit.step * .42f, point, alpha = grip, style = Stroke(1.5.dp.toPx()))
+                    fourStar(flare, 9.dp.toPx(), Color.White, grip)
                 }
                 val globe = (9.5f + 13f * progress + 2f * pitch).dp.toPx()
                 rotate(-15f * tilt, anchor) {
@@ -289,8 +308,9 @@ internal fun OrbitPicker(
                 IText(
                     labels[i],
                     Infoset.type.label,
-                    Modifier.offset {
-                        IntOffset((anchor.x + .27f * r).roundToInt(), (anchor.y - .963f * r - 10.dp.toPx()).roundToInt())
+                    Modifier.absoluteOffset {
+                        val half = 8.5f * this.density * fontScale + 2.dp.toPx()
+                        IntOffset((anchor.x + .27f * r).roundToInt(), (anchor.y - .963f * r - half).roundToInt())
                     }.graphicsLayer {
                         alpha = ((reveal.value * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
                     }.background(if (active) ink else Color(0xE5122044), CircleShape)
@@ -317,7 +337,7 @@ private fun DrawScope.twinkle(at: Offset, color: Color, r: Float, alpha: Float) 
 internal fun Modifier.composerLight(enabled: Boolean): Modifier {
     if (!enabled) return this
     val p = Infoset.palette
-    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere || !Infoset.env.active
     var pressed by remember { mutableStateOf(false) }
     var point by remember { mutableStateOf(Offset.Zero) }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -331,32 +351,37 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
         } else {
             0f
         },
-        if (pressed) spring(.92f, 1350f) else spring(.68f, 440f),
+        if (still) snap() else if (pressed) InfosetMotion.press() else InfosetMotion.release(),
         label = "Composer pull",
     )
     val lift = animateFloatAsState(
         if (pressed) 1f else 0f,
-        if (still) snap() else spring(.73f, 480f),
+        if (still) snap() else if (pressed) InfosetMotion.press() else InfosetMotion.release(),
         label = "Composer light"
     )
     val time = rememberAmbientSeconds(paused = !pressed || still)
     return pointerInput(Unit) {
         try {
-            awaitPointerEventScope {
+            awaitEachGesture {
+                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                pressed = true
+                origin = down.position
+                point = origin
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val touch = event.changes.firstOrNull { it.pressed }
-                    if (!pressed && touch != null) origin = touch.position
-                    pressed = touch != null
-                    if (touch != null) point = touch.position
+                    val current = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!current.pressed) break
+                    point = current.position
                 }
+                pressed = false
             }
         } finally {
             pressed = false
         }
     }.drawWithCache {
+        val inset = minOf(15.dp.toPx(), size.minDimension * .31f)
+        val sparkScale = (inset / 14.dp.toPx()).coerceIn(0f, 1f)
         val path = Path().apply {
-            val inset = minOf(14.dp.toPx(), size.minDimension * .29f)
             addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset),
                 CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f) - inset)))
         }
@@ -370,16 +395,20 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                 val force = if (still) 0f else amount
                 // Transform the clipped body and its optical border together. All pointer hit boxes stay still.
                 withTransform({
-                    translate(0f, pull.value * .085f)
-                    scale(1f - force * .006f, 1f - force * .014f, glow)
+                    // The transformed top/bottom stay within the original bounds, even on a
+                    // clipped parent. Put the pull into the light and the pivot, not overscroll.
+                    val pivotY = (glow.y + pull.value).coerceIn(0f, size.height)
+                    scale(1f - force * .006f, 1f - force * .014f, Offset(glow.x, pivotY))
                 }) {
                     this@onDrawWithContent.drawContent()
                     val progress = time.value * .23f
-                    halo(glow, 42.dp.toPx(), p.glow, .24f * amount)
+                    val source = Offset(glow.x.coerceIn(inset, size.width - inset), glow.y.coerceIn(inset, size.height - inset))
+                    halo(source, 42.dp.toPx(), p.glow, .24f * amount)
                     if (rim.length > 0f) {
                         for (side in 0..4) {
                             val phase = (progress + side * .2f) % 1f
                             val at = rim.getPosition(phase * rim.length)
+                            val proximity = 1f - ((source - at).getDistance() / 90.dp.toPx()).coerceIn(0f, 1f)
                             val ink = if (side % 2 == 0) p.glow else p.gold
                             halo(at, 7.dp.toPx(), ink, .6f * amount)
                             for (i in 1..9) {
@@ -387,9 +416,10 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                                 drawCircle(ink, (1.6f - i * .13f).dp.toPx(), tail, alpha = amount * (10 - i) / 12f)
                             }
                             drawCircle(Color.White, 2.dp.toPx(), at, alpha = amount)
-                            fourStar(at, (if (side == 0) 9.dp else 6.dp).toPx(), Color.White, amount, ink)
-                            val satellite = at + Offset(cos(time.value * 4f + side), sin(time.value * 4f + side)) * 9.dp.toPx()
-                            fourStar(satellite, 2.8.dp.toPx(), ink, .88f * amount)
+                            fourStar(at, (if (side == 0) 9.dp else 6.dp).toPx() * sparkScale *
+                                (1f + .15f * proximity), Color.White, amount, ink)
+                            val satellite = at + Offset(cos(time.value * 4f + side), sin(time.value * 4f + side)) * (9.dp.toPx() * sparkScale)
+                            fourStar(satellite, 2.8.dp.toPx() * sparkScale, ink, .88f * amount)
                         }
                     }
                 }

@@ -350,15 +350,30 @@ internal fun ChatMessageCopySheet(
                             buildString {
                                 append("${item.estimatedTokens} token · ${item.source}")
                                 item.relevance?.let { append(" · relevance ${"%.2f".format(Locale.US, it)}") }
-                                item.providerTarget?.let { append(" · $it") }
                             },
                         )
-                        MessageDetailRow("为什么", item.selectionReason)
-                        item.slotId?.let { MessageDetailRow("Slot", it) }
-                        MessageDetailRow("映射", listOfNotNull(item.mappedRole,
-                            item.insertionPoint ?: block.kind, item.providerTarget).joinToString(" · "))
-                        item.scope?.let { MessageDetailRow("作用域", it) }
-                        MessageDetailRow("缓存策略", item.cachePolicy)
+                        val target = item.providerTarget
+                        val mapping = when {
+                            target == null -> "未记录"
+                            "equivalent" in target || "degraded" in target -> "等效映射"
+                            "(prefix)" in target -> "移到前缀"
+                            else -> "直接映射"
+                        }
+                        MessageDetailRow("角色", listOfNotNull(item.mappedRole, target).joinToString(" → ").ifBlank { "未记录" })
+                        MessageDetailRow("位置", "${item.insertionPoint ?: block.kind} · $mapping")
+                        var showSource by remember(message.id, item.id) { mutableStateOf(false) }
+                        TextButton(
+                            onClick = { showSource = !showSource },
+                            modifier = Modifier.testTag("context.source.${item.id}"),
+                        ) {
+                            Text(if (showSource) "收起来源与策略" else "查看来源、范围与缓存策略")
+                        }
+                        if (showSource) {
+                            MessageDetailRow("入选原因", item.selectionReason.ifBlank { "未记录" })
+                            item.slotId?.let { MessageDetailRow("配置项", it) }
+                            MessageDetailRow("作用域", item.scope ?: "未记录")
+                            MessageDetailRow("缓存策略", item.cachePolicy)
+                        }
                         item.trimmedFromTokens?.let { original ->
                             MessageDetailRow("预算裁剪", "$original → ${item.estimatedTokens} token")
                         }

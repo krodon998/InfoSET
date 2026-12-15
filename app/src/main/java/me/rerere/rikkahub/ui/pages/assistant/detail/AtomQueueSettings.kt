@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.testTag
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Refresh01
@@ -34,10 +36,14 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
     val service = koinInject<AtomMergeService>()
     val scope = rememberCoroutineScope()
     val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
-    var history by remember { mutableStateOf(false) }
+    var history by rememberSaveable(actor.id, actor.memoryId, section) { mutableStateOf(false) }
     val listScroll = rememberScrollState()
-    var page by remember { mutableIntStateOf(0) }
-    var selected by remember(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
+    var page by rememberSaveable(actor.id, actor.memoryId, section) { mutableIntStateOf(0) }
+    var selected by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
+    val reviewScroll = key(selected) { rememberScrollState() }
+    val historyScroll = key(selected) { rememberScrollState() }
+    var retry by remember { mutableIntStateOf(0) }
+    var loadFailed by remember(page, actor.id, actor.memoryId) { mutableStateOf(false) }
     var note by remember(tab, selected) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val revision by AtomQueue.revision.collectAsState()
@@ -110,7 +116,7 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
         }
     }
     androidx.activity.compose.BackHandler { back() }
-    Surface(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().testTag("memory.$section")) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
@@ -122,7 +128,12 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                 }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 if (selected != null && !history) IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
             }
-            val scroll = if (selected == null) listScroll else key(selected, history) { rememberScrollState() }
+            val scroll = when {
+                history -> historyScroll
+                selected != null -> reviewScroll
+                else -> listScroll
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
@@ -159,22 +170,37 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                     val result by produceState<Pair<ConversationPageResult, Map<String, AtomCursor>>?>(
                         null,
                         page,
-                        revision
+                        revision, retry
                     ) {
-                        value = withContext(Dispatchers.IO) {
-                            val list = archive.atomizationWindows(actor.id, page)
-                            list to
-                                list.items.associate {
-                                    it.id.toString() to
-                                        AtomQueue.read(context, actor, it.id.toString())
+                        loadFailed = false
+                        try {
+                            value = withContext(Dispatchers.IO) {
+                                val list = archive.atomizationWindows(actor.id, page)
+                                list to list.items.associate {
+                                    it.id.toString() to AtomQueue.read(context, actor, it.id.toString())
                                 }
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            value = null
+                            loadFailed = true
                         }
                     }
+                    if (loadFailed) {
+                        TextButton({ retry++ }) { Text("窗口读取失败，点击重试") }
+                    } else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val enabled = !busy && actor.enableMemory && actor.atomizationEnabled
                     if (!enabled && !busy) Text("打开记忆和窗口提取后可以开始整理。")
                     result?.let { (list, cursors) ->
                         if (selected == null) {
-                            Text(if (list.items.isEmpty()) "这里还没有窗口" else "点进一个窗口，提取或审阅它的记忆。")
+                            val waiting = cursors.values.sumOf { it.pending.size }
+                            Text(
+                                if (list.items.isEmpty()) "这里还没有窗口"
+                                else "本页 ${list.items.size} 个窗口   ·   待审 $waiting 条",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             list.items.forEachIndexed { number, window ->
                                 val id = window.id.toString()
                                 val cursor = cursors.getValue(id)
@@ -185,17 +211,17 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                        Text("✦  " + (page + number + 1).toString().padStart(2, '0') + "    " + window.title.ifBlank { "未命名窗口" },
+                                        Text((page + number + 1).toString().padStart(2, '0') + "    " + window.title.ifBlank { actor.name.ifBlank { "Aire" } },
                                             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
                                         Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${cursor.position} 条",
                                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
-                            Row {
-                            TextButton({ page = (page - 10).coerceAtLeast(0) }, enabled = page > 0) { Text("上一页") }
+                            if (page > 0 || list.nextOffset != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+                            TextButton({ page = (page - 10).coerceAtLeast(0); scope.launch { listScroll.scrollTo(0) } }, enabled = page > 0) { Text("上一页") }
                             TextButton(
-                                { list.nextOffset?.let { page = it } },
+                                { list.nextOffset?.let { page = it; scope.launch { listScroll.scrollTo(0) } } },
                                 enabled = list.nextOffset != null
                             ) { Text("下一页") }
                             }
@@ -212,16 +238,27 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                 "已更新"
                             }
                             HorizontalDivider()
-                            Text(window.title.ifBlank { "未命名窗口" }, style = MaterialTheme.typography.titleSmall)
+                            Text(window.title.ifBlank { actor.name.ifBlank { "Aire" } }, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped} · 待审 ${cursor.pending.size}"
                             )
+                            var approved by remember(id) { mutableStateOf(emptySet<AtomCandidate>()) }
+                            // Unchanged choices survive history navigation. Changed facts need fresh approval.
+                            LaunchedEffect(id, cursor.pending) {
+                                approved = approved.intersect(cursor.pending.toSet())
+                            }
                             if (!history) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically) {
                             if (actor.atomizationTrigger != "manual") TextButton({
                                 update(actor.copy(atomizationWindow = if (actor.atomizationWindow == id) null else id))
-                            }) { Text(if (actor.atomizationWindow == id) "自动 · 本窗" else "自动 · 全部") }
+                            }, enabled = !busy && actor.enableMemory && actor.atomizationEnabled) {
+                                Text(when (actor.atomizationWindow) {
+                                    id -> "自动 · 本窗"
+                                    null -> "自动 · 全部"
+                                    else -> "自动 · 其他窗口"
+                                })
+                            }
                             IconButton({
                                 change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
                             }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
@@ -232,19 +269,29 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                 }
                             }, enabled = enabled && !cursor.paused) { Icon(HugeIcons.Refresh01, "提取新消息") }
                             }
-                            cursor.failures.lastOrNull()?.let { Text(it) }
+                            if (cursor.status == "处理失败") cursor.failures.lastOrNull()?.let {
+                                Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
+                            }
                             if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
                                 TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
                                     enabled = !busy) { Text("从头重读此窗口 · 保留已有记忆") }
                             }
                             if (cursor.writing.isNotEmpty()) {
-                                Text("有待恢复的批次，可继续回填。")
+                                FilledTonalButton({
+                                    change { state ->
+                                        check(state.batchKey != null)
+                                        AtomQueue.finish(context, actor, id, state, archive, service)
+                                    }
+                                }, enabled = enabled && !cursor.paused) {
+                                    Text("继续回填 ${cursor.writing.size} 条")
+                                }
                             } else if (cursor.pending.isNotEmpty()) {
                                 val choices = cursor.pending.take(200)
-                                var checked by remember(id, choices) { mutableStateOf(emptySet<AtomCandidate>()) }
-                                val batch = choices.filter { it in checked }
-                                TextButton({ checked = if (checked.isEmpty()) choices.filterNot { it.conflict }.toSet() else emptySet() }) {
-                                    Text(if (checked.isEmpty()) "全选无冲突项" else "取消全选")
+                                val batch = choices.filter { it in approved }
+                                TextButton({
+                                    approved = if (batch.isEmpty()) choices.filterNot { it.conflict }.toSet() else emptySet()
+                                }, enabled = !busy) {
+                                    Text(if (batch.isEmpty()) "全选无冲突项" else "取消全选 · ${batch.size} 条")
                                 }
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
                                 val unique = updates.size == updates.distinct().size
@@ -257,8 +304,8 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                     }
                                     HorizontalDivider()
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(item in checked, { select ->
-                                            checked = if (select) checked + item else checked - item
+                                        Checkbox(item in approved, { select ->
+                                            approved = if (select) approved + item else approved - item
                                         }, enabled = !busy)
                                         Text((if (item.conflict) "冲突 · " else "") + action + " · " + item.fact,
                                             modifier = Modifier.weight(1f))
@@ -283,7 +330,7 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                     }
                                     item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
                                 }
-                                TextButton({
+                                Button({
                                     change {
                                         val fingerprint =
                                             atomDigest(kotlinx.serialization.json.Json.encodeToString(batch))
@@ -294,17 +341,36 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                         )
                                         AtomQueue.finish(context, actor, id, ready, archive, service)
                                     }
-                                }, enabled = enabled && unique && batch.isNotEmpty()) { Text("批准这 ${batch.size} 条并一起提交") }
+                                }, modifier = Modifier.fillMaxWidth(), enabled = enabled && unique && batch.isNotEmpty()) {
+                                    Text("批准并提交 · ${batch.size} 条")
+                                }
                             }
                             } else {
                             if (cursor.receipts.isEmpty()) Text("还没有提交记录")
-                            cursor.receipts.asReversed().forEach { receipt ->
-                                TextButton({
-                                    change {
-                                        service.undo(actor.memoryId, receipt, "memory_atom_batch")
-                                        it.copy(receipts = it.receipts - receipt, status = "已回滚")
-                                    }
-                                }, enabled = !busy) { Text("回滚批次 · ${receipt.take(8)}") }
+                            var rollback by remember(id) { mutableStateOf<String?>(null) }
+                            cursor.receipts.asReversed().forEachIndexed { index, receipt ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("批次 ${cursor.receipts.size - index}   ·   ${receipt.take(8)}",
+                                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    TextButton({ rollback = receipt }, enabled = !busy) { Text("回滚") }
+                                }
+                            }
+                            rollback?.takeIf { it in cursor.receipts }?.let { receipt ->
+                                SoftwareAlertDialog(
+                                    onDismissRequest = { rollback = null },
+                                    title = { Text("回滚这次提交？") },
+                                    text = { Text("将还原批次 ${receipt.take(8)} 对记忆的修改。窗口原话仍会保留。") },
+                                    dismissButton = { TextButton({ rollback = null }) { Text("取消") } },
+                                    confirmButton = {
+                                        TextButton({
+                                            rollback = null
+                                            change {
+                                                service.undo(actor.memoryId, receipt, "memory_atom_batch")
+                                                it.copy(receipts = it.receipts - receipt, status = "已回滚")
+                                            }
+                                        }, enabled = !busy) { Text("确认回滚") }
+                                    },
+                                )
                             }
                             }
                         }

@@ -24,7 +24,8 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? = runCatc
     if (name == "infoset_tool_directory") {
         val target = field("tool_name") ?: return null
         if (field("action") != "execute" || target == name) return null
-        return grantTarget(target, args.getValue("arguments"))
+        // Match toolDirectoryTool.selected for zero-argument tools. Explicit null is never an object.
+        return grantTarget(target, args["arguments"] ?: JsonObject(emptyMap()))
     }
     val action = field("action")
     if (danger(name, raw)) return null

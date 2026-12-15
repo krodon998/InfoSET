@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Box
@@ -290,12 +294,6 @@ internal fun MomentSharedStateSummary(
     val assistant = settings.getCurrentAssistant()
     val assistantId = assistant.id.toString()
     val assistantLabel = assistant.name.ifBlank { "Aire" }
-    val userRows by remember(repo) {
-        repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = Int.MAX_VALUE)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val assistantRows by remember(repo, assistantId) {
-        repo.observeHistory(assistantId, limit = Int.MAX_VALUE)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
     val mine by remember(repo) { repo.observeCurrent(INFOSET_USER_ACTOR_ID, false) }.collectAsStateWithLifecycle(null)
     val theirs by remember(
         repo,
@@ -331,7 +329,7 @@ internal fun MomentSharedStateSummary(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             SharedStateSummaryActor(
@@ -342,7 +340,7 @@ internal fun MomentSharedStateSummary(
                 modifier = Modifier.weight(1f),
             )
             androidx.compose.foundation.layout.Box(
-                Modifier.width(1.dp).height(58.dp).background(Infoset.palette.line),
+                Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)),
             )
             SharedStateSummaryActor(
                 label = userLabel.ifBlank { "我" },
@@ -354,7 +352,14 @@ internal fun MomentSharedStateSummary(
         }
     }
 
-    if (open && mine != null && theirs != null) {
+    if (open && mine != null && theirs != null) key(assistantId) {
+        val userRows by remember(repo) {
+            repo.observeHistory(INFOSET_USER_ACTOR_ID, limit = Int.MAX_VALUE)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val assistantRows by remember(repo, assistantId) {
+            repo.observeHistory(assistantId, limit = Int.MAX_VALUE)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val partnerRows = remember(assistantRows) { assistantRows.filter { it.visibleToPartner } }
         SharedStateOverviewDialog(
             assistantMood = aireMood,
             assistantMoment = aireMoment,
@@ -362,7 +367,7 @@ internal fun MomentSharedStateSummary(
             authorLabel = userLabel.ifBlank { "我" },
             assistantLabel = assistantLabel,
             userRows = userRows,
-            assistantRows = assistantRows.filter { it.visibleToPartner },
+            assistantRows = partnerRows,
             activeMood = userMood,
             activeMoment = userMoment,
             onDismiss = { open = false },
@@ -448,9 +453,9 @@ private fun SharedStateOverviewDialog(
         }
     }
 
-    var calendar by remember { mutableStateOf(false) }
-    var selectedDay by remember { mutableStateOf<LocalDate?>(null) }
-    var month by remember { mutableStateOf(YearMonth.now()) }
+    var calendar by rememberSaveable { mutableStateOf(false) }
+    var selectedDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    var month by rememberSaveable { mutableStateOf(YearMonth.now()) }
     val zone = ZoneId.systemDefault()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -459,7 +464,15 @@ private fun SharedStateOverviewDialog(
             now = System.currentTimeMillis()
         }
     }
-    fun dayOf(row: SharedStateEventEntity) = java.time.Instant.ofEpochMilli(row.startedAt).atZone(zone).toLocalDate()
+    val today = stateDate(now, zone)
+    val overviewScroll = rememberScrollState()
+    val calendarScroll = rememberScrollState()
+    val dayScroll = key(selectedDay) { rememberScrollState() }
+    val scroll = when {
+        selectedDay != null -> dayScroll
+        calendar -> calendarScroll
+        else -> overviewScroll
+    }
     fun back() {
         when {
             saving -> Unit
@@ -474,7 +487,7 @@ private fun SharedStateOverviewDialog(
         title = { Mono(if (calendar) "ARCHIVE   /   记录" else "NOW   /   此刻", micro = true) },
         text = {
             Column(
-                Modifier.heightIn(max = 520.dp).fadingScroll(rememberScrollState()),
+                Modifier.heightIn(max = 520.dp).fadingScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (!calendar) {
@@ -482,7 +495,7 @@ private fun SharedStateOverviewDialog(
                 assistantMood?.let { IText(listOfNotNull(it.emoji, it.value).joinToString(" "), Infoset.type.title) }
                 assistantMoment?.let { IText(it.value.orEmpty(), Infoset.type.body) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    IText("我的状态", Infoset.type.section)
+                    IText("我的状态", Infoset.type.section, Modifier.weight(1f))
                     QuietAction("保存", ::save, enabled = !saving)
                 }
                 CompactStateField(
@@ -532,24 +545,44 @@ private fun SharedStateOverviewDialog(
                     }
                 }
                 if (calendar && selectedDay == null) {
-                    val dates = remember(assistantRows, userRows) { (assistantRows + userRows).mapTo(hashSetOf()) { dayOf(it) } }
+                    val dates = remember(assistantRows, userRows, zone, now) {
+                        (assistantRows.asSequence() + userRows.asSequence())
+                            .filter { it.startedAt <= now }
+                            .mapTo(hashSetOf()) { stateDate(it.startedAt, zone) }
+                    }
+                    val weeks = remember(month) { stateWeeks(month) }
+                    val fontScale = LocalDensity.current.fontScale
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        TextButton({ month = month.minusMonths(1) }) { Text("‹") }
+                        TextButton({ month = month.minusMonths(1) }, Modifier.semantics { contentDescription = "上个月" }) { Text("‹") }
                         IText(month.toString(), Infoset.type.title)
-                        TextButton({ month = month.plusMonths(1) }, enabled = month < YearMonth.now()) { Text("›") }
+                        TextButton({ month = month.plusMonths(1) }, Modifier.semantics { contentDescription = "下个月" }, enabled = month < YearMonth.from(today)) { Text("›") }
                     }
                     Row { "一二三四五六日".forEach { Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Text(it.toString()) } } }
-                    val blanks = month.atDay(1).dayOfWeek.value - 1
-                    repeat((blanks + month.lengthOfMonth() + 6) / 7) { week ->
+                    weeks.forEach { week ->
                         Row(Modifier.fillMaxWidth()) {
-                            repeat(7) { weekday ->
-                                val n = week * 7 + weekday + 1 - blanks
-                                val date = if (n in 1..month.lengthOfMonth()) month.atDay(n) else null
-                                val marked = date != null && date in dates
-                                Box(Modifier.weight(1f).height(40.dp)
-                                    .background(Infoset.palette.accent.copy(alpha = if (marked) .14f else 0f), RoundedCornerShape(12.dp))
-                                    .clickable(enabled = marked) { selectedDay = date }, contentAlignment = Alignment.Center) {
-                                    if (date != null) Text(n.toString(), color = if (marked) Infoset.palette.accent else Infoset.palette.ink2.copy(alpha = .5f))
+                            week.forEach { date ->
+                                val cell = Modifier.weight(1f).height(44.dp)
+                                if (date == null) {
+                                    Box(cell)
+                                } else {
+                                    val marked = date in dates
+                                    val palette = Infoset.palette
+                                    val shape = RoundedCornerShape(12.dp)
+                                    Box(cell.padding(1.dp).clip(shape)
+                                        .background(if (date == today) palette.accent else palette.accent.copy(alpha = if (marked) .12f else 0f))
+                                        .semantics { contentDescription = date.toString() + if (marked) "，有记录" else "，无记录" }
+                                        .then(if (marked) Modifier.clickable(role = Role.Button) { selectedDay = date } else Modifier),
+                                        contentAlignment = Alignment.Center) {
+                                        Text(date.dayOfMonth.toString(), maxLines = 1,
+                                            style = if (fontScale > 1.3f) Infoset.type.micro else Infoset.type.label,
+                                            color = when {
+                                                date == today -> palette.base
+                                                marked -> palette.accent
+                                                else -> palette.ink3
+                                            })
+                                        if (marked) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)
+                                            .width(4.dp).height(4.dp).background(if (date == today) palette.base else palette.accent, RoundedCornerShape(50)))
+                                    }
                                 }
                             }
                         }
@@ -558,11 +591,13 @@ private fun SharedStateOverviewDialog(
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         listOf("你 · $assistantLabel" to assistantRows, "我 · $authorLabel" to userRows).forEachIndexed { index, (label, rows) ->
                             if (index == 1) Box(Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)))
-                            val recent = rows.filter { if (calendar) dayOf(it) == selectedDay else it.startedAt in (now - 86400000L)..now }
+                            val recent = remember(rows, now, selectedDay, zone) {
+                                rows.filter { stateInRange(it.startedAt, now, selectedDay, zone) }.groupBy { it.startedAt }
+                            }
                             Column(Modifier.weight(1f)) {
                                 Mono(label, micro = true)
                                 if (recent.isEmpty()) IText("暂无历史", Infoset.type.bodySmall)
-                                recent.groupBy { it.startedAt }.forEach { (_, batch) ->
+                                recent.forEach { (_, batch) ->
                                     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                         batch.forEach { SharedStateHistoryRow(it) }
                                     }
@@ -570,7 +605,7 @@ private fun SharedStateOverviewDialog(
                             }
                         }
                     }
-                    if (!calendar) TextButton({ calendar = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("历史状态  ›") }
+                    if (!calendar) TextButton({ month = YearMonth.from(today); calendar = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("历史状态  ›") }
                 }
             }
         }, confirmButton = {},

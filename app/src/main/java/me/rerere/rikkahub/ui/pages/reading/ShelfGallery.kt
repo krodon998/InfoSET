@@ -5,16 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.zIndex
@@ -62,6 +63,10 @@ internal fun ShelfGallery(
     val index = pager.currentPage.coerceIn(books.indices)
     val featured = books[index]
     val fontScale = LocalDensity.current.fontScale
+    val viewport = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    val height = with(LocalDensity.current) { viewport.height.toDp() }
+    val railHeight = ((height - 400.dp) * .64f + 98.dp).coerceIn(245.dp, 416.dp)
+    val mini = if (fontScale > 1.3f) 76.dp else (height * .16f).coerceIn(80.dp, 129.dp)
     val band = (72f * fontScale.coerceIn(1f, 1.45f)).dp
     var rail by remember { mutableStateOf(Rect.Zero) }
     var seat by remember { mutableStateOf(Rect.Zero) }
@@ -74,34 +79,8 @@ internal fun ShelfGallery(
     }
     val shelf: @Composable () -> Unit = {
         BoxWithConstraints(
-            Modifier.fillMaxWidth().drawBehind {
-                val end = size.height - 15.dp.toPx()
-                val c = Offset(center.x, end)
-                halo(c, size.width * .65f, p.accent, .13f)
-                for (i in 0..4) {
-                    val a = size.width * (.25f + i * .072f)
-                    drawCircle(p.accent, a, c, alpha = .115f, style = Stroke(.58.dp.toPx()))
-                }
-                for (i in 0..72) {
-                    val d = Offset(cos(i * TAU / 144), -sin(i * TAU / 144))
-                    drawLine(
-                        p.accent,
-                        c + d * size.width * .46f,
-                        c + d * size.width * (if (i % 6 == 0) .488f else .47f),
-                        .6.dp.toPx(),
-                        alpha = .36f,
-                    )
-                }
-                drawRect(
-                    Brush.verticalGradient(
-                        listOf(p.line2, p.line, Color.Transparent),
-                        end,
-                        size.height,
-                    ),
-                    Offset(0f, end),
-                    Size(size.width, size.height - end),
-                )
-                drawLine(p.gold, Offset(0f, end), Offset(size.width, end), .86.dp.toPx())
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).drawBehind {
+                libraryVault(pager.currentPage + pager.currentPageOffsetFraction, lift.clock.value)
             }
         ) {
             val padding = ((maxWidth - band) / 2).coerceAtLeast(0.dp)
@@ -109,12 +88,12 @@ internal fun ShelfGallery(
                 state = pager,
                 modifier =
                     Modifier.fillMaxWidth()
-                        .height(268.dp)
+                        .height(railHeight)
                         .onGloballyPositioned { rail = it.jacketBounds() }
                         .testTag("reading.rail"),
                 pageSize = PageSize.Fixed(band),
                 contentPadding =
-                    PaddingValues(start = padding, end = padding, top = 12.dp, bottom = 16.dp),
+                    PaddingValues(start = padding, end = padding, top = 25.dp, bottom = 36.dp),
                 key = { books[it].readingItemId },
                 verticalAlignment = Alignment.Bottom,
             ) { i ->
@@ -130,14 +109,14 @@ internal fun ShelfGallery(
                         val front = (1f - abs(offset)).coerceIn(0f, 1f)
                         if (!quiet) {
                             cameraDistance = 10f * density
-                            rotationY = -offset * 10f
-                            rotationZ = offset * 1.35f
-                            translationY = -front * 14.dp.toPx()
+                            rotationY = -offset * 13f
+                            rotationZ = offset * 1.45f
+                            translationY = -front * 16.dp.toPx()
                             scaleX = .91f + .09f * front
-                            scaleY = .93f + .07f * front
+                            scaleY = .91f + .09f * front
                             transformOrigin = TransformOrigin(.5f, 1f)
                         }
-                        alpha = 1f - .11f * abs(offset)
+                        alpha = 1f - .055f * abs(offset)
                     },
                     contentAlignment = Alignment.BottomCenter,
                 ) {
@@ -147,6 +126,17 @@ internal fun ShelfGallery(
                         i == index,
                         rows.find { it.actorId == INFOSET_USER_ACTOR_ID }?.progress ?: 0f,
                         rows.find { it.actorId == actor }?.progress ?: 0f,
+                        lift.clock,
+                        railHeight,
+                        {
+                            if (quiet) {
+                                if (i == index) 1f else 0f
+                            } else
+                                smooth(
+                                    1f -
+                                        abs(i - pager.currentPage - pager.currentPageOffsetFraction)
+                                )
+                        },
                     ) {
                         if (i == index && !pager.isScrollInProgress) read(book.readingItemId)
                         else
@@ -161,8 +151,32 @@ internal fun ShelfGallery(
                     }
                 }
             }
-            Canvas(Modifier.align(Alignment.TopCenter).size(26.dp)) {
-                fourStar(center, 8.dp.toPx(), p.gold, glow = p.glow)
+            Canvas(Modifier.align(Alignment.TopCenter).padding(top = 7.dp).size(26.dp)) {
+                fourStar(center, 9.dp.toPx(), Color(0xffffedcc), glow = p.gold)
+            }
+            Text(
+                (index + 1).toString().padStart(2, '0') +
+                    "  /  " +
+                    books.size.toString().padStart(2, '0'),
+                Modifier.align(Alignment.TopStart).padding(14.dp),
+                fontFamily = FontFamily.Monospace,
+                color = Color(0xffe9d7bc),
+                fontSize = (11f / fontScale.coerceAtLeast(1f)).sp,
+            )
+            Canvas(Modifier.align(Alignment.BottomCenter).width(83.dp).height(26.dp)) {
+                val pivot = Offset(center.x, center.y - 3.dp.toPx())
+                halo(pivot, center.x, p.gold, .22f)
+                for (i in -5..5) {
+                    val x = center.x + i * 7.dp.toPx()
+                    val y = (if (i == 0) 5f else if (i % 2 == 0) 3f else 1.5f).dp.toPx()
+                    drawLine(
+                        Color(0xffffdfaf),
+                        Offset(x, pivot.y - y),
+                        Offset(x, pivot.y + y),
+                        .7.dp.toPx(),
+                    )
+                }
+                fourStar(pivot, 5.dp.toPx(), Color.White, glow = p.gold)
             }
         }
     }
@@ -173,17 +187,18 @@ internal fun ShelfGallery(
             val mine = rows.find { it.actorId == INFOSET_USER_ACTOR_ID }
             val theirs = rows.find { it.actorId == actor }
             Column(
-                Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                Modifier.fillMaxWidth()
+                    .padding(top = if (height > 750.dp) 28.dp else 18.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     // The jacket moves out of the rail itself. A single landing slot is shared
                     // by the incoming and outgoing books, including during a reversed swipe.
                     Box(
-                        Modifier.width(77.dp)
+                        Modifier.width(mini)
                             .aspectRatio(77f / 106f)
                             .onGloballyPositioned { seat = it.jacketBounds() }
                             .zIndex(2f)
@@ -194,7 +209,7 @@ internal fun ShelfGallery(
                         for (i in nearest) key(books[i].readingItemId) {
                             val face = books[i]
                             val location =
-                                Modifier.width(77.dp)
+                                Modifier.width(mini)
                                     .zIndex(if (i == index) 1f else 0f)
                                     .graphicsLayer {
                                         if (quiet || seat.width <= 0f || rail.width <= 0f) {
@@ -234,9 +249,14 @@ internal fun ShelfGallery(
                             )
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(
-                            seriesTitle(book) ?: book.author ?: book.sourceKind.uppercase(),
+                            listOfNotNull(
+                                    seriesTitle(book),
+                                    book.author,
+                                    book.sourceKind.uppercase(),
+                                )
+                                .joinToString("  ·  "),
                             color = p.ink2,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
@@ -246,54 +266,61 @@ internal fun ShelfGallery(
                             book.title,
                             Modifier.clickable { read(book.readingItemId) },
                             fontFamily = FontFamily.Serif,
-                            style = MaterialTheme.typography.headlineSmall,
+                            style =
+                                MaterialTheme.typography.headlineSmall.copy(
+                                    fontWeight = FontWeight.SemiBold
+                                ),
                             color = p.ink,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(15.dp),
-                        ) {
-                            Text(
-                                "我  " + (mine?.let { "${(it.progress*100).toInt()}%" } ?: "未读"),
-                                color = p.accent,
-                            )
-                            Text(
-                                "Aire  " +
-                                    (theirs?.let { "${(it.progress*100).toInt()}%" } ?: "未读"),
-                                color = p.gold,
-                            )
+                        listOf("我" to mine, "Aire" to theirs).forEachIndexed { i, (name, mark) ->
+                            val ink =
+                                if (i == 0) p.accent else if (p.night) p.gold else Color(0xff94631f)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    name,
+                                    color = ink,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                                Text(
+                                    mark?.let { "${(it.progress*100).toInt()}%" } ?: "未读",
+                                    color = ink,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            Canvas(Modifier.fillMaxWidth().height(5.dp)) {
+                                val x = size.width * (mark?.progress ?: 0f).coerceIn(0f, 1f)
+                                drawLine(
+                                    p.line,
+                                    Offset(0f, center.y),
+                                    Offset(size.width, center.y),
+                                    .9.dp.toPx(),
+                                )
+                                for (k in 1..19) drawLine(
+                                    p.line2,
+                                    Offset(k * size.width / 20f, 0f),
+                                    Offset(k * size.width / 20f, size.height),
+                                    .45.dp.toPx(),
+                                )
+                                if (mark != null) {
+                                    drawLine(
+                                        ink,
+                                        Offset.Zero.copy(y = center.y),
+                                        Offset(x, center.y),
+                                        1.8.dp.toPx(),
+                                    )
+                                    fourStar(Offset(x, center.y), 5.dp.toPx(), ink)
+                                }
+                            }
                         }
                     }
                 }
-                Canvas(Modifier.fillMaxWidth().height(11.dp)) {
-                    drawLine(
-                        p.line,
-                        Offset(0f, center.y),
-                        Offset(size.width, center.y),
-                        .75.dp.toPx(),
-                    )
-                    for (i in 0..40) {
-                        val h = (if (i % 5 == 0) 3 else 1).dp.toPx()
-                        val x = size.width * i / 40f
-                        drawLine(
-                            p.line2,
-                            Offset(x, center.y - h),
-                            Offset(x, center.y + h),
-                            .55.dp.toPx(),
-                        )
-                    }
-                    listOf(mine to p.accent, theirs to p.gold).forEachIndexed { i, (mark, ink) ->
-                        if (mark != null) {
-                            val d = Offset(0f, if (i == 0) 2.dp.toPx() else -2.dp.toPx())
-                            val end =
-                                Offset(size.width * mark.progress.coerceIn(0f, 1f), center.y) + d
-                            drawLine(ink, Offset(0f, center.y) + d, end, 1.5.dp.toPx())
-                            fourStar(end, 4.dp.toPx(), ink)
-                        }
-                    }
-                }
+                Spacer(Modifier.height(1.dp))
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
@@ -301,7 +328,11 @@ internal fun ShelfGallery(
                 ) {
                     Button(
                         onClick = { read(book.readingItemId) },
-                        modifier = Modifier.testTag("reading.book." + book.readingItemId),
+                        modifier =
+                            Modifier.widthIn(min = 117.dp)
+                                .heightIn(min = 49.dp)
+                                .testTag("reading.book." + book.readingItemId),
+                        shape = RoundedCornerShape(15.dp),
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = p.accent,

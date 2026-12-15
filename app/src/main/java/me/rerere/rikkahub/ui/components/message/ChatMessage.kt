@@ -222,17 +222,44 @@ fun ChatMessage(
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val contact = remember(message.id) { OrbitContact() }
-    var removing by remember(message.id) { mutableStateOf<String?>(null) }
-    removing?.let { key ->
+    var removing by remember(message.id, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments) {
+        mutableStateOf<Pair<MessageBubbleTarget, String?>?>(null)
+    }
+    removing?.let { (selection, originalKey) ->
+        val current = message.segmentForBubbleTarget(
+            selection.copy(streaming = loading),
+            settings.assistantMessageBreakMode,
+            settings.messageBreakMaxSegments,
+        )
+        val stable = !loading && originalKey != null && current?.visibilityKey(message) == originalKey
         me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("选中的气泡") },
-            text = { Text("隐藏后可在原位置恢复。删除整条回复需要另行确认。") },
+            text = {
+                Text(when {
+                    loading -> "这条回复还在生成，结束后可以单独隐藏。"
+                    !stable -> "这段文字已经变化，请重新选择气泡。"
+                    else -> "只隐藏这一段，可在原位恢复。"
+                })
+            },
             confirmButton = {
-                androidx.compose.material3.TextButton({ onBubbleVisibility?.invoke(key, true); removing = null }) { Text("隐藏此气泡") }
-            }, dismissButton = {
-                androidx.compose.material3.TextButton({ removing = null; onDelete() }) { Text("管理整条回复") }
-            })
+                androidx.compose.material3.TextButton(
+                    enabled = stable,
+                    onClick = {
+                        if (stable && originalKey != null) onBubbleVisibility?.invoke(originalKey, true)
+                        removing = null
+                    },
+                    modifier = Modifier.testTag("chat.hide.segment"),
+                ) { Text("隐藏此气泡") }
+            },
+            dismissButton = {
+                if (stable) {
+                    androidx.compose.material3.TextButton({ removing = null; onDelete() }) { Text("管理整条回复") }
+                } else {
+                    androidx.compose.material3.TextButton({ removing = null }) { Text("返回") }
+                }
+            },
+        )
     }
     val actionMenu: @Composable () -> Unit = {
         actionTarget?.let { target ->
@@ -263,10 +290,12 @@ fun ChatMessage(
                     }
                 },
                 onDelete = {
-                    val segment = message.segmentForBubbleTarget(target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments)
-                    if (segment != null && onBubbleVisibility != null && !loading)
-                        removing = segment.visibilityKey(message)
-                    else onDelete()
+                    if (target.segmentIndex != null && onBubbleVisibility != null) {
+                        val part = message.segmentForBubbleTarget(
+                            target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments,
+                        )
+                        removing = target to part?.visibilityKey(message)
+                    } else onDelete()
                 },
                 onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
                 readOnly = readOnly,

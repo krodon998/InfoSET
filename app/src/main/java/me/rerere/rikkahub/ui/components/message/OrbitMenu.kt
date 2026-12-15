@@ -18,6 +18,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.StrokeCap
@@ -42,7 +44,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal enum class OrbitEffect { Copy, Quote, React, Save, Translate, Renew, Fork, Edit, Select, Remove }
+internal enum class OrbitEffect { Copy, Quote, React, Fork, Save, Renew, Edit, Select, Translate, Remove }
 
 internal data class OrbitAction(val effect: OrbitEffect, val icon: ImageVector, val label: String, val run: () -> Unit)
 
@@ -54,7 +56,10 @@ internal class OrbitContact {
     var released by mutableStateOf(false)
     var moved by mutableStateOf(false)
 
+    var cancelled by mutableStateOf(false)
+
     fun open() {
+        cancelled = false
         released = false
         moved = false
         origin = finger
@@ -71,10 +76,16 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier = onGlobally
                 contact.finger = project(first.position)
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull { it.id == first.id } ?: break
+                    val change = event.changes.firstOrNull { it.id == first.id }
+                    if (change == null || event.changes.any { it.id != first.id && it.pressed } ||
+                        (!change.pressed && change.isConsumed)) {
+                        contact.cancelled = contact.active
+                        contact.finger = null
+                        break
+                    }
+                    val point = project(change.position)?.takeIf { it.isSpecified }
+                    contact.finger = point
                     if (contact.active) {
-                        val point = project(change.position)
-                        contact.finger = point
                         if (point != null &&
                             (point - (contact.origin ?: point)).getDistance() > 20.dp.toPx()) {
                             contact.moved = true
@@ -88,6 +99,7 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier = onGlobally
                 }
             }
         } finally {
+            if (contact.active && !contact.released) contact.cancelled = true
             contact.finger = null
             contact.active = false
         }
@@ -109,6 +121,7 @@ private object WindowOrigin : PopupPositionProvider {
 
 // Work in physical pixels throughout. Only the satellites move when an arc meets a window edge.
 internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: Int): List<Offset> {
+    if (count <= 0) return emptyList()
     val step = .06544985f
     val result = ArrayList<Offset>(count)
     val first = if (pole.x in (w * .3f)..(w * .7f) && pole.y in (h * .3f)..(h * .7f)) {
@@ -138,10 +151,18 @@ internal fun orbitSlots(pole: Offset, w: Float, h: Float, unit: Float, count: In
         if (result.size == count) return result
     }
     // Short landscape / multi-window popup. Keep the action count even with a very short viewport.
-    val grid = List(15) { i ->
-        Offset(w * ((i % 5) + .5f) / 5f, h * ((i / 5) + .5f) / 3f)
+    val marginX = minOf(inset, w * .17f)
+    val marginY = minOf(52f * unit, h * .22f)
+    val columns = (2..count + 1).maxBy { cols ->
+        val rows = count / cols + 1
+        minOf((w - 2f * marginX) / (cols - 1), (h - 2f * marginY) / (rows - 1).coerceAtLeast(1))
     }
-    return grid.sortedByDescending { (it - pole).getDistanceSquared() }.take(count)
+    val rows = count / columns + 1
+    return List(columns * rows) { i ->
+        val x = marginX + (w - 2f * marginX) * (i % columns) / (columns - 1)
+        val y = if (rows == 1) h / 2f else marginY + (h - 2f * marginY) * (i / columns) / (rows - 1)
+        Offset(x, y)
+    }.sortedByDescending { (it - pole).getDistanceSquared() }.take(count)
         .sortedBy { (it - pole).getDistanceSquared() }
 }
 
@@ -202,25 +223,30 @@ internal fun OrbitMenu(
     contact: OrbitContact?,
 ) {
     val p = Infoset.palette
-    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere || !Infoset.env.active
     val clock = rememberAmbientSeconds(paused = still)
     val opening = remember { Animatable(if (still) 1f else 0f) }
     val burst = remember { Animatable(0f) }
     var chosen by remember { mutableStateOf<Int?>(null) }
     // Keep positions and action identity stable while the pending message streams.
-    val items = remember(contact) { listOf(core) + satellites + delete }
+    val items = remember(contact) { listOf(core) + satellites.sortedBy { it.effect.ordinal } + delete }
     val current = listOf(core) + satellites + delete
     val count = items.size
     val haptic = LocalHapticFeedback.current
     val pending by rememberUpdatedState(current)
     val close by rememberUpdatedState(dismiss)
     var closing by remember { mutableStateOf(false) }
-    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
+    var screenOrigin by remember { mutableStateOf<Offset?>(null) }
+    var drag by remember { mutableStateOf<Offset?>(null) }
+    var popupRelease by remember { mutableStateOf(false) }
+    LaunchedEffect(contact?.cancelled) {
+        if (contact?.cancelled == true && chosen == null) closing = true
+    }
     LaunchedEffect(still, closing) {
         if (closing) {
-            if (!still) opening.animateTo(0f, tween(460))
+            if (!still) opening.animateTo(0f, tween(InfosetMotion.MID, easing = LinearEasing))
             close()
-        } else if (!still) opening.animateTo(1f, tween(310))
+        } else if (still) opening.snapTo(1f) else opening.animateTo(1f, InfosetMotion.release())
     }
     LaunchedEffect(chosen) {
         val index = chosen ?: return@LaunchedEffect
@@ -238,43 +264,73 @@ internal fun OrbitMenu(
         properties = PopupProperties(focusable = false)
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().onGloballyPositioned { screenOrigin = it.localToScreen(Offset.Zero) }
+            Modifier.fillMaxSize().onGloballyPositioned { screenOrigin = it.localToScreen(Offset.Zero).takeIf { pos -> pos.isSpecified } }
                 .graphicsLayer { alpha = opening.value.coerceIn(0f, 1f) }
-                .background(p.base.copy(alpha = .72f))
+                .background(p.base.copy(alpha = .78f))
+                .pointerInput(Unit) {
+                    // A stationary release pins the menu. A subsequent drag can still preview and
+                    // commit. Leave ordinary taps and accessibility activations to clickable.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(false, PointerEventPass.Initial)
+                        if (closing || chosen != null) return@awaitEachGesture
+                        popupRelease = false
+                        while (true) {
+                            val changes = awaitPointerEvent(PointerEventPass.Initial).changes
+                            val change = changes.firstOrNull { it.id == down.id }
+                            if (change == null || changes.size > 1 || (!change.pressed && change.isConsumed)) {
+                                drag = null
+                                closing = true
+                                break
+                            }
+                            if (drag != null || (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                drag = change.position
+                                change.consume()
+                            }
+                            if (!change.pressed) {
+                                popupRelease = drag != null
+                                break
+                            }
+                        }
+                    }
+                }
                 .clickable(remember { MutableInteractionSource() }, null) { if (chosen == null) closing = true },
+            contentAlignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
         ) {
             val density = LocalDensity.current
             val w = constraints.maxWidth.toFloat()
             val h = constraints.maxHeight.toFloat()
-            val pole = contact?.origin?.minus(screenOrigin) ?: Offset(w * .5f, h * .5f)
+            val origin = screenOrigin ?: return@BoxWithConstraints
+            val pole = contact?.origin?.minus(origin) ?: Offset(w * .5f, h * .5f)
             val points = remember(pole, count, w, h, density.density) {
                 orbitSlots(pole, w, h, density.density, count)
             }
-            val hover = if (contact?.moved == true) {
-                contact.finger?.let {
-                    orbitSelection(it - screenOrigin, points, with(density) { 37.dp.toPx() })
-                }
-            } else {
-                null
+            val touch = drag ?: contact?.takeIf { it.moved && !it.cancelled }?.finger?.minus(origin)
+            val hover = if (closing) null else touch?.let {
+                orbitSelection(it, points, with(density) { 37.dp.toPx() })
             }
             LaunchedEffect(hover) {
                 if (hover != null && chosen == null) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             }
-            LaunchedEffect(contact?.released) {
-                if (contact?.released == true && contact.moved && chosen == null) {
-                    if (hover == null) closing = true else if (!closing) chosen = hover
+            LaunchedEffect(contact?.released, popupRelease) {
+                if ((popupRelease || contact?.released == true && contact.moved) && chosen == null && !closing) {
+                    if (hover == null) closing = true else chosen = hover
                 }
             }
-            val target=chosen ?: hover
-            val magnetic=key(target) { remember { Animatable(if(still) 1f else 0f) } }
-            LaunchedEffect(target) {
-                if(target!=null && !still) magnetic.animateTo(1f,tween(152))
+            val target = chosen ?: hover
+            // Keep each spring alive across reversals. The departing projection recedes as the
+            // next one forms, without restarting the galaxy or committing the old selection.
+            val pulls = items.indices.map { index ->
+                animateFloatAsState(
+                    if (target == index) 1f else 0f,
+                    if (still) snap() else if (target == index) InfosetMotion.press() else InfosetMotion.cancel(),
+                    label = "Orbit attraction",
+                )
             }
             Canvas(Modifier.fillMaxSize()) {
                 val u = opening.value.coerceIn(0f,1f)
                 val exit = burst.value
                 val t = clock.value
-                val ink = if ((chosen ?: hover) == count - 1) p.signal else p.accent
+                val ink = androidx.compose.ui.graphics.lerp(p.accent, p.signal, clamp01(pulls.last().value))
                 val r = 86.dp.toPx() * (.7f + .3f * u)
                 halo(pole, r * 2.6f, p.accent, .24f * u)
                 // Dust lanes of a tilted spiral galaxy, with a luminous central bulge.
@@ -302,29 +358,25 @@ internal fun OrbitMenu(
                 val atCore = if(consume>0f) pole+(points.last()-pole)*consume else pole
                 val coreRadius = r*.31f*(1f-consume*.94f)*(1f-retreat*.83f)
                 halo(atCore,coreRadius*2.3f,p.gold,.52f*u)
-                if(closing) {
-                    repeat(if(still) 0 else 68) { i ->
-                        val angle=i*2.4f+retreat*2.2f
-                        val at=pole+Offset(cos(angle),sin(angle))*(r*(.4f+retreat*(1.5f+i%9*.27f)))
-                        fourStar(at,(1f+i%5*.88f).dp.toPx(),if(i%3==0)p.gold else p.accent,u)
-                    }
-                }
+                if (closing && !still) orbitDust(pole, points, p, retreat)
                 aireCore(atCore, coreRadius, p, spin = t * .22f + retreat*3f, ringTilt = -.34f, starAlpha = u,
                     detail = if (still) .65f else 1f)
-                (chosen ?: hover)?.let { index ->
+                for (index in items.indices) {
+                    val strength = clamp01(pulls[index].value) * u
+                    if (strength < .006f) continue
                     val at = points[index]
-                    projectOrbit(items[index].effect,pole,at,contact?.finger?.minus(screenOrigin) ?: at,p,
-                        t,magnetic.value*u,exit,still)
-                    halo(at, 66.dp.toPx(), ink, .46f * (1f - exit))
-                    if (exit > 0f) orbitFinish(items[index].effect, at, pole, ink, exit)
+                    val accent = if (index == count - 1) p.signal else p.accent
+                    projectOrbit(items[index].effect, pole, at, touch ?: at, p, t, strength, exit, still)
+                    halo(at, 66.dp.toPx(), accent, .46f * strength * (1f - exit))
+                    if (exit > 0f && index == chosen) orbitFinish(items[index].effect, at, pole, accent, exit)
                 }
             }
             items.forEachIndexed { index, action ->
-                val focus = (chosen ?: hover) == index
+                val focus = target == index
                 val scale =
                     animateFloatAsState(
                         if (focus) 1.09f else if (target!=null) .90f else 1f,
-                        if (still) snap() else spring(.82f, 710f),
+                        if (still) snap() else if (focus) InfosetMotion.press() else InfosetMotion.release(),
                         label = "Orbit node"
                     )
                 val at = points[index]
@@ -341,12 +393,13 @@ internal fun OrbitMenu(
                         val half = diameter.toPx() * .5f
                         IntOffset((at.x - half).roundToInt(), (at.y - half).roundToInt())
                     }.size(diameter).graphicsLayer {
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
                         val show = (opening.value * 1.22f - .022f * index).coerceIn(0f, 1f)
                         alpha = (if(target!=null && !focus) .64f else 1f) * show * (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
                         scaleX = scale.value * (.65f + .35f * show)
                         scaleY = scaleX
-                        if(focus && !still) {
-                            val pull=(contact?.finger?.minus(screenOrigin) ?: at)-at
+                        if (!still) {
+                            val pull = ((touch ?: at) - at) * clamp01(pulls[index].value)
                             rotationX=-pull.y.coerceIn(-(28f*this.density),(28f*this.density))/this.density*.24f
                             rotationY=pull.x.coerceIn(-(28f*this.density),(28f*this.density))/this.density*.24f
                             cameraDistance=9f*this.density
@@ -362,11 +415,12 @@ internal fun OrbitMenu(
                         )
                         onDrawWithContent {
                             val radius = size.minDimension * .5f
+                            val attraction = clamp01(pulls[index].value)
                             val phase = clock.value * 1.75f + index
                             if (action.effect == OrbitEffect.Remove) {
                                 drawCircle(Brush.radialGradient(listOf(Color.Black, Color.Transparent), center, radius),
-                                    alpha = if (focus) 1f else .55f)
-                                drawCircle(Color.Black, radius * if (focus) .94f else .57f, alpha = if (focus) 1f else .38f)
+                                    alpha = .73f + .27f * attraction)
+                                drawCircle(Color.Black, radius * (.71f + .28f * attraction), alpha = .75f + .25f * attraction)
                             }
                             drawContent()
                             drawCircle(rim)
@@ -374,18 +428,22 @@ internal fun OrbitMenu(
                                 ink.copy(alpha = .06f), p.glow.copy(alpha = .68f))),
                                 radius - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
                             drawArc(p.glow, 25f, 100f, false, alpha = .45f, style = Stroke(2.2.dp.toPx()))
-                            if (focus) {
-                                repeat(24) { j ->
-                                    val theta = phase * 1.7f + j * .2617994f
-                                    val pos = center + Offset(cos(theta), sin(theta)) * (radius + (4 + j % 4).dp.toPx())
-                                    drawCircle(if (j % 3 == 0) p.gold else ink, 1.2.dp.toPx(), pos)
+                            if (attraction > .01f) {
+                                repeat(3) { j ->
+                                    val a = phase * 83f + 120f * j
+                                    val d = radius + (2 + j).dp.toPx() * attraction
+                                    drawArc(if (j == 0) p.gold else ink, a, 70f, false,
+                                        center - Offset(d, d), Size(d * 2f, d * 2f), alpha = attraction,
+                                        style = Stroke(1.25.dp.toPx(), cap = StrokeCap.Round))
+                                    fourStar(center + Offset(cos(a * TAU / 360f), sin(a * TAU / 360f)) * d,
+                                        4.dp.toPx(), p.gold, attraction)
                                 }
                             }
                             drawArc(Color.White, 204f, 74f, false, alpha = .79f, style = Stroke(1.4.dp.toPx()))
                             val orbit = center + Offset(cos(phase),sin(phase)) * radius
                             when (action.effect) {
                                 OrbitEffect.Remove -> repeat(14) { k ->
-                                    val d = 1f - ((clock.value * (if (focus) 1.25f else .22f) + k / 14f) % 1f)
+                                    val d = 1f - ((clock.value * .38f + attraction * .4f + k / 14f) % 1f)
                                     val angle = k * 2.4f + 5f * d
                                     val dot = center + Offset(cos(angle), sin(angle)) * (radius * (.68f + .55f * d))
                                     drawCircle(p.gold, 1.45.dp.toPx(), dot, alpha = 1f - d)
@@ -417,23 +475,41 @@ internal fun OrbitMenu(
                             drawCircle(if (focus) p.gold else ink, 2.45.dp.toPx(), moon)
                             drawArc(ink, index * 137f, 83f, false, alpha = .63f, style = Stroke(1.3.dp.toPx()))
                         }
-                    }.hairlineGlass(CircleShape, p, if (focus) .91f else .82f, if (focus) 9.dp else 4.dp)
-                        .clickable(role = Role.Button) { if (!closing && chosen == null) chosen = index },
+                    }.hairlineGlass(CircleShape, p, if (action.effect == OrbitEffect.Remove) .04f else if (focus) .91f else .82f, if (focus) 9.dp else 4.dp)
+                        .clickable(role = Role.Button, onClickLabel = action.label) { if (!closing && chosen == null) chosen = index },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
-                    Icon(action.icon, null, Modifier.size(18.dp), tint = ink)
-                    Text(if (index ==
-                        count - 1) {
-                        "移除"
-                    } else {
-                        when(action.effect) {
-                            OrbitEffect.Fork -> "分支"
-                            OrbitEffect.Renew -> "重答"
-                            OrbitEffect.Save -> if(action.label=="取消收藏") "已收藏" else "收藏"
-                            else -> action.label
+                    val iconSize = if (diameter >= 62.dp) 21.dp else 17.dp
+                    if (action.effect == OrbitEffect.Select) {
+                        Canvas(Modifier.size(iconSize)) {
+                            val unit = size.width / 18f
+                            for (row in listOf(5f, 13f)) {
+                                drawLine(ink, Offset(1f, row) * unit, Offset(3f, row + 2f) * unit,
+                                    1.6f * unit, cap = StrokeCap.Round)
+                                drawLine(ink, Offset(3f, row + 2f) * unit, Offset(7f, row - 2f) * unit,
+                                    1.6f * unit, cap = StrokeCap.Round)
+                                drawLine(ink, Offset(10f, row) * unit, Offset(17f, row) * unit,
+                                    1.6f * unit, cap = StrokeCap.Round)
+                            }
                         }
-                    }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = if (focus && action.effect == OrbitEffect.Remove) Color.White else p.ink, maxLines = 1)
+                    } else {
+                        Icon(action.icon, null, Modifier.size(iconSize),
+                            tint = if (action.effect == OrbitEffect.Remove) Color(0xFFFFAD9C) else ink)
+                    }
+                    val title = when (action.effect) {
+                        OrbitEffect.Remove -> "移除"
+                        OrbitEffect.Fork -> "分支"
+                        OrbitEffect.Renew -> "重答"
+                        OrbitEffect.Save -> if (action.label == "取消收藏") "已收藏" else "收藏"
+                        else -> action.label
+                    }
+                    Text(
+                        title,
+                        style = Infoset.type.label.copy(fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.sp),
+                        color = if (action.effect == OrbitEffect.Remove) Color.White else p.ink,
+                        maxLines = 1,
+                    )
                 }
             }
         }

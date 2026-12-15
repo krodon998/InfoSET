@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.data.model.InjectionPosition
 import java.util.UUID
 
 @Serializable
@@ -315,14 +316,39 @@ private fun ContextSlotScope.matches(environment: ContextSlotEnvironment): Boole
 
 private fun ContextActivationCondition.matches(environment: ContextSlotEnvironment): Boolean = when (kind) {
     ContextActivationKind.ALWAYS -> true
-    ContextActivationKind.CURRENT_PROJECT -> value == null || value == environment.projectId
+    ContextActivationKind.CURRENT_PROJECT ->
+        !environment.projectId.isNullOrBlank() && (value == null || value == environment.projectId)
     ContextActivationKind.CURRENT_ASSISTANT -> value == null || value == environment.assistantId
-    ContextActivationKind.CURRENT_MODE -> value == null || value in environment.modeIds
+    ContextActivationKind.CURRENT_MODE ->
+        environment.modeIds.isNotEmpty() && (value == null || value in environment.modeIds)
     ContextActivationKind.CURRENT_PROVIDER -> value == null || value == environment.providerId
     ContextActivationKind.CURRENT_MODEL -> value == null || value == environment.modelId
-    ContextActivationKind.TOOL_ACTIVE -> value == null || value in environment.activeToolNames
+    ContextActivationKind.TOOL_ACTIVE ->
+        environment.activeToolNames.isNotEmpty() && (value == null || value in environment.activeToolNames)
     ContextActivationKind.MEMORY_RECALL_HAPPENED -> environment.memoryRecallHappened
 }
+
+internal fun InjectionPosition.toContextInsertionPoint() = when (this) {
+    InjectionPosition.BEFORE_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_START
+    InjectionPosition.AFTER_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_END
+    InjectionPosition.TOP_OF_CHAT -> ContextInsertionPoint.BEFORE_RECENT
+    InjectionPosition.BOTTOM_OF_CHAT -> ContextInsertionPoint.BEFORE_CURRENT_USER
+    InjectionPosition.AT_DEPTH -> ContextInsertionPoint.BEFORE_MESSAGE_DEPTH
+}
+
+// Unmaterialized legacy mode and lorebook entries must match the workbench preview.
+// Only an explicit ContextSlot can request developer authority. A malformed legacy TOOL
+// entry has no call id and therefore remains ordinary context.
+internal fun MessageRole.toContextSlotRole(): ContextSlotRole = when (this) {
+    MessageRole.SYSTEM -> ContextSlotRole.SYSTEM
+    MessageRole.ASSISTANT -> ContextSlotRole.ASSISTANT
+    MessageRole.USER, MessageRole.TOOL -> ContextSlotRole.USER
+}
+
+/** One immutable configuration per user turn, including retries after a once-slot is consumed.
+ * A deliberate reload or rollback starts using the new configuration immediately. */
+internal fun ContextConfiguration.forRequest(latest: ContextConfiguration): ContextConfiguration =
+    if (latest.reloadGeneration == reloadGeneration) this else latest
 
 fun ContextSlotRole.toMessageRole(): MessageRole = when (this) {
     ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER -> MessageRole.SYSTEM

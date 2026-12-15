@@ -326,18 +326,20 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
     )
 }
 
-/**
- * 生成被停止时，最后一条消息里还没执行的工具补上取消的结果，否则这条消息之后没法继续发给模型。
- * 没有需要补的工具时返回 null。
- */
-internal fun Conversation.cancelInterruptedTools(status: String? = null): Conversation? {
-    val lastNode = messageNodes.lastOrNull() ?: return null
-    val updatedMessage = lastNode.currentMessage.discardUnfinishedTools().finishPendingTools(::cancelToolByUser)
-    if (status != null && updatedMessage.role == me.rerere.ai.core.MessageRole.ASSISTANT)
-        return upsertMessage(lastNode.id, updatedMessage.copy(interruption = status,
-            parts = updatedMessage.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) }))
-    if (updatedMessage === lastNode.currentMessage) return null
-    return upsertMessage(lastNode.id, updatedMessage)
+/** 再生成旧分支时，当前回复可能在历史中间。指定目标失效时绝不改写别的回复。 */
+internal fun Conversation.cancelInterruptedTools(status: String? = null, messageId: Uuid? = null): Conversation? {
+    val node = if (messageId == null) messageNodes.lastOrNull() else
+        messageNodes.lastOrNull { it.currentMessage.id == messageId }
+    val original = node?.currentMessage ?: return null
+    if (original.isPermanentlyDeleted) return null
+    val updated = original.discardUnfinishedTools().finishPendingTools(::cancelToolByUser)
+    if (status != null && updated.role == me.rerere.ai.core.MessageRole.ASSISTANT) {
+        return upsertMessage(node.id, updated.copy(
+            interruption = status,
+            parts = updated.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) },
+        ))
+    }
+    return if (updated === original) null else upsertMessage(node.id, updated)
 }
 
 private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool = tool.copy(

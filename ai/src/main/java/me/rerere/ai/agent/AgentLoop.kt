@@ -363,27 +363,14 @@ internal class AgentLoop(
                     if (runs) request.control?.enter(TurnPhase.TOOL_IN_FLIGHT)
                     currentCoroutineContext().ensureActive()
                     val result = execute(tool)
-                    if (runs) {
-                        val control = request.control
-                        if (control != null) {
-                            try {
-                                control.enter(TurnPhase.APPLYING_RESULT)
-                            } catch (closed: CancellationException) {
-                                val raw = (result.singleOrNull() as? UIMessagePart.Text)?.text
-                                val response = runCatching { json.parseToJsonElement(raw.orEmpty()) }.getOrNull()
-                                    as? kotlinx.serialization.json.JsonObject
-                                val status = when {
-                                    tool.isVaultAppend() && checkedReceipt(raw) != null -> "已提交"
-                                    tool.isProtectedVaultInvocation() -> "私密工具已返回，请核对"
-                                    response?.get("committed")?.toString() == "true" -> "已提交"
-                                    response?.get("ok")?.toString() == "false" -> "工具报告失败"
-                                    response?.get("ok")?.toString() == "true" -> "工具报告成功"
-                                    else -> "结果已返回，请核对"
-                                }
-                                control.onLate(control.generationId, status)
-                                throw closed
-                            }
+                    if (runs) request.control?.let { control ->
+                        val raw = (result.singleOrNull() as? UIMessagePart.Text)?.text
+                        val receipt = when {
+                            tool.isVaultAppend() && checkedReceipt(raw) != null -> ToolReceipt.COMMITTED
+                            tool.isProtectedVaultInvocation() -> ToolReceipt.PRIVATE
+                            else -> ToolReceipt.fromOutput(raw)
                         }
+                        control.applyResult(receipt)
                     }
                     result
                 }
