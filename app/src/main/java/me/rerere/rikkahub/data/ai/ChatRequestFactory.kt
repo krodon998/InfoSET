@@ -114,7 +114,9 @@ class ChatTurnContext(
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     val windowTokenBudget: Int? = null,
-)
+) {
+    internal val continuation = ApprovalContinuation<TextGenerationParams>()
+}
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
 class ChatRequestFactory(
@@ -284,6 +286,7 @@ class ChatRequestFactory(
         runtimeCheckpointRef: String? = null,
         onRuntimeModelSelected: (RuntimePreparedModelStep) -> Unit = {},
         commitRuntimeState: suspend (UIMessage) -> Unit = {},
+        approvedMessage: Uuid? = null,
     ): Pair<AgentRequest, AgentHooks> {
         val request = AgentRequest(
             provider = usageRecorder.wrap(
@@ -305,6 +308,7 @@ class ChatRequestFactory(
         var routedAttemptId: String? = null
         var routedStepIndex = 0
         var activeTurn = turn
+        var resume = approvedMessage
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 if (runtimeTaskId == null) {
@@ -343,7 +347,21 @@ class ChatRequestFactory(
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
                 val profile = runtimeModelExecutor.effectiveRequestProfile(prepared.execution)
-                val assembled = buildStep(activeTurn, messages, processingStatus, profile)
+                val key = listOf(
+                    turn.conversationId, runtimeTaskId, activeTurn.assistant.id, activeTurn.projectContext,
+                    prepared.providerSetting.id, prepared.model.id, profile,
+                    settingsStore.awaitLoaded().contextConfiguration.reloadGeneration,
+                )
+                val restored = resume?.let { turn.continuation.resume(key, messages, it) }
+                resume = null
+                val assembled = if (restored == null) {
+                    buildStep(activeTurn, messages, processingStatus, profile) { projected, params ->
+                        turn.continuation.retain(key, messages, projected, params)
+                    }
+                } else {
+                    val (projected, params) = restored
+                    StepRequest(transformProjection(projected, activeTurn, processingStatus), params, toolSelectionApplied = true)
+                }
                 val budget = profile?.costBudgetMicros
                 val step = if (budget == null) {
                     assembled
@@ -556,6 +574,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         profile: TaskRequestProfile? = null,
+        retain: ((List<UIMessage>, TextGenerationParams) -> Unit)? = null,
     ): StepRequest {
         val assistant = turn.assistant
         val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
@@ -1205,15 +1224,7 @@ class ChatRequestFactory(
             }}, " +
                 "dropped=${compiled.droppedCandidates.size}, total=${compiled.estimatedTokens}/${compiled.tokenBudget}",
         )
-        val requestMessages = projection.messages.transforms(
-            transformers = projectionTransformers,
-            context = context,
-            model = turn.model,
-            assistant = assistant,
-            settings = turn.settings,
-            processingStatus = processingStatus,
-            workspaceCwd = turn.workspaceCwd,
-        ).expandNotices()
+        val requestMessages = transformProjection(projection.messages, turn, processingStatus)
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,
@@ -1236,8 +1247,23 @@ class ChatRequestFactory(
             contextSegmentId = turn.contextSegmentId,
             contextBlocks = compiled.toSnapshots(projection.mappings),
         )
+        retain?.invoke(projection.messages, params)
         return StepRequest(requestMessages, params, toolSelectionApplied = true)
     }
+
+    private suspend fun transformProjection(
+        projected: List<UIMessage>,
+        turn: ChatTurnContext,
+        processingStatus: MutableStateFlow<String?>,
+    ) = projected.transforms(
+            transformers = projectionTransformers,
+            context = context,
+            model = turn.model,
+            assistant = turn.assistant,
+            settings = turn.settings,
+            processingStatus = processingStatus,
+            workspaceCwd = turn.workspaceCwd,
+        ).expandNotices()
 
     /**
      * A once-scoped slot belongs to the current user turn. The immutable turn snapshot keeps it

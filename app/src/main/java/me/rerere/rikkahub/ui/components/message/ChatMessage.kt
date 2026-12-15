@@ -107,9 +107,12 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.ui.pages.chat.LocalRequestFocus
+import me.rerere.rikkahub.ui.pages.chat.RequestMarker
 import me.rerere.ai.ui.derivedMessageSegments
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.partIdAt
+import me.rerere.ai.ui.partIndexOf
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
 import me.rerere.hugeicons.stroke.File02
@@ -179,8 +182,13 @@ fun ChatMessage(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     readOnly: Boolean = false,
     highlighted: Boolean = false,
+    activeCalls: List<String> = emptyList(),
 ) {
-    val message = node.currentMessage
+    val source = node.currentMessage
+    val selectedFocus = LocalRequestFocus.current?.takeIf {
+        it.target.node == node.id && it.target.message == source.id
+    }
+    val message = source
         .forOrdinaryChat(keepPendingApproval = true)
         .normalizeGitHubArchiveMarkdownEnvelope()
         .normalizeChatGptDisplayArtifacts()
@@ -319,6 +327,7 @@ fun ChatMessage(
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
             LocalBubbleHighlight provides highlighted,
+            LocalRequestFocus provides selectedFocus,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
         ) {
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
@@ -339,6 +348,7 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
+                activeCalls = if (lastMessage) activeCalls else emptyList(),
                 menuTarget = actionTarget,
                 menuContent = actionMenu,
                 restore = { onBubbleVisibility?.invoke(it, false) },
@@ -579,6 +589,7 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    activeCalls: List<String>,
     menuTarget: MessageBubbleTarget?,
     menuContent: @Composable () -> Unit,
     restore: (String) -> Unit,
@@ -588,6 +599,8 @@ private fun MessagePartsBlock(
 ) {
     val role = message.role
     val parts = message.parts
+    val requestFocus = LocalRequestFocus.current
+    val requestPart = requestFocus?.target?.part?.let(message::partIndexOf)
     val context = LocalContext.current
     // 消息输出HapticFeedback
     val hapticFeedback = LocalHapticFeedback.current
@@ -711,6 +724,13 @@ private fun MessagePartsBlock(
 
                             is ThinkingStep.ToolStep -> {
                                 key(message.id, step.tool.toolCallId, step.tool.partId) {
+                                    if (requestFocus != null && requestPart != null && parts[requestPart] == step.tool) {
+                                        RequestMarker(requestFocus)
+                                    }
+                                    if (step.tool.isPending && step.tool.toolCallId !in activeCalls) {
+                                        ChainOfThoughtStep(label = { Text(step.tool.displayName() + " · 请求已失效") })
+                                        return@key
+                                    }
                                     ChatMessageToolStep(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
@@ -750,6 +770,7 @@ private fun MessagePartsBlock(
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {
+                if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
                         val bubbleTarget = MessageBubbleTarget(partIndex = block.index)

@@ -58,6 +58,7 @@ import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.CompressionEvent
 import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
@@ -153,6 +154,8 @@ class ChatVM(
             .getActivityFlow(_conversationId)
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    internal val compressionFlow: StateFlow<CompressionEvent?> = chatService.getCompressionFlow(_conversationId)
+
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)
@@ -178,7 +181,16 @@ class ChatVM(
                 chatService.addError(e, _conversationId)
                 return@launch
             }
-            if (first == null || sessionReady.value) {
+            val needsRecovery = first?.display?.messageNodes?.lastOrNull()?.currentMessage?.let { last ->
+                last.getTools().any { !it.isExecuted } || last.toolLifecycle?.phase?.let {
+                    it !in setOf(
+                        me.rerere.ai.agent.TurnPhase.COMPLETED,
+                        me.rerere.ai.agent.TurnPhase.CANCELLED,
+                        me.rerere.ai.agent.TurnPhase.INTERRUPTED,
+                    )
+                } == true
+            } == true
+            if (first == null || sessionReady.value || needsRecovery) {
                 fullConversation()
             } else {
                 val display = first.display.bindConfig(settingsStore.awaitLoaded())
@@ -350,11 +362,10 @@ class ChatVM(
         content: List<UIMessagePart>,
         annotations: List<UIMessageAnnotation> = emptyList(),
         answer: Boolean = true,
-    ) {
-        if (content.isEmptyInputMessage()) return
+    ): kotlinx.coroutines.Deferred<Boolean> {
+        if (content.isEmptyInputMessage()) return kotlinx.coroutines.CompletableDeferred(false)
         analytics.logEvent("ai_send_message", null)
-
-        chatService.sendMessage(_conversationId, content, annotations = annotations, answer = answer)
+        return chatService.sendMessage(_conversationId, content, annotations = annotations, answer = answer)
     }
 
     /**
@@ -527,6 +538,12 @@ class ChatVM(
 
     fun dispatchQueued(id: Uuid, job: kotlinx.coroutines.Job?, pending: Uuid?) =
         chatService.interruptAndSend(_conversationId, job, pending, emptyList(), emptyList(), id)
+
+    internal fun reconcileOnResume() = chatService.reconcileOnResume(_conversationId)
+
+    internal fun dismissPastApproval(messageId: Uuid) {
+        chatService.dismissPastApproval(_conversationId, messageId)
+    }
 
     internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String, expected: Uuid?) {
         if (tools.isEmpty()) return

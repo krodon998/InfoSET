@@ -19,3 +19,10 @@ data class DecodeResult(
     /** Provider 协议已经明确结束，传输层可以主动关闭连接。 */
     val completed: Boolean = false,
 )
+
+/** EOF may close visual blocks but cannot stand in for a missing tool terminator.
+ * A provider finish reason or an explicit [DONE] is a distinct, verified boundary. */
+internal fun List<StreamChunk>.onTransportClose(): List<StreamChunk> {
+    val terminal = lastOrNull() as? StreamChunk.Finish
+    return if (terminal?.finishReason.isNullOrBlank()) filterNot { it is StreamChunk.ToolCallEnd } else this
+}

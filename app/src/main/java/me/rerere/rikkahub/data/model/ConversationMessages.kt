@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.model
 
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.agent.TurnPhase
+import me.rerere.ai.ui.withToolLifecycle
 import me.rerere.ai.core.VaultWriteError
 import me.rerere.ai.core.discardUnfinishedTools
 import me.rerere.ai.core.isProtectedVaultInvocation
@@ -271,7 +273,7 @@ internal fun Conversation.editMessage(messageId: Uuid, parts: List<UIMessagePart
 internal fun Conversation.editMessageAsBranch(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
     val node = getMessageNodeByMessageId(messageId) ?: return this
     val original = node.messages.first { it.id == messageId }
-    if (original.isContextCheckpoint) return upsertMessage(node.id, original.copy(parts = parts))
+    if (original.isContextCheckpoint) return upsertMessage(node.id, original.copy(parts = parts).withToolLifecycle(id, TurnPhase.CANCELLED))
     val edited = UIMessage(
         role = node.role,
         parts = parts.withoutPartIds(),
@@ -306,24 +308,27 @@ internal fun Conversation.withNodeFavorite(nodeId: Uuid, favorite: Boolean): Con
  * 当前分支里没有这个还在等待审批的工具调用时返回 null，用来忽略重复点击和对已完成或非当前分支工具的过期审批。
  */
 internal fun Conversation.withToolApproval(toolCallId: String, approvalState: ToolApprovalState): Conversation? {
-    if (currentMessages.none { message ->
-            message.getTools().any { it.toolCallId == toolCallId && it.isPending }
-        }) {
-        return null
+    // Tool call IDs can recur in older messages or unselected alternatives.
+    val node = messageNodes.lastOrNull() ?: return null
+    if (pendingToolCalls.count { it.toolCallId == toolCallId } != 1) return null
+    val message = node.currentMessage
+    return upsertMessage(node.id, message.copy(parts = message.parts.map { part ->
+        if (part is UIMessagePart.Tool && part.isPending && part.toolCallId == toolCallId) {
+            part.copy(approvalState = approvalState)
+        } else part
+    }).withToolLifecycle(id, TurnPhase.APPLYING_RESULT))
+}
+
+/** A past request is read-only. Its only available decision is to retire it in place. */
+internal fun Conversation.dismissPastApproval(messageId: Uuid): Conversation? {
+    val node = messageNodes.lastOrNull { it.currentMessage.id == messageId } ?: return null
+    if (node.id == messageNodes.lastOrNull()?.id && pendingToolCalls.isNotEmpty()) return null
+    val original = node.currentMessage
+    if (original.isPermanentlyDeleted || original.getTools().none { it.isPending }) return null
+    val parts = original.parts.map { part ->
+        if (part is UIMessagePart.Tool && part.isPending) cancelToolByUser(part) else part
     }
-    return copy(
-        messageNodes = messageNodes.map { node ->
-            node.copy(messages = node.messages.map { message ->
-                message.copy(parts = message.parts.map { part ->
-                    if (message.id == currentMessages.lastOrNull()?.id && part is UIMessagePart.Tool && part.isPending && part.toolCallId == toolCallId) {
-                        part.copy(approvalState = approvalState)
-                    } else {
-                        part
-                    }
-                })
-            })
-        }
-    )
+    return upsertMessage(node.id, original.copy(parts = parts).withToolLifecycle(id, TurnPhase.CANCELLED))
 }
 
 /** 再生成旧分支时，当前回复可能在历史中间。指定目标失效时绝不改写别的回复。 */
@@ -337,9 +342,9 @@ internal fun Conversation.cancelInterruptedTools(status: String? = null, message
         return upsertMessage(node.id, updated.copy(
             interruption = status,
             parts = updated.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) },
-        ))
+        ).withToolLifecycle(id, TurnPhase.CANCELLED))
     }
-    return if (updated === original) null else upsertMessage(node.id, updated)
+    return if (updated === original) null else upsertMessage(node.id, updated.withToolLifecycle(id, TurnPhase.INTERRUPTED))
 }
 
 private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool = tool.copy(

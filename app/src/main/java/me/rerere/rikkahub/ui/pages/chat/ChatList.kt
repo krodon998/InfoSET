@@ -67,6 +67,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
@@ -128,8 +129,8 @@ fun ChatList(
     onClickSuggestion: (String) -> Unit = {},
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
-    onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, messageId: Uuid) -> Unit)? = null,
+    onToolAnswer: ((toolCallId: String, answer: String, messageId: Uuid) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTimelineRegenerate: (Uuid, UIMessage) -> Unit = { _, _ -> },
@@ -247,8 +248,8 @@ private fun ChatListNormal(
     onClickSuggestion: (String) -> Unit,
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)?,
     onClearTranslation: (UIMessage) -> Unit,
-    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
-    onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String, messageId: Uuid) -> Unit)? = null,
+    onToolAnswer: ((toolCallId: String, answer: String, messageId: Uuid) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTimelineRegenerate: (Uuid, UIMessage) -> Unit,
@@ -320,6 +321,21 @@ private fun ChatListNormal(
         else -> ChatSpeakerGap
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val activeCalls = remember(conversation.id, conversation.messageNodes.lastOrNull()?.currentMessage) {
+        conversation.messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(conversation.id)
+            .orEmpty().map { it.toolCallId }
+    }
+    // The provider may reuse call ids in different replies. Bind to the live owner at composition.
+    fun approvalFor(node: MessageNode): ((String, Boolean, String) -> Unit)? {
+        val decide = onToolApproval ?: return null
+        if (activeCalls.isEmpty() || node !== conversation.messageNodes.lastOrNull()) return null
+        return { call, approved, reason -> decide(call, approved, reason, node.currentMessage.id) }
+    }
+    fun answerFor(node: MessageNode): ((String, String) -> Unit)? {
+        val answer = onToolAnswer ?: return null
+        if (activeCalls.isEmpty() || node !== conversation.messageNodes.lastOrNull()) return null
+        return { call, payload -> answer(call, payload, node.currentMessage.id) }
+    }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
@@ -569,8 +585,9 @@ private fun ChatListNormal(
                                         onTapAssistant = onTapAssistant,
                                         onTranslate = onTranslate.takeIf { currentSource },
                                         onClearTranslation = if (currentSource) onClearTranslation else ({}),
-                                        onToolApproval = onToolApproval.takeIf { currentSource },
-                                        onToolAnswer = onToolAnswer.takeIf { currentSource },
+                                        activeCalls = if (currentSource) activeCalls else emptyList(),
+                                        onToolApproval = if (currentSource) approvalFor(node) else null,
+                                        onToolAnswer = if (currentSource) answerFor(node) else null,
                                     )
                                 }
                             }
@@ -681,8 +698,9 @@ private fun ChatListNormal(
                                                     onTapAssistant = onTapAssistant,
                                                     onTranslate = onTranslate,
                                                     onClearTranslation = onClearTranslation,
-                                                    onToolApproval = onToolApproval,
-                                                    onToolAnswer = onToolAnswer,
+                                                    activeCalls = activeCalls,
+                                                    onToolApproval = approvalFor(node),
+                                                    onToolAnswer = answerFor(node),
                                                     lastMessage = false,
                                                 )
                                             }
@@ -714,8 +732,9 @@ private fun ChatListNormal(
                                             onTapAssistant = onTapAssistant,
                                             onTranslate = onTranslate,
                                             onClearTranslation = onClearTranslation,
-                                            onToolApproval = onToolApproval,
-                                            onToolAnswer = onToolAnswer,
+                                            activeCalls = activeCalls,
+                                            onToolApproval = approvalFor(node),
+                                            onToolAnswer = answerFor(node),
                                             lastMessage = index == lastMessageIndex,
                                         )
                                     }
@@ -784,8 +803,9 @@ private fun ChatListNormal(
                                     onTapAssistant = onTapAssistant,
                                     onTranslate = onTranslate,
                                     onClearTranslation = onClearTranslation,
-                                    onToolApproval = onToolApproval,
-                                    onToolAnswer = onToolAnswer,
+                                    activeCalls = activeCalls,
+                                    onToolApproval = approvalFor(live),
+                                    onToolAnswer = answerFor(live),
                                 )
                             }
                         }

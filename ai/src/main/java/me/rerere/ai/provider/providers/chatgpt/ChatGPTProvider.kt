@@ -1,6 +1,7 @@
 package me.rerere.ai.provider.providers.chatgpt
 
 import kotlinx.coroutines.flow.Flow
+import me.rerere.ai.agent.ToolAssembly
 import me.rerere.ai.core.ReasoningLevel
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -99,12 +100,14 @@ class ChatGPTProvider(
     ): TextGenerationResult {
         val handler = StreamChunkHandler(params.model)
         var result = listOf(UIMessage(role = MessageRole.ASSISTANT, parts = emptyList(), modelId = params.model.id))
+        val assembly = ToolAssembly(result.last())
         var finish: StreamChunk.Finish? = null
         streamText(providerSetting, messages, params).collect { chunk ->
+            if (!assembly.accept(chunk)) return@collect
             if (chunk is StreamChunk.Finish) finish = chunk
             result = handler.handle(result, chunk)
         }
-        val message = result.last()
+        val message = assembly.seal(result.last(), finish)
         return TextGenerationResult(
             id = finish?.responseId.orEmpty(),
             model = finish?.model.orEmpty(),

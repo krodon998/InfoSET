@@ -8,6 +8,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import me.rerere.ai.core.INTERRUPTED_BEFORE_DISPATCH
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.VAULT_UNAVAILABLE
@@ -132,10 +133,11 @@ internal class AgentLoop(
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
+            val sanitized = step.messages.map { it.discardUnfinishedTools(checkReceipts = true) }
             val providerMessages = if (transientVaultResults.isEmpty()) {
-                step.messages
+                sanitized
             } else {
-                step.messages.map { item ->
+                sanitized.map { item ->
                     if (item.id != current?.id) {
                         item
                     } else {
@@ -186,7 +188,9 @@ internal class AgentLoop(
                 if (hooks.onStepRequestFailed(e.cause)) continue
                 throw e.cause
             }
-            if (!generated.hasVisibleProviderOutputFrom(base.parts.size)) {
+            val interrupted = generated.interruption == INTERRUPTED_BEFORE_DISPATCH &&
+                generated.interruption != base.interruption
+            if (!interrupted && !generated.hasVisibleProviderOutputFrom(base.parts.size)) {
                 // HTTP/stream completion without any answer is still a failed model attempt. Roll back
                 // the preview and let Runtime try the next authorized candidate at the same boundary.
                 events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
@@ -201,7 +205,7 @@ internal class AgentLoop(
             transientVaultResults.clear()
             update(
                 hooks.finishStep(
-                    generated.discardUnfinishedTools().protectVaultToolProtocol(),
+                    generated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools(),
                     newPartsFrom = base.parts.size,
                 ).copy(finishedAt = now())
             )
@@ -236,16 +240,21 @@ internal class AgentLoop(
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
                 val handler = StreamChunkHandler(params.model, request.authoredMessageBreakLimit)
+                val assembly = ToolAssembly(stepStart)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
                 var finish: StreamChunk.Finish? = null
                 val requestedAt = System.currentTimeMillis()
+                request.control?.requireOpen()
                 provider.streamText(providerSetting, messages, params).collect { chunk ->
                     try {
+                        currentCoroutineContext().ensureActive()
+                        request.control?.requireOpen()
+                        if (!assembly.accept(chunk)) return@collect
                         if (chunk is StreamChunk.Finish) finish = chunk
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
-                        if (attempt.parts.drop(base.parts.size).any { it is UIMessagePart.Tool })
+                        if (chunk is StreamChunk.ToolCallStart)
                             request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
                         preview(
                             attempt.withStepStats(base, mark.elapsedNow(), params.model.effectivePricing()),
@@ -259,7 +268,7 @@ internal class AgentLoop(
                     }
                 }
                 currentCoroutineContext().ensureActive()
-                attempt.discardUnfinishedTools(if (finish == null) base.parts.size else Int.MAX_VALUE)
+                assembly.seal(attempt, finish)
                     .withModelCallEvidence(
                         params = params,
                         providerSetting = providerSetting,
@@ -274,6 +283,7 @@ internal class AgentLoop(
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
         } catch (e: CancellationException) {
+            if (request.control?.phase == TurnPhase.BUILDING_TOOL_CALL) request.control.interrupt()
             throw e
         } catch (e: Throwable) {
             throw ProviderRequestException(e)
@@ -301,15 +311,22 @@ internal class AgentLoop(
         } catch (e: Throwable) {
             throw ProviderRequestException(e)
         }
+        currentCoroutineContext().ensureActive()
+        if (result.message.getTools().isNotEmpty()) request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
         val requestTime = requestMark.elapsedNow()
         // 和流式一样只追加 part，不并进之前步骤的文本或推理里，否则 newPartsFrom 之后就不全是这一步的内容了。
         // 一次请求只有一份 usage；没有返回时保持为空，累加时沿用之前步骤的统计
         val generated = base.copy(
             parts = base.parts + result.message.parts,
+            interruption = result.message.interruption ?: base.interruption,
             annotations = result.message.annotations.ifEmpty { base.annotations },
             modelId = params.model.id,
             usage = result.usage,
         ).finishReasoning()
+            .discardUnfinishedTools(
+                streamingFrom = if (result.finishReason.interruptedToolStream()) base.parts.size else Int.MAX_VALUE,
+                checkReceipts = true,
+            )
             .withModelCallEvidence(
                 params = params,
                 providerSetting = providerSetting,
@@ -374,6 +391,12 @@ internal class AgentLoop(
                     }
                     result
                 }
+            } catch (e: CancellationException) {
+                // A single SDK timeout/cancellation must not abort its siblings. A stopped
+                // parent turn still owns the cancellation and must never dispatch another call.
+                currentCoroutineContext().ensureActive()
+                request.control?.enter(TurnPhase.APPLYING_RESULT)
+                listOf(UIMessagePart.Text("""{"status":"cancelled"}"""))
             } catch (e: ToolUnavailableException) {
                 if (!e.autoRetryAllowed) {
                     updateTool(tool.toolCallId) {
@@ -437,7 +460,7 @@ internal class AgentLoop(
 
     private suspend fun runTool(tool: UIMessagePart.Tool): List<UIMessagePart> = try {
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
-        val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
+        val args = runCatching { json.parseToJsonElement(tool.input) }
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
         require(args is kotlinx.serialization.json.JsonObject) { "Invalid tool arguments" }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }

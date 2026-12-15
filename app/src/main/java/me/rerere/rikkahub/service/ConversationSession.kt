@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -78,6 +79,8 @@ class ConversationSession(
         private set
 
     val inbox = ConversationInbox()
+    internal val deliveryMutex = Mutex()
+    internal var inboxRecovered = false
 
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
@@ -151,6 +154,37 @@ class ConversationSession(
             existsInDatabase = true
             current
         }
+    }
+
+    /**
+     * 流式增量只保全回复节点。持有与整窗写入相同的锁，再取当前分支，避免旧快照覆盖新数据。
+     * 不推进 lastWritten，完整提交仍会处理附件、索引和会话元数据。
+     */
+    internal suspend fun checkpointReply(
+        nodeId: Uuid,
+        messageId: Uuid,
+        write: suspend (Uuid, Int, MessageNode) -> Unit,
+    ): Boolean = writeMutex.withLock {
+        if (!existsInDatabase || !isInitialized) return@withLock false
+        val current = state.value
+        if (current === lastWritten) return@withLock true
+        val nodes = current.messageNodes
+        val index = nodes.indexOfLast { it.id == nodeId }
+        val node = nodes.getOrNull(index) ?: return@withLock false
+        if (node.messages.none { it.id == messageId } || node.messages.any { it.hasBase64Part() }) {
+            return@withLock false
+        }
+        val persisted = lastWritten.messageNodes
+        // 只允许同位更新或在已落库的尾部新增一个节点。排序变动交给完整事务。
+        if (index == persisted.size) {
+            if (index != nodes.lastIndex || nodes.getOrNull(index - 1)?.id != persisted.lastOrNull()?.id) {
+                return@withLock false
+            }
+        } else if (persisted.getOrNull(index)?.id != nodeId) {
+            return@withLock false
+        }
+        write(id, index, node)
+        true
     }
 
     /**
@@ -248,6 +282,7 @@ class ConversationSession(
     internal val historyPressure = HistoryPressureCache()
     @Volatile internal var turnControl: me.rerere.ai.agent.TurnControl? = null
     @Volatile internal var approvalContext: me.rerere.rikkahub.data.ai.ChatTurnContext? = null
+    internal val compressionSignal = CompressionSignal()
     val processingStatus = MutableStateFlow<String?>(null)
 
     // 当前任务真正解析并交给 Provider 的模型；只在该请求存活期间存在。

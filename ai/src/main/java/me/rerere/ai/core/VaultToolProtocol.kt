@@ -227,14 +227,28 @@ fun UIMessage.protectVaultToolProtocol(): UIMessage {
     })
 }
 
-/** Streaming fragments never become callable history or enter the private routing protocol. */
-fun UIMessage.discardUnfinishedTools(streamingFrom: Int = Int.MAX_VALUE): UIMessage {
-    var changed = false
-    val safe = parts.mapIndexed { index, part ->
-        if (part !is UIMessagePart.Tool || part.isExecuted || part.startedAt != null) return@mapIndexed part
+internal const val INTERRUPTED_BEFORE_DISPATCH = "interrupted_before_dispatch"
+
+/** Streaming fragments never become callable history or enter the private routing protocol.
+ * Keep the interruption in message metadata, never as assistant text in the next request. */
+fun UIMessage.discardUnfinishedTools(
+    streamingFrom: Int = Int.MAX_VALUE,
+    checkReceipts: Boolean = false,
+): UIMessage {
+    val tools = getTools()
+    if (tools.isEmpty()) return this
+    // Resuming two unresolved calls with the same id would apply one receipt to both.
+    val counts = tools.groupingBy { it.toolCallId }.eachCount()
+    val safe = parts.filterIndexed { index, part ->
+        if (part !is UIMessagePart.Tool) return@filterIndexed true
+        if (index >= streamingFrom) return@filterIndexed false
+        // Preserve existing local receipts, but never send malformed arguments back
+        // over the wire just because a provider already attached an output.
+        if (part.isExecuted) return@filterIndexed !checkReceipts || part.directoryInput() != null
+        if (counts[part.toolCallId] != 1) return@filterIndexed false
         val obj = part.directoryInput()
-        val valid = when {
-            index >= streamingFrom || part.toolCallId.isBlank() || part.toolName.isBlank() || obj == null -> false
+        when {
+            part.toolCallId.isBlank() || part.toolName.isBlank() || obj == null -> false
             part.toolName != TOOL_DIRECTORY -> true
             else -> when ((obj["action"] as? JsonPrimitive)?.content) {
                 "execute" -> (obj["tool_name"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true &&
@@ -243,10 +257,10 @@ fun UIMessage.discardUnfinishedTools(streamingFrom: Int = Int.MAX_VALUE): UIMess
                 else -> false
             }
         }
-        if (valid) part else {
-            changed = true
-            UIMessagePart.Text("interrupted_before_dispatch")
-        }
     }
-    return if (changed) copy(parts = safe, translation = null) else this
+    return if (safe.size == parts.size) this else copy(
+        parts = safe,
+        interruption = interruption ?: INTERRUPTED_BEFORE_DISPATCH,
+        translation = null,
+    )
 }

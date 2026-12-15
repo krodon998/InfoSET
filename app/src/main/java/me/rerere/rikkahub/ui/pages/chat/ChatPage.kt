@@ -113,6 +113,8 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.data.model.blocksCompression
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.joinCandidates
@@ -175,6 +177,7 @@ fun ChatPage(
     onMomentOriginHandled: () -> Unit = {},
     pagedTimeline: Boolean = false,
     branchOffset: Int? = null,
+    requestToken: String? = null,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -250,6 +253,9 @@ fun ChatPage(
     }
     val composerFocus = LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        vm.reconcileOnResume()
+    }
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
         composerFocus.clearFocus(force = true)
         keyboard?.hide()
@@ -386,6 +392,50 @@ fun ChatPage(
         }
     }
     var pendingReply by remember(vm) { mutableStateOf<UIMessageAnnotation.ReplyReference?>(null) }
+    var locating by remember(vm) { mutableStateOf<RequestFocus?>(null) }
+    val toaster = LocalToaster.current
+    var requestConsumed by rememberSaveable(requestToken) { mutableStateOf(false) }
+    val fromRequest = requestToken != null
+    if (fromRequest && !requestConsumed) {
+        LaunchedEffect(requestToken, sessionReady, conversation) {
+            if (!sessionReady) {
+                vm.fullConversation()
+                return@LaunchedEffect
+            }
+            if (!vm.showsLiveConversation(conversation)) return@LaunchedEffect
+            val target = if (nodeId != null && messageId != null && partId != null) {
+                RequestTarget(id, nodeId, messageId, partId)
+            } else null
+            requestConsumed = true
+            vm.chatListInitialized = true
+            val call = pendingReplies(conversation, activeOnly = true).firstOrNull { it.id == messageId }
+                ?.calls?.firstOrNull { it.target == target }
+            if (call != null) {
+                locating = RequestFocus(call.target, call.name)
+            } else {
+                toaster.show("请求已处理或原消息已移除。")
+                chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+            }
+        }
+    }
+    if (locating != null) {
+        LocatePendingReply(
+            focus = requireNotNull(locating),
+            conversation = conversation,
+            state = chatListState,
+            archive = archive,
+            initialKey = archiveInitialKey,
+            hidden = hideCurrentFromTimeline,
+            pageOf = { target ->
+                repository.importedHistoryPageStart(conversation.assistantId, id, hiddenWindows, target)
+            },
+            loadPage = { archiveInitialKey = it },
+            finished = { status ->
+                locating = null
+                if (status != null) toaster.show(status)
+            },
+        )
+    }
     RestoreChatViewport(
         chatId = id,
         owner = conversation.assistantId,
@@ -393,7 +443,8 @@ fun ChatPage(
         archive = archive,
         memory = vm.readingPosition,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
-        explicitJump = messageId != null || nodeId != null || momentOrigin != null || pendingReply != null,
+        explicitJump = (!fromRequest && (messageId != null || nodeId != null)) ||
+            (fromRequest && !requestConsumed) || momentOrigin != null || pendingReply != null || locating != null,
         initialKey = archiveInitialKey,
         pageOf = { origin, message ->
             repository.importedHistoryPageStart(conversation.assistantId, id, hiddenWindows, message, origin)
@@ -508,7 +559,7 @@ fun ChatPage(
         onMomentOriginHandled()
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
-        if (momentOrigin != null) return@LaunchedEffect
+        if (momentOrigin != null || fromRequest) return@LaunchedEffect
         if (branchOffset != null && arrived && vm.chatListInitialized) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
             if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) return@LaunchedEffect
@@ -557,11 +608,23 @@ fun ChatPage(
     }
 
     me.rerere.rikkahub.ui.components.message.OrbitHost(systemReducedMotion()) {
-        CompositionLocalProvider(LocalChatBranchUi provides branchUi) {
+        CompositionLocalProvider(LocalChatBranchUi provides branchUi, LocalRequestFocus provides locating) {
             ChatPageContent(
                 hideCurrentFromTimeline = hideCurrentFromTimeline,
                 archive = archive,
                 onOpenReplyReference = { pendingReply = it },
+                onLocateRequest = { request ->
+                    val target = request.target
+                    if (target.conversation != id || hideCurrentFromTimeline) {
+                        navController.openChatSurface(Screen.Chat(
+                            id = target.conversation.toString(), nodeId = target.node.toString(),
+                            messageId = target.message.toString(), partId = target.part.toString(),
+                            requestToken = Uuid.random().toString(),
+                        ))
+                    } else {
+                        locating = request
+                    }
+                },
                 onStartVoiceMode = startVoiceMode,
                 inputState = inputState,
                 loadingJob = loadingJob,
@@ -575,8 +638,8 @@ fun ChatPage(
                 assistant = assistant,
                 currentChatModel = currentChatModel,
                 errors = errors,
-                focusMessageId = messageId,
-                focusPartId = partId,
+                focusMessageId = locating?.target?.message ?: messageId.takeUnless { fromRequest },
+                focusPartId = locating?.target?.part ?: partId.takeUnless { fromRequest },
                 onDismissError = { vm.dismissError(it) },
                 onClearAllErrors = { vm.clearAllErrors() },
             )
@@ -589,6 +652,7 @@ private fun ChatPageContent(
     hideCurrentFromTimeline: Boolean,
     archive: LazyPagingItems<MessageNode>?,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
+    onLocateRequest: (RequestFocus) -> Unit,
     onStartVoiceMode: () -> Unit,
     inputState: ChatInputState,
     loadingJob: Job?,
@@ -785,6 +849,25 @@ private fun ChatPageContent(
             val parts = inputState.getContents()
             return if (queued || inputState.isEditing()) parts else arrivals?.tag(parts) ?: parts
         }
+        var savingInput by remember(inputState) { mutableStateOf(false) }
+        fun submitInput(send: () -> kotlinx.coroutines.Deferred<Boolean>) {
+            if (savingInput) return
+            val before = inputState.getContents()
+            val refs = listOfNotNull(inputState.replyReference)
+            val receipt = send()
+            savingInput = true
+            scope.launch {
+                try {
+                    if (receipt.await() && !inputState.isEditing() &&
+                        inputState.getContents() == before && listOfNotNull(inputState.replyReference) == refs
+                    ) {
+                        inputState.clearInput()
+                    }
+                } finally {
+                    savingInput = false
+                }
+            }
+        }
         // Keep the list and wallpaper full height. Only interactive input clears the
         // floating rail. Scaffold includes that clearance in the last message's padding.
         Scaffold(
@@ -853,16 +936,14 @@ private fun ChatPageContent(
                                 onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
                                 onResumeMessageQueue = vm::resumeMessageQueue,
                                 onDispatchQueued = { item ->
-                                    vm.dispatchQueued(item, loadingJob, conversation.currentMessages.lastOrNull()?.takeIf { msg ->
-                                        msg.getTools().any { it.isPending }
-                                    }?.id)
+                                    vm.dispatchQueued(item, loadingJob, conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { conversation.isAwaitingToolApproval }?.id)
                                 },
                                 runningBackgroundTasks = backgroundTasks.count {
                                     it.status == BackgroundShellStatus.RUNNING
                                 },
                                 onShowBackgroundTasks = { showBackgroundTasks = true },
                                 loading = loadingJob != null,
-                                awaitingApproval = conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true,
+                                awaitingApproval = conversation.isAwaitingToolApproval,
                                 settings = setting,
                                 assistant = assistant,
                                 chatModel = currentChatModel,
@@ -892,7 +973,10 @@ private fun ChatPageContent(
                                             TextButton({ dismissed = stopped.id }) { Text("×") }
                                         }
                                     }
-                                    PendingDecisions(conversation) { tools, duration -> vm.approveSelection(tools, duration, conversation.currentMessages.lastOrNull()?.id) }
+                                    PendingDecisions(conversation, vm) { target ->
+                                        leaveComposer()
+                                        onLocateRequest(target)
+                                    }
                                     JournalWriteControls(assistant.id, conversation.id, assistant.name)
                                 },
                                 onInterruptSend = {
@@ -900,20 +984,19 @@ private fun ChatPageContent(
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    val pending = conversation.currentMessages.lastOrNull()?.takeIf { msg ->
-                                        msg.getTools().any { it.isPending }
+                                    val pending = conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { conversation.isAwaitingToolApproval }
+                                    submitInput {
+                                        if (loadingJob != null || pending != null) {
+                                            vm.interruptAndSend(
+                                                loadingJob, pending?.id,
+                                                outgoing(),
+                                                listOfNotNull(inputState.replyReference),
+                                            )
+                                        } else {
+                                            // Approval completed between pointer down and up. Deliver without cancelling a successor.
+                                            vm.handleMessageSend(outgoing(), listOfNotNull(inputState.replyReference))
+                                        }
                                     }
-                                    if (loadingJob != null || pending != null) {
-                                        vm.interruptAndSend(
-                                            loadingJob, pending?.id,
-                                            outgoing(),
-                                            listOfNotNull(inputState.replyReference),
-                                        )
-                                    } else {
-                                        // Approval completed between pointer down and up. Deliver without cancelling a successor.
-                                        vm.handleMessageSend(outgoing(),listOfNotNull(inputState.replyReference))
-                                    }
-                                    inputState.clearInput()
                                     chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
                                 },
                                 onCancelClick = {
@@ -925,22 +1008,24 @@ private fun ChatPageContent(
                                             parts = inputState.getContents(),
                                             messageId = inputState.editingMessage!!,
                                         )
+                                        inputState.clearInput()
                                     } else {
                                         if (currentChatModel == null) {
                                             toaster.show("请先选择模型", type = ToastType.Error)
                                             return@ChatInput
                                         }
                                         val queued = loadingJob != null ||
-                                            conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true
-                                        vm.handleMessageSend(
-                                            content = outgoing(queued = queued),
-                                            annotations = listOfNotNull(inputState.replyReference),
-                                        )
+                                            conversation.isAwaitingToolApproval
+                                        submitInput {
+                                            vm.handleMessageSend(
+                                                content = outgoing(queued = queued),
+                                                annotations = listOfNotNull(inputState.replyReference),
+                                            )
+                                        }
                                         if (!queued && !chatListState.isScrollInProgress) {
                                             chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
                                         }
                                     }
-                                    inputState.clearInput()
                                 },
                                 onLongSendClick = {
                                     if (inputState.isEditing()) {
@@ -955,17 +1040,18 @@ private fun ChatPageContent(
                                             navigateToChatPage(navController, chatId = fork.id)
                                         }
                                     } else {
-                                        vm.handleMessageSend(
-                                            content = outgoing(),
-                                            annotations = listOfNotNull(inputState.replyReference),
-                                            answer = false,
-                                        )
+                                        submitInput {
+                                            vm.handleMessageSend(
+                                                content = outgoing(),
+                                                annotations = listOfNotNull(inputState.replyReference),
+                                                answer = false,
+                                            )
+                                        }
                                         scope.launch {
                                             chatListState.requestScrollToItem(
                                                 (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
                                             )
                                         }
-                                        inputState.clearInput()
                                     }
                                 },
                                 onUpdateChatModel = vm::setChatModel,
@@ -1131,12 +1217,8 @@ private fun ChatPageContent(
                                 targetId = assistant.id.toString(),
                             )
                         },
-                        onToolApproval = { toolCallId, approved, reason ->
-                            vm.handleToolApproval(toolCallId, approved, reason, conversation.currentMessages.lastOrNull()?.id)
-                        },
-                        onToolAnswer = { toolCallId, answer ->
-                            vm.handleToolAnswer(toolCallId, answer, conversation.currentMessages.lastOrNull()?.id)
-                        },
+                        onToolApproval = vm::handleToolApproval,
+                        onToolAnswer = vm::handleToolAnswer,
                         onToggleFavorite = { node ->
                             vm.toggleMessageFavorite(node)
                         },
@@ -1254,9 +1336,7 @@ private fun compressionRange(conversation: Conversation): CompressionWindow {
     val nodes = conversation.messageNodes
     val start = nodes.indexOfLast { it.currentMessage.isContextCheckpoint } + 1
     val tail = nodes.subList(start, nodes.size)
-    val pending = tail.indexOfFirst { node ->
-        node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
-    }
+    val pending = tail.indexOfFirst { node -> conversation.blocksCompression(node) }
     val omitted = tail.indices.filter { tail[it].currentMessage.isPermanentlyDeleted }.toIntArray()
     return CompressionWindow(tail.size, pending, omitted)
 }
@@ -1497,56 +1577,4 @@ private fun MessageRemovalDialog(onDismiss: () -> Unit, onDelete: () -> Unit, on
             }
         }
     }
-}
-
-@Composable
-private fun PendingDecisions(chat: Conversation, approve: (List<UIMessagePart.Tool>, String) -> Unit) {
-    val pending = chat.currentMessages.lastOrNull()?.getTools().orEmpty().filter { it.isPending }
-    if (pending.isEmpty()) return
-    val targets = pending.mapNotNull { part ->
-        me.rerere.rikkahub.data.ai.tools.grantTarget(part.toolName, part.inputAsJson())?.let { part to it }
-    }
-    var open by remember(chat.id, pending) { mutableStateOf(false) }
-    var selected by remember(chat.id, pending) {
-        mutableStateOf(targets.singleOrNull()?.let { setOf(it.first.toolCallId) }.orEmpty())
-    }
-    val chosen = targets.map { it.first }.filter { it.toolCallId in selected }
-    TextButton({ open = true }) { Text("✦  工具请求 · " + pending.size + " 项   ›") }
-    if (open) SoftwareAlertDialog(
-        onDismissRequest = { open = false },
-        title = { Text("工具请求") },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                if (targets.size > 1) TextButton({
-                    selected = if (selected.size == targets.size) emptySet() else targets.map { it.first.toolCallId }.toSet()
-                }) { Text(if (selected.size == targets.size) "取消全选" else "全选可授权项") }
-                targets.forEach { (part, target) ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Checkbox(part.toolCallId in selected, { check ->
-                            selected = if (check) selected + part.toolCallId else selected - part.toolCallId
-                        })
-                        Text(target.tool + " · " + target.action + "\n" + target.scope)
-                    }
-                }
-                pending.filter { item -> targets.none { it.first == item } }.forEach {
-                    Text(it.toolName + " · 仅本次确认", style = MaterialTheme.typography.labelMedium)
-                }
-                if (pending.size > targets.size) {
-                    Text("还有 " + (pending.size - targets.size) + " 项需要在原消息里单独确认或回答。")
-                }
-                if (targets.isNotEmpty()) {
-                    Text("授权仅适用于所选操作和范围，可在记忆设置中撤销。")
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach { (label, duration) ->
-                        TextButton({
-                            open = false
-                            approve(chosen, duration)
-                        }, enabled = chosen.isNotEmpty()) { Text(label) }
-                    }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton({ open = false }) { Text("回到消息") } },
-    )
 }

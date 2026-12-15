@@ -10,6 +10,11 @@ import me.rerere.ai.ui.ModelSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withStablePartIds
+import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.ai.agent.TurnPhase
+import me.rerere.ai.ui.argumentsComplete
+import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.util.InstantSerializer
 import me.rerere.rikkahub.data.datastore.DEFAULT_ASSISTANT_ID
 import me.rerere.rikkahub.data.datastore.Settings
@@ -241,26 +246,63 @@ internal fun Conversation.insertContextCheckpoint(afterNodeId: Uuid, summary: St
 
 /** 有工具调用在等待用户审批：这一轮还没结束，排队的消息要等审批完成后再发 */
 internal val Conversation.isAwaitingToolApproval: Boolean
-    get() = currentMessages.any { message -> message.getTools().any { it.isPending } }
+    get() = pendingToolCalls.isNotEmpty()
 
 /** 等待用户审批的工具调用，和 [isAwaitingToolApproval] 的判断一致 */
 internal val Conversation.pendingToolCalls: List<UIMessagePart.Tool>
-    get() = currentMessages.flatMap { message -> message.getTools().filter { it.isPending } }
+    get() = messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(id).orEmpty()
+
+/** Protect only the live turn. A stale, unselected tool cannot freeze the whole archive. */
+internal fun Conversation.blocksCompression(node: MessageNode): Boolean {
+    if (node.id != messageNodes.lastOrNull()?.id) return false
+    val message = node.currentMessage
+    return pendingToolCalls.isNotEmpty() || message.forGeneration(
+        isTail = true, approvedMessage = message.id, resumedTask = null, conversationId = id,
+    )?.getTools()?.any { it.canResumeExecution } == true
+}
 
 /**
- * 去掉还有未执行、又没法继续执行的工具调用的消息（比如还在等待审批），这样的消息发给模型会被拒绝。
- * 已经批准、拒绝或回答过的工具调用之后会继续执行，保留。只处理下标小于 [untilNode] 的节点。
+ * 只裁剪模型请求中的未完成调用。不要把结果写回存档，也不要改选其他分支。
+ * 同一条回复前面可能已有正文、完成的操作和附件。
  */
-internal fun Conversation.withoutUnresumableToolCalls(untilNode: Int = messageNodes.size): Conversation {
-    val nodes = messageNodes.mapIndexedNotNull { index, node ->
-        if (index >= untilNode) return@mapIndexedNotNull node
-        val unexecuted = node.currentMessage.getTools().filter { !it.isExecuted }
-        if (unexecuted.isEmpty() || unexecuted.any { it.canResumeExecution }) return@mapIndexedNotNull node
-        val messages = node.messages.filter { it.id != node.currentMessage.id }
-        if (messages.isEmpty()) return@mapIndexedNotNull null
-        node.copy(messages = messages, selectIndex = (node.selectIndex - 1).coerceIn(messages.indices))
+internal fun UIMessage.forGeneration(
+    isTail: Boolean,
+    approvedMessage: Uuid?,
+    resumedTask: String?,
+    conversationId: Uuid? = null,
+): UIMessage? {
+    val tools = getTools()
+    val open = tools.filterNot { it.isExecuted }
+    if (open.isEmpty()) return this
+    val explicit = approvedMessage == id
+    val recovering = resumedTask != null && resumedTask == runtimeTaskId
+    val snapshot = toolLifecycle
+    val owner = snapshot == null || (
+        snapshot.conversationId == conversationId?.toString() &&
+            snapshot.turnId == (runtimeTaskId ?: id.toString()) &&
+            snapshot.phase !in setOf(TurnPhase.INTERRUPTED, TurnPhase.CANCELLED, TurnPhase.COMPLETED)
+        )
+    val eligible = if (isTail && role == MessageRole.ASSISTANT && !isPermanentlyDeleted &&
+        !isHiddenFromTimeline && (interruption == null || interruption == "interrupted_before_dispatch") &&
+        owner && (explicit || recovering)
+    ) {
+        val count = tools.groupingBy { it.toolCallId }.eachCount()
+        open.filter { call ->
+            call.startedAt == null && call.finishedAt == null && count[call.toolCallId] == 1 &&
+                call.argumentsComplete() && (snapshot == null || snapshot.calls[call.toolCallId] in
+                    setOf(TurnPhase.APPLYING_RESULT, TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL))
+        }
+    } else emptyList()
+    val resume = eligible.none { it.isPending } && eligible.any { it.canResumeExecution }
+    val safe = parts.filterNot { part ->
+        part is UIMessagePart.Tool && !part.isExecuted &&
+            (!resume || part !in eligible || (!explicit && !part.canResumeExecution))
     }
-    return if (nodes == messageNodes) this else copy(messageNodes = nodes)
+    return when {
+        safe.isEmpty() -> null
+        safe.size == parts.size -> this
+        else -> copy(parts = safe)
+    }
 }
 
 fun UIMessage.toMessageNode(): MessageNode {

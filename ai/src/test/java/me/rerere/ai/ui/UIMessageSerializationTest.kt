@@ -105,6 +105,14 @@ class UIMessageSerializationTest {
     }
 
     @Test
+    fun `shared moment persists only its reference`() {
+        val ref: UIMessageAnnotation = UIMessageAnnotation.MomentReference("p1")
+        val encoded = Json.encodeToString(ref)
+        assertEquals("""{"type":"moment_reference","postId":"p1"}""", encoded)
+        assertEquals(ref, Json.decodeFromString<UIMessageAnnotation>(encoded))
+    }
+
+    @Test
     fun `reply reference and split parts survive serialization`() {
         val targetPartId = Uuid.random()
         val reference = UIMessageAnnotation.ReplyReference(

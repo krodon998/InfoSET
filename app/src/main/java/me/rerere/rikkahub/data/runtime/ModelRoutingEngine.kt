@@ -678,7 +678,7 @@ class ModelRoutingEngine(
         return readyIds
     }
 
-    suspend fun readyInterruptedTool(taskId: String): RuntimeTaskExecution? {
+    suspend fun readyInterruptedTool(taskId: String, claimedByApproval: Boolean = false): RuntimeTaskExecution? {
         var ready: RuntimeTaskExecution? = null
         runtimeStore.update { state ->
             state.copy(tasks = state.tasks.map { task ->
@@ -687,7 +687,7 @@ class ModelRoutingEngine(
                     task.waitingReason == "process_interrupted_tool_confirmation"
                 ) {
                     task.copy(
-                        status = RuntimeExecutionStatus.READY_TO_RESUME,
+                        status = if (claimedByApproval) RuntimeExecutionStatus.RUNNING else RuntimeExecutionStatus.READY_TO_RESUME,
                         waitingReason = null,
                         waitingToolKey = null,
                         waitingToolName = null,

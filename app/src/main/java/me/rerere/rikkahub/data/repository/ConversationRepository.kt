@@ -27,6 +27,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
+import me.rerere.ai.ui.withStablePartIds
 import me.rerere.rikkahub.data.archive.ArchiveBatchBaseline
 import me.rerere.rikkahub.data.archive.ArchiveMessagePatch
 import me.rerere.rikkahub.data.archive.ArchiveRollbackSnapshot
@@ -43,6 +44,7 @@ import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
+import me.rerere.rikkahub.data.db.fts.MESSAGE_FTS_PENDING_TABLE
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
@@ -1414,6 +1416,21 @@ class ConversationRepository(
         return result
     }
 
+    /** 随会话写锁保存单个流式回复，沿用存档的私密内容封存和分支格式。 */
+    internal suspend fun checkpointReply(window: Uuid, index: Int, node: MessageNode) {
+        val id = window.toString()
+        val stable = node.copy(messages = node.messages.map { it.withStablePartIds() })
+        database.withTransaction {
+            check(messageNodeDAO.nodesOutsideWindow(listOf(node.id.toString()), id).isEmpty())
+            saveMessageNodes(id, listOf(stable), startIndex = index)
+            // 正常收尾会在全量事务中清除此标记，进程被终止则由既有恢复流程补索引。
+            database.openHelper.writableDatabase.execSQL(
+                "INSERT OR IGNORE INTO $MESSAGE_FTS_PENDING_TABLE(conversation_id) VALUES (?)",
+                arrayOf(id),
+            )
+        }
+    }
+
     suspend fun updateConversation(conversation: Conversation) {
         database.withTransaction {
             conversationDAO.update(
@@ -1821,12 +1838,12 @@ class ConversationRepository(
         }
     }
 
-    private suspend fun saveMessageNodes(conversationId: String, nodes: List<MessageNode>) {
+    private suspend fun saveMessageNodes(conversationId: String, nodes: List<MessageNode>, startIndex: Int = 0) {
         val entities = nodes.mapIndexed { index, node ->
             MessageNodeEntity(
                 id = node.id.toString(),
                 conversationId = conversationId,
-                nodeIndex = index,
+                nodeIndex = startIndex + index,
                 messages = encodeMessageNodePayload(
                     messages = node.messages.map { it.sealPrivateVaultParts() },
                     reactions = node.reactions,

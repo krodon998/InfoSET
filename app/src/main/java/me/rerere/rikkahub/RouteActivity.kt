@@ -126,6 +126,7 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantPromptPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantRequestPage
 import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
+import me.rerere.rikkahub.ui.floating.FloatingApproval
 import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
@@ -227,6 +228,9 @@ private const val ACTION_FLOATING_CONVERSATION = "com.infoset.app.action.FLOATIN
 private const val ACTION_TRANSLATE = "com.infoset.app.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "com.infoset.app.action.MEDIA_CREATION"
 private const val EXTRA_CONVERSATION_ID = "conversationId"
+private const val EXTRA_REQUEST_NODE = "request.nodeId"
+private const val EXTRA_REQUEST_MESSAGE = "request.messageId"
+private const val EXTRA_REQUEST_PART = "request.partId"
 private const val OPENING_LAST_SHOWN_DATE = "infoset.opening.lastShownDate"
 private const val CHAT_SURFACE = "infoset.chatSurface"
 
@@ -237,8 +241,30 @@ fun conversationIntent(context: Context, conversationId: String): Intent =
         putExtra(EXTRA_CONVERSATION_ID, conversationId)
     }
 
-internal fun floatingConversationIntent(context: Context, conversationId: String): Intent =
-    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+internal fun floatingConversationIntent(
+    context: Context,
+    conversationId: String,
+    request: FloatingApproval? = null,
+): Intent = conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION).apply {
+    if (request != null) {
+        putExtra(EXTRA_REQUEST_NODE, request.nodeId.toString())
+        putExtra(EXTRA_REQUEST_MESSAGE, request.messageId.toString())
+        putExtra(EXTRA_REQUEST_PART, request.partId.toString())
+    }
+}
+
+private fun Intent.chatDestination(): Screen.Chat? {
+    fun uuid(extra: String): String? = getStringExtra(extra)?.let { raw -> runCatching { Uuid.parse(raw).toString() }.getOrNull() }
+    val chat = uuid(EXTRA_CONVERSATION_ID) ?: return null
+    if (action != ACTION_FLOATING_CONVERSATION || !hasExtra(EXTRA_REQUEST_PART)) return Screen.Chat(chat)
+    return Screen.Chat(
+        id = chat,
+        nodeId = uuid(EXTRA_REQUEST_NODE),
+        messageId = uuid(EXTRA_REQUEST_MESSAGE),
+        partId = uuid(EXTRA_REQUEST_PART),
+        requestToken = Uuid.random().toString(),
+    )
+}
 
 class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
@@ -364,7 +390,7 @@ class RouteActivity : ComponentActivity() {
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
             )
             else -> mediaCreationDestination(intent)
-                ?: intent.getStringExtra(EXTRA_CONVERSATION_ID)?.let { Screen.Chat(it) }
+                ?: intent.chatDestination()
         }
         if (destination is Screen.Chat && intent.action == ACTION_FLOATING_CONVERSATION) {
             openSoftwareChat?.let { open ->
@@ -988,6 +1014,7 @@ class RouteActivity : ComponentActivity() {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
                                         branchOffset = key.branchOffset,
+                                        requestToken = key.requestToken,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
                                         pagedTimeline = Screen.SoftwareHome in backStack &&
@@ -1618,6 +1645,7 @@ sealed interface Screen : NavKey {
         @kotlinx.serialization.Transient
         val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
         val unifiedTimeline: Boolean = false,
+        val requestToken: String? = null,
     ) : Screen
 
     @Serializable
