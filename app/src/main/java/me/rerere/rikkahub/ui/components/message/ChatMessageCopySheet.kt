@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
@@ -305,8 +306,9 @@ internal fun ChatMessageCopySheet(
                     MessageDetailRow("上下文编译", time(timing.compileUs, timing.compilations))
                     if (timing.projectionReuses > 0) MessageDetailRow("复用已编译上下文", "${timing.projectionReuses} 次")
                     MessageDetailRow("工具注册与发现", time(timing.discoveryUs, timing.discoveries))
-                    if (timing.approvalBatches > 0 || timing.awaitingSinceMs != null) {
-                        val waiting = if (timing.awaitingSinceMs == null) "" else " · 仍在等待"
+                    val awaiting = timing.awaitingSinceMs != null && message.activeApprovalTools().isNotEmpty()
+                    if (timing.approvalBatches > 0 || awaiting) {
+                        val waiting = if (awaiting) " · 仍在等待" else ""
                         MessageDetailRow("审批等待", "${timing.approvalMs} ms$waiting")
                     }
                     MessageDetailRow("工具执行", time(timing.executeUs, timing.executions))

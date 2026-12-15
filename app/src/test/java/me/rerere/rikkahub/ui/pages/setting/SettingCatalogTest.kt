@@ -182,4 +182,32 @@ class SettingCatalogTest {
         assertTrue(results.any { it.id == "backup.local_import" })
         assertTrue(results.none { it.id == "backup.local_export" })
     }
+
+    @Test fun recallAndPermissionSearchFindBothWordOrdersAndReturnToAire() {
+        val index = SettingCatalog.SearchIndex { id -> when (id) {
+            R.string.infoos_settings_aire_intelligence -> "Aire"
+            R.string.memory_settings_title -> "记忆设置"
+            R.string.memory_group_recall -> "召回与上下文预算"
+            else -> ""
+        } }
+        for ((query, route) in mapOf(
+            "召回" to "recall",
+            "召回记忆" to "recall",
+            "记忆召回设置" to "recall",
+            "Aire 召回记忆设置" to "recall",
+            "召回阈值" to "recall/score",
+            "召回数量" to "recall/count",
+            "召回权重" to "recall/time",
+            "召回原文" to "recall/messages",
+            "默认召回预算" to "recall/budget",
+            "记忆召回预算上限" to "recall/limit",
+            "召回保留轮次" to "recall/turns",
+            "撤销工具授权" to "grants",
+            "持久授权" to "grants",
+        )) {
+            val hit = index.search(query).first()
+            assertEquals(query, route, hit.memoryRoute)
+            assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
+        }
+    }
 }

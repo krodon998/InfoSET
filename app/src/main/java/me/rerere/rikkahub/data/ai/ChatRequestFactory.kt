@@ -118,6 +118,7 @@ class ChatTurnContext(
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     val windowTokenBudget: Int? = null,
+    val liveSharedState: String = "",
 ) {
     internal val continuation = ApprovalContinuation<TextGenerationParams>()
 }
@@ -268,9 +269,8 @@ class ChatRequestFactory(
                     workspaceCwd = conversation.workspaceCwd,
                 )
             },
-            currentSharedState = listOf(configuredSharedState, sharedState)
-                .filter { it.isNotBlank() }
-                .joinToString("\n\n"),
+            currentSharedState = configuredSharedState,
+            liveSharedState = sharedState,
             projectContext = projectContext,
             resolvedStyleProfile = resolvedStyleProfile,
             recallQuery = recallQuery?.toText().orEmpty(),
@@ -443,13 +443,19 @@ class ChatRequestFactory(
                 routedAttemptId = null
             }
 
+            // The loop serializes dispatches inside one agent. Each resumed agent has
+            // its own lease, even when the tool name and runtime task are identical.
+            private var toolLease: String? = null
+
             override suspend fun onToolExecutionStarted(
                 toolName: String,
                 toolKey: String,
                 autoRetryAllowed: Boolean,
             ) {
                 val taskId = runtimeTaskId ?: return
-                runtimeModelExecutor.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+                toolLease = runtimeModelExecutor.markToolStarted(
+                    taskId, toolName, toolKey, autoRetryAllowed, turn.conversationId,
+                ).activeToolLease
             }
 
             override suspend fun onToolExecutionCommitted(
@@ -458,8 +464,10 @@ class ChatRequestFactory(
                 toolKey: String,
             ) {
                 val taskId = runtimeTaskId ?: return
+                val lease = toolLease ?: throw kotlinx.coroutines.CancellationException("Tool turn expired")
                 commitRuntimeState(message)
-                runtimeModelExecutor.markToolFinished(taskId, toolKey)
+                runtimeModelExecutor.markToolFinished(taskId, toolKey, lease)
+                toolLease = null
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -1181,7 +1189,8 @@ class ChatRequestFactory(
             kind = ContextLayerKind.RUNTIME_STATE,
             source = "request_runtime",
             selectionReason = "ephemeral request state; excluded from durable memory",
-            items = listOf(
+            items = listOfNotNull(
+                liveSharedStateItem(coreBondSlot, turn.liveSharedState, turn.contextSegmentId),
                 ContextComposer.item(
                     id = "runtime:${turn.contextSegmentId}:${turn.model.id}",
                     layer = ContextLayerKind.RUNTIME_STATE,
@@ -1346,6 +1355,25 @@ class ChatRequestFactory(
     }
 }
 
+/** Mood and activity are observations, never part of the stable developer prefix.
+ * Respect the original bond switch, explicit override and the runtime layer's own budget. */
+internal fun liveSharedStateItem(slot: ContextSlot?, state: String, segment: String): ContextItem? {
+    if (slot == null || !slot.enabled || slot.content.isNotBlank()) return null
+    val live = state.limitContextSlot(slot.contentLimitTokens()).takeIf(String::isNotBlank) ?: return null
+    return ContextComposer.item(
+        id = "shared-state:$segment",
+        layer = ContextLayerKind.RUNTIME_STATE,
+        contentKind = ContextContentKind.RAW,
+        source = "live_shared_state",
+        selectionReason = "current visible mood and activity",
+        provenance = ContextProvenance("live_shared_state", segment),
+        slotId = "runtime_state",
+        mappedRole = ContextSlotRole.USER,
+        cachePolicy = ContextCachePolicy.NO_CACHE,
+        messages = listOf(UIMessage.user(live).copy(isSynthetic = true)),
+    )
+}
+
 private fun String.limitContextSlot(maxTokens: Int?): String {
     val limit = maxTokens?.coerceAtLeast(0) ?: return this
     if (limit == 0) return ""
@@ -1384,6 +1412,7 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     archiveRecall = archiveRecall,
     toolRegistry = if (ModelAbility.TOOL in model.abilities) toolRegistry else ChatToolRegistry(),
     currentSharedState = currentSharedState,
+    liveSharedState = liveSharedState,
     projectContext = projectContext,
     resolvedStyleProfile = if (projectContext == this.projectContext) resolvedStyleProfile else {
         StyleProfileResolver.resolve(

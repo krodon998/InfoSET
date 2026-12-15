@@ -53,6 +53,16 @@ class TurnControlTest {
         }
     }
 
+    @Test fun aLateBatchRequiresProofOfANewVerifiedWrite() {
+        val batch = """{"status":"committed","operationId":"batch","total":12,"inserted":1,"existing":11,"verified":12,"failed":0}"""
+        assertEquals(ToolReceipt.COMMITTED, ToolReceipt.fromOutput(batch))
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(batch.replace("\"verified\":12", "\"verified\":11")))
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(batch.replace("batch", "")))
+        val repeat = batch.replace("\"inserted\":1", "\"inserted\":0").replace("\"existing\":11", "\"existing\":12")
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(repeat))
+        assertEquals(ToolReceipt.FAILED, ToolReceipt.fromOutput(batch.dropLast(1) + ""","ok":false}"""))
+    }
+
     @Test fun completedReadNeverAppearsAsALateWrite() {
         val control = TurnControl("task") { _, _ -> fail("published result is not late") }
         control.applyResult(ToolReceipt.COMMITTED)

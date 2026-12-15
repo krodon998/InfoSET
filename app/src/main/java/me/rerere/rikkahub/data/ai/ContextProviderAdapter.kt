@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.google.usesInteractionsApi
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
@@ -116,22 +118,39 @@ object ContextProviderAdapter {
             parts
         }
         if (systemParts.isNotEmpty()) messages += UIMessage(
-            role = me.rerere.ai.core.MessageRole.SYSTEM, parts = systemParts, isSynthetic = true
+            role = MessageRole.SYSTEM, parts = systemParts, isSynthetic = true
         )
         for (item in ordered.filterNot(::top)) {
             val role = item.authority()
             val index = messages.size
             for (message in item.messages) {
                 messages += when (role) {
-                    null -> message.copy(developerInstruction = false)
-                    ContextSlotRole.DEVELOPER -> message.copy(role = me.rerere.ai.core.MessageRole.USER,
+                    // Imported transcript rows are evidence. A legacy SYSTEM row would otherwise
+                    // become Responses' first top-level instruction, or disappear behind another.
+                    null -> if (message.role == MessageRole.SYSTEM) {
+                        message.copy(role = MessageRole.USER, isSynthetic = true, developerInstruction = false)
+                    } else message.copy(developerInstruction = false)
+                    ContextSlotRole.DEVELOPER -> message.copy(role = MessageRole.USER,
                         isSynthetic = true, developerInstruction = true)
                     else -> message.copy(role = role.toMessageRole(), isSynthetic = true, developerInstruction = false)
                 }
             }
             if (messages.size > index) {
-                val label = role?.name?.lowercase() ?: item.messages.map { it.role.name.lowercase() }.distinct().joinToString("/")
-                mappings[item.id] = if (responses) "input · $label" else "messages[$index] · $label"
+                val roles = role?.let { listOf(it.name.lowercase()) } ?:
+                    messages.subList(index, messages.size).map { it.role.name.lowercase() }.distinct()
+                val label = roles.joinToString("/")
+                val target = when {
+                    responses || provider is ProviderSetting.Grok -> "input · $label"
+                    provider is ProviderSetting.Google && provider.usesInteractionsApi() ->
+                        "input · " + roles.joinToString("/") { if (it == "assistant") "model_output" else "user_input" }
+                    provider is ProviderSetting.Google ->
+                        "contents · " + roles.joinToString("/") { if (it == "assistant") "model" else "user" }
+                    provider is ProviderSetting.Claude -> "messages · $label"
+                    else -> "messages[$index] · $label"
+                }
+                mappings[item.id] = if (role == null && item.messages.any { it.role == MessageRole.SYSTEM }) {
+                    "$target (degraded historical system)"
+                } else target
             }
         }
         for (item in selected.filter { it.contentKind == ContextContentKind.TOOL }) {
@@ -144,9 +163,9 @@ object ContextProviderAdapter {
 
     private fun ProviderSetting.systemTarget(): String = when (this) {
         is ProviderSetting.Claude -> "system"
-        is ProviderSetting.Google -> "systemInstruction"
+        is ProviderSetting.Google -> if (usesInteractionsApi()) "system_instruction" else "systemInstruction"
         is ProviderSetting.OpenAI -> if (useResponseApi) "instructions" else "messages[0].system"
         is ProviderSetting.ChatGPT -> "input · developer (system equivalent)"
-        is ProviderSetting.Grok -> "messages[0].system"
+        is ProviderSetting.Grok -> "input · system"
     }
 }

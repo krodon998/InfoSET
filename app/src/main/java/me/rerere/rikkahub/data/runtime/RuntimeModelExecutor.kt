@@ -261,10 +261,11 @@ class RuntimeModelExecutor(
         toolName: String,
         toolKey: String,
         autoRetryAllowed: Boolean,
-    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+        conversationId: kotlin.uuid.Uuid,
+    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed, conversationId)
 
-    suspend fun markToolFinished(taskId: String, toolKey: String) =
-        routingEngine.markToolFinished(taskId, toolKey)
+    suspend fun markToolFinished(taskId: String, toolKey: String, lease: String) =
+        routingEngine.markToolFinished(taskId, toolKey, lease)
 
     suspend fun acceptRecoveredDecision(taskId: String, conversationId: kotlin.uuid.Uuid) {
         val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return

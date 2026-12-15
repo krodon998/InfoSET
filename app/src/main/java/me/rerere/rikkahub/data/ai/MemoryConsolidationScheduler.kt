@@ -45,7 +45,7 @@ data class MemoryConsolidationRun(
     val deletedPaths: List<String> = emptyList(),
     /** [changedPaths] 里各个文件在界面上显示的标题 */
     val titles: Map<String, String> = emptyMap(),
-    /** 这次直接写入或更新的 canonical MemoryAtom。 */
+    /** 本次写入、更新或收到星系变更回执的 MemoryAtom。 */
     val changedAtomIds: List<String> = emptyList(),
     /** 整理进度推进了的对话；为空说明这次没有推进任何对话 */
     val advancedConversations: Set<Uuid> = emptySet(),
@@ -193,8 +193,10 @@ class MemoryConsolidationScheduler(
     /** 用户手动整理整个记忆库：先处理所有待整理的对话，再把记忆库清理一遍 */
     fun organize(memoryId: String) {
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
-        if (status.value[memoryId]?.running == true) return
-        updateStatus(memoryId) { it.copy(running = true) }
+        synchronized(lock) {
+            if (status.value[memoryId]?.running == true) return
+            updateStatus(memoryId) { it.copy(running = true) }
+        }
         cancelTimer(memoryId)
         scope.launch {
             var started = false
@@ -203,6 +205,18 @@ class MemoryConsolidationScheduler(
                 mergePending(memoryId, worker.findPending(memoryId))
                 started = true
                 run(memoryId, manual = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // Scanning the archive can fail before runOnce has a chance to publish an error.
+                synchronized(lock) { failed += memoryId }
+                updateStatus(memoryId) { current ->
+                    current.copy(running = false, lastRun = MemoryConsolidationRun(
+                        memoryId, System.currentTimeMillis(), fullReview = true,
+                        error = "读取待整理内容失败，请重试",
+                    ))
+                }
+                diagnosticCenter?.report(failure, title = "记忆整理失败")
             } finally {
                 // run 自己会收尾，这里只管没走到它的情况
                 if (!started) updateStatus(memoryId) { it.copy(running = false) }
@@ -237,10 +251,12 @@ class MemoryConsolidationScheduler(
         updateStatus(memoryId) { it.copy(running = true) }
         var run: MemoryConsolidationRun? = null
         val hold = keepAlive.acquire()
+        var reviewed = false
         try {
             var fullReview = manual
             while (true) {
                 val pass = runOnce(memoryId, pendingOf(memoryId, manual).keys, fullReview)
+                reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
                 if (pass?.error != null) break
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
@@ -255,7 +271,11 @@ class MemoryConsolidationScheduler(
             }
         } finally {
             hold.close()
-            updateStatus(memoryId) { it.copy(running = false, lastRun = run ?: it.lastRun) }
+            updateStatus(memoryId) {
+                it.copy(running = false, lastRun = run ?: it.lastRun?.takeUnless { previous ->
+                    manual && reviewed && previous.error != null
+                })
+            }
         }
         run
     }

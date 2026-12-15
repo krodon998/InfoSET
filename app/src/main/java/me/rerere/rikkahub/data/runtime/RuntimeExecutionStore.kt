@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.runtime
 import android.content.Context
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +74,8 @@ data class RuntimeTaskExecution(
     val activeToolKey: String? = null,
     val activeToolName: String? = null,
     val profileChanges: List<TaskProfileChange> = emptyList(),
+    // Unique per dispatch, including consecutive invocations of the same directory tool.
+    val activeToolLease: String? = null,
 )
 
 @Serializable
@@ -122,16 +125,82 @@ class RuntimeExecutionStore private constructor(
     private val file = File(directory, "runtime-state.json")
     private val mutex = Mutex()
     private val _state = MutableStateFlow(readState())
+    // PROCESS_START can run after the first new chat job. Only immutable task instances
+    // actually loaded from disk are candidates for process-death recovery.
+    private val startupTasks = _state.value.tasks.filter { it.status == RuntimeExecutionStatus.RUNNING }
+        .associateBy { it.taskId }
+
+    internal fun interruptedAtStartup(task: RuntimeTaskExecution): Boolean =
+        startupTasks[task.taskId] === task
 
     val state: StateFlow<RuntimePersistedState> = _state.asStateFlow()
 
     suspend fun update(
         transform: (RuntimePersistedState) -> RuntimePersistedState,
     ): RuntimePersistedState = mutex.withLock {
-        val next = transform(_state.value).trimHistory()
-        withContext(Dispatchers.IO) { writeState(next) }
-        _state.value = next
+        val previous = _state.value
+        val changed = transform(previous)
+        if (changed === previous) return@withLock previous
+        val next = changed.trimHistory()
+        withContext(Dispatchers.IO) {
+            writeState(next)
+            // Cancellation on return from IO must not leave memory behind an already
+            // committed disk image. The mutex still excludes the next writer here.
+            _state.value = next
+        }
         next
+    }
+
+    internal suspend fun startTool(
+        taskId: String,
+        toolName: String,
+        toolKey: String,
+        autoRetryAllowed: Boolean,
+        conversationId: kotlin.uuid.Uuid?,
+    ): RuntimeTaskExecution = changeTool(taskId) { task ->
+        if (task.activeToolKey != null || task.activeToolLease != null || task.currentAttemptId != null ||
+            (conversationId != null && (task.conversationId != conversationId || task.operation != ModelOperation.CHAT))
+        ) throw CancellationException("Tool turn already claimed or changed")
+        task.copy(
+            activeToolKey = toolKey,
+            activeToolName = toolName,
+            activeToolLease = UUID.randomUUID().toString(),
+            toolAutoRetryAllowed = autoRetryAllowed,
+            waitingToolKey = null,
+            waitingToolName = null,
+            waitingReason = null,
+            updatedAt = System.currentTimeMillis(),
+        )
+    }
+
+    internal suspend fun finishTool(taskId: String, toolKey: String, lease: String): RuntimeTaskExecution =
+        changeTool(taskId) { task ->
+            if (task.activeToolKey != toolKey || task.activeToolLease != lease)
+                throw CancellationException("Tool result no longer owns the turn")
+            task.copy(
+                activeToolKey = null,
+                activeToolName = null,
+                activeToolLease = null,
+                toolAutoRetryAllowed = false,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+
+    // Validate and reserve under the same writer lock. An expired callback must never
+    // recreate a missing task or switch a waiting/cancelled task back to RUNNING.
+    private suspend fun changeTool(
+        taskId: String,
+        transform: (RuntimeTaskExecution) -> RuntimeTaskExecution,
+    ): RuntimeTaskExecution {
+        val next = update { current ->
+            val task = current.tasks.singleOrNull { it.taskId == taskId }
+            if (task == null || task.status != RuntimeExecutionStatus.RUNNING)
+                throw CancellationException("Tool turn expired")
+            val updated = transform(task)
+            current.copy(tasks = current.tasks.map { if (it === task) updated else it })
+        }
+        return next.tasks.firstOrNull { it.taskId == taskId }
+            ?: throw CancellationException("Tool turn expired")
     }
 
     suspend fun upsertTask(task: RuntimeTaskExecution) = update { old ->
@@ -199,5 +268,7 @@ class RuntimeExecutionStore private constructor(
         private const val MAX_ATTEMPTS = 2048
 
         fun create(context: Context) = RuntimeExecutionStore(context.noBackupFilesDir)
+
+        internal fun inDirectory(root: File) = RuntimeExecutionStore(root)
     }
 }

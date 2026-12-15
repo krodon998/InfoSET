@@ -108,7 +108,7 @@ class MemoryConsolidator(
     override suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation? =
         withContext(Dispatchers.IO) {
             val assistant = settingsStore.awaitLoaded().getAssistantById(conversation.assistantId)
-                ?.takeIf { it.enableMemory } ?: return@withContext null
+                ?.takeIf { it.dreamExtractsChat } ?: return@withContext null
             val pending = loadPendingTurns(conversation)
             if (pending.turns.isEmpty()) {
                 null
@@ -117,13 +117,13 @@ class MemoryConsolidator(
                     conversationId = conversation.id,
                     memoryId = assistant.memoryId,
                     turns = pending.totalTurns,
-                    automatic = assistant.autoConsolidateMemory && !assistant.atomizationEnabled,
+                    automatic = assistant.autoConsolidateMemory,
                 )
             }
         }
 
     override suspend fun memoryIdsWithUpdates(): List<String> = withContext(Dispatchers.IO) {
-        val assistants = settingsStore.awaitLoaded().assistants.filter { it.enableMemory }
+        val assistants = settingsStore.awaitLoaded().assistants.filter { it.dreamExtractsChat }
         if (assistants.isEmpty()) return@withContext emptyList()
         val updated = consolidationDao.getAssistantIdsWithUpdatedConversations(
             assistantIds = assistants.map { it.id.toString() },
@@ -135,7 +135,7 @@ class MemoryConsolidator(
     override suspend fun findPending(memoryId: String): List<PendingMemoryConversation> =
         withContext(Dispatchers.IO) {
             val assistants = settingsStore.awaitLoaded().assistants
-                .filter { it.enableMemory && it.memoryId == memoryId }
+                .filter { it.dreamExtractsChat && it.memoryId == memoryId }
             // 开着和关了自动整理的助手分开找：混在一起截断的话，关了的助手的对话一直不整理、一直排在前面，
             // 会把要自动整理的对话挤掉
             assistants.partition { it.autoConsolidateMemory }.toList()
@@ -185,9 +185,10 @@ class MemoryConsolidator(
         if (assistants.isEmpty()) return null
         val assistantIds = assistants.map { it.id }.toSet()
 
+        val extractionOwners = assistants.filter { it.dreamExtractsChat }.mapTo(hashSetOf()) { it.id }
         val batches = conversationIds
             .mapNotNull { conversationRepo.getConversationById(it) }
-            .filter { it.assistantId in assistantIds }
+            .filter { it.assistantId in extractionOwners }
             .sortedByDescending { it.updateAt }
             .mapNotNull { conversation ->
                 val pending = loadPendingTurns(conversation)
@@ -241,7 +242,7 @@ class MemoryConsolidator(
         ) +
             buildMemoryTools(memoryRepository, memoryId)
                 .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
-            createMemoryConversationTools(conversationRepo, assistantIds)
+            createMemoryConversationTools(conversationRepo, extractionOwners)
 
         // Each agent model boundary is its own durable Runtime task. Consolidation business progress
         // stays authoritative in memory_consolidation, so a process restart can safely restart the
@@ -264,11 +265,15 @@ class MemoryConsolidator(
             tools: List<me.rerere.ai.core.Tool>,
             batchIndex: Int = 0
         ): AgentEvent.Finished {
+            val retry = MemoryConsolidationRetry()
             var routedStepIndex = 0
             var routedPrepared: RuntimePreparedModelStep? = null
 
             suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
                 val taskId = "$runtimeRunKey:${operation.name}:$batchIndex:$routedStepIndex"
+                if (retry.shouldRestart(taskId, runtimeModelExecutor.activeTask(operation, taskId))) {
+                    runtimeModelExecutor.abandonTask(taskId, "memory_stage_retry")
+                }
                 return runtimeModelExecutor.prepareStep(
                     taskId = taskId,
                     operation = operation,
@@ -401,7 +406,7 @@ class MemoryConsolidator(
         val touched = steps.mapNotNull { it.memoryWritePath() }
             .map { MemoryFile.normalizePath(it) ?: it }
             .distinct()
-        val changedAtomIds = steps.mapNotNull { it.memoryAtomWriteId() }.distinct()
+        val changedAtomIds = (changed + organized.flatMap { it.assignedAtomIds() }).toList()
         val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
         val consolidation =
             MemoryConsolidationRun(
