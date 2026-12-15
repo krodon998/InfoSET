@@ -8,6 +8,9 @@
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
 | MEM-002/003/009/010/019 | 记忆管理 → 窗口与审阅。目录 memory_atom_commit 的 commit / undo | 用户控制本地 WorkManager。工具检查执行、记忆写及提交时的归档读权限。AtomMergeService 使用原库、来源、版本、批次键与单一回执。跨模式观察原表 | [软件 63](software-63-complete.md) · Software63PolicyTest 和 MessageFtsManagerTest。设备回放待验 |
+| MAIL-015/016 | GitHub 绑定选择清单，`historical_import_github` 的 discover、scan、import、verify、rollback | 与 ZIP 共用解析和 HistoricalImportService。按 actor、绑定、库、分支、版本、路径、blob、批次指纹复验。按来源、上海零点与内容散列查重，撤销只针对本次新增和仍可撤销的行 | 12a98b40。MonthlyLetterGitHubTest 与 MonthlyLetterTransactionTest。真实绑定、设备加密与 Room 待验 |
+| CHAT-024/028/032、RUN-021 | 工具审批、定位、打断、消息待发与恢复 | 共用选中分支的会话、回合、调用与 part 身份。批准复用同一回合的投影，权限与原文可见性仍实时核对。审批动作不作为聊天消息。待发恢复后要本人点继续 | c3bbb7bf。ToolLifecycleTest、ApprovalContinuationTest、DeliveryRestartTest、PendingRequestsTest。Android 进程与跨模式待验 |
+| NOW-012/027、CHAT-026 | 此刻分享至主叙说，引用点击回源 | 使用原动态 postId 和主会话，按发送时的权限临时投影。保留当前草稿，不代用户发送。已删或不可见时仅占位 | 4c3119b9。MomentShareTest，待真机跨页与撤权验证 |
 | CHAT-028、DADDY-007/018/036 | 白名单按动作批准。本会话、始终允许、撤销及审计由用户操作 | ToolGrants 用助手、项目、记忆库、工具、动作与目标区分授权。目录委托同一目标审批。私密写入沿用独立规则 | Software63PolicyTest。真实授权和切换项目待验 |
 | DADDY-009/012 | github_project_files 增加 create_branch、create_pr、merge_pr、delete_branch、undo_branch_step | 仓库绑定、能力检查和显式批准。提交流程复用 apply / rollback。校验版本与临时分支，回执存设备密文。撤销合并另开分支 | Software63PolicyTest。真实仓库联调待验 |
 | MEM-011/012/013、NOW-011/012/020/023、SYS-048 | 窗口预算、助手设置、此刻状态和评论沿用现有业务。普通弹窗在软件模式统一切角 | ChatService、SettingsStore、SharedStateRepository、原动态 ID 和评论回调。助手默认预算可用原设置工具。单窗覆盖仅用户修改。其他模式共享数据、各自验收样式 | Software63PolicyTest、SoftwareMomentJourneyTest。键盘与实机交互待验 |

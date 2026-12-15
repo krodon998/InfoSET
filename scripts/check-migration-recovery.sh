@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# CI only. The runner owns a clean AVD and a debug installation with synthetic data.
+set -eu -o pipefail
+test "${GITHUB_ACTIONS:-}" = true
+test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
+./gradlew :app:installGithubDebug :app:installGithubDebugAndroidTest
+runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
+run_case() {
+    local result
+    result=$(adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner")
+    printf '%s\n' "$result"
+    grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
+}
+run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
+run_case me.rerere.rikkahub.service.DeliveryRestartTest write
+adb shell am force-stop com.infoset.app.debug
+run_case me.rerere.rikkahub.service.DeliveryRestartTest read

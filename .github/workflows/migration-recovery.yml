@@ -1,0 +1,58 @@
+name: Verify mailbox migration and chat recovery
+on:
+  pull_request:
+    branches: [feature/memory-sync-and-bubble-editor]
+permissions:
+  contents: read
+concurrency:
+  group: migration-recovery-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    if: github.head_ref == 'fix/monthly-letters-and-tool-recovery'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify tool completion, delivery, routing and the two import paths
+        run: |
+          chmod +x gradlew
+          ./gradlew :ai:testDebugUnitTest \
+            --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
+            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
+            :app:testGithubDebugUnitTest \
+            --tests '*ApprovalBoundaryTest' --tests '*ApprovalContinuationTest' \
+            --tests '*ConversationToolCallsTest' --tests '*ConversationMessagesTest' \
+            --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
+            --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
+            --tests '*ReplyCheckpointsTest' --tests '*PendingRequestsTest' --tests '*FloatingChatUiStateTest' \
+            --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
+            --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
+            :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/check-migration-recovery.sh
