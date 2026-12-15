@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
@@ -13,6 +14,20 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ReplyReferenceTransformerTest {
+    @Test
+    fun `a paragraph quote stays on the chosen text when the mode changes`() {
+        val target = UIMessage.assistant("原文第一段\n\n原文第二段")
+        val preview = target.replyPreview(0, 0, AssistantMessageBreakMode.FRONTEND_AUTO)
+        val selection = replyTo(target, 0, preview).copy(targetSegmentIndex = 0)
+        val reply = UIMessage.user("接第一段").copy(annotations = listOf(selection))
+        val text = (projectReplyReferences(listOf(target, reply)).last().parts.first() as UIMessagePart.Text).text
+        assertEquals("原文第一段", preview)
+        assertFalse(text.contains("原文第二段"))
+        val removed = projectReplyReferences(listOf(target.asPermanentDeleteTombstone(), reply)).last()
+        assertFalse(removed.toText().contains("原文第一段"))
+        assertEquals("原文第一段\n\n原文第二段", target.toText())
+    }
+
     @Test
     fun `whole-message reply uses the real target preview without changing archive text`() {
         val target = UIMessage.assistant("真实原文")

@@ -10,13 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +41,10 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
 import org.koin.compose.koinInject
@@ -56,6 +57,7 @@ fun ProviderConnectionTestDialog(
     onDismissRequest: () -> Unit,
 ) {
     val providerManager = koinInject<ProviderManager>()
+    val diagnosticCenter = koinInject<AppDiagnosticCenter>()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -74,7 +76,7 @@ fun ProviderConnectionTestDialog(
         streamingText = ""
     }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismissRequest,
         title = {
             Text(stringResource(R.string.setting_provider_page_test_connection))
@@ -142,8 +144,12 @@ fun ProviderConnectionTestDialog(
                                 val text = result.message.parts
                                     .filterIsInstance<UIMessagePart.Text>()
                                     .joinToString("") { it.text }
+                                check(text.isNotBlank()) { "Provider non-streaming test returned an empty response" }
                                 nonStreamingState = UiState.Success(text)
-                            }.onFailure { nonStreamingState = UiState.Error(it) }
+                            }.onFailure {
+                                nonStreamingState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider 非流式测试失败")
+                            }
                         }
                         launch {
                             runCatching {
@@ -166,8 +172,14 @@ fun ProviderConnectionTestDialog(
                                         streamingText += chunk.text
                                     }
                                 }
+                                check(
+                                    streamingText.isNotBlank()
+                                ) { "Provider streaming test returned an empty response" }
                                 streamingState = UiState.Success("")
-                            }.onFailure { streamingState = UiState.Error(it) }
+                            }.onFailure {
+                                streamingState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider 流式测试失败")
+                            }
                         }
                         launch {
                             runCatching {
@@ -205,13 +217,17 @@ fun ProviderConnectionTestDialog(
                                     val text = message.parts
                                         .filterIsInstance<UIMessagePart.Text>()
                                         .joinToString("") { it.text }
+                                    check(text.isNotBlank()) { "Provider tool test returned an empty response" }
                                     context.getString(
                                         R.string.setting_provider_page_test_tool_not_called,
                                         text
                                     )
                                 }
                                 toolsState = UiState.Success(resultText)
-                            }.onFailure { toolsState = UiState.Error(it) }
+                            }.onFailure {
+                                toolsState = UiState.Error(it)
+                                diagnosticCenter.report(it, title = "Provider Tool 测试失败")
+                            }
                         }
                     }
                 }
@@ -282,7 +298,11 @@ private fun TestResultItem(
     }
 
     if (showErrorSheet && state is UiState.Error) {
-        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+        val sheetState =
+            rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            )
         val stackTrace = remember(state.error) {
             state.error.stackTraceToString()
         }

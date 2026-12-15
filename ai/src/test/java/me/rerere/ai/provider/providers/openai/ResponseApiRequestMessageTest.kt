@@ -43,6 +43,15 @@ import org.junit.Test
  */
 class ResponseApiRequestMessageTest {
 
+    @Test fun developerAndEvidenceHaveDistinctWireRoles() {
+        val body = api.buildMessages(listOf(
+            UIMessage.user("rule").copy(isSynthetic = true, developerInstruction = true),
+            UIMessage.user("source").copy(isSynthetic = true), UIMessage.user("ask")))
+        assertEquals(listOf("developer", "user", "user"), body.map { it.jsonObject["role"]!!.jsonPrimitive.content })
+        val custom = buildJsonObject { put("reasoning", buildJsonObject { put("effort", "none") }) }
+        assertEquals("low", custom.normalizeEffort("gpt-6.3-astra").getValue("reasoning").jsonObject.getValue("effort").jsonPrimitive.content)
+    }
+
     private lateinit var api: ResponseAPI
 
     @Before
@@ -356,8 +365,8 @@ class ResponseApiRequestMessageTest {
     }
 
     @Test
-    fun `unencrypted reasoning should replay plaintext content`() {
-        val reasoningItem = invokeBuildMessages(listOf(
+    fun `plaintext capable endpoint should replay unencrypted reasoning content`() {
+        val reasoningItem = api.buildMessages(listOf(
             UIMessage(
                 role = MessageRole.ASSISTANT,
                 parts = listOf(UIMessagePart.Reasoning(
@@ -366,7 +375,7 @@ class ResponseApiRequestMessageTest {
                     reasoningType = ReasoningType.REASONING_TEXT,
                 )),
             ),
-        )).single().jsonObject
+        ), resolveResponseProviderCapabilities("ark.cn-beijing.volces.com")).single().jsonObject
 
         val content = reasoningItem["content"]?.jsonArray
         assertEquals(1, content?.size)

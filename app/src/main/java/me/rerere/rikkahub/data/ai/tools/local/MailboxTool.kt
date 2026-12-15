@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +13,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -23,6 +28,8 @@ private val MAILBOX_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 internal fun buildMailboxWriteTool(
     mailboxLetterDAO: MailboxLetterDAO,
     nowMillis: () -> Long = System::currentTimeMillis,
+    senderId: String? = null,
+    home: DaddyHomeRepository? = null,
     onScheduled: suspend () -> Unit = {},
 ): Tool = Tool(
     name = "mailbox_write_letter",
@@ -60,6 +67,7 @@ internal fun buildMailboxWriteTool(
         )
     },
     execute = { args ->
+        home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
         val params = args.jsonObject
         val body = params.string("body")
         val unlockRaw = params.string("unlock_at")?.trim()
@@ -105,11 +113,22 @@ internal fun buildMailboxWriteTool(
                 unlockAt = unlockAt,
                 writtenAt = writtenAt,
                 openedAt = null,
-                source = "ai",
-                sourceRef = sourceRef,
+                source = if (senderId == null) "ai" else "assistant_sent",
+                sourceRef = if (senderId == null) sourceRef else buildJsonObject {
+                    put("senderId", senderId); put("location", sourceRef)
+                }.toString(),
             )
         )
         onScheduled()
+        home?.recordAudit(
+            action = "MAILBOX_WRITE",
+            capability = DaddyCapability.TOOL_EXECUTE,
+            sourceRef = senderId,
+            targetRef = id,
+            result = "SUCCEEDED",
+            detail = "unlockAt=$unlockAt",
+            executionSource = "CHAT_TOOL",
+        )
 
         listOf(
             UIMessagePart.Text(
@@ -127,6 +146,7 @@ internal fun buildMailboxWriteTool(
 internal fun buildMailboxOpenTool(
     mailboxLetterDAO: MailboxLetterDAO,
     recipientId: String,
+    home: DaddyHomeRepository? = null,
     nowMillis: () -> Long = System::currentTimeMillis,
 ): Tool {
     require(recipientId.isNotBlank()) { "recipientId must not be blank" }
@@ -150,6 +170,7 @@ internal fun buildMailboxOpenTool(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val id = args.jsonObject.string("letter_id")?.trim().orEmpty()
             if (id.isEmpty()) {
                 return@Tool mailboxToolResult("MISSING_REQUIRED", "letter_id is required.")
@@ -188,6 +209,14 @@ internal fun buildMailboxOpenTool(
                     )
                 )
 
+            home?.recordAudit(
+                action = "MAILBOX_OPEN",
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = recipientId,
+                targetRef = opened.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
@@ -233,4 +262,54 @@ private fun mailboxToolResult(error: String, message: String): List<UIMessagePar
             put("message", message)
         }.toString()
     )
+)
+
+internal fun buildMailboxQueryTool(
+    dao: MailboxLetterDAO,
+    actor: String,
+    home: DaddyHomeRepository? = null,
+) = Tool(
+    name = "mailbox_query",
+    description = "查自己的已寄信件与收件箱，按范围浏览可拆、已拆、未到期的信。从收件箱取得的 ID 可以交给 mailbox_open_letter。Query statuses include upcoming, ready, opened, sent_upcoming, sent_ready, sent_opened. Query returns safe metadata only. Search by ID or already-opened received title/body; sealed content cannot match. Filter unlock time with from/to epoch milliseconds. Use next to page.",
+    parameters = { InputSchema.Obj(buildJsonObject {
+        put("box", buildJsonObject { put("type", "string"); put("enum", buildJsonArray {
+            listOf("sent", "inbox", "upcoming", "ready", "opened", "sent_upcoming", "sent_ready", "sent_opened").forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+        }) })
+        put("after", buildJsonObject { put("type", "string") })
+        put("limit", buildJsonObject { put("type", "integer") })
+        put("query", buildJsonObject { put("type", "string") })
+        for (key in listOf("from", "to")) put(key, buildJsonObject { put("type", "integer") })
+    }, listOf("box")) },
+    execute = { raw ->
+        home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        val args = raw.jsonObject
+        val box = args.getValue("box").jsonPrimitive.content
+        val limit = args["limit"]?.jsonPrimitive?.int ?: 30
+        require(limit in 1..100 && box in setOf("sent", "inbox", "upcoming", "ready", "opened", "sent_upcoming", "sent_ready", "sent_opened"))
+        val from = args["from"]?.jsonPrimitive?.long ?: Long.MIN_VALUE
+        val to = args["to"]?.jsonPrimitive?.long ?: Long.MAX_VALUE
+        require(from <= to)
+        val now = System.currentTimeMillis()
+        val rows = dao.queryActorMailboxStatus(actor, box, now, args["after"]?.jsonPrimitive?.content.orEmpty(),
+            limit + 1, args["query"]?.jsonPrimitive?.content.orEmpty(), from, to)
+        home?.recordAudit(
+            action = "MAILBOX_QUERY",
+            capability = DaddyCapability.TOOL_EXECUTE,
+            sourceRef = actor,
+            result = "SUCCEEDED",
+            detail = "box=$box count=${rows.take(limit).size}",
+            executionSource = "CHAT_TOOL",
+        )
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("letters", buildJsonArray { for (row in rows.take(limit)) add(buildJsonObject {
+                put("id", row.id)
+                put("unlockAt", row.unlockAt)
+                row.writtenAt?.let { put("writtenAt", it) }
+                val opened = row.openedAt?.let { it in row.unlockAt..now } == true
+                put("status", if (opened) "opened" else if (row.unlockAt > now) "upcoming" else "ready")
+                if (opened) row.openedAt?.let { put("openedAt", it) }
+            }) })
+            if (rows.size > limit) put("next", rows[limit - 1].id)
+        }.toString()))
+    },
 )

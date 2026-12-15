@@ -17,11 +17,14 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 import me.rerere.rikkahub.data.repository.DynamicPostObjectDraft
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.ObjectAvailability
+import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 
 class SoftwareHomeVM(
     private val posts: DynamicPostRepository,
     private val state: SavedStateHandle,
     private val taskReferences: me.rerere.rikkahub.data.repository.MomentTaskReferences? = null,
+    private val objectReferences: ObjectReferenceRepository? = null,
 ) : ViewModel() {
     var timelineFailed by mutableStateOf(false)
         private set
@@ -39,6 +42,13 @@ class SoftwareHomeVM(
     val editingDraftId = state.getStateFlow<String?>("editingDraftId", null)
     val editingScheduledAt = state.getStateFlow<Long?>("editingScheduledAt", null)
     val taskId = state.getStateFlow<String?>("taskId", null)
+    val objectRefs = state.getStateFlow("objectRefs", arrayListOf<String>())
+
+    fun toggleObjectRef(key: String) {
+        if (publishing || importingVideo) return
+        val current = objectRefs.value
+        state["objectRefs"] = ArrayList(if (key in current) current - key else current + key)
+    }
 
     fun selectTask(id: String?) {
         if (!publishing) state["taskId"] = id
@@ -131,6 +141,7 @@ class SoftwareHomeVM(
                 state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                 state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                 state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                 state["editingDraftId"] = id
                 state.set<Long?>("editingScheduledAt", null)
             } catch (cancelled: CancellationException) {
@@ -241,6 +252,7 @@ class SoftwareHomeVM(
                 state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                 state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                 state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                 state["editingDraftId"] = id
                 state["editingScheduledAt"] = post.scheduledAt
             } catch (cancelled: CancellationException) {
@@ -333,6 +345,7 @@ class SoftwareHomeVM(
                     state["photo"] = objects.firstOrNull { it.kind == "PHOTO" }?.ref
                     state["video"] = objects.firstOrNull { it.kind == "VIDEO" }?.ref
                     state["taskId"] = objects.firstOrNull { it.kind == "TASK" }?.ref
+                    state["objectRefs"] = ArrayList(objects.filter { it.kind == MOMENT_OBJECT_REF_KIND }.map { it.ref })
                     state["editingDraftId"] = id
                     state.set<Long?>("editingScheduledAt", null)
                 } else if (editingDraftId.value == id) {
@@ -475,13 +488,24 @@ class SoftwareHomeVM(
             listOf(DynamicPostObjectDraft("VIDEO", it))
         }.orEmpty()
         val tasks = listOfNotNull(selectedTask?.let { requireNotNull(taskReferences).member(it) })
-        return photos + videos + tasks
+        val references = objectRefs.value.map { key ->
+            val ref = requireNotNull(parseMomentObjectRef(key)) { "Invalid object reference" }
+            val resolution = requireNotNull(objectReferences).resolve(ref, INFOSET_USER_ACTOR_ID)
+            require(resolution.availability == ObjectAvailability.AVAILABLE) { "Object reference is unavailable" }
+            DynamicPostObjectDraft(
+                kind = MOMENT_OBJECT_REF_KIND,
+                ref = key,
+                label = resolution.title,
+            )
+        }
+        return photos + videos + tasks + references
     }
 
     private fun clearComposer() {
         state.set<String?>("editingDraftId", null)
         state.set<Long?>("editingScheduledAt", null)
         state.set<String?>("taskId", null)
+        state["objectRefs"] = arrayListOf<String>()
         state.set<String?>("video", null)
         state.set<String?>("photo", null)
         state["draft"] = ""

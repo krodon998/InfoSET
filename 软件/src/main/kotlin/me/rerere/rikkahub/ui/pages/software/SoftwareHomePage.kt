@@ -2,7 +2,10 @@ package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
@@ -15,18 +18,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.data.db.dao.MomentNotificationSummary
-import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.db.dao.MomentNotificationSummary
+import me.rerere.rikkahub.data.db.dao.PublishedMomentRow
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
-import me.rerere.rikkahub.ui.pages.software.visual.HomeOrbit
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.HomeComposerState
 import me.rerere.rikkahub.ui.pages.software.visual.HomeNode
+import me.rerere.rikkahub.ui.pages.software.visual.HomeOrbit
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetHomeScreen
 import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
 import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
@@ -71,9 +76,6 @@ fun SoftwareHomePage(
     onOpenLetter: (String) -> Unit = { onOpenMailbox() },
     onOpenActivity: (String) -> Unit = { onOpenHabitat() },
     onOpenPending: () -> Unit = onOpenDaddyHome,
-    onOpenRuntime: () -> Unit = onOpenDaddyHome,
-    onOpenArmillary: () -> Unit = onOpenDaddyHome,
-    onOpenSettings: () -> Unit = onOpenDaddyHome,
     onOpenMomentFrom: ((id: String, source: String) -> Unit)? = null,
     videoPublishingEnabled: Boolean = true,
     momentsOnly: Boolean = false,
@@ -99,10 +101,27 @@ fun SoftwareHomePage(
     }
     val files = LocalMomentFiles.current
     val taskId by vm.taskId.collectAsStateWithLifecycle()
+    val objectRefs by vm.objectRefs.collectAsStateWithLifecycle()
     val photo by vm.photo.collectAsStateWithLifecycle()
     val video by vm.video.collectAsStateWithLifecycle()
     val draft by vm.draft.collectAsStateWithLifecycle()
-    var composing by rememberSaveable { mutableStateOf(draft.isNotEmpty() || photo != null || video != null) }
+    var composing by rememberSaveable {
+        mutableStateOf(
+            draft.isNotEmpty() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
+        )
+    }
+    var composerCommitInFlight by remember { mutableStateOf(false) }
+    val composerBusy = vm.publishing || vm.draftBusy || vm.scheduleBusy
+    val hasComposerContent =
+        draft.isNotBlank() || photo != null || video != null || taskId != null || objectRefs.isNotEmpty()
+    LaunchedEffect(composerBusy, hasComposerContent) {
+        if (composerBusy && hasComposerContent) {
+            composerCommitInFlight = true
+        } else if (!composerBusy && composerCommitInFlight) {
+            if (!hasComposerContent) composing = false
+            composerCommitInFlight = false
+        }
+    }
     val density = LocalDensity.current
     val showHorizon = !momentsOnly && !composing && WindowInsets.ime.getBottom(density) == 0
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
@@ -126,33 +145,38 @@ fun SoftwareHomePage(
         homeNodes(onOpenMailbox, onOpenHabitat, onOpenMoments, onOpenChat, onOpenMemory, nowBadge)
     }
     val today = moments.orEmpty().filter { isToday(it.publishedAt) }
-    val annotations = listOf(
-        Triple(nodes[0], when {
-            projection.readyLetters > 0 -> "${projection.readyLetters} 封可以拆开的信"
-            projection.nextLetterAt != null -> "下一封未来信"
-            else -> "收信与寄信"
-        }, projection.nextLetterAt?.let { "开启 · " + dayFmt.format(Date(it)) }),
-        Triple(nodes[1], "Aire 的生活痕迹", if (projection.todayActivityCount > 0) "今天 ${projection.todayActivityCount} 项活动" else "生活陈列 · 地下机房"),
-        Triple(
-            nodes[2],
-            when {
-                nowUnread > 0 && nowNotification.floating -> "有 $nowUnread 条新的此刻提醒"
-                today.isEmpty() -> "今天还没有动态"
-                else -> "今天 ${today.size} 条"
-            },
-            if (nowUnread > 0 && nowNotification.floating) {
-                buildList {
-                    if (visibleNowSummary.newPosts > 0) add("新动态 ${visibleNowSummary.newPosts}")
-                    if (visibleNowSummary.comments > 0) add("评论/回复 ${visibleNowSummary.comments}")
-                    if (visibleNowSummary.reactions > 0) add("Reaction ${visibleNowSummary.reactions}")
-                }.joinToString(" · ")
-            } else {
-                moments?.firstOrNull()?.let { "最近 · ${it.author} · ${timeLabel(it.publishedAt)}" }
-            },
-        ),
-        Triple(nodes[3], "主线时间河", "继续与 Aire 的对话"),
-        Triple(nodes[4], "星系与原子记忆", "进入观察面"),
-    )
+    // Each destination already has an orbit. Repeat only live updates below it.
+    val annotations = buildList<Triple<HomeNode, String, String?>> {
+        if (projection.readyLetters > 0 || projection.nextLetterAt != null) {
+            val label = if (projection.readyLetters > 0) "${projection.readyLetters} 封可以拆开的信" else "下一封未来信"
+            add(Triple(nodes[0], label, projection.nextLetterAt?.let { "开启 · " + dayFmt.format(Date(it)) }))
+        }
+        if (projection.todayActivityCount > 0) {
+            add(
+                Triple(
+                    nodes[1],
+                    "今天 ${projection.todayActivityCount} 项活动",
+                    projection.activities.maxByOrNull { it.startedAt }?.title
+                )
+            )
+        }
+        if (nowUnread > 0 && nowNotification.floating) {
+            val updates = buildList {
+                if (visibleNowSummary.newPosts > 0) add("新动态 ${visibleNowSummary.newPosts}")
+                if (visibleNowSummary.comments > 0) add("评论和回复 ${visibleNowSummary.comments}")
+                if (visibleNowSummary.reactions > 0) add("回应 ${visibleNowSummary.reactions}")
+            }
+            add(Triple(nodes[2], "$nowUnread 条提醒", updates.joinToString(" · ")))
+        } else if (today.isNotEmpty()) {
+            add(
+                Triple(
+                    nodes[2],
+                    "今天 ${today.size} 条动态",
+                    today.firstOrNull()?.let { "${it.author} · ${timeLabel(it.publishedAt)}" }
+                )
+            )
+        }
+    }
     fun openFrom(id: String) {
         anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? String
         offset = list.firstVisibleItemScrollOffset
@@ -164,11 +188,14 @@ fun SoftwareHomePage(
             dateLabel = shortDate(),
             momentsOnly = momentsOnly,
             statusInset = statusInset,
-            bottomInset = navInset,
+            bottomInset = navInset + LocalSoftwareDockInset.current,
             nodes = nodes,
             annotations = annotations,
-            caption = projection.lastActivityAt?.let { "AIRE · 最近活动 · " + timeLabel(it) } ?: "AIRE · 此间",
-            activityTitle = projection.activities.maxByOrNull { it.startedAt }?.title,
+            caption = projection.lastActivityAt?.let { "Aire · 最近活动 " + timeLabel(it) }.orEmpty(),
+            activityTitle = projection.activities.maxByOrNull { it.startedAt }?.title?.takeIf {
+                projection.todayActivityCount ==
+                    0
+            },
             moments = moments,
             timelineFailed = vm.timelineFailed,
             demo = emptyList(),
@@ -179,36 +206,49 @@ fun SoftwareHomePage(
                 onDraft = vm::edit,
                 publishing = vm.publishing || vm.importingVideo,
                 failed = vm.publishFailed,
-                onPublish = { vm.publish(authorLabel, files) },
-                hasPhoto = photo != null || video != null || taskId != null,
+                onPublish = {
+                    composerCommitInFlight = true
+                    vm.publish(authorLabel, files)
+                },
+                hasPhoto = photo != null || video != null || taskId != null || objectRefs.isNotEmpty(),
                 archive = {
-                    if (momentsOnly) MomentNotificationCenter(onOpenMoment = ::openFrom)
-                    MomentSharedStateEditor(authorLabel)
-                    val hasComposerContent = draft.isNotBlank() || photo != null || video != null || taskId != null
-                    MomentDraftBox(
-                        vm = vm,
-                        authorLabel = authorLabel,
-                        files = files,
-                        hasComposerContent = hasComposerContent,
-                        onContinue = { composing = true },
-                    )
-                    MomentScheduleBox(
-                        vm = vm,
-                        authorLabel = authorLabel,
-                        files = files,
-                        hasComposerContent = hasComposerContent,
-                        onContinue = { composing = true },
-                    )
-                    MomentArchive(vm)
+                    if (momentsOnly) MomentArchive(vm)
                 },
                 sharedState = { if (momentsOnly) MomentSharedStateSummary(authorLabel) },
                 attachmentPicker = {
                     MomentTaskPicker(taskId, !vm.publishing, vm::selectTask)
+                    MomentObjectReferencePicker(
+                        selected = objectRefs,
+                        enabled = !vm.publishing && !vm.importingVideo,
+                        toggle = vm::toggleObjectRef,
+                    )
                     if (files != null) {
                         MomentPhotoPicker(files, photo, !vm.publishing && !vm.importingVideo, vm::selectPhoto)
                         if (videoPublishingEnabled) MomentVideoPicker(files, vm, video != null)
                     }
                 },
+                editorTools = {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MomentDraftBox(
+                            vm = vm,
+                            authorLabel = authorLabel,
+                            files = files,
+                            hasComposerContent = hasComposerContent,
+                            onContinue = { composing = true },
+                        )
+                        MomentScheduleBox(
+                            vm = vm,
+                            authorLabel = authorLabel,
+                            files = files,
+                            hasComposerContent = hasComposerContent,
+                            onContinue = { composing = true },
+                        )
+                    }
+                },
+                onClose = { composing = false },
             ),
             onOpenMoment = { m, _ -> openFrom(m.id) },
             onOpenChat = onOpenChat,
@@ -224,9 +264,6 @@ fun SoftwareHomePage(
                     onOpenLetter = onOpenLetter,
                     onOpenActivity = onOpenActivity,
                     onOpenPending = onOpenPending,
-                    onOpenRuntime = onOpenRuntime,
-                    onOpenArmillary = onOpenArmillary,
-                    onOpenSettings = onOpenSettings,
                 )
             },
         )
@@ -251,7 +288,7 @@ internal fun homeNodes(
 
 private val dayFmt = SimpleDateFormat("MM.dd", Locale.getDefault())
 
-private fun shortDate(): String = SimpleDateFormat("EEE d MMM", Locale.ENGLISH).format(Date()).uppercase()
+private fun shortDate(): String = SimpleDateFormat("M 月 d 日  EEE", Locale.SIMPLIFIED_CHINESE).format(Date())
 
 private fun isToday(at: Long?): Boolean {
     if (at == null) return false

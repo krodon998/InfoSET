@@ -8,6 +8,7 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
 import java.time.ZoneId
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -24,6 +25,7 @@ fun interface DynamicPostNotifier {
     fun notify(kind: DynamicPostNotificationKind, actorLabel: String): Boolean
 }
 
+@kotlinx.serialization.Serializable
 data class DynamicPostObjectDraft(
     val kind: String,
     val ref: String,
@@ -79,6 +81,49 @@ class DynamicPostRepository(
         dao.observeInteractions(postId)
 
     suspend fun getPost(postId: String): DynamicPostEntity? = dao.getPost(postId)
+
+    suspend fun snapshotOwned(postIds: List<String>, actorId: String): List<DynamicPostSnapshotState> {
+        require(postIds.isNotEmpty() && postIds.size <= 100 && postIds.distinct().size == postIds.size)
+        return postIds.map { id ->
+            requireNotNull(dao.snapshotPost(id)) { "post not found: " + id }.also {
+                require(it.post.authorId == actorId) { "post belongs to another actor: " + id }
+            }
+        }
+    }
+
+    suspend fun restoreSnapshots(
+        actorId: String,
+        expected: List<DynamicPostSnapshotState>,
+        before: List<DynamicPostSnapshotState>,
+    ) {
+        require(expected.all { it.post.authorId == actorId } && before.all { it.post.authorId == actorId })
+        dao.restoreSnapshots(expected, before)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START)
+    }
+
+    suspend fun listOwned(
+        authorId: String,
+        status: String? = null,
+        query: String? = null,
+        includeDeleted: Boolean = false,
+        limit: Int = 50,
+    ): List<DynamicPostEntity> {
+        require(limit in 1..100)
+        status?.let { require(it in DynamicPostStatuses.ALL) { "Unknown post status: " + it } }
+        return dao.listOwned(authorId, status, query?.trim()?.takeIf(String::isNotEmpty), includeDeleted, limit)
+    }
+
+    suspend fun archiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.archiveBatch(postIds, actorId, now)
+
+    suspend fun restoreArchiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
+        dao.restoreArchiveBatch(postIds, actorId, now)
+
+    suspend fun deletePostBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int {
+        val changed = dao.deletePostBatch(postIds, actorId, now)
+        recoveryScheduler?.reconcile(RecoveryReconcileReason.APP_START, now)
+        return changed
+    }
 
     suspend fun createDraft(
         authorId: String,

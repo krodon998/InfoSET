@@ -332,6 +332,61 @@ class CrossAppOperationDAOTest {
     }
 
     @Test
+    fun maintenanceReconcileAndVerificationAreActorScoped() = runBlocking {
+        val other = "assistant:other"
+        val repository = operationRepository(
+            handler(
+                actionKey = "actor_scoped_failure",
+                diagnosis = {
+                    CrossAppIncidentDiagnosis(
+                        MaintenanceDiagnosticStatuses.NOT_REPRODUCED,
+                        "healthy after restore",
+                    )
+                },
+            ) {
+                listOf(
+                    CrossAppOperationStep(
+                        key = "fail",
+                        targetAppId = "infoset.now",
+                        riskLevel = OperationRiskLevel.REVERSIBLE_LOW,
+                        execute = { error("synthetic") },
+                    )
+                )
+            }
+        )
+        val mine = repository.submit(request("actor_scoped_failure"), ACTOR)
+        val theirs = repository.submit(
+            CrossAppOperationRequest(
+                actorId = other,
+                originAppId = ORIGIN_APP,
+                originObjectType = "cart",
+                originObjectId = "other-cart",
+                actionKey = "actor_scoped_failure",
+                payloadJson = "{}",
+            ),
+            other,
+        )
+
+        val result = repository.reconcileRestoredIncidents(actorId = ACTOR, now = 3_000)
+        assertEquals(1, result.diagnosed)
+        val mineIncident = requireNotNull(database.crossAppOperationDao().getIncident(mine.operation.id))
+        val theirIncident = requireNotNull(database.crossAppOperationDao().getIncident(theirs.operation.id))
+        assertEquals(MaintenanceIncidentStatuses.NEEDS_VERIFICATION, mineIncident.status)
+        assertEquals(MaintenanceIncidentStatuses.OPEN, theirIncident.status)
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking {
+                repository.verifyIncidentResolved(theirIncident.id, requestingActorId = ACTOR, now = 4_000)
+            }
+        }
+        val verified = repository.verifyIncidentResolved(
+            mineIncident.id,
+            requestingActorId = ACTOR,
+            now = 5_000,
+        )
+        assertEquals(MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED, verified.status)
+    }
+
+    @Test
     fun referenceMoveHandlerMovesOnlyTheEdgeAndResultBelongsToOrigin() = runBlocking {
         val source = ObjectRef("infoset.now", "post", "post-1")
         val old = references.link(

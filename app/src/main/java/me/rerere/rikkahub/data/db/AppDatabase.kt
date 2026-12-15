@@ -1,7 +1,5 @@
 package me.rerere.rikkahub.data.db
 
-import me.rerere.rikkahub.data.db.dao.TaskDAO
-import me.rerere.rikkahub.data.db.entity.TaskEntity
 import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.RoomDatabase
@@ -16,21 +14,29 @@ import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.dao.FolderDAO
 import me.rerere.rikkahub.data.db.dao.GenMediaDAO
 import me.rerere.rikkahub.data.db.dao.HabitatRoomDAO
-import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
-import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
-import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
+import me.rerere.rikkahub.data.db.dao.LifeRandomDAO
+import me.rerere.rikkahub.data.db.dao.ManagedFileDAO
 import me.rerere.rikkahub.data.db.dao.MediaCreationDAO
+import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
 import me.rerere.rikkahub.data.db.dao.MemoryDAO
+import me.rerere.rikkahub.data.db.dao.MemoryGalaxyDAO
+import me.rerere.rikkahub.data.db.dao.MemoryUniverseDAO
+import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
 import me.rerere.rikkahub.data.db.dao.NavigationOriginDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
+import me.rerere.rikkahub.data.db.dao.SourceMigrationDAO
 import me.rerere.rikkahub.data.db.dao.RecoveryScheduleDAO
+import me.rerere.rikkahub.data.db.dao.ReadingDAO
 import me.rerere.rikkahub.data.db.dao.SharedStateDAO
-import me.rerere.rikkahub.data.db.dao.MessageNodeDAO
+import me.rerere.rikkahub.data.db.dao.TaskDAO
 import me.rerere.rikkahub.data.db.dao.TranslationHistoryDAO
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.dao.WorkspaceDAO
+import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppConfirmationEntity
 import me.rerere.rikkahub.data.db.entity.CrossAppOperationAttemptEntity
@@ -39,39 +45,57 @@ import me.rerere.rikkahub.data.db.entity.CrossAppOperationResultEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostObjectEntity
-import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
-import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
-import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.db.entity.FolderEntity
 import me.rerere.rikkahub.data.db.entity.GenMediaEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
-import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.HabitatRoomLayoutEntity
 import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectEntity
 import me.rerere.rikkahub.data.db.entity.HabitatRoomObjectLinkEntity
 import me.rerere.rikkahub.data.db.entity.HabitatRoomPlacementEntity
-import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
+import me.rerere.rikkahub.data.db.entity.HomeMaintenanceIncidentEntity
 import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
-import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
-import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
-import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
-import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomDrawEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolMemberEntity
+import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationNodeEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationRecordEntity
 import me.rerere.rikkahub.data.db.entity.MediaCreationSessionEntity
+import me.rerere.rikkahub.data.db.entity.MemoryAtomEntity
 import me.rerere.rikkahub.data.db.entity.MemoryConsolidationEntity
 import me.rerere.rikkahub.data.db.entity.MemoryFileEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyAliasEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyChangeEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyLineageEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity
+import me.rerere.rikkahub.data.db.entity.MemoryGalaxyProposalEntity
+import me.rerere.rikkahub.data.db.entity.MemoryRecallCandidateEntity
+import me.rerere.rikkahub.data.db.entity.MemoryRecallTraceEntity
+import me.rerere.rikkahub.data.db.entity.MemoryUniverseEventEntity
 import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.db.entity.NavigationOriginEntity
 import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
 import me.rerere.rikkahub.data.db.entity.ObjectSourceStateEntity
+import me.rerere.rikkahub.data.db.entity.SourceDocumentVersionEntity
+import me.rerere.rikkahub.data.db.entity.SourceImportReceiptEntity
+import me.rerere.rikkahub.data.db.entity.SourceObjectEntity
+import me.rerere.rikkahub.data.db.entity.ReadingAnnotationEntity
+import me.rerere.rikkahub.data.db.entity.ReadingCommentEntity
+import me.rerere.rikkahub.data.db.entity.ReadingGroupEntity
+import me.rerere.rikkahub.data.db.entity.ReadingGroupMembershipEntity
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
+import me.rerere.rikkahub.data.db.entity.ReadingPreferenceEntity
+import me.rerere.rikkahub.data.db.entity.ReadingProgressEntity
+import me.rerere.rikkahub.data.db.entity.ReadingSeriesEntity
+import me.rerere.rikkahub.data.db.entity.ReadingSeriesMemberEntity
 import me.rerere.rikkahub.data.db.entity.ReminderDeliveryEventEntity
 import me.rerere.rikkahub.data.db.entity.ReminderScheduleEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerCheckpointEntity
 import me.rerere.rikkahub.data.db.entity.SchedulerDependencyEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
+import me.rerere.rikkahub.data.db.entity.TaskEntity
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
@@ -81,7 +105,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 52
+const val APP_DATABASE_VERSION = 57
 
 @Database(
     entities = [
@@ -103,6 +127,11 @@ const val APP_DATABASE_VERSION = 52
         MemoryAtomEntity::class,
         MemoryGalaxyEntity::class,
         MemoryGalaxyMembershipEntity::class,
+        MemoryGalaxyAliasEntity::class,
+        MemoryGalaxyLineageEntity::class,
+        MemoryGalaxyChangeEntity::class,
+        MemoryGalaxyProposalEntity::class,
+        MemoryUniverseEventEntity::class,
         MemoryRecallTraceEntity::class,
         MemoryRecallCandidateEntity::class,
         ActorCapabilityGrantEntity::class,
@@ -117,6 +146,21 @@ const val APP_DATABASE_VERSION = 52
         DynamicPostInteractionEntity::class,
         ObjectReferenceEdgeEntity::class,
         ObjectSourceStateEntity::class,
+        SourceObjectEntity::class,
+        SourceDocumentVersionEntity::class,
+        SourceImportReceiptEntity::class,
+        ReadingItemEntity::class,
+        ReadingSeriesEntity::class,
+        ReadingSeriesMemberEntity::class,
+        ReadingGroupEntity::class,
+        ReadingGroupMembershipEntity::class,
+        ReadingProgressEntity::class,
+        ReadingAnnotationEntity::class,
+        ReadingCommentEntity::class,
+        ReadingPreferenceEntity::class,
+        LifeRandomPoolEntity::class,
+        LifeRandomPoolMemberEntity::class,
+        LifeRandomDrawEntity::class,
         CrossAppOperationEntity::class,
         CrossAppOperationAttemptEntity::class,
         CrossAppConfirmationEntity::class,
@@ -206,6 +250,8 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun memoryGalaxyDao(): MemoryGalaxyDAO
 
+    abstract fun memoryUniverseDao(): MemoryUniverseDAO
+
     abstract fun daddyHomeDao(): DaddyHomeDAO
 
     abstract fun sharedStateDao(): SharedStateDAO
@@ -215,6 +261,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dynamicPostDao(): DynamicPostDAO
 
     abstract fun objectReferenceDao(): ObjectReferenceDAO
+
+    abstract fun sourceMigrationDao(): SourceMigrationDAO
+
+    abstract fun readingDao(): ReadingDAO
+
+    abstract fun lifeRandomDao(): LifeRandomDAO
 
     abstract fun crossAppOperationDao(): CrossAppOperationDAO
 

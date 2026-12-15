@@ -32,7 +32,7 @@ import me.rerere.rikkahub.R
 import kotlin.uuid.Uuid
 
 /**
- * 消息多选（用于导出）的状态。放在外面是为了让顶栏菜单也能直接进入多选。
+ * 消息多选（导出 / 隐藏 / 永久删除）的状态。放在外面是为了让顶栏菜单也能直接进入多选。
  */
 @Stable
 class ChatSelectionState {

@@ -37,6 +37,11 @@ interface ConversationDAO {
     suspend fun getTitlesOfAssistant(assistantId: String): List<String>
 
     @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY EXISTS(SELECT 1 FROM message_node n WHERE n.conversation_id = conversationentity.id) DESC, update_at DESC, id DESC"
+    )
+    fun atomizationWindows(assistantId: String): PagingSource<Int, LightConversationEntity>
+
+    @Query(
         "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC"
     )
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>
@@ -88,6 +93,9 @@ interface ConversationDAO {
     @Query("SELECT * FROM conversationentity WHERE id = :id")
     fun getConversationFlowById(id: String): Flow<ConversationEntity?>
 
+    @Query("SELECT id FROM conversationentity WHERE assistant_id = :owner ORDER BY id")
+    suspend fun idsForOwner(owner: String): List<String>
+
     @Query("SELECT id FROM conversationentity")
     suspend fun getAllIds(): List<String>
 
@@ -129,6 +137,9 @@ interface ConversationDAO {
 
     @Query("""SELECT config FROM conversationentity WHERE id = :id AND instr(config, '"branchJoin":') > 0""")
     suspend fun joinedConfig(id: String): String?
+
+    @Query("SELECT config FROM conversationentity WHERE id = :id AND assistant_id = :actor")
+    suspend fun configForActor(id: String, actor: String): String?
 
     @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
     suspend fun setBranchConfig(id: String, config: String)

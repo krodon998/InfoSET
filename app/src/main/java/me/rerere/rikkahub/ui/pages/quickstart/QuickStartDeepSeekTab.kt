@@ -18,7 +18,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +41,7 @@ import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.backup.components.DeepSeekWindowSelectionDialog
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.openUrl
 
@@ -47,6 +52,8 @@ private const val DEEPSEEK_API_KEYS_URL = "https://platform.deepseek.com/api_key
 internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val importState by vm.deepSeekImport.collectAsStateWithLifecycle()
+    val importPreview by vm.deepSeekPreview.collectAsStateWithLifecycle()
+    var selectedWindowIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val navController = LocalNavController.current
     val context = LocalContext.current
 
@@ -57,7 +64,13 @@ internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
     val imported = importState is UiState.Success
 
     val pickZipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let(vm::importDeepSeek)
+        uri?.let(vm::scanDeepSeek)
+    }
+
+    LaunchedEffect(importPreview) {
+        selectedWindowIds = importPreview?.windows
+            ?.mapTo(linkedSetOf()) { it.sourceConversationId }
+            ?: emptySet()
     }
 
     Column(
@@ -177,5 +190,15 @@ internal fun QuickStartDeepSeekTab(vm: QuickStartVM) {
                 }
             }
         }
+    }
+
+    importPreview?.let { preview ->
+        DeepSeekWindowSelectionDialog(
+            scan = preview,
+            selectedIds = selectedWindowIds,
+            onSelectedIdsChange = { selectedWindowIds = it },
+            onDismiss = vm::discardDeepSeekScan,
+            onConfirm = { vm.importDeepSeek(selectedWindowIds) },
+        )
     }
 }

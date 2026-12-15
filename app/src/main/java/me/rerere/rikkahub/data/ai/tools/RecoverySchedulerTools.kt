@@ -8,6 +8,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -15,6 +16,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -25,6 +28,7 @@ object RecoverySchedulerToolNames {
 fun buildRecoverySchedulerTools(
     assistant: Assistant,
     repository: RecoverySchedulerRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = RecoverySchedulerToolNames.SCHEDULE,
@@ -67,9 +71,14 @@ fun buildRecoverySchedulerTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.recoveryString("action")
+            if (action !in setOf("list", "status")) {
+                home?.requireCapability(DaddyCapability.BACKGROUND_WAKE)
+            }
             val actorId = assistant.id.toString()
-            val result = when (obj.recoveryString("action")) {
+            val result = when (action) {
                 "list" -> buildJsonObject {
                     put("status", "listed")
                     put("actor_id", actorId)
@@ -173,6 +182,16 @@ fun buildRecoverySchedulerTools(
                     }
                 }
                 else -> error("Unsupported recovery schedule action")
+            }
+            if (action !in setOf("list", "status")) {
+                home?.recordAudit(
+                    action = "RECOVERY_SCHEDULE_" + action.uppercase(),
+                    capability = DaddyCapability.BACKGROUND_WAKE,
+                    sourceRef = actorId,
+                    targetRef = result["reminder_id"]?.jsonPrimitive?.contentOrNull,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
             }
             listOf(UIMessagePart.Text(result.toString()))
         },

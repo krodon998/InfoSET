@@ -11,6 +11,7 @@ import androidx.room.PrimaryKey
  *
  * 只保存稳定引用，不复制来源 App 的业务正本。帖子正式发布后此列表冻结。
  */
+@kotlinx.serialization.Serializable
 @Entity(
     tableName = "dynamic_post_object",
     foreignKeys = [

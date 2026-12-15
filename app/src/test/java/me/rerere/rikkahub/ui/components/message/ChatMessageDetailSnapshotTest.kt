@@ -4,15 +4,35 @@ import kotlinx.datetime.LocalDateTime
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.ContextBlockSnapshot
 import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.ui.pages.chat.historyBubbleGroups
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMessageDetailSnapshotTest {
+    @Test
+    fun `copy detail edit and history agree on identical paragraphs in a later part`() {
+        val raw = "重复\r\n\r\n重复"
+        val message = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(UIMessagePart.Text("开头"), UIMessagePart.Text(raw)),
+        )
+        val mode = AssistantMessageBreakMode.FRONTEND_AUTO
+        val target = MessageBubbleTarget(partIndex = 1, segmentIndex = 2)
+        assertEquals("重复", message.textForBubbleTarget(target, mode, 1))
+        val range = requireNotNull(message.segmentForBubbleTarget(target, mode, 1)).sourceRange
+        assertEquals("重复\r\n\r\n新段", raw.replaceRange(range, "新段"))
+        assertEquals(listOf("开头", "重复", "重复"), message.historyBubbleGroups(mode, 1).map { it.single().second })
+        assertEquals(1, message.historyBubbleGroups(AssistantMessageBreakMode.OFF, 1).size)
+        assertEquals(null, message.segmentForBubbleTarget(target, AssistantMessageBreakMode.OFF, 1))
+        assertEquals(raw, (message.parts[1] as UIMessagePart.Text).text)
+    }
+
     @Test
     fun `detail snapshot keeps request attribution usage timing and safe raw structure`() {
         val message = UIMessage(

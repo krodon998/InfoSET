@@ -16,6 +16,7 @@ import java.util.UUID
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,6 +92,103 @@ class DaddyHomeDAOTest {
             dao.findRepositoryBinding("daddy", 998, "KRODON998", "infoset")?.id,
         )
         assertNull(dao.findRepositoryBinding("daddy", 999, "krodon998", "InfoSET"))
+    }
+
+    @Test
+    fun assistantCanDeleteOnlyItsOwnJournalRows() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+
+        val mine = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Aire fixture",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:aire",
+        )
+        val other = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Other fixture",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:other",
+        )
+
+        assertEquals(false, home.deleteAssistantActivity("assistant:aire", other.id))
+        assertEquals(true, home.deleteAssistantActivity("assistant:aire", mine.id))
+        assertNull(dao.getActivity(mine.id))
+        assertEquals(other.id, dao.getActivity(other.id)?.id)
+    }
+
+    @Test
+    fun assistantActivityListingIsOwnershipScoped() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+        val mine = home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Aire own row",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:aire",
+        )
+        home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Other assistant row",
+            executionSource = "TEST",
+            relatedKind = "assistant",
+            relatedRef = "assistant:other",
+        )
+        home.recordInstantActivity(
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.SYSTEM,
+            title = "System row",
+            executionSource = "TEST",
+            relatedKind = "runtime",
+            relatedRef = "system",
+        )
+
+        val rows = home.observeAssistantActivities(
+            "assistant:aire",
+            me.rerere.rikkahub.data.repository.ActivityRange(0, Long.MAX_VALUE),
+        ).first()
+        assertEquals(listOf(mine.id), rows.map { it.id })
+    }
+
+    @Test
+    fun assistantCurrentActivityLifecycleIsOwnershipScoped() = runBlocking {
+        val home = DaddyHomeRepository(dao)
+        home.grant(DaddyCapability.ACTIVITY_JOURNAL_WRITE)
+
+        val mine = home.startAssistantActivity(
+            assistantId = "assistant:aire",
+            category = me.rerere.rikkahub.data.repository.ActivityCategory.WORK,
+            title = "Current task",
+        )
+        assertEquals("RUNNING", mine.result)
+        assertNull(mine.endedAt)
+
+        assertTrue(runCatching {
+            home.finishAssistantActivity(
+                assistantId = "assistant:other",
+                id = mine.id,
+                result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            )
+        }.isFailure)
+
+        val finished = home.finishAssistantActivity(
+            assistantId = "assistant:aire",
+            id = mine.id,
+            result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            waitingDurationMs = 5,
+        )
+        assertEquals("SUCCEEDED", finished.result)
+        assertTrue(finished.endedAt != null)
+        assertTrue(runCatching {
+            home.finishAssistantActivity(
+                assistantId = "assistant:aire",
+                id = mine.id,
+                result = me.rerere.rikkahub.data.repository.ActivityResult.SUCCEEDED,
+            )
+        }.isFailure)
     }
 
     @Test

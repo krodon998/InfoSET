@@ -1,10 +1,17 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import java.io.File
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -12,11 +19,23 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
+import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 
 object NowToolNames {
     const val POST = "infoset_now_post"
     const val INTERACT = "infoset_now_interact"
 }
+
+@Serializable
+internal data class NowBatchChange(
+    val actor: String,
+    val action: String,
+    val before: List<DynamicPostSnapshotState>,
+    val after: List<DynamicPostSnapshotState>? = null,
+)
 
 /**
  * 「此刻」动态的模型工具。
@@ -27,6 +46,8 @@ object NowToolNames {
 fun buildNowTools(
     assistant: Assistant,
     repository: DynamicPostRepository,
+    home: DaddyHomeRepository? = null,
+    revisionDirectory: File? = null,
 ): List<Tool> = listOf(
     Tool(
         name = NowToolNames.POST,
@@ -56,10 +77,12 @@ fun buildNowTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            val post = when (obj.string("action")) {
+            val post = when (action) {
                 "publish" -> repository.publishNow(
                     authorId = actorId,
                     authorLabel = actorLabel,
@@ -128,6 +151,14 @@ fun buildNowTools(
                 )
                 else -> error("Unsupported now post action")
             }
+            home?.recordAudit(
+                action = "NOW_POST_" + action.uppercase(),
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = actorId,
+                targetRef = post.id,
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
             listOf(
                 UIMessagePart.Text(
                     buildJsonObject {
@@ -165,10 +196,12 @@ fun buildNowTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            when (obj.string("action")) {
+            val output = when (action) {
                 "reaction" -> {
                     val postId = obj.string("post_id")
                     repository.setReaction(
@@ -221,9 +254,153 @@ fun buildNowTools(
                 }
                 else -> error("Unsupported now interaction action")
             }
+            home?.recordAudit(
+                action = "NOW_INTERACT_" + action.uppercase(),
+                capability = DaddyCapability.TOOL_EXECUTE,
+                sourceRef = actorId,
+                targetRef = obj.optionalString("post_id"),
+                result = "SUCCEEDED",
+                executionSource = "CHAT_TOOL",
+            )
+            output
         },
     ),
+    Tool(
+        name = "infoset_now_manage",
+        description = "Read, search and batch-maintain your own InfoSET Now posts. read returns one owned post; list filters by status/query. bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids, save an encrypted before/after receipt, and rollback restores the entire post/object/comment state only when no later changes exist. bulk_delete is destructive and requires approval.",
+        needsApproval = {
+            (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "bulk_delete"
+        },
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("action", enumSchema("read", "list", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
+                    put("post_id", stringSchema("One owned post id."))
+                    put("receipt", stringSchema("Rollback receipt from a bulk lifecycle mutation."))
+                    put("post_ids", buildJsonObject {
+                        put("type", "array")
+                        put("items", buildJsonObject { put("type", "string") })
+                    })
+                    put("status", stringSchema("Optional post status: DRAFT, SCHEDULED, PUBLISHED, ARCHIVED or DELETED."))
+                    put("query", stringSchema("Optional case-insensitive body substring."))
+                    put("include_deleted", booleanSchema("Include tombstoned posts in list."))
+                    put("limit", integerSchema("Maximum rows, 1..100."))
+                },
+                required = listOf("action"),
+            )
+        },
+        execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            val obj = args.jsonObject
+            val action = obj.string("action")
+            val actorId = assistant.id.toString()
+            val result = when (action) {
+                "read" -> {
+                    val post = requireNotNull(repository.getPost(obj.string("post_id"))) { "post not found" }
+                    require(post.authorId == actorId) { "post belongs to another actor" }
+                    postDetails(post)
+                }
+                "list" -> {
+                    val limit = (obj["limit"] as? JsonPrimitive)?.intOrNull ?: 50
+                    val rows = repository.listOwned(
+                        authorId = actorId,
+                        status = obj.optionalString("status")?.uppercase(),
+                        query = obj.optionalString("query"),
+                        includeDeleted = obj.boolean("include_deleted") ?: false,
+                        limit = limit,
+                    )
+                    buildJsonObject {
+                        put("count", rows.size)
+                        put("posts", JsonArray(rows.map(::postDetails)))
+                    }
+                }
+                "bulk_archive", "bulk_restore", "bulk_delete" -> {
+                    val ids = obj["post_ids"]?.jsonArray?.map { it.jsonPrimitive.content }?.distinct().orEmpty()
+                    require(ids.isNotEmpty() && ids.size <= 100) { "post_ids must contain 1..100 unique ids" }
+                    val store = EncryptedSnapshotStore(
+                        requireNotNull(revisionDirectory) { "Now rollback storage unavailable" },
+                        NowBatchChange.serializer(),
+                    )
+                    val receipt = UUID.randomUUID()
+                    val before = repository.snapshotOwned(ids, actorId)
+                    store.write(receipt, NowBatchChange(actorId, action, before))
+                    try {
+                        val changed = when (action) {
+                            "bulk_archive" -> repository.archiveBatch(ids, actorId)
+                            "bulk_restore" -> repository.restoreArchiveBatch(ids, actorId)
+                            else -> repository.deletePostBatch(ids, actorId)
+                        }
+                        val after = repository.snapshotOwned(ids, actorId)
+                        store.write(receipt, NowBatchChange(actorId, action, before, after))
+                        home?.recordAudit(
+                            action = "NOW_" + action.uppercase(),
+                            capability = DaddyCapability.TOOL_EXECUTE,
+                            sourceRef = actorId,
+                            targetRef = receipt.toString(),
+                            result = "SUCCEEDED",
+                            detail = "changed=" + changed,
+                            executionSource = "CHAT_TOOL",
+                        )
+                        buildJsonObject {
+                            put("status", action.removePrefix("bulk_"))
+                            put("changed", changed)
+                            put("receipt", receipt.toString())
+                            put("post_ids", JsonArray(ids.map(::JsonPrimitive)))
+                        }
+                    } catch (failure: Throwable) {
+                        runCatching { store.discard(receipt) }
+                        throw failure
+                    }
+                }
+                "rollback" -> {
+                    val store = EncryptedSnapshotStore(
+                        requireNotNull(revisionDirectory) { "Now rollback storage unavailable" },
+                        NowBatchChange.serializer(),
+                    )
+                    val receipt = UUID.fromString(obj.string("receipt"))
+                    val change = store.read(receipt)
+                    require(change.actor == actorId) { "Now receipt belongs to another actor" }
+                    val after = requireNotNull(change.after) { "Now batch did not complete" }
+                    repository.restoreSnapshots(actorId, after, change.before)
+                    home?.recordAudit(
+                        action = "NOW_BATCH_ROLLBACK",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        targetRef = receipt.toString(),
+                        result = "SUCCEEDED",
+                        detail = change.action,
+                        executionSource = "CHAT_TOOL",
+                    )
+                    buildJsonObject {
+                        put("status", "restored")
+                        put("receipt", receipt.toString())
+                        put("post_ids", JsonArray(change.before.map { JsonPrimitive(it.post.id) }))
+                    }
+                }
+                else -> error("Unsupported now manage action")
+            }
+            listOf(UIMessagePart.Text(result.toString()))
+        },
+    )
+
 )
+
+private fun postDetails(post: me.rerere.rikkahub.data.db.entity.DynamicPostEntity) = buildJsonObject {
+    put("post_id", post.id)
+    put("author_id", post.authorId)
+    put("author", post.authorLabel)
+    put("status", post.status)
+    post.body?.let { put("body", it) }
+    post.scheduledAt?.let { put("scheduled_at", it) }
+    post.publishedAt?.let { put("published_at", it) }
+    post.archivedAt?.let { put("archived_at", it) }
+    post.deletedAt?.let { put("deleted_at", it) }
+    put("source_kind", post.sourceKind)
+    post.sourceRef?.let { put("source_ref", it) }
+    post.originalCreatedAt?.let { put("original_created_at", it) }
+    put("created_at", post.createdAt)
+    put("updated_at", post.updatedAt)
+}
 
 private fun simpleResult(status: String, postId: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject {

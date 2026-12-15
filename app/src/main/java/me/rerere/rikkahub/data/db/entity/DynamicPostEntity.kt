@@ -21,6 +21,7 @@ object DynamicPostStatuses {
  * Mood / Moment 属于 shared_state_event，不存进这里。
  * scheduledAt 保存原计划时间；publishedAt 永远记录真正发布时间。
  */
+@kotlinx.serialization.Serializable
 @Entity(
     tableName = "dynamic_post",
     indices = [

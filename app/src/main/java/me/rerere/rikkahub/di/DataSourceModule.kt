@@ -9,6 +9,7 @@ import io.ktor.http.HttpHeaders
 import io.pebbletemplates.pebble.PebbleEngine
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import me.rerere.ai.core.VaultToolRequest
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.common.http.AcceptLanguageBuilder
 import me.rerere.mediagen.provider.MediaGenerationManager
@@ -19,8 +20,6 @@ import me.rerere.rikkahub.data.ai.AIRequestInterceptor
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.MemoryConsolidator
-import me.rerere.ai.core.VaultToolRequest
-import me.rerere.rikkahub.data.ai.credentialHeaders
 import me.rerere.rikkahub.data.ai.RequestLoggingInterceptor
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.UsageRecorder
@@ -28,6 +27,7 @@ import me.rerere.rikkahub.data.ai.account.GitHubAccountManager
 import me.rerere.rikkahub.data.ai.account.GitHubCredentialVault
 import me.rerere.rikkahub.data.ai.account.ProviderAccountManager
 import me.rerere.rikkahub.data.ai.account.ProviderCredentialVault
+import me.rerere.rikkahub.data.ai.credentialHeaders
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.transformers.AssistantTemplateLoader
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
@@ -36,12 +36,14 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.remote.ModelsDevUpdater
-import me.rerere.rikkahub.data.repository.DaddyHomeRepository
-import me.rerere.rikkahub.data.repository.GitHubHomeGateway
 import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
 import me.rerere.rikkahub.data.remote.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.remote.SettingsProxySelector
+import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
+import me.rerere.rikkahub.data.remote.SponsorAPI
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.GitHubHomeGateway
 import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.data.runtime.ProviderRuntimeQuotaRepository
@@ -49,11 +51,10 @@ import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
-import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
-import me.rerere.rikkahub.data.remote.SponsorAPI
 import me.rerere.rikkahub.data.sync.BackupManager
 import me.rerere.rikkahub.data.sync.S3Sync
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
+import me.rerere.rikkahub.service.AireNudgeRuntime
 import me.rerere.rikkahub.service.memoryDreamKeepAlive
 import me.rerere.search.SearchService
 import okhttp3.MediaType.Companion.toMediaType
@@ -193,7 +194,11 @@ val dataSourceModule = module {
     single { RuntimeFactStore(database = get(), usageDao = get()) }
 
     single {
-        UsageRecorder(dao = get(), scope = get<AppScope>(), runtimeFacts = get<me.rerere.rikkahub.data.runtime.RuntimeFactStore>())
+        UsageRecorder(
+            dao = get(),
+            scope = get<AppScope>(),
+            runtimeFacts = get<me.rerere.rikkahub.data.runtime.RuntimeFactStore>()
+        )
     }
 
     single {
@@ -216,6 +221,10 @@ val dataSourceModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             memoryGalaxyRepository = get(),
+            memoryGalaxyService = get(),
+            universeAnalysisRunner = get(),
+            eventRunner = get(),
+            database = get(),
             conversationRepo = get(),
             consolidationDao = get(),
             settingsStore = get(),
@@ -228,6 +237,7 @@ val dataSourceModule = module {
             worker = get<MemoryConsolidator>(),
             keepAlive = memoryDreamKeepAlive(get<Context>()),
             isAppVisible = { ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+            diagnosticCenter = get(),
         )
     }
 
@@ -310,8 +320,11 @@ val dataSourceModule = module {
             .addNetworkInterceptor(RequestLoggingInterceptor())
             .addInterceptor(AIRequestInterceptor())
             .addInterceptor { chain ->
-                if (chain.request().tag(VaultToolRequest::class.java) != null) chain.proceed(chain.request())
-                else httpLogger.intercept(chain)
+                if (chain.request().tag(VaultToolRequest::class.java) != null) {
+                    chain.proceed(chain.request())
+                } else {
+                    httpLogger.intercept(chain)
+                }
             }
             .build()
         client.also { SearchService.init(it, get()) }
@@ -367,6 +380,18 @@ val dataSourceModule = module {
             usageRecorder = get(),
             routingEngine = get(),
             runtimeFacts = get(),
+        )
+    }
+
+    single {
+        AireNudgeRuntime(
+            context = get(),
+            settingsStore = get(),
+            home = get(),
+            habitat = get(),
+            tasks = get(),
+            sharedState = get(),
+            runtimeModels = get(),
         )
     }
 

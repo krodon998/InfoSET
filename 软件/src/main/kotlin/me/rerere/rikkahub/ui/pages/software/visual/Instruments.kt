@@ -37,6 +37,7 @@ val OrbitFractions: List<Float> = (-1..4).map { n -> ((.4 + .3 * 2.0.pow(n)) / 5
 /** Geometry of the home hero; [farR] is the outermost orbit. */
 data class HeroGeometry(val center: Offset, val farR: Float, val top: Float, val bottom: Float) {
     val radii: List<Float> get() = OrbitFractions.map { it * farR }
+
     /** Core globe radius: a touch over the innermost orbit so the globe owns it. */
     val core: Float get() = farR * .118f
     val columnWidth: Float get() = core * 2.7f
@@ -97,7 +98,7 @@ fun DrawScope.aireCore(
     val night = palette.night
     halo(c, r * 3.1f, palette.glow.copy(alpha = if (night) .30f else .42f))
     // back half of the precession ring
-    precessionRing(c, r, palette, ringTilt, front = false, alpha = detail)
+    precessionRing(c, r, palette, ringTilt, front = false, alpha = detail, spin = spin)
     val globe = Path().apply { addOval(Rect(c, r)) }
     drawCircle(
         Brush.radialGradient(
@@ -115,6 +116,9 @@ fun DrawScope.aireCore(
     if (body != null && bodyAlpha > 0f) drawCircle(body, r, c, alpha = bodyAlpha)
     clipPath(globe) {
         val hair = .7.dp.toPx()
+        if (detail > .7f && r >= 11.dp.toPx()) {
+            atmosphere(c, r, spin, ringTilt, detail * bodyAlpha)
+        }
         // meridians: rx = r·|cos φ|; the half facing us is brighter
         for (j in 0 until 6) {
             val phase = spin + j * PI.toFloat() / 6
@@ -173,17 +177,136 @@ fun DrawScope.aireCore(
         r * 1.03f,
         c,
     )
-    drawArc(Color(0xFFFF9F86).copy(alpha = .35f * detail), 200f, 80f, false, c - Offset(r * 1.04f, r * 1.04f), Size(r * 2.08f, r * 2.08f), style = Stroke(.8.dp.toPx()))
-    drawArc(Color(0xFF7FA0FF).copy(alpha = .55f * detail), 20f, 80f, false, c - Offset(r * 1.04f, r * 1.04f), Size(r * 2.08f, r * 2.08f), style = Stroke(.8.dp.toPx()))
-    precessionRing(c, r, palette, ringTilt, front = true, alpha = detail)
+    drawArc(
+        Color(0xFFFF9F86).copy(alpha = .35f * detail),
+        200f,
+        80f,
+        false,
+        c - Offset(r * 1.04f, r * 1.04f),
+        Size(r * 2.08f, r * 2.08f),
+        style = Stroke(.8.dp.toPx())
+    )
+    drawArc(
+        Color(0xFF7FA0FF).copy(alpha = .55f * detail),
+        20f,
+        80f,
+        false,
+        c - Offset(r * 1.04f, r * 1.04f),
+        Size(r * 2.08f, r * 2.08f),
+        style = Stroke(.8.dp.toPx())
+    )
+    precessionRing(c, r, palette, ringTilt, front = true, alpha = detail, spin = spin)
     fourStar(c, r * .74f * (1f + .06f * breath), Color.White, starAlpha, glow = Color.White.copy(alpha = .9f))
 }
 
-private fun DrawScope.precessionRing(c: Offset, r: Float, palette: InfosetPalette, tilt: Float, front: Boolean, alpha: Float) {
+// Two unbroken streams turn at different latitudes on the globe. The far side
+// disappears behind the horizon. Sample coordinates once, then rotate at draw time.
+private object Atmosphere {
+    const val SAMPLES = 80
+    val east = FloatArray(SAMPLES * 2)
+    val north = FloatArray(SAMPLES * 2)
+    val depth = FloatArray(SAMPLES * 2)
+
+    init {
+        for (i in east.indices) {
+            val longitude = TAU * (i % SAMPLES) / SAMPLES
+            val latitude = if (i < SAMPLES) {
+                -.43f + .11f * sin(longitude * 3f) + .04f * sin(longitude * 7f)
+            } else {
+                .37f + .18f * cos(longitude * 2f) + .06f * sin(longitude * 5f)
+            }
+            east[i] = cos(latitude) * sin(longitude)
+            north[i] = sin(latitude)
+            depth[i] = cos(latitude) * cos(longitude)
+        }
+    }
+}
+
+private fun DrawScope.atmosphere(c: Offset, r: Float, spin: Float, tilt: Float, strength: Float) {
+    if (strength <= 0f) return
+    val sky = Atmosphere
+    val cp = cos(tilt)
+    val sp = sin(tilt)
+    val ribbon = Path()
+    for (belt in 0..1) {
+        val turn = if (belt == 0) spin else spin * .67f
+        val cy = cos(turn)
+        val sy = sin(turn)
+        val tint = if (belt == 0) Color(0xFF93EEFF) else Color(0xFF566DFF)
+        var visible = false
+        ribbon.rewind()
+        for (index in 0..Atmosphere.SAMPLES) {
+            val i = belt * Atmosphere.SAMPLES + index % Atmosphere.SAMPLES
+            val x = sky.east[i] * cy + sky.depth[i] * sy
+            val z = sky.depth[i] * cy - sky.east[i] * sy
+            val y = sky.north[i] * cp - z * sp
+            val facing = sky.north[i] * sp + z * cp
+            if (facing <= 0f) {
+                visible = false
+                continue
+            }
+            val at = c + Offset(x, y) * r
+            if (visible) ribbon.lineTo(at.x, at.y) else ribbon.moveTo(at.x, at.y)
+            visible = true
+            if (index % 5 == 0 && index < Atmosphere.SAMPLES) {
+                val pulse = .62f + .38f * sin(i * .71f - spin * 8f)
+                drawCircle(Color.White, r * (.013f + .025f * pulse), at, alpha = strength * facing.coerceAtMost(1f))
+            }
+        }
+        drawPath(ribbon, tint, alpha = .18f * strength, style = Stroke(r * .19f))
+        drawPath(ribbon, tint, alpha = .36f * strength, style = Stroke(r * .089f))
+        drawPath(ribbon, Color.White, alpha = .65f * strength, style = Stroke(r * .022f))
+    }
+}
+
+private fun DrawScope.precessionRing(
+    c: Offset,
+    r: Float,
+    palette: InfosetPalette,
+    tilt: Float,
+    front: Boolean,
+    alpha: Float,
+    spin: Float,
+) {
     if (alpha <= 0f) return
     val rx = r * 1.62f
     val ry = r * .42f
     rotate(tilt * 180f / PI.toFloat(), c) {
+        if (alpha > .7f && r >= 11.dp.toPx()) {
+            val first = if (front) 0f else 180f
+            val light = if (front) .94f else .41f
+            val width = r * .115f
+            drawArc(
+                palette.accent,
+                first,
+                180f,
+                false,
+                c - Offset(rx, ry),
+                Size(rx * 2, ry * 2),
+                alpha = .24f * light,
+                style = Stroke(width),
+            )
+            drawArc(
+                Color(0xFF93EAFF),
+                first,
+                180f,
+                false,
+                c - Offset(rx, ry) * .93f,
+                Size(rx * 1.86f, ry * 1.86f),
+                alpha = light,
+                style = Stroke(.65.dp.toPx()),
+            )
+            for (i in 0 until 24) {
+                val a = TAU * i / 24f + spin * 1.7f
+                if ((sin(a) >= 0f) != front) continue
+                val at = c + Offset(rx * cos(a), ry * sin(a))
+                if (i % 12 == 0) {
+                    fourStar(at, r * .18f, Color.White, light, glow = palette.glow)
+                } else {
+                    drawCircle(if (i % 7 == 0) palette.gold else Color.White, r * .027f, at, alpha = light)
+                }
+            }
+        }
         drawArc(
             palette.line2.copy(alpha = (if (front) .85f else .35f) * alpha),
             if (front) 0f else 180f,
@@ -221,7 +344,14 @@ fun DrawScope.binaryStar(c: Offset, a: Float, b: Float, phase: Float, palette: I
  * Six orbits. [sweep] per ring 0..1 lets the arrival Spectacle lay them out one by one.
  * The "today" ring (index 2) is dashed: its contents change every day.
  */
-fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> Float = { 1f }, todayRing: Int = 2, radii: List<Float> = g.radii, ink: Float = 1f) {
+fun DrawScope.orbits(
+    g: HeroGeometry,
+    palette: InfosetPalette,
+    sweep: (Int) -> Float = { 1f },
+    todayRing: Int = 2,
+    radii: List<Float> = g.radii,
+    ink: Float = 1f
+) {
     val hair = .75.dp.toPx()
     radii.forEachIndexed { i, radius ->
         if (i == 0) return@forEachIndexed // the core owns r(−1)
@@ -229,7 +359,12 @@ fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> F
         if (s <= 0f) return@forEachIndexed
         val outer = i == radii.lastIndex
         drawArc(
-            if (outer) palette.line2.copy(alpha = .62f * ink) else palette.line.copy(alpha = (if (i == todayRing) .9f else .66f) * ink),
+            if (outer) {
+                palette.line2.copy(alpha = .62f * ink)
+            } else {
+                palette.line.copy(alpha =
+                    (if (i == todayRing) .9f else .66f) * ink)
+            },
             -90f,
             360f * s,
             false,
@@ -237,7 +372,12 @@ fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> F
             Size(radius * 2, radius * 2),
             style = Stroke(
                 if (outer) 1.15.dp.toPx() else hair,
-                pathEffect = if (i == todayRing) PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx())) else null,
+                pathEffect = if (i ==
+                    todayRing) {
+                    PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx()))
+                } else {
+                    null
+                },
                 cap = StrokeCap.Round,
             ),
         )
@@ -245,7 +385,14 @@ fun DrawScope.orbits(g: HeroGeometry, palette: InfosetPalette, sweep: (Int) -> F
 }
 
 /** Outer graduated ring: 60 ticks (every fifth long) and, up close, 360 micro ticks. */
-fun DrawScope.tickRing(c: Offset, r: Float, palette: InfosetPalette, alpha: Float = 1f, micro: Boolean = false, rotation: Float = 0f) {
+fun DrawScope.tickRing(
+    c: Offset,
+    r: Float,
+    palette: InfosetPalette,
+    alpha: Float = 1f,
+    micro: Boolean = false,
+    rotation: Float = 0f
+) {
     if (alpha <= 0f) return
     val hair = .7.dp.toPx()
     val count = if (micro) 360 else 60
@@ -273,47 +420,110 @@ fun DrawScope.tickRing(c: Offset, r: Float, palette: InfosetPalette, alpha: Floa
  * The vertical abyss column: deep sea blue at the top fading into the paper, a hairline axis and
  * a field of glints. It is "depth" on the life surface.
  */
-fun DrawScope.abyssColumn(cx: Float, top: Float, bottom: Float, width: Float, palette: InfosetPalette, glints: List<Offset>, twinkle: Float = 0f, feather: Float = 0f) {
-    if (bottom <= top) return
-    drawRect(
-        Brush.verticalGradient(
-            0f to palette.abyss.copy(alpha = .96f * (1f - feather)),
-            .13f to palette.abyss.copy(alpha = .90f),
-            .45f to Color(0xFF2C3F86).copy(alpha = .72f),
-            .78f to palette.accent.copy(alpha = .20f),
-            1f to Color.Transparent,
-            startY = top,
-            endY = bottom,
-        ),
-        Offset(cx - width / 2, top),
-        Size(width, bottom - top),
-    )
+fun DrawScope.abyssColumn(
+    cx: Float,
+    top: Float,
+    bottom: Float,
+    width: Float,
+    palette: InfosetPalette,
+    glints: List<Offset>,
+    twinkle: Float = 0f,
+    feather: Float = 0f
+) {
+    if (bottom <= top || width <= 0f) return
+    // The converter arrives as a straight ribbon. Dissolve the hard edges into a
+    // narrowing wash of starlight, keeping the core and every orbit in registration.
+    if (feather > 0f) {
+        val center = Offset(cx, (top + bottom) * .5f)
+        withTransform({ scale(.48f, 1f, center) }) {
+            halo(center, (bottom - top) * .64f, palette.glow.copy(alpha = if (palette.night) .23f else .86f), feather)
+        }
+        val strand = Brush.verticalGradient(
+            listOf(Color.Transparent, palette.accent.copy(alpha = .27f * feather), Color.Transparent),
+            top,
+            bottom,
+        )
+        for (side in -1..1) {
+            val x = cx + side * width * .46f
+            drawLine(strand, Offset(x, top), Offset(cx, bottom), if (side == 0) 1.dp.toPx() else .7.dp.toPx())
+        }
+    }
+    if (feather < 1f) {
+        drawRect(
+            Brush.verticalGradient(
+                0f to palette.abyss.copy(alpha = .96f * (1f - feather)),
+                .13f to palette.abyss.copy(alpha = .90f),
+                .45f to Color(0xFF2C3F86).copy(alpha = .72f),
+                .78f to palette.accent.copy(alpha = .20f),
+                1f to Color.Transparent,
+                startY = top,
+                endY = bottom,
+            ),
+            Offset(cx - width / 2, top),
+            Size(width, bottom - top),
+            alpha = 1f - feather,
+        )
+    }
     glints.forEachIndexed { i, p ->
         val y = top + p.y * (bottom - top)
         val fade = 1f - p.y
         val tw = .7f + .3f * sin(twinkle * 1.7f + i * 2.3f)
-        drawCircle(Color.White.copy(alpha = .75f * fade * tw), (if (i % 7 == 0) .9f else .55f).dp.toPx(), Offset(cx + (p.x - .5f) * width * .92f, y))
+        val spread = mix(.92f, (1.13f - .76f * p.y), feather)
+        val at = Offset(cx + (p.x - .5f) * width * spread, y)
+        val ink = if (palette.night) {
+            Color.White
+        } else {
+            androidx.compose.ui.graphics.lerp(
+                Color.White,
+                palette.accent,
+                feather
+            )
+        }
+        val light = .75f * fade * tw * mix(1f, window(p.y, .02f, .32f), feather)
+        if (i % 9 == 0 && feather > 0f) {
+            fourStar(at, 2.5.dp.toPx(), ink, light * feather)
+        } else {
+            drawCircle(ink.copy(alpha = light), (if (i % 7 == 0) .9f else .55f).dp.toPx(), at)
+        }
     }
-    drawLine(palette.line2.copy(alpha = .5f), Offset(cx, top), Offset(cx, bottom), .7.dp.toPx())
+    drawLine(palette.line2.copy(alpha = .5f * (1f - feather)), Offset(cx, top), Offset(cx, bottom), .7.dp.toPx())
 }
 
 /** A halftone moon fragment, the far "observation" object in the corner of the life surface. */
 fun DrawScope.halftoneMoon(c: Offset, r: Float, palette: InfosetPalette, alpha: Float = 1f) {
     if (alpha <= 0f) return
-    halftone(Rect(c, r), palette.accent.copy(alpha = .42f * alpha), step = 4.6.dp.toPx(), maxRadius = .95.dp.toPx()) { u, v ->
+    halftone(
+        Rect(c, r),
+        palette.accent.copy(alpha = .42f * alpha),
+        step = 4.6.dp.toPx(),
+        maxRadius = .95.dp.toPx()
+    ) { u, v ->
         val dx = u * 2 - 1
         val dy = v * 2 - 1
         val d = sqrt(dx * dx + dy * dy)
-        if (d > 1f) 0f else {
+        if (d > 1f) {
+            0f
+        } else {
             val lit = clamp01(.62f - (dx * .55f + dy * .35f))
             (.25f + .75f * lit) * (1f - smooth((d - .82f) / .18f))
         }
     }
-    drawCircle(palette.line.copy(alpha = .8f * alpha), r, c, style = Stroke(.7.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 3.dp.toPx()))))
+    drawCircle(
+        palette.line.copy(alpha = .8f * alpha),
+        r,
+        c,
+        style = Stroke(.7.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(1.dp.toPx(), 3.dp.toPx())))
+    )
 }
 
 /** A node on an orbit: paper disc, hairline rim, inner dot in identity / accent colour. */
-fun DrawScope.orbitNode(p: Offset, palette: InfosetPalette, color: Color = palette.accent, lit: Float = 0f, size: Float = 4.6f) {
+fun DrawScope.orbitNode(
+    p: Offset,
+    palette: InfosetPalette,
+    color: Color = palette.accent,
+    lit: Float = 0f,
+    size: Float = 4.6f
+) {
     val r = size.dp.toPx()
     if (lit > 0f) halo(p, r * 4f, color.copy(alpha = .45f), lit)
     drawCircle(palette.paper, r, p)
@@ -322,7 +532,13 @@ fun DrawScope.orbitNode(p: Offset, palette: InfosetPalette, color: Color = palet
 }
 
 /** Leader line with one elbow; never crosses the core. */
-fun DrawScope.leader(from: Offset, to: Offset, palette: InfosetPalette, progress: Float = 1f, color: Color = palette.line2) {
+fun DrawScope.leader(
+    from: Offset,
+    to: Offset,
+    palette: InfosetPalette,
+    progress: Float = 1f,
+    color: Color = palette.line2
+) {
     if (progress <= 0f) return
     val elbow = Offset(from.x + (to.x - from.x) * .35f, to.y)
     val path = Path().apply {
@@ -394,10 +610,10 @@ fun DrawScope.horizon(
             area.size,
         )
         val hair = .65.dp.toPx()
-        for (i in -14..14) {
-            val bend = i * w * .15f
+        for (i in -9..9) {
+            val bend = i * w * .23f
             drawLine(
-                palette.line.copy(alpha = .55f),
+                palette.line.copy(alpha = .18f),
                 Offset(x0, apex),
                 Offset(x0 + bend, area.bottom + area.height * .9f),
                 hair,
@@ -406,7 +622,7 @@ fun DrawScope.horizon(
         var spacing = 4.dp.toPx()
         repeat(7) { k ->
             withTransform({ translate(0f, spacing) }) {
-                drawPath(curve, palette.line.copy(alpha = .62f - k * .06f), style = Stroke(hair))
+                drawPath(curve, palette.line.copy(alpha = .24f - k * .03f), style = Stroke(hair))
             }
             spacing *= 1.62f
         }

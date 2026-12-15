@@ -1,0 +1,482 @@
+package me.rerere.rikkahub.ui.pages.software.universe
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.chrisbanes.haze.HazeState
+import me.rerere.rikkahub.data.memory.universe.events.UniverseEventKind
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
+import me.rerere.rikkahub.ui.pages.software.GlassTabTrack
+import me.rerere.rikkahub.ui.pages.software.LensTravel
+import me.rerere.rikkahub.ui.pages.software.MemoryDisplayMode
+import me.rerere.rikkahub.ui.pages.software.rememberLensTravel
+import me.rerere.rikkahub.ui.pages.software.universe.events.PhenomenonGlyph
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetEnv
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.focusRing
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import me.rerere.rikkahub.ui.pages.software.visual.thickSheet
+import kotlin.math.roundToInt
+
+internal val InfosetEnv.atlasMotion: Boolean
+    get() = active && !reducedMotion && !lowGpu && !thermalSevere
+
+@Composable
+internal fun Modifier.atlasAction(
+    label: String,
+    onClick: () -> Unit,
+): Modifier {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    return sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+        .focusRing(focused)
+        .setPressFeedback(source)
+        .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }
+}
+
+@Composable
+internal fun UniverseToolbar(
+    mode: MemoryDisplayMode,
+    changeMode: (MemoryDisplayMode) -> Unit,
+    focused: Boolean,
+    name: String?,
+    onOverview: () -> Unit,
+    onInfo: () -> Unit,
+    onSearch: () -> Unit,
+    searchButton: FocusRequester,
+    locating: Boolean = false,
+    chrome: @Composable BoxScope.() -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val sky = mode == MemoryDisplayMode.SKY
+    if (sky && (focused || locating)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundBack(onOverview, if (locating) "返回记忆详情" else "返回全部星系", diameter = 32.dp)
+            val label = name ?: "记忆之宇"
+            Box(
+                Modifier.weight(1f).testTag("memory.galaxy.focused.name")
+                    .then(if (name == null) Modifier else Modifier.atlasAction(label, onInfo))
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                IText(label, t.title, color = p.ink, maxLines = 2)
+            }
+            RoundSearch(
+                "搜索记忆之宇",
+                Modifier.focusRequester(searchButton).testTag("memory.universe.search"),
+                onSearch
+            )
+            if (!locating) {
+                Box(
+                    Modifier.testTag(
+                        "memory.mode.archive"
+                    ).atlasAction("本星系档案") { changeMode(MemoryDisplayMode.ARCHIVE) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(Glyph.Book, p.ink, size = 20.dp)
+                }
+            }
+            if (name != null) {
+                Box(
+                    Modifier.testTag("memory.galaxy.focused.info").atlasAction("星系信息", onInfo),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlyphIcon(Glyph.Core, p.accent, size = 21.dp)
+                }
+            }
+        }
+        return
+    }
+    AtlasOverviewBar(mode, changeMode, onSearch, Modifier.focusRequester(searchButton), chrome)
+}
+
+/** One floating switch on both surfaces. Keep host Back / Settings and Search clear of the lens. */
+@Composable
+private fun AtlasOverviewBar(
+    mode: MemoryDisplayMode,
+    changeMode: (MemoryDisplayMode) -> Unit,
+    onSearch: () -> Unit,
+    searchModifier: Modifier,
+    chrome: @Composable BoxScope.() -> Unit,
+) {
+    val p = Infoset.palette
+    val sky = mode == MemoryDisplayMode.SKY
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stacked = maxWidth < 278.dp
+        val centered = maxWidth >= 340.dp
+        val compact = Infoset.env.fontScale > 1.36f || maxWidth < 294.dp
+        Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            chrome()
+            RoundSearch(
+                if (sky) "搜索记忆之宇" else "搜索记忆",
+                searchModifier.align(Alignment.CenterEnd).padding(end = 60.dp)
+                    .testTag(if (sky) "memory.universe.search" else "memory.archive.search.open"),
+                onSearch,
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().padding(
+                start = when {
+                    stacked -> 12.dp
+                    centered -> 108.dp
+                    else -> 62.dp
+                },
+                end = if (stacked) 12.dp else 108.dp,
+                top = if (stacked) 56.dp else 4.dp,
+                bottom = 4.dp,
+            ),
+            contentAlignment = Alignment.Center,
+        ) {
+            AtlasModeTabs(mode, compact, changeMode)
+        }
+    }
+}
+
+internal val LocalAtlasBackdrop = staticCompositionLocalOf<HazeState?> { null }
+internal val LocalAtlasLens = staticCompositionLocalOf<LensTravel?> { null }
+
+@Composable
+private fun AtlasModeTabs(
+    mode: MemoryDisplayMode,
+    compact: Boolean,
+    changeMode: (MemoryDisplayMode) -> Unit,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val sky = mode == MemoryDisplayMode.SKY
+    val travel = LocalAtlasLens.current ?: rememberLensTravel(if (sky) 1 else 0, !Infoset.env.atlasMotion)
+    val shape = RoundedCornerShape(50)
+    val tabWidth = if (compact) 50.dp else 58.dp
+    GlassTabTrack(
+        count = 2,
+        travel = travel,
+        palette = p,
+        backdrop = LocalAtlasBackdrop.current,
+        modifier = Modifier.testTag("memory.mode.dock").width(tabWidth * 2 + 6.dp),
+        tag = "memory.mode.lens",
+        onRelease = {
+            val next = if (it == 0) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY
+            if (mode != next) changeMode(next)
+        },
+    ) {
+        for (tab in listOf(MemoryDisplayMode.ARCHIVE, MemoryDisplayMode.SKY)) {
+            val active = tab == mode
+            val stars = tab == MemoryDisplayMode.SKY
+            val label = if (stars) "星图" else "档案"
+            val source = remember { MutableInteractionSource() }
+            val focused by source.collectIsFocusedAsState()
+            val action = if (active) {
+                // Consume taps over the active lens without exposing a redundant switch action.
+                Modifier.pointerInput(Unit) {
+                    awaitEachGesture { awaitFirstDown().consume() }
+                }.semantics(mergeDescendants = true) {
+                    selected = true
+                    role = Role.Tab
+                }
+            } else {
+                Modifier.focusRing(focused, shape)
+                    .selectable(false, source, indication = null, role = Role.Tab) { changeMode(tab) }
+            }
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag(if (stars) "memory.mode.sky" else "memory.mode.archive")
+                    .then(action),
+                contentAlignment = Alignment.Center,
+            ) {
+                val candidate = travel.finger.floatValue
+                val lit = if (candidate.isFinite()) stars == (candidate >= .5f) else active
+                val ink = if (lit) p.ink else p.ink2
+                if (compact) {
+                    Box(Modifier.semantics { contentDescription = label }) {
+                        GlyphIcon(if (stars) Glyph.Spiral else Glyph.Book, ink, size = 19.dp)
+                    }
+                } else {
+                    IText(label, t.action, color = ink, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** The search affordance belongs to the fixed toolbar, never a lazy row. */
+@Composable
+internal fun ArchiveToolbar(
+    query: String,
+    change: (String) -> Unit,
+    count: Int,
+    axisRoot: Boolean = true,
+    review: Boolean = false,
+    onSky: (() -> Unit)? = null,
+    chrome: @Composable BoxScope.() -> Unit = {},
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val expanded = editing || query.isNotEmpty()
+    fun close() {
+        editing = false
+        change("")
+    }
+    BackHandler(enabled = expanded) { close() }
+    SearchHeader(expanded, !Infoset.env.atlasMotion) { open ->
+        if (open) {
+            SearchCapsule(
+                query, change, "搜索记忆", ::close,
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                active = editing && expanded,
+                field = Modifier.testTag("memory.archive.search"),
+                back = Modifier.testTag("memory.archive.search.close"),
+                closeLabel = "关闭搜索",
+            )
+        } else {
+            if (onSky != null && !review) {
+                AtlasOverviewBar(
+                    MemoryDisplayMode.ARCHIVE,
+                    changeMode = { onSky() },
+                    onSearch = { editing = true },
+                    searchModifier = Modifier,
+                    chrome = chrome,
+                )
+            } else {
+                Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    chrome()
+                    Row(
+                        Modifier.fillMaxWidth().padding(
+                            start = if (axisRoot) 16.dp else 62.dp,
+                            end = 12.dp,
+                        ).heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BoxWithConstraints(Modifier.weight(1f).testTag("memory.mode.archive")) {
+                            val scale = Infoset.env.fontScale
+                            val available = maxWidth
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                IText(if (review) "整理档案" else "记忆档案", t.section.copy(
+                                    fontSize = if (available >= 103.dp * scale) 23.sp else 17.sp,
+                                ), color = p.ink, maxLines = 2)
+                                if (available >= 205.dp * scale) {
+                                    IText(
+                                        if (review) "Review" else "Archive",
+                                        t.script.copy(fontSize = 20.sp, lineHeight = 25.sp),
+                                        color = p.accent,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (available >= 266.dp * scale && !review) {
+                                    IText("$count 条", t.label, color = p.ink2, maxLines = 1)
+                                }
+                            }
+                        }
+                        RoundSearch("搜索记忆", Modifier.testTag("memory.archive.search.open")) { editing = true }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun UniverseSearchOverlay(
+    query: String,
+    results: List<UniverseSearchResult>,
+    onClose: (() -> Unit)? = null,
+    onQueryChange: ((String) -> Unit)? = null,
+    onSelect: (UniverseSearchResult) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    Column(
+        modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("memory.universe.search.panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Standalone sky panels own their field. In the full atlas the toolbar owns it.
+        if (onClose != null && onQueryChange != null) {
+            SearchCapsule(
+                query,
+                onQueryChange,
+                "搜索记忆之宇",
+                onClose,
+                field = Modifier.testTag("memory.universe.search.input"),
+                closeLabel = "关闭",
+            )
+        }
+        if (query.isNotBlank()) {
+            FadingColumn(
+                Modifier.fillMaxWidth().heightIn(max = 360.dp)
+                    .thickSheet(RoundedCornerShape(15.dp), p, elevation = 5.dp),
+            ) {
+                if (results.isEmpty()) {
+                    item { IText("没有匹配的星系或记忆", t.label, Modifier.padding(16.dp), color = p.ink2) }
+                }
+                items(results, key = { it.kind.name + ":" + it.id }) { result ->
+                    val galaxy = result.kind == UniverseSearchKind.GALAXY
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .atlasAction(if (galaxy) "定位星系" else "定位记忆") { onSelect(result) }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        CatalogueMark(p.accent, chapter = galaxy, modifier = Modifier.padding(top = 1.dp))
+                        Column(Modifier.weight(1f)) {
+                            IText(result.title, t.title, color = p.ink, maxLines = 2)
+                            result.subtitle?.takeIf(String::isNotBlank)?.let {
+                                IText(it, t.bodySmall, color = p.ink2, maxLines = 3)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ObservationReadout(
+    scene: Scene,
+    hidden: Int,
+    drifting: Int,
+    review: Int,
+    recent: Int,
+    jankMessage: String?,
+    onReview: () -> Unit,
+    onRecent: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val footer = if (scene.mode == UniverseSceneMode.OVERVIEW) {
+        "${scene.galaxyIds.size} 个星系  ·  漂流 $drifting"
+    } else {
+        val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
+        if (count == 0) "这个星系还没有记忆" else "$count 颗记忆"
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            IText(
+                footer,
+                t.mono,
+                Modifier.weight(1f).testTag("memory.universe.footer").semantics {
+                    if (hidden > 0 && scene.mode == UniverseSceneMode.OVERVIEW) {
+                        contentDescription = "$footer。可用搜索查找星系"
+                    }
+                },
+                color = p.ink2,
+            )
+            if (review > 0) {
+                Row(
+                    Modifier.testTag("memory.universe.review.count").atlasAction("待整理星系 $review 个", onReview),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    GlyphIcon(Glyph.Book, p.accent, size = 18.dp)
+                    IText(review.toString(), t.mono, color = p.accent)
+                }
+            }
+            if (recent > 0) {
+                Row(
+                    Modifier.testTag("memory.phenomena.recent").atlasAction("最近天象 $recent 条", onRecent),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    PhenomenonGlyph(UniverseEventKind.COMET)
+                    IText(recent.toString(), t.mono, color = p.ink)
+                }
+            }
+        }
+        if (jankMessage != null) IText(jankMessage, t.label, Modifier.fillMaxWidth(), color = p.ink2)
+    }
+}

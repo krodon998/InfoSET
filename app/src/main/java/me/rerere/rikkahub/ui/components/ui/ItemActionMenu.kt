@@ -1,9 +1,9 @@
 package me.rerere.rikkahub.ui.components.ui
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -20,9 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 
 /**
  * 列表 item 的次要操作（复制、导出、重命名、删除等）。
@@ -46,7 +48,12 @@ fun ItemActionMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box(modifier = modifier) {
-        IconButton(onClick = { expanded = true }) {
+        val touch = remember { MutableInteractionSource() }
+        IconButton(
+            onClick = { expanded = true },
+            interactionSource = touch,
+            modifier = Modifier.setPressFeedback(touch)
+        ) {
             Icon(
                 imageVector = HugeIcons.MoreVertical,
                 contentDescription = stringResource(R.string.more_options),
@@ -54,7 +61,17 @@ fun ItemActionMenu(
         }
         DropdownMenu(
             expanded = expanded,
-            border = if (LocalSoftwareSurface.current) BorderStroke(.75.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+            shape = RoundedCornerShape(22.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 8.dp,
+            border = if (LocalSoftwareSurface.current) {
+                BorderStroke(
+                    .75.dp,
+                    MaterialTheme.colorScheme.outlineVariant
+                )
+            } else {
+                null
+            },
             onDismissRequest = { expanded = false },
         ) {
             actions.forEach { action ->

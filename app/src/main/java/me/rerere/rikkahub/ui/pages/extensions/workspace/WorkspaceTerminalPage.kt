@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -58,6 +57,7 @@ import com.termux.view.TerminalView
 import kotlinx.coroutines.flow.flowOf
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
 import org.koin.androidx.compose.koinViewModel
@@ -102,7 +102,7 @@ fun WorkspaceTerminalPage(id: String) {
 
         val pendingCloseTab = terminalState.tabs.firstOrNull { it.id == pendingCloseTabId }
         if (pendingCloseTab != null) {
-            AlertDialog(
+            SoftwareAlertDialog(
                 onDismissRequest = { pendingCloseTabId = null },
                 title = {
                     Text(
@@ -207,8 +207,11 @@ private fun WorkspaceTerminalContent(
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .then(
-                                                    if (isSelected) Modifier.basicMarquee(iterations = Int.MAX_VALUE)
-                                                    else Modifier,
+                                                    if (isSelected) {
+                                                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                                    } else {
+                                                        Modifier
+                                                    },
                                                 ),
                                             maxLines = 1,
                                             softWrap = false,

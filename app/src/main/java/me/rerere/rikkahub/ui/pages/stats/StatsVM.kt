@@ -3,12 +3,14 @@ package me.rerere.rikkahub.ui.pages.stats
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.ai.UsageSource
+import androidx.sqlite.db.SimpleSQLiteQuery
+import me.rerere.rikkahub.data.db.dao.CHAT_ACTIVITY_CLOCKS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.db.dao.ConversationDAO
@@ -28,8 +30,8 @@ data class AppStats(
     val isLoading: Boolean = true,
     val totalConversations: Int = 0,
     val totalMessages: Int = 0,
-    // 热力图：每天的对话请求次数
-    val requestsPerDay: Map<LocalDate, Int> = emptyMap(),
+    // 按原消息日期统计聊天活跃度
+    val messagesPerDay: Map<LocalDate, Int> = emptyMap(),
     val launchCount: Int = 0,
 )
 
@@ -97,35 +99,16 @@ class StatsVM(
     }
 
     private suspend fun loadStats() {
-        delay(50)
-
-        val today = LocalDate.now()
-
-        // 热力图起始日期（52 周前的周日）
-        val startDate = today
-            .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-            .minusWeeks(52)
-        val since = startDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-
-        // 按对话请求数统计活跃度，走 usage_record 的 created_at 索引，不用解析消息 JSON；
-        // 多步工具调用和重试会多算几次，热力图按四分位分档，只看相对活跃程度
-        val requestsPerDay = usageRecordDAO.getRequestCountPerDay(UsageSource.CHAT.name, since)
-            .mapNotNull { entry ->
-                runCatching { LocalDate.parse(entry.day) to entry.count }.getOrNull()
-            }
-            .toMap()
-
-        val totalConversations = conversationDAO.countAll()
-        val totalMessages = messageNodeDAO.countAll()
         val launchCount = settingsStore.launchCountFlow.first()
-
-        _stats.value = AppStats(
-            isLoading = false,
-            totalConversations = totalConversations,
-            totalMessages = totalMessages,
-            requestsPerDay = requestsPerDay,
-            launchCount = launchCount,
-        )
+        messageNodeDAO.observeActivityClocks(SimpleSQLiteQuery(CHAT_ACTIVITY_CLOCKS)).collect { clocks ->
+            val days = withContext(Dispatchers.Default) {
+                val today = LocalDate.now()
+                val start = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY)).minusWeeks(52)
+                val zone = ZoneId.systemDefault()
+                clocks.asSequence().mapNotNull { it.day(zone) }.filter { it in start..today }.groupingBy { it }.eachCount()
+            }
+            _stats.value = AppStats(false, conversationDAO.countAll(), clocks.size, days, launchCount)
+        }
     }
 
     private fun loadUsage(range: UsageRange) {

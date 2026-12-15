@@ -68,6 +68,29 @@ class ConversationSessionManager(
         }
     }
 
+    /** Match the lock order used for two-window relocation. Always release a partial acquisition. */
+    internal suspend fun <T> withClosedArchiveWindows(ids: Set<Uuid>, block: suspend () -> T): T {
+        val locked = mutableListOf<ConversationSession>()
+        try {
+            for (id in ids.sortedBy { it.toString() }) {
+                val session = acquire(id)
+                try {
+                    session.lockUnloadedArchive()
+                } catch (failure: Throwable) {
+                    session.release()
+                    throw failure
+                }
+                locked.add(session)
+            }
+            return block()
+        } finally {
+            for (session in locked.asReversed()) {
+                session.unlockArchive()
+                session.release()
+            }
+        }
+    }
+
     fun launchWithSession(
         conversationId: Uuid,
         block: suspend (ConversationSession) -> Unit,

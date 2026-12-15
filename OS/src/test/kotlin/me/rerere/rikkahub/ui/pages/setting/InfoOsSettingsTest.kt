@@ -7,6 +7,10 @@ import me.rerere.rikkahub.data.datastore.FolderGrid
 import me.rerere.rikkahub.data.datastore.HomeGrid
 import me.rerere.rikkahub.data.datastore.InfoOsSettings
 import me.rerere.rikkahub.data.datastore.InfoOsDesktopFolder
+import me.rerere.rikkahub.data.datastore.InfoSetMode
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.withModeEnabled
+import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.datastore.NewAppPlacement
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.ui.theme.isWithinDarkSchedule
@@ -34,6 +38,23 @@ class InfoOsSettingsTest {
         assertEquals(NewAppPlacement.HOME_AND_DRAWER, settings.newAppPlacement)
         assertFalse(settings.dockVisible)
         assertEquals(DockMaterial.LIQUID_GLASS, settings.dockMaterial)
+    }
+
+    @Test
+    fun modeSwitchDefaultsToAllAndNeverAllowsZeroModes() {
+        val defaults = InfoOsSettings()
+        assertEquals(InfoSetMode.entries.toSet(), defaults.effectiveModes())
+
+        val withoutOs = defaults.withModeEnabled(InfoSetMode.OS, false)
+        assertEquals(setOf(InfoSetMode.SOFTWARE, InfoSetMode.GAME), withoutOs.effectiveModes())
+
+        val gameOnly = withoutOs.withModeEnabled(InfoSetMode.SOFTWARE, false)
+        assertEquals(setOf(InfoSetMode.GAME), gameOnly.effectiveModes())
+        assertEquals(gameOnly, gameOnly.withModeEnabled(InfoSetMode.GAME, false))
+
+        val directOs = defaults.copy(opening = defaults.opening.copy(directMode = OpeningDestination.OS))
+            .withModeEnabled(InfoSetMode.OS, false)
+        assertEquals(OpeningDestination.SOFTWARE, directOs.opening.directMode)
     }
 
     @Test

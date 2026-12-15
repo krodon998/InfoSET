@@ -43,6 +43,12 @@ interface MemoryGalaxyDAO {
     )
     suspend fun findByName(memoryId: String, name: String): MemoryGalaxyEntity?
 
+    @Query("SELECT * FROM memory_galaxy WHERE memory_id = :memoryId AND seed_key = :seedKey LIMIT 1")
+    suspend fun findBySeedKey(memoryId: String, seedKey: String): MemoryGalaxyEntity?
+
+    @Query("SELECT * FROM memory_galaxy WHERE memory_id = :memoryId ORDER BY created_at, id")
+    suspend fun getGalaxies(memoryId: String): List<MemoryGalaxyEntity>
+
     @Query(
         "SELECT * FROM memory_galaxy_membership WHERE galaxy_id = :galaxyId " +
             "ORDER BY created_at, atom_id"
@@ -55,8 +61,47 @@ interface MemoryGalaxyDAO {
     )
     suspend fun getMembershipsForAtom(atomId: String): List<MemoryGalaxyMembershipEntity>
 
+    @Insert
+    suspend fun insertGalaxy(galaxy: MemoryGalaxyEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGalaxyIfAbsent(galaxy: MemoryGalaxyEntity): Long
+
     @Upsert
     suspend fun upsertGalaxy(galaxy: MemoryGalaxyEntity)
+
+    @Query(
+        "UPDATE memory_galaxy SET name = :name, description = :description, color_key = :colorKey, " +
+            "created_by_actor_id = :createdByActorId, created_at = :createdAt, origin = :origin, " +
+            "status = :status, redirect_to_id = :redirectToId, archived_at = :archivedAt, " +
+            "lock_level = :lockLevel, locked_by_actor_id = :lockedByActorId, locked_at = :lockedAt, " +
+            "manual_hold_until = :manualHoldUntil, form_hint = :formHint, updated_at = :updatedAt, " +
+            "revision = :revision WHERE id = :id AND memory_id = :memoryId AND revision = :expectedRevision"
+    )
+    suspend fun updateGalaxyIfRevision(
+        id: String,
+        memoryId: String,
+        expectedRevision: Int,
+        name: String,
+        description: String?,
+        colorKey: String?,
+        createdByActorId: String,
+        createdAt: Long,
+        origin: String,
+        status: String,
+        redirectToId: String?,
+        archivedAt: Long?,
+        lockLevel: String,
+        lockedByActorId: String?,
+        lockedAt: Long?,
+        manualHoldUntil: Long?,
+        formHint: String?,
+        updatedAt: Long,
+        revision: Int,
+    ): Int
+
+    @Upsert
+    suspend fun upsertMembership(membership: MemoryGalaxyMembershipEntity)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMembership(membership: MemoryGalaxyMembershipEntity): Long

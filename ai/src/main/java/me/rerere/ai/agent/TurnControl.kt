@@ -1,0 +1,86 @@
+package me.rerere.ai.agent
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import java.util.UUID
+
+enum class TurnPhase {
+    STREAMING_TEXT, BUILDING_TOOL_CALL, AWAITING_APPROVAL, TOOL_IN_FLIGHT,
+    APPLYING_RESULT, COMPLETED, INTERRUPTED
+}
+
+// Only these labels may leave an interrupted generation. Never retain tool output in TurnControl.
+internal enum class ToolReceipt(val label: String) {
+    COMMITTED("已提交"), FAILED("工具报告失败"), SUCCEEDED("工具报告成功"),
+    PRIVATE("私密工具已返回，请核对"), UNKNOWN("结果已返回，请核对");
+
+    companion object {
+        fun fromOutput(text: String?): ToolReceipt {
+            if (text == null || !text.trimStart().startsWith('{')) return UNKNOWN
+            val response = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+                ?: return UNKNOWN
+            return when {
+                response["committed"] == JsonPrimitive(true) -> COMMITTED
+                response["ok"] == JsonPrimitive(false) -> FAILED
+                response["error"]?.let { it != JsonNull && it != JsonPrimitive(false) } == true -> FAILED
+                response["ok"] == JsonPrimitive(true) -> SUCCEEDED
+                else -> UNKNOWN
+            }
+        }
+    }
+}
+
+/** A generation owns its publication and dispatch rights. Neither survives interruption. */
+class TurnControl(val turnId: String, private val onLate: (String, String) -> Unit = { _, _ -> }) {
+    val generationId = UUID.randomUUID().toString()
+    @Volatile var phase = TurnPhase.STREAMING_TEXT
+        private set
+    @Volatile var interruption: String? = null
+        private set
+
+    private var pendingReceipt: ToolReceipt? = null
+
+    @Synchronized fun requireOpen() {
+        if (phase == TurnPhase.INTERRUPTED || phase == TurnPhase.COMPLETED)
+            throw CancellationException("Closed generation")
+    }
+
+    @Synchronized fun enter(next: TurnPhase) {
+        requireOpen()
+        pendingReceipt = null
+        phase = next
+    }
+
+    // Interruption can win before the SDK returns or between its return and message publication.
+    // In both cases publish the same redacted receipt once and keep the generation closed.
+    internal fun applyResult(receipt: ToolReceipt) {
+        synchronized(this) {
+            if (phase != TurnPhase.INTERRUPTED) {
+                enter(TurnPhase.APPLYING_RESULT)
+                pendingReceipt = receipt
+                return
+            }
+        }
+        onLate(generationId, receipt.label)
+        throw CancellationException("Closed generation")
+    }
+
+    fun interrupt(): String? {
+        val receipt = synchronized(this) {
+            if (phase == TurnPhase.COMPLETED || phase == TurnPhase.INTERRUPTED) return interruption
+            interruption = when (phase) {
+                TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL -> "interrupted_before_dispatch"
+                TurnPhase.TOOL_IN_FLIGHT -> "cancel_requested"
+                TurnPhase.APPLYING_RESULT -> if (pendingReceipt == ToolReceipt.COMMITTED) "submitted" else "interrupted"
+                else -> "interrupted"
+            }
+            phase = TurnPhase.INTERRUPTED
+            pendingReceipt.also { pendingReceipt = null }
+        }
+        if (receipt != null) onLate(generationId, receipt.label)
+        return interruption
+    }
+}

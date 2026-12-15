@@ -1,42 +1,54 @@
 package me.rerere.ai.agent
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.VAULT_UNAVAILABLE
-import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.VaultWriteError
+import me.rerere.ai.core.checkedReceipt
+import me.rerere.ai.core.checkedWriteError
+import me.rerere.ai.core.hasValidAppendArguments
+import me.rerere.ai.core.discardUnfinishedTools
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.core.isVaultAppend
 import me.rerere.ai.core.protectVaultToolProtocol
 import me.rerere.ai.core.sum
-import me.rerere.ai.core.ToolUnavailableException
+import me.rerere.ai.core.transientVaultSearchOutput
+import me.rerere.ai.core.withWriteId
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
-import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.StreamChunk
+import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.util.json
+import java.util.UUID
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
-import java.util.UUID
 
 // 输出为空的工具会被当成没执行过，之后每一步都会再执行一次，所以换成占位文本
 private const val EMPTY_TOOL_OUTPUT = "(no output)"
 
 private class StreamChunkHandlingException(override val cause: Throwable) : RuntimeException(cause)
 private class ProviderRequestException(override val cause: Throwable) : RuntimeException(cause)
+private class EmptyProviderResponseException(provider: String, model: String) :
+    RuntimeException("Provider $provider / model $model returned no visible answer content or tool call")
 
 internal class AgentLoop(
     private val request: AgentRequest,
@@ -48,8 +60,12 @@ internal class AgentLoop(
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
 
+    // Search refs live only in this AgentLoop and are injected after context compilation.
+    // Never place them in the durable message, Inspector, preview, or runtime checkpoint.
+    private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
+
     init {
-        val messages = request.messages.map { it.protectVaultToolProtocol() }
+        val messages = request.messages.map { it.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools() }
         val last = messages.lastOrNull()
         if (last?.role == MessageRole.ASSISTANT) {
             history = messages.dropLast(1)
@@ -60,15 +76,20 @@ internal class AgentLoop(
         }
     }
 
+    private var repeatedAppend = false
+
     suspend fun run() {
         var steps = 0
         while (true) {
+            currentCoroutineContext().ensureActive()
+            request.control?.requireOpen()
             val current = message
             var toolsExecuted = false
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
                 executeTools()
+                if (repeatedAppend) return finish(AgentFinishReason.Completed)
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -76,6 +97,8 @@ internal class AgentLoop(
             if (steps == request.maxSteps) return finish(AgentFinishReason.StepLimitReached)
             // 只在刚执行完工具时问：接着一条已经执行完的消息继续时不问，否则暂停之后再运行又会立刻暂停
             if (toolsExecuted && hooks.shouldPause(checkNotNull(message))) return finish(AgentFinishReason.Paused)
+            currentCoroutineContext().ensureActive()
+            request.control?.enter(TurnPhase.STREAMING_TEXT)
             generateStep()
             steps++
         }
@@ -109,6 +132,23 @@ internal class AgentLoop(
         while (true) {
             val step = hooks.prepareStep(if (current == null) history else history + current)
             val params = if (step.toolSelectionApplied) step.params else step.params.copy(tools = request.tools)
+            val providerMessages = if (transientVaultResults.isEmpty()) {
+                step.messages
+            } else {
+                step.messages.map { item ->
+                    if (item.id != current?.id) {
+                        item
+                    } else {
+                        item.copy(parts = item.parts.map { part ->
+                            if (part is UIMessagePart.Tool && part.isExecuted) {
+                                transientVaultResults[part.toolCallId]?.let { part.copy(output = it) } ?: part
+                            } else {
+                                part
+                            }
+                        })
+                    }
+                }
+            }
             val provider = step.provider ?: request.provider
             val providerSetting = step.providerSetting ?: request.providerSetting
             val base = seed.copy(
@@ -122,7 +162,7 @@ internal class AgentLoop(
             val generated = try {
                 if (request.stream) {
                     stream(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -131,7 +171,7 @@ internal class AgentLoop(
                     )
                 } else {
                     generate(
-                        step.messages,
+                        providerMessages,
                         params,
                         base,
                         provider,
@@ -146,10 +186,22 @@ internal class AgentLoop(
                 if (hooks.onStepRequestFailed(e.cause)) continue
                 throw e.cause
             }
+            if (!generated.hasVisibleProviderOutputFrom(base.parts.size)) {
+                // HTTP/stream completion without any answer is still a failed model attempt. Roll back
+                // the preview and let Runtime try the next authorized candidate at the same boundary.
+                events.emit(AgentEvent.MessageUpdated(base.copy(parts = seed.parts)))
+                val empty = EmptyProviderResponseException(
+                    provider = providerSetting.name,
+                    model = params.model.displayName.ifBlank { params.model.modelId },
+                )
+                if (hooks.onStepRequestFailed(empty)) continue
+                throw empty
+            }
             hooks.onStepRequestSucceeded()
+            transientVaultResults.clear()
             update(
                 hooks.finishStep(
-                    generated.protectVaultToolProtocol(),
+                    generated.discardUnfinishedTools().protectVaultToolProtocol(),
                     newPartsFrom = base.parts.size,
                 ).copy(finishedAt = now())
             )
@@ -183,7 +235,7 @@ internal class AgentLoop(
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 // 每次重试都从本步开始时的消息重新合并，不会把重试的响应接在已经展示的半截回复后面；
                 // 各次尝试共用同一个消息 id，调用方直接覆盖即可。
-                val handler = StreamChunkHandler(params.model)
+                val handler = StreamChunkHandler(params.model, request.authoredMessageBreakLimit)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
                 var finish: StreamChunk.Finish? = null
@@ -193,6 +245,8 @@ internal class AgentLoop(
                         if (chunk is StreamChunk.Finish) finish = chunk
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
+                        if (attempt.parts.drop(base.parts.size).any { it is UIMessagePart.Tool })
+                            request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
                         preview(
                             attempt.withStepStats(base, mark.elapsedNow(), params.model.effectivePricing()),
                             newPartsFrom = base.parts.size,
@@ -204,7 +258,8 @@ internal class AgentLoop(
                         throw StreamChunkHandlingException(e)
                     }
                 }
-                attempt
+                currentCoroutineContext().ensureActive()
+                attempt.discardUnfinishedTools(if (finish == null) base.parts.size else Int.MAX_VALUE)
                     .withModelCallEvidence(
                         params = params,
                         providerSetting = providerSetting,
@@ -272,18 +327,53 @@ internal class AgentLoop(
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
     private suspend fun executeTools() {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
-        for (tool in tools) {
+        for (pending in tools) {
+            currentCoroutineContext().ensureActive()
+            request.control?.requireOpen()
+            val tool = pending.withWriteId(checkNotNull(message).id.toString())
+            val prior = if (tool.isVaultAppend()) {
+                checkNotNull(message).getTools().firstOrNull {
+                    it.isVaultAppend() && it.isExecuted &&
+                        (it.output.singleOrNull() as? UIMessagePart.Text)?.text != "已写入"
+                }
+            } else {
+                null
+            }
+            if (prior != null) {
+                // A model may try a second call even after an explicit failure. Never send it again.
+                repeatedAppend = true
+                val result = (prior.output.singleOrNull() as? UIMessagePart.Text)?.text
+                val code = checkedWriteError(result) ?: VaultWriteError.REQUEST_CONFLICT
+                updateTool(tool.toolCallId) { it.copy(output = listOf(UIMessagePart.Text(code.json()))) }
+                continue
+            }
             val definition = findTool(tool.toolName)
             val runs = tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved
-            val toolKey = definition?.runtimeKey ?: tool.toolName
-            val autoRetryAllowed = definition?.safeToRetryAfterUnavailable == true &&
-                runCatching { definition.needsApproval(tool.inputAsJson()) }.getOrDefault(true).not()
+            val policy = definition?.executionPolicyFor(tool.inputAsJson())
+            val toolKey = policy?.runtimeKey ?: tool.toolName
+            val autoRetryAllowed = policy?.autoRetryAllowed == true
             if (runs) {
+                request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
                 hooks.onToolExecutionStarted(tool.toolName, toolKey, autoRetryAllowed)
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
-                execute(tool)
+                awaitToolResult {
+                    currentCoroutineContext().ensureActive()
+                    if (runs) request.control?.enter(TurnPhase.TOOL_IN_FLIGHT)
+                    currentCoroutineContext().ensureActive()
+                    val result = execute(tool)
+                    if (runs) request.control?.let { control ->
+                        val raw = (result.singleOrNull() as? UIMessagePart.Text)?.text
+                        val receipt = when {
+                            tool.isVaultAppend() && checkedReceipt(raw) != null -> ToolReceipt.COMMITTED
+                            tool.isProtectedVaultInvocation() -> ToolReceipt.PRIVATE
+                            else -> ToolReceipt.fromOutput(raw)
+                        }
+                        control.applyResult(receipt)
+                    }
+                    result
+                }
             } catch (e: ToolUnavailableException) {
                 if (!e.autoRetryAllowed) {
                     updateTool(tool.toolCallId) {
@@ -296,9 +386,21 @@ internal class AgentLoop(
                 }
                 throw e
             }
+            currentCoroutineContext().ensureActive()
+            if (runs) {
+                if (tool.isVaultAppend()) {
+                    checkedReceipt((output.singleOrNull() as? UIMessagePart.Text)?.text)?.let {
+                        transientVaultResults[tool.toolCallId] = listOf(UIMessagePart.Text(it))
+                    }
+                }
+                tool.transientVaultSearchOutput(output)?.let {
+                    transientVaultResults[tool.toolCallId] = it
+                }
+            }
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
+            request.control?.requireOpen()
             if (runs) hooks.onToolExecutionCommitted(checkNotNull(message), tool.toolName, toolKey)
         }
     }
@@ -315,9 +417,12 @@ internal class AgentLoop(
     }
 
     private suspend fun execute(tool: UIMessagePart.Tool): List<UIMessagePart> {
-        if (isPrivateVaultTool(tool.toolName) && (tool.input == "null" ||
+        if (tool.isProtectedVaultInvocation() && (tool.input == "null" ||
                 tool.approvalState is ToolApprovalState.Denied || tool.approvalState is ToolApprovalState.Answered)) {
             return listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        }
+        if (tool.isVaultAppend() && !tool.hasValidAppendArguments()) {
+            return listOf(UIMessagePart.Text(VaultWriteError.INVALID_ARGUMENT.json()))
         }
         return when (val state = tool.approvalState) {
             is ToolApprovalState.Denied -> errorOutput(
@@ -334,37 +439,54 @@ internal class AgentLoop(
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
         val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
+        require(args is kotlinx.serialization.json.JsonObject) { "Invalid tool arguments" }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: ToolUnavailableException) {
+        if (tool.isProtectedVaultInvocation()) {
+            throw ToolUnavailableException(tool.toolName, VAULT_UNAVAILABLE, autoRetryAllowed = false)
+        }
         val definition = findTool(tool.toolName)
-        val requiresFreshApproval = definition?.needsApproval?.invoke(tool.inputAsJson()) == true ||
-            definition?.safeToRetryAfterUnavailable != true
+        val policy = definition?.executionPolicyFor(tool.inputAsJson())
         throw ToolUnavailableException(
-            toolKey = e.toolKey.ifBlank { tool.toolName },
+            toolKey = e.toolKey.ifBlank { policy?.runtimeKey ?: tool.toolName },
             safeReason = e.safeReason,
-            autoRetryAllowed = !requiresFreshApproval,
+            autoRetryAllowed = policy?.autoRetryAllowed == true,
         )
     } catch (e: Throwable) {
-        if (isPrivateVaultTool(tool.toolName)) listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
-        else errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+        if (tool.isProtectedVaultInvocation()) {
+            listOf(UIMessagePart.Text(VAULT_UNAVAILABLE))
+        } else {
+            errorOutput("[${e.javaClass.name}] ${e.message}\n${e.stackTraceToString()}")
+        }
     }
 
     private fun findTool(name: String) = request.tools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
-        val safe = updated.protectVaultToolProtocol()
+        currentCoroutineContext().ensureActive()
+        request.control?.requireOpen()
+        val safe = updated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools()
         message = safe
         events.emit(AgentEvent.MessageUpdated(safe))
     }
 
     // 生成中途的内容只发给调用方，这一步结束前循环内部一直基于原始内容合并
     private suspend fun preview(generating: UIMessage, newPartsFrom: Int) {
-        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating.protectVaultToolProtocol(), newPartsFrom)))
+        request.control?.requireOpen()
+        val safe = generating.copy(parts = generating.parts.filterIndexed { index, part ->
+            index < newPartsFrom || part !is UIMessagePart.Tool
+        })
+        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(safe.protectVaultToolProtocol(), newPartsFrom)))
     }
 
     private suspend fun finish(reason: AgentFinishReason) {
+        when (reason) {
+            is AgentFinishReason.AwaitingApproval -> request.control?.enter(TurnPhase.AWAITING_APPROVAL)
+            AgentFinishReason.Paused -> Unit
+            else -> request.control?.enter(TurnPhase.COMPLETED)
+        }
         events.emit(AgentEvent.Finished(checkNotNull(message), reason))
     }
 }
@@ -429,3 +551,22 @@ private fun UIMessage.withModelCallEvidence(
 }
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+
+private fun UIMessage.hasVisibleProviderOutputFrom(startIndex: Int): Boolean =
+    parts.drop(startIndex).any { part ->
+        when (part) {
+            is UIMessagePart.Text -> part.text.isNotBlank()
+            is UIMessagePart.Image -> part.url.isNotBlank()
+            is UIMessagePart.Video -> part.url.isNotBlank()
+            is UIMessagePart.Audio -> part.url.isNotBlank()
+            is UIMessagePart.Document -> part.url.isNotBlank()
+            is UIMessagePart.Reasoning -> false
+            is UIMessagePart.Notice -> false
+            is UIMessagePart.Tool,
+            is UIMessagePart.ServerTool,
+            is UIMessagePart.ToolCall,
+            is UIMessagePart.ToolResult,
+            UIMessagePart.Search,
+            -> true
+        }
+    }

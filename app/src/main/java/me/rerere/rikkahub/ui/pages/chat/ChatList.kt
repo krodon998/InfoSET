@@ -1,10 +1,12 @@
 package me.rerere.rikkahub.ui.pages.chat
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
+import me.rerere.rikkahub.ui.components.message.ReplySeed
+import me.rerere.rikkahub.ui.components.message.branchBubbleFill
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +43,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -50,20 +53,20 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.zIndex
+import androidx.paging.compose.LazyPagingItems
+import androidx.paging.compose.itemKey
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
-import kotlin.math.roundToInt
-import me.rerere.ai.ui.UIMessagePart
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
@@ -72,14 +75,20 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.ui.components.ai.ContextOrbit
+import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
-import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
+import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.ListSelectableItem
+import kotlin.math.roundToInt
+import kotlin.uuid.Uuid
 
 private const val TAG = "ChatList"
 private const val LoadingIndicatorKey = "LoadingIndicator"
@@ -87,6 +96,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
 fun ChatList(
+    archive: LazyPagingItems<MessageNode>? = null,
     innerPadding: PaddingValues,
     conversation: Conversation,
     assistant: Assistant,
@@ -108,8 +118,10 @@ fun ChatList(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onForkMessage: (UIMessage, Uuid?) -> Unit = { _, _ -> },
     onDelete: (UIMessage) -> Unit = {},
+    onHideSelected: (List<UIMessage>) -> Unit = {},
     onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
+    onBubbleVisibility: (Uuid, Uuid, String, Boolean) -> Unit = { _, _, _, _ -> },
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
     onUpdateMessage: (MessageNode) -> Unit = {},
@@ -120,10 +132,21 @@ fun ChatList(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineEdit: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit = { _, _, _ -> },
+    onTimelineDelete: (Uuid, UIMessage) -> Unit = { _, _ -> },
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit = {},
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)? = null,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)? = null,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
+    restoreHistory: Boolean = false,
 ) {
     ChatListNormal(
+        restoreHistory = restoreHistory,
+        archive = archive,
         assistant = assistant,
         innerPadding = innerPadding,
         conversation = conversation,
@@ -143,8 +166,10 @@ fun ChatList(
         onCorrectText = onCorrectText,
         onForkMessage = onForkMessage,
         onDelete = onDelete,
+        onHideSelected = onHideSelected,
         onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
+        onBubbleVisibility = onBubbleVisibility,
         onReply = onReply,
         onOpenReplyReference = onOpenReplyReference,
         onUpdateMessage = onUpdateMessage,
@@ -155,6 +180,14 @@ fun ChatList(
         onToolAnswer = onToolAnswer,
         onToggleFavorite = onToggleFavorite,
         onToggleReaction = onToggleReaction,
+        onTimelineRegenerate = onTimelineRegenerate,
+        onTimelineEdit = onTimelineEdit,
+        onTimelineFork = onTimelineFork,
+        onTimelineDelete = onTimelineDelete,
+        onTimelineHideSelected = onTimelineHideSelected,
+        onTimelineDeleteSelected = onTimelineDeleteSelected,
+        onTimelineToggleFavorite = onTimelineToggleFavorite,
+        onTimelineToggleReaction = onTimelineToggleReaction,
         onTapAssistant = onTapAssistant,
         onConversationSystemPromptChange = onConversationSystemPromptChange,
         selectionState = selectionState,
@@ -183,6 +216,8 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
 
 @Composable
 private fun ChatListNormal(
+    restoreHistory: Boolean,
+    archive: LazyPagingItems<MessageNode>?,
     assistant: Assistant,
     innerPadding: PaddingValues,
     conversation: Conversation,
@@ -202,8 +237,10 @@ private fun ChatListNormal(
     onCorrectText: (suspend (Uuid, Int, UIMessagePart.Text, String) -> Boolean)?,
     onForkMessage: (UIMessage, Uuid?) -> Unit,
     onDelete: (UIMessage) -> Unit,
+    onHideSelected: (List<UIMessage>) -> Unit,
     onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
+    onBubbleVisibility: (Uuid, Uuid, String, Boolean) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onUpdateMessage: (MessageNode) -> Unit,
@@ -214,6 +251,14 @@ private fun ChatListNormal(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
     onToggleReaction: ((MessageNode, Uuid?, Int?, String) -> Unit)? = null,
+    onTimelineRegenerate: (Uuid, UIMessage) -> Unit,
+    onTimelineEdit: (Uuid, UIMessage) -> Unit,
+    onTimelineFork: (Uuid, UIMessage, Uuid?) -> Unit,
+    onTimelineDelete: (Uuid, UIMessage) -> Unit,
+    onTimelineHideSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
+    onTimelineDeleteSelected: (Map<Uuid, List<UIMessage>>) -> Unit,
+    onTimelineToggleFavorite: ((Uuid, MessageNode) -> Unit)?,
+    onTimelineToggleReaction: ((Uuid, MessageNode, Uuid?, Int?, String) -> Unit)?,
     onTapAssistant: (() -> Unit)? = null,
     onConversationSystemPromptChange: ((String?) -> Unit)? = null,
     selectionState: ChatSelectionState,
@@ -222,7 +267,6 @@ private fun ChatListNormal(
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
     var isRecentScroll by remember { mutableStateOf(false) }
-    val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -237,7 +281,9 @@ private fun ChatListNormal(
                     settings.displaySetting.volumeKeyScrollRatio
                 scope.launch { state.scrollBy(if (isVolumeUp) -scrollAmount else scrollAmount) }
                 true
-            } else false
+            } else {
+                false
+            }
         }
         activity?.volumeKeyListeners?.add(listener)
         onDispose {
@@ -260,7 +306,6 @@ private fun ChatListNormal(
     val selectedItems = selectionState.selectedItems
     var showExportSheet by remember { mutableStateOf(false) }
 
-
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
 
@@ -269,24 +314,75 @@ private fun ChatListNormal(
             .flatMap { it.models }
             .associateBy { it.id }
     }
-    val lastMessageIndex = conversation.messageNodes.lastIndex
-    // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
-    val needsSetup = remember(settings.init, settings.providers, settings.chatModelId, settings.assistants, conversation.assistantId, conversation.config) {
-        !settings.init && settings.getChatModelOf(conversation) == null
+    fun precedingGap(previous: MessageRole?, current: MessageRole) = when {
+        previous == null -> 0.dp
+        previous == current -> ChatBubbleGap
+        else -> ChatSpeakerGap
     }
+    val lastMessageIndex = conversation.messageNodes.lastIndex
+    val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
+    val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
+    val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
+    // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
+    val needsSetup =
+        remember(
+            settings.init,
+            settings.providers,
+            settings.chatModelId,
+            settings.assistants,
+            conversation.assistantId,
+            conversation.config
+        ) {
+            !settings.init && settings.getChatModelOf(conversation) == null
+        }
 
     Box(
         modifier = Modifier
             .fillMaxSize(),
     ) {
+        // If the user interrupts follow mode, stay with the reading position until they
+        // return to the tail. A long reply can fill the viewport within a single list item.
+        val dragging by state.interactionSource.collectIsDraggedAsState()
+        var readingHistory by remember(conversation.id) { mutableStateOf(restoreHistory) }
+        LaunchedEffect(state, dragging, focusMessageId, archive) {
+            if (dragging || focusMessageId != null) {
+                readingHistory = true
+                return@LaunchedEffect
+            }
+            snapshotFlow {
+                val layout = state.layoutInfo
+                !state.isScrollInProgress && !state.canScrollForward &&
+                    layout.totalItemsCount > 1 &&
+                    layout.visibleItemsInfo.lastOrNull()?.key == ScrollBottomKey &&
+                    (archive == null || archive.loadState.refresh is androidx.paging.LoadState.NotLoading)
+            }.collect { atTail ->
+                if (atTail) readingHistory = false
+            }
+        }
+        val motion = LocalBubbleMotion.current
+        val opening = motion != null && motion.opening > 0
+        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll) {
+            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll) return@LaunchedEffect
+            snapshotFlow {
+                val layout = state.layoutInfo
+                val end = layout.visibleItemsInfo.lastOrNull()
+                if (state.isScrollInProgress || !state.canScrollForward || end == null ||
+                    end.index < layout.totalItemsCount - 3) null
+                else layout.totalItemsCount to (end.offset + end.size)
+            }.collect { tail ->
+                if (tail != null && tail.first > 0 && !state.isScrollInProgress) {
+                    state.requestScrollToItem(tail.first - 1)
+                }
+            }
+        }
         // 自动滚动到底部
-        if (settings.displaySetting.enableAutoScroll) {
+        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening) {
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
                     if (!state.isScrollInProgress && loadingState) {
                         if (visibleItemsInfo.isAtBottom()) {
-                            state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
+                            state.requestScrollToItem(state.layoutInfo.totalItemsCount - 1)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
                         }
                     }
@@ -294,20 +390,64 @@ private fun ChatListNormal(
             }
         }
 
-        // 判断最近是否滚动
-        LaunchedEffect(state.isScrollInProgress) {
-            if (state.isScrollInProgress) {
-                isRecentScroll = true
-                delay(1500)
-                isRecentScroll = false
-            } else {
-                delay(1500)
-                isRecentScroll = false
+        val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
+        val waitingForText = motion != null && loading && !compressing && processingStatus.isNullOrBlank() &&
+            lastLiveMessage?.role != MessageRole.ASSISTANT
+        val showLoadingRow = loading && (motion == null || compressing ||
+            waitingForText || !processingStatus.isNullOrBlank())
+        LaunchedEffect(
+            settings.displaySetting.enableAutoScroll,
+            loadingState,
+            state.isScrollInProgress,
+            lastLiveMessage?.id,
+            lastLiveMessage?.parts,
+            readingHistory,
+            opening,
+            dragging,
+        ) {
+            if (!settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
+                state.isScrollInProgress) {
+                return@LaunchedEffect
+            }
+            val layout = state.layoutInfo
+            val total = layout.totalItemsCount
+            val lastVisible = layout.visibleItemsInfo.maxOfOrNull { it.index } ?: return@LaunchedEffect
+            // A long tool chain grows inside one LazyColumn item. Merely scrolling to the item index
+            // reveals its top, not the final assistant text at its bottom.
+            if (lastVisible >= (total - 4).coerceAtLeast(0) && total > 0) {
+                // A huge multi-tool reply is one item; a very large offset is clamped to the list
+                // end and reveals the final text without a second layout read/scroll mutation.
+                state.scrollToItem(total - 1, Int.MAX_VALUE)
             }
         }
 
-        val river = LocalSoftwareSurface.current
-        val riverColor = MaterialTheme.colorScheme.outlineVariant
+        // Only a fast user drag reveals the compass. Programmatic restoration stays quiet.
+        LaunchedEffect(state, density, dragging) {
+            if (!dragging) {
+                delay(400)
+                isRecentScroll = false
+                return@LaunchedEffect
+            }
+            var previous = state.firstVisibleItemScrollOffset
+            var index = state.firstVisibleItemIndex
+            var sample = 0L
+            var until = 0L
+            while (true) {
+                kotlinx.coroutines.delay(48)
+                val now = android.os.SystemClock.uptimeMillis()
+                val current = state.firstVisibleItemScrollOffset
+                val next = state.firstVisibleItemIndex
+                val dy = kotlin.math.abs(current - previous)
+                val limit = density.density * (now - sample).coerceIn(1L, 120L) * 1.15f
+                if (state.isScrollInProgress && sample != 0L && (dy > limit || kotlin.math.abs(next - index) > 1))
+                    until = now + 480
+                isRecentScroll = now < until
+                previous = current
+                index = next
+                sample = now
+            }
+        }
+
         val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
@@ -321,91 +461,245 @@ private fun ChatListNormal(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("chat.timeline")
-                    .then(if (river) Modifier.drawBehind {
-                        val x = 8.dp.toPx()
-                        drawLine(riverColor, Offset(x, 0f), Offset(x, size.height), .75.dp.toPx())
-                    } else Modifier)
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
-            itemsIndexed(
-                items = conversation.messageNodes,
-                key = { _, item -> item.id },
-            ) { index, node ->
-                val current = node.currentMessage
-                val focused = current.id == focusMessageId &&
-                    (focusPartId == null || current.partIndexOf(focusPartId) != null)
-                val hidden = current.isHiddenFromTimeline
-                val deleted = current.isPermanentlyDeleted
-
-                // Keep the model index for quoted-message jumps and paged history. An erased node
-                // emits neither a placeable nor spacing; its branch join can still appear here.
-                val showMessage = !deleted && (!hidden || focused)
-                if (showMessage) {
-                    val previousTime = conversation.messageNodes
-                        .subList(0, index)
-                        .asReversed()
-                        .firstOrNull { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
-                        ?.currentMessage?.createdAt
-                    if (shouldShowChatTimeSeparator(previousTime, current.createdAt)) {
-                        Text(
-                            text = formatChatTimelineTime(current),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
-                        )
-                    }
-                    ChatBranchFrame(
-                        node.id, current.role, settings.displaySetting.bubbleOpacity,
-                        showControl = !hidden && !selectionState.selecting,
-                    ) {
-                        ListSelectableItem(
-                            key = node.id,
-                            onSelectChange = {
-                                if (!selectedItems.contains(node.id)) {
-                                    selectedItems.add(node.id)
-                                } else {
-                                    selectedItems.remove(node.id)
+                if (archive != null) {
+                    val count = archive.itemCount
+                    items(
+                        count = count,
+                        key = archive.itemKey { node ->
+                            if (node.sourceConversationId == conversation.id && node.id !in liveUnifiedTailIds) {
+                                node.id
+                            } else {
+                                "archive-${node.sourceConversationId}-${node.id}"
+                            }
+                        },
+                    ) { index ->
+                        archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
+                            val currentSource = archivedNode.sourceConversationId == conversation.id
+                            val node = if (currentSource) {
+                                conversation.messageNodes.firstOrNull { it.id == archivedNode.id } ?: archivedNode
+                            } else {
+                                archivedNode
+                            }
+                            val current = node.currentMessage
+                            val previousMessage = if (index == 0) {
+                                null
+                            } else {
+                                runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage
+                            }
+                            if (previousMessage != null) {
+                                Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
+                            }
+                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                                Text(
+                                    text = formatChatTimelineTime(current),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                                )
+                            }
+                            ChatBranchFrame(
+                                node.id,
+                                current.role,
+                                settings.displaySetting.bubbleOpacity,
+                                showControl =
+                                archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
+                            ) {
+                                val sourceWindow = archivedNode.sourceConversationId
+                                ListSelectableItem(
+                                    key = node.id,
+                                    onSelectChange = {
+                                        if (!selectedItems.contains(node.id)) {
+                                            selectedItems.add(node.id)
+                                        } else {
+                                            selectedItems.remove(node.id)
+                                        }
+                                    },
+                                    selectedKeys = selectedItems,
+                                    enabled = selectionState.selecting,
+                                ) {
+                                    ChatMessage(
+                                        node = node,
+                                        model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                        assistant = assistant,
+                                        loading = false,
+                                        lastMessage =
+                                        currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
+                                        readOnly = sourceWindow == null,
+                                        highlighted = current.id == focusMessageId &&
+                                            (focusPartId == null || current.partIndexOf(focusPartId) != null),
+                                        onFork = { partId ->
+                                            sourceWindow?.let { onTimelineFork(it, current, partId) }
+                                        },
+                                        onRegenerate = {
+                                            sourceWindow?.let { onTimelineRegenerate(it, current) }
+                                        },
+                                        onEdit = {
+                                            sourceWindow?.let { onTimelineEdit(it, current.forOrdinaryChat()) }
+                                        },
+                                        onCorrectText = onCorrectText.takeIf { currentSource },
+                                        onShare = { selectionState.start(listOf(node.id)) },
+                                        onBubbleVisibility = { key, hide -> sourceWindow?.let { onBubbleVisibility(it, current.id, key, hide) } },
+                                        onDelete = {
+                                            sourceWindow?.let { onTimelineDelete(it, current) }
+                                        },
+                                        onReply = { partIndex, segmentIndex ->
+                                            onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                        },
+                                        onOpenReplyReference = if (currentSource) onOpenReplyReference else ({}),
+                                        onUpdate = if (currentSource) onUpdateMessage else ({}),
+                                        isFavorite = node.isFavorite,
+                                        onToggleFavorite = sourceWindow?.takeIf {
+                                            onTimelineToggleFavorite != null
+                                        }?.let { id ->
+                                            { onTimelineToggleFavorite?.invoke(id, node) }
+                                        },
+                                        onToggleReaction = sourceWindow?.takeIf {
+                                            onTimelineToggleReaction != null
+                                        }?.let { id ->
+                                            { partId, segment, emoji ->
+                                                onTimelineToggleReaction?.invoke(id, node, partId, segment, emoji)
+                                            }
+                                        },
+                                        onTapAssistant = onTapAssistant,
+                                        onTranslate = onTranslate.takeIf { currentSource },
+                                        onClearTranslation = if (currentSource) onClearTranslation else ({}),
+                                        onToolApproval = onToolApproval.takeIf { currentSource },
+                                        onToolAnswer = onToolAnswer.takeIf { currentSource },
+                                    )
                                 }
-                            },
-                            selectedKeys = selectedItems,
-                            enabled = selectionState.selecting,
-                        ) {
-                            when {
-                                hidden && focused -> {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Surface(
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                                            shape = MaterialTheme.shapes.large,
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(
-                                                    "已隐藏 · Archive",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                )
-                                                TextButton(onClick = { onRestoreHidden(current) }) {
-                                                    Text("恢复到时间线")
+                            }
+                        }
+                    }
+                }
+                if (archive == null) {
+                    itemsIndexed(
+                        items = conversation.messageNodes,
+                        key = { _, item -> item.id },
+                    ) { index, node ->
+                        val current = node.currentMessage
+                        val focused = current.id == focusMessageId &&
+                            (focusPartId == null || current.partIndexOf(focusPartId) != null)
+                        val hidden = current.isHiddenFromTimeline
+                        val deleted = current.isPermanentlyDeleted
+
+                        val showMessage = !deleted && (!hidden || focused)
+                        if (showMessage) {
+                            val previousMessage = conversation.messageNodes
+                                .subList(0, index)
+                                .asReversed()
+                                .firstOrNull {
+                                    !it.currentMessage.isHiddenFromTimeline &&
+                                        !it.currentMessage.isPermanentlyDeleted
+                                }
+                                ?.currentMessage
+                            if (previousMessage != null) {
+                                Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
+                            }
+                            if (shouldShowChatTimeSeparator(previousMessage?.createdAt, current.createdAt)) {
+                                Text(
+                                    text = formatChatTimelineTime(current),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
+                                )
+                            }
+                            ChatBranchFrame(
+                                node.id,
+                                current.role,
+                                settings.displaySetting.bubbleOpacity,
+                                showControl = !hidden && !selectionState.selecting,
+                            ) {
+                                ListSelectableItem(
+                                    key = node.id,
+                                    onSelectChange = {
+                                        if (!selectedItems.contains(node.id)) {
+                                            selectedItems.add(node.id)
+                                        } else {
+                                            selectedItems.remove(node.id)
+                                        }
+                                    },
+                                    selectedKeys = selectedItems,
+                                    enabled = selectionState.selecting,
+                                ) {
+                                    when {
+                                        hidden && focused -> {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                                    shape = MaterialTheme.shapes.large,
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(
+                                                            horizontal = 12.dp,
+                                                            vertical = 6.dp
+                                                        ),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    ) {
+                                                        Text(
+                                                            "已隐藏 · Archive",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                        )
+                                                        TextButton(onClick = { onRestoreHidden(current) }) {
+                                                            Text("恢复到时间线")
+                                                        }
+                                                    }
                                                 }
+                                                ChatMessage(
+                                                    node = node,
+                                                    model =
+                                                    current.modelId?.let(modelById::get) ?: current.snapshotModel(),
+                                                    assistant = assistant,
+                                                    loading = false,
+                                                    onRegenerate = { onRegenerate(current) },
+                                                    onEdit = { onEdit(current.forOrdinaryChat()) },
+                                                    onCorrectText = onCorrectText,
+                                                    onFork = { partId -> onForkMessage(current, partId) },
+                                                    onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
+                                    onDelete = { onDelete(current) },
+                                                    onReply = { partIndex, segmentIndex ->
+                                                        onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
+                                                    },
+                                                    onOpenReplyReference = onOpenReplyReference,
+                                                    onShare = { selectionState.start(listOf(node.id)) },
+                                                    onUpdate = onUpdateMessage,
+                                                    isFavorite = node.isFavorite,
+                                                    onToggleFavorite = { onToggleFavorite?.invoke(node) },
+                                                    onToggleReaction = { partId, segment, emoji ->
+                                                        onToggleReaction?.invoke(node, partId, segment, emoji)
+                                                    },
+                                                    onTapAssistant = onTapAssistant,
+                                                    onTranslate = onTranslate,
+                                                    onClearTranslation = onClearTranslation,
+                                                    onToolApproval = onToolApproval,
+                                                    onToolAnswer = onToolAnswer,
+                                                    lastMessage = false,
+                                                )
                                             }
                                         }
-                                        ChatMessage(
+
+                                        else -> ChatMessage(
                                             node = node,
+                                            highlighted = focused,
                                             model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                             assistant = assistant,
-                                            loading = false,
+                                            loading = loading && !compressing && index == lastMessageIndex,
                                             onRegenerate = { onRegenerate(current) },
                                             onEdit = { onEdit(current.forOrdinaryChat()) },
                                             onCorrectText = onCorrectText,
                                             onFork = { partId -> onForkMessage(current, partId) },
-                                            onDelete = { onDelete(current) },
+                                            onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
+                                    onDelete = { onDelete(current) },
                                             onReply = { partIndex, segmentIndex ->
                                                 onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                             },
@@ -422,116 +716,161 @@ private fun ChatListNormal(
                                             onClearTranslation = onClearTranslation,
                                             onToolApproval = onToolApproval,
                                             onToolAnswer = onToolAnswer,
-                                            lastMessage = false,
+                                            lastMessage = index == lastMessageIndex,
                                         )
                                     }
                                 }
-
-                                else -> ChatMessage(
-                                    node = node,
-                                    modifier = if (focused) {
-                                        Modifier
-                                            .border(
-                                                width = 1.dp,
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                                shape = MaterialTheme.shapes.large,
-                                            )
-                                            .padding(4.dp)
+                            }
+                        }
+                        val joins = joinsByNode[node.id].orEmpty()
+                        joins.forEach { BranchJoinRecord(it) }
+                        if (joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
+                    }
+                } else {
+                    items(
+                        count = liveUnifiedTail.size,
+                        key = { index -> liveUnifiedTail[index].id },
+                    ) { index ->
+                        val live = liveUnifiedTail[index]
+                        val current = live.currentMessage
+                        val previous = liveUnifiedTail.getOrNull(index - 1) ?: loadedArchiveNodes.lastOrNull()
+                        if (previous != null) {
+                            Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
+                        }
+                        ChatBranchFrame(
+                            live.id,
+                            current.role,
+                            settings.displaySetting.bubbleOpacity,
+                            showControl = !selectionState.selecting,
+                        ) {
+                            ListSelectableItem(
+                                key = live.id,
+                                onSelectChange = {
+                                    if (!selectedItems.contains(live.id)) {
+                                        selectedItems.add(live.id)
                                     } else {
-                                        Modifier
-                                    },
+                                        selectedItems.remove(live.id)
+                                    }
+                                },
+                                selectedKeys = selectedItems,
+                                enabled = selectionState.selecting,
+                            ) {
+                                ChatMessage(
+                                    node = live,
+                                    highlighted = current.id == focusMessageId &&
+                                        (focusPartId == null || current.partIndexOf(focusPartId) != null),
                                     model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                     assistant = assistant,
-                                    loading = loading && !compressing && index == lastMessageIndex,
+                                    loading =
+                                    loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
+                                    lastMessage = live.id == conversation.messageNodes.lastOrNull()?.id,
                                     onRegenerate = { onRegenerate(current) },
                                     onEdit = { onEdit(current.forOrdinaryChat()) },
                                     onCorrectText = onCorrectText,
                                     onFork = { partId -> onForkMessage(current, partId) },
+                                    onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
                                     onDelete = { onDelete(current) },
                                     onReply = { partIndex, segmentIndex ->
                                         onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                     },
                                     onOpenReplyReference = onOpenReplyReference,
-                                    onShare = { selectionState.start(listOf(node.id)) },
+                                    onShare = { selectionState.start(listOf(live.id)) },
                                     onUpdate = onUpdateMessage,
-                                    isFavorite = node.isFavorite,
-                                    onToggleFavorite = { onToggleFavorite?.invoke(node) },
+                                    isFavorite = live.isFavorite,
+                                    onToggleFavorite = { onToggleFavorite?.invoke(live) },
                                     onToggleReaction = { partId, segment, emoji ->
-                                        onToggleReaction?.invoke(node, partId, segment, emoji)
+                                        onToggleReaction?.invoke(live, partId, segment, emoji)
                                     },
                                     onTapAssistant = onTapAssistant,
                                     onTranslate = onTranslate,
                                     onClearTranslation = onClearTranslation,
                                     onToolApproval = onToolApproval,
                                     onToolAnswer = onToolAnswer,
-                                    lastMessage = index == lastMessageIndex,
                                 )
                             }
                         }
                     }
                 }
-                val joins = joinsByNode[node.id].orEmpty()
-                joins.forEach { BranchJoinRecord(it) }
-                if (showMessage || joins.isNotEmpty()) Spacer(Modifier.height(12.dp))
-            }
 
-            joinsByNode[null].orEmpty().forEach { archived ->
-                item(key = "join-${archived.id}") {
-                    BranchJoinRecord(archived)
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-            if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
-                item(key = "ConversationSystemPrompt") {
-                    Box(Modifier.padding(horizontal = 16.dp)) {
-                        ConversationSystemPromptButton(
-                            customSystemPrompt = conversation.customSystemPrompt,
-                            onSystemPromptChange = onConversationSystemPromptChange,
-                        )
+                joinsByNode[null].orEmpty().forEach { archived ->
+                    item(key = "join-${archived.id}") {
+                        BranchJoinRecord(archived)
+                        Spacer(Modifier.height(12.dp))
                     }
-                    Spacer(Modifier.height(12.dp))
                 }
-            }
-
-            // 压缩时也用这一行，processingStatus 显示的是压缩中
-            if (loading) {
-                item(LoadingIndicatorKey) {
-                    Row(
-                        modifier = Modifier.padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ContainedLoadingIndicator(
-                            modifier = Modifier.size(28.dp)
-                        )
-                        AnimatedVisibility(
-                            visible = processingStatus != null,
-                        ) {
-                            Text(
-                                text = processingStatus ?: "",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
+                    item(key = "ConversationSystemPrompt") {
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            ConversationSystemPromptButton(
+                                customSystemPrompt = conversation.customSystemPrompt,
+                                onSystemPromptChange = onConversationSystemPromptChange,
                             )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+                // 压缩时也用这一行，processingStatus 显示的是压缩中
+                if (showLoadingRow) {
+                    item(LoadingIndicatorKey) {
+                        if (compressing) {
+                            Column(
+                                Modifier.widthIn(max = 452.dp).fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                ContextOrbit(null, true, Modifier.fillMaxWidth().aspectRatio(1.28f))
+                                Text(
+                                    text = processingStatus?.takeIf { it.isNotBlank() } ?: "正在压缩历史",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            return@item
+                        }
+                        Row(
+                            modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
+                                else Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (waitingForText && motion != null) {
+                                ReplySeed(
+                                    motion,
+                                    branchBubbleFill(MessageRole.ASSISTANT, settings.displaySetting.bubbleOpacity),
+                                    Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
+                                )
+                            } else {
+                                ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
+                            }
+                            AnimatedVisibility(
+                                visible = processingStatus != null,
+                            ) {
+                                Text(
+                                    text = processingStatus ?: "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
-            if (needsSetup) {
-                item(key = "QuickStartCard") {
-                    QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
+                // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
+                if (needsSetup) {
+                    item(key = "QuickStartCard") {
+                        QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
+                    }
                 }
-            }
 
-            // 为了能正确滚动到这
-            item(ScrollBottomKey) {
-                Spacer(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                )
-            }
+                // 为了能正确滚动到这
+                item(ScrollBottomKey) {
+                    Spacer(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                    )
+                }
             }
         }
 
@@ -540,57 +879,57 @@ private fun ChatListNormal(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // 错误消息卡片
-            ErrorCardsDisplay(
-                errors = errors,
-                onDismissError = onDismissError,
-                onClearAllErrors = onClearAllErrors,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(5f)
-            )
-
             // 完成选择
+            val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
+                .distinctBy { it.id }
+                .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+            val selectedNodes = selectableNodes.filter { it.id in selectedItems }
+            val selectedGroups = selectedNodes.groupBy { it.sourceConversationId ?: conversation.id }
+                .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }
+
             ChatSelectionToolbar(
                 state = selectionState,
-                allIds = conversation.messageNodes.map { it.id },
+                allIds = selectableNodes.map { it.id },
                 onConfirm = {
                     selectionState.selecting = false
-                    if (conversation.messageNodes.any { it.id in selectedItems }) {
-                        showExportSheet = true
-                    }
+                    if (selectedNodes.isNotEmpty()) showExportSheet = true
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = -(48).dp),
             )
 
-            // 导出对话框
+            // 跨窗口多选仍可统一导出；隐藏/永久删除按真实来源窗口分组执行。
             ChatExportSheet(
                 visible = showExportSheet,
                 onDismissRequest = {
                     showExportSheet = false
                     selectedItems.clear()
                 },
-                conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage },
-                onDelete = { messages ->
-                    onDeleteSelected(messages)
+                conversation = conversation.copy(messageNodes = selectedNodes),
+                selectedMessages = selectedNodes.map { it.currentMessage },
+                onHide = {
+                    if (archive == null) onHideSelected(it) else onTimelineHideSelected(selectedGroups)
+                    selectedItems.clear()
+                },
+                onDelete = {
+                    if (archive == null) onDeleteSelected(it) else onTimelineDeleteSelected(selectedGroups)
                     selectedItems.clear()
                 },
             )
 
-
             val captureProgress = LocalScrollCaptureInProgress.current
 
             // 消息快速跳转
-            MessageJumper(
-                show = isRecentScroll && !state.isScrollInProgress && settings.displaySetting.showMessageJumper && !captureProgress,
-                onLeft = settings.displaySetting.messageJumperOnLeft,
-                scope = scope,
-                state = state
-            )
+            val showJump = isRecentScroll && !state.isScrollInProgress &&
+                settings.displaySetting.showMessageJumper && !captureProgress
+            val onLeft = settings.displaySetting.messageJumperOnLeft
+            if (LocalSoftwareSurface.current) {
+                TimelineCompass(isRecentScroll && settings.displaySetting.showMessageJumper && !captureProgress &&
+                    (state.canScrollBackward || state.canScrollForward), onLeft, state)
+            } else {
+                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
+            }
 
             // Suggestion
             if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
@@ -601,5 +940,14 @@ private fun ChatListNormal(
                 )
             }
         }
+    }
+}
+
+internal fun unifiedTail(history: List<MessageNode>, live: List<MessageNode>): List<MessageNode> {
+    val loaded = history.mapTo(hashSetOf()) { it.id }
+    val latest = history.lastOrNull()?.currentMessage?.createdAt
+    return live.drop(live.indexOfLast { it.id in loaded } + 1).filter { node ->
+        node.id !in loaded && !node.currentMessage.isHiddenFromTimeline &&
+            !node.currentMessage.isPermanentlyDeleted && (latest == null || node.currentMessage.createdAt >= latest)
     }
 }

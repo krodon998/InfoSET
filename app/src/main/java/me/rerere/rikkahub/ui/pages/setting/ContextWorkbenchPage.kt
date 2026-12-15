@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -22,7 +21,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -56,14 +54,18 @@ import me.rerere.rikkahub.data.ai.ContextSlotRole
 import me.rerere.rikkahub.data.ai.ContextSlotScope
 import me.rerere.rikkahub.data.ai.ContextSlotSourceType
 import me.rerere.rikkahub.data.ai.changed
+import me.rerere.rikkahub.data.ai.removeEditableSlot
 import me.rerere.rikkahub.data.ai.rollbackLast
 import me.rerere.rikkahub.data.ai.withRequiredDefaults
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getCurrentChatModel
-import me.rerere.rikkahub.data.model.InjectionPosition
+import me.rerere.rikkahub.data.ai.toContextInsertionPoint
+import me.rerere.rikkahub.data.ai.toContextSlotRole
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -138,13 +140,19 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                             "按实际发送顺序装配。保存后下一次请求读取最新配置；Current User Message 与 Provider 硬约束保持锁定。",
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             FilterChip(
                                 selected = draft.minimalMode,
                                 onClick = { draft = draft.copy(minimalMode = !draft.minimalMode) },
                                 label = { Text("最小上下文") },
                             )
-                            Text("revision ${draft.version} · reload ${draft.reloadGeneration}", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "revision ${draft.version} · reload ${draft.reloadGeneration}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                         savedNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     }
@@ -195,7 +203,12 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                     slot = slot,
                     displayContent = slot.displayContent(settings),
                     onToggle = { enabled ->
-                        if (!slot.locked) draft = draft.updateSlot(slot.id) { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }
+                        if (!slot.locked) {
+                            draft =
+                                draft.updateSlot(
+                                    slot.id
+                                ) { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }
+                        }
                     },
                     onEdit = { selectedSlotId = slot.id },
                     onMove = { direction -> draft = draft.moveSlot(slot.id, direction) },
@@ -231,7 +244,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     selectedSlotId?.let { id ->
         val slot = draft.slots.find { it.id == id }
         if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
-            AlertDialog(
+            SoftwareAlertDialog(
                 onDismissRequest = { selectedSlotId = null },
                 title = { Text("本轮用户消息") },
                 text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。") },
@@ -244,11 +257,20 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                 settings = settings,
                 onDismiss = { selectedSlotId = null },
                 onSave = { edited ->
-                    draft = draft.updateSlot(id) { edited.copy(updatedAt = System.currentTimeMillis(), version = it.version + 1) }
+                    draft =
+                        draft.updateSlot(id) {
+                            edited.copy(updatedAt = System.currentTimeMillis(), version =
+                                it.version + 1)
+                        }
                     selectedSlotId = null
                 },
-                onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) null else {
-                    { draft = draft.copy(slots = draft.slots.filterNot { it.id == id }); selectedSlotId = null }
+                onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) {
+                    null
+                } else {
+                    {
+                        draft = draft.removeEditableSlot(id)
+                        selectedSlotId = null
+                    }
                 },
             )
         }
@@ -274,7 +296,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showPreset) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showPreset = false },
             title = { Text("保存 Context Preset") },
             text = {
@@ -333,7 +355,12 @@ private fun ContextSlotCard(
             }
         },
         shape = MaterialTheme.shapes.extraLarge,
-        color = if (slot.enabled || slot.locked) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = if (slot.enabled ||
+            slot.locked) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
     ) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -344,12 +371,24 @@ private fun ContextSlotCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(if (currentMessage) "本轮用户消息" else slot.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (currentMessage) "user · 发送时计入本轮 token" else "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(displayContent)} token",
+                    if (currentMessage) {
+                        "user · 发送时计入本轮 token"
+                    } else {
+                        "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(
+                            displayContent
+                        )} token"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    if (currentMessage) "来自叙说中本轮发送的内容" else if (slot.editable) displayContent.take(120).ifBlank { "正文为空" } else "运行时生成 · 点按查看来源与预算",
+                    if (currentMessage) {
+                        "来自叙说中本轮发送的内容"
+                    } else if (slot.editable) {
+                        displayContent.take(120).ifBlank { "正文为空" }
+                    } else {
+                        "运行时生成 · 点按查看来源与预算"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                 )
@@ -357,7 +396,11 @@ private fun ContextSlotCard(
             if (currentMessage) {
                 Text("始终启用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             } else {
-                Switch(checked = slot.enabled || slot.locked, onCheckedChange = onToggle, enabled = !slot.locked)
+                SetGlassSwitch(
+                    checked = slot.enabled || slot.locked,
+                    onCheckedChange = onToggle,
+                    enabled = !slot.locked
+                )
             }
         }
     }
@@ -372,13 +415,15 @@ private fun ContextSlotEditor(
     onSave: (ContextSlot) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var slot by remember(original) { mutableStateOf(original.copy(content = if (original.editable) actualContent else original.content)) }
+    var slot by remember(
+        original
+    ) { mutableStateOf(original.copy(content = if (original.editable) actualContent else original.content)) }
     var maxTokens by remember(original) { mutableStateOf(original.maxTokens?.toString().orEmpty()) }
     var tokenBudget by remember(original) { mutableStateOf(original.tokenBudget?.toString().orEmpty()) }
     var scopeKind by remember(original) { mutableStateOf(original.scope.kind()) }
     var scopeValue by remember(original) { mutableStateOf(original.scope.target().orEmpty()) }
     var activationValue by remember(original) { mutableStateOf(original.activationCondition.value.orEmpty()) }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(original.name) },
         text = {
@@ -447,13 +492,15 @@ private fun ContextSlotEditor(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("作用域 · ${scopeKind.label}") }
                 }
-                if (scopeKind.needsTarget) item {
-                    OutlinedTextField(
-                        value = scopeValue,
-                        onValueChange = { scopeValue = it.take(200) },
-                        label = { Text("作用域 Stable ID") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                if (scopeKind.needsTarget) {
+                    item {
+                        OutlinedTextField(
+                            value = scopeValue,
+                            onValueChange = { scopeValue = it.take(200) },
+                            label = { Text("作用域 Stable ID") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 item {
                     OutlinedButton(
@@ -472,18 +519,20 @@ private fun ContextSlotEditor(
                 }
                 if (slot.activationCondition.kind != ContextActivationKind.ALWAYS &&
                     slot.activationCondition.kind != ContextActivationKind.MEMORY_RECALL_HAPPENED
-                ) item {
-                    OutlinedTextField(
-                        value = activationValue,
-                        onValueChange = {
-                            activationValue = it.take(200)
-                            slot = slot.copy(
-                                activationCondition = slot.activationCondition.copy(value = it.ifBlank { null })
-                            )
-                        },
-                        label = { Text("启用条件目标；留空表示当前值") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                ) {
+                    item {
+                        OutlinedTextField(
+                            value = activationValue,
+                            onValueChange = {
+                                activationValue = it.take(200)
+                                slot = slot.copy(
+                                    activationCondition = slot.activationCondition.copy(value = it.ifBlank { null })
+                                )
+                            },
+                            label = { Text("启用条件目标；留空表示当前值") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 item {
                     OutlinedButton(
@@ -496,7 +545,10 @@ private fun ContextSlotEditor(
                 }
                 item {
                     Text("来源 · ${slot.sourceType.name.lowercase()} · managedBy ${slot.managedBy.name.lowercase()}")
-                    Text("estimated ${estimateTokens(if (slot.editable) slot.content else actualContent)} token", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "estimated ${estimateTokens(if (slot.editable) slot.content else actualContent)} token",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 onDelete?.let { delete -> item { TextButton(onClick = delete) { Text("删除 Slot") } } }
             }
@@ -526,7 +578,7 @@ private fun ContextSlotEditor(
 private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
     var name by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建自定义 Prompt Slot") },
         text = {
@@ -559,52 +611,50 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
     val additions = buildList {
         settings.modeInjections.forEach { injection ->
             val id = "prompt-injection:${injection.id}"
-            if (id !in existing) add(
-                ContextSlot(
-                    id = id,
-                    name = injection.name.ifBlank { "模式注入" },
-                    enabled = injection.enabled,
-                    content = injection.content,
-                    sourceType = ContextSlotSourceType.MODE_INJECTION,
-                    role = ContextSlotRole.valueOf(injection.role.name),
-                    priority = (850 + injection.priority).coerceIn(0, 1_000),
-                    dropPriority = (850 + injection.priority).coerceIn(0, 1_000),
-                    order = 35 + injection.priority,
-                    insertionPoint = injection.position.toContextInsertionPoint(),
-                    depth = injection.injectDepth,
-                    managedBy = ContextSlotManager.MIGRATION,
+            if (id !in existing) {
+                add(
+                    ContextSlot(
+                        id = id,
+                        name = injection.name.ifBlank { "模式注入" },
+                        enabled = injection.enabled,
+                        content = injection.content,
+                        sourceType = ContextSlotSourceType.MODE_INJECTION,
+                        role = injection.role.toContextSlotRole(),
+                        priority = (850 + injection.priority).coerceIn(0, 1_000),
+                        dropPriority = (850 + injection.priority).coerceIn(0, 1_000),
+                        order = 35 + injection.priority,
+                        insertionPoint = injection.position.toContextInsertionPoint(),
+                        depth = injection.injectDepth,
+                        managedBy = ContextSlotManager.MIGRATION,
+                    )
                 )
-            )
+            }
         }
-        settings.lorebooks.flatMap { lorebook -> lorebook.entries.map { lorebook to it } }.forEach { (lorebook, entry) ->
+        settings.lorebooks.flatMap { lorebook ->
+            lorebook.entries.map { lorebook to it }
+        }.forEach { (lorebook, entry) ->
             val id = "prompt-injection:${entry.id}"
-            if (id !in existing) add(
-                ContextSlot(
-                    id = id,
-                    name = "${lorebook.name} · ${entry.name}".trim(' ', '·'),
-                    enabled = lorebook.enabled && entry.enabled,
-                    content = entry.content,
-                    sourceType = ContextSlotSourceType.WORLDBOOK,
-                    role = ContextSlotRole.valueOf(entry.role.name),
-                    priority = (820 + entry.priority).coerceIn(0, 1_000),
-                    dropPriority = (820 + entry.priority).coerceIn(0, 1_000),
-                    order = 36 + entry.priority,
-                    insertionPoint = entry.position.toContextInsertionPoint(),
-                    depth = entry.injectDepth,
-                    managedBy = ContextSlotManager.MIGRATION,
+            if (id !in existing) {
+                add(
+                    ContextSlot(
+                        id = id,
+                        name = "${lorebook.name} · ${entry.name}".trim(' ', '·'),
+                        enabled = lorebook.enabled && entry.enabled,
+                        content = entry.content,
+                        sourceType = ContextSlotSourceType.WORLDBOOK,
+                        role = entry.role.toContextSlotRole(),
+                        priority = (820 + entry.priority).coerceIn(0, 1_000),
+                        dropPriority = (820 + entry.priority).coerceIn(0, 1_000),
+                        order = 36 + entry.priority,
+                        insertionPoint = entry.position.toContextInsertionPoint(),
+                        depth = entry.injectDepth,
+                        managedBy = ContextSlotManager.MIGRATION,
+                    )
                 )
-            )
+            }
         }
     }
     return base.copy(slots = base.slots + additions)
-}
-
-private fun InjectionPosition.toContextInsertionPoint() = when (this) {
-    InjectionPosition.BEFORE_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_START
-    InjectionPosition.AFTER_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_END
-    InjectionPosition.TOP_OF_CHAT -> ContextInsertionPoint.BEFORE_RECENT
-    InjectionPosition.BOTTOM_OF_CHAT -> ContextInsertionPoint.BEFORE_CURRENT_USER
-    InjectionPosition.AT_DEPTH -> ContextInsertionPoint.BEFORE_MESSAGE_DEPTH
 }
 
 private fun ContextSlot.displayContent(settings: Settings): String = when {

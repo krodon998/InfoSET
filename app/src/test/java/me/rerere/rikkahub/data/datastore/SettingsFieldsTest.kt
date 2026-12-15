@@ -3,14 +3,19 @@ package me.rerere.rikkahub.data.datastore
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.descriptors.elementNames
+import kotlinx.serialization.json.Json
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
-import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.ContextSlot
+import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
+import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseProposalKind
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
@@ -27,6 +32,45 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
+    @Test
+    fun bubbleMaterialSurvivesReloadIndependentlyOfReplyModeAndInputBackground() {
+        val old = mutablePreferencesOf(SettingsStore.DISPLAY_SETTING to """{"bubbleOpacity":0.5}""").toSettings()
+        assertEquals(true, old.displaySetting.liquidGlassBubbles)
+        for (mode in AssistantMessageBreakMode.entries) {
+            for (glass in listOf(false, true)) {
+                val display = old.displaySetting.copy(
+                    assistantMessageBreakMode = mode,
+                    liquidGlassBubbles = glass,
+                    enableBlurEffect = !glass,
+                    backgroundEffectType = BackgroundEffectType.GLASS,
+                )
+                val prefs = mutablePreferencesOf().apply { putSettings(old.copy(displaySetting = display)) }
+                assertEquals(display, prefs.toSettings().displaySetting)
+            }
+        }
+    }
+
+    @Test
+    fun `legacy assistant bubble booleans migrate once and all modes survive a reload`() {
+        val key = SettingsStore.DISPLAY_SETTING
+        val authored = AssistantMessageBreakMode.MODEL_AUTHORED
+        assertEquals(authored, emptyPreferences().toSettings().displaySetting.assistantMessageBreakMode)
+        for ((old, expected) in listOf(false to AssistantMessageBreakMode.OFF, true to authored)) {
+            val raw = """{"enableAssistantMessageBreaks":$old,"messageBreakMaxSegments":5,"userNickname":"旧值"}"""
+            val loaded = mutablePreferencesOf(key to raw).toSettings()
+            assertEquals(expected, loaded.displaySetting.assistantMessageBreakMode)
+            for (mode in AssistantMessageBreakMode.entries) {
+                val changed = loaded.copy(displaySetting = loaded.displaySetting.copy(assistantMessageBreakMode = mode))
+                val prefs = mutablePreferencesOf().apply { putSettings(changed) }
+                val restored = prefs.toSettings().displaySetting
+                assertEquals(mode, restored.assistantMessageBreakMode)
+                assertEquals(5, restored.messageBreakMaxSegments)
+                assertEquals("旧值", restored.userNickname)
+                assertFalse(prefs[key].orEmpty().contains("enableAssistantMessageBreaks"))
+            }
+        }
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
     @Test
     fun `every settings property has exactly one field`() {
@@ -54,14 +98,18 @@ class SettingsFieldsTest {
         val first = Assistant(id = id(20))
         val second = Assistant(id = id(21))
         val inherited = AutonomousActivityPolicy(maxActivitiesPerDay = 3)
-        val original = Settings(assistantId = first.id, assistants = listOf(first, second), autonomousActivityPolicy = inherited)
+        val original =
+            Settings(assistantId = first.id, assistants = listOf(first, second), autonomousActivityPolicy = inherited)
         assertEquals(inherited, original.activityPolicyFor(second.id))
 
         val edited = original.updateActivityPolicy(second.id) { it.copy(maxActivitiesPerDay = 8) }
         val restored = mutablePreferencesOf().apply { putSettings(edited) }.toSettings()
 
         assertEquals(inherited, restored.activityPolicyFor())
-        assertEquals(inherited.copy(maxActivitiesPerDay = 8), restored.copy(assistantId = second.id).activityPolicyFor())
+        assertEquals(
+            inherited.copy(maxActivitiesPerDay = 8),
+            restored.copy(assistantId = second.id).activityPolicyFor()
+        )
         assertEquals(inherited, restored.autonomousActivityPolicy)
     }
 
@@ -79,6 +127,8 @@ class SettingsFieldsTest {
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
+        assertEquals(false, stored["memory_universe_v2"])
+        assertEquals(true, stored["memory_universe_safe_view"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
     }
@@ -94,10 +144,38 @@ class SettingsFieldsTest {
         assertEquals(DEFAULT_ASSISTANT_ID, settings.assistantId)
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
+        assertEquals(emptyMap<String, Set<String>>(), settings.timelineHiddenWindows)
+        assertEquals(emptyMap<String, List<String>>(), settings.windowOrder)
         assertEquals(emptyMap<String, MemorySyncPolicy>(), settings.memorySync)
+        assertEquals(emptyMap<String, MemoryUniversePolicy>(), settings.memoryUniversePolicies)
+        assertEquals(emptyMap<String, List<PreviousProposalSnapshot>>(), settings.memoryUniverseAnalyzerObservations)
+        assertEquals(emptyMap<String, Long>(), settings.memoryUniverseEventWatermarks)
+        assertEquals(emptyMap<String, Long>(), settings.memoryUniverseCalibrationSummaryReadAt)
+        assertEquals(true, settings.memoryUniverseV2)
+        assertEquals(false, settings.memoryUniverseSafeView)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
+    }
+
+    @Test
+    fun `memory universe v2 defaults on while explicit legacy choice survives preferences`() {
+        assertEquals(true, Settings().memoryUniverseV2)
+        val legacy = Settings(memoryUniverseV2 = false)
+        val restored = mutablePreferencesOf().apply { putSettings(legacy) }.toSettings()
+        assertEquals(false, restored.memoryUniverseV2)
+    }
+
+    @Test
+    fun `unknown universe auto mode reads as suggest and calibration read does not change mode`() {
+        assertEquals(UniverseAutoMode.SUGGEST, Json.decodeFromString<UniverseAutoMode>("\"FUTURE_MODE\""))
+        val original = Settings(
+            memoryUniversePolicies = mapOf(
+                "memory" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF, calibrationUntil = 1L)
+            )
+        )
+        val markedRead = original.copy(memoryUniverseCalibrationSummaryReadAt = mapOf("memory" to 2L))
+        assertEquals(UniverseAutoMode.OFF, markedRead.memoryUniversePolicies.getValue("memory").autoMode)
     }
 
     @Test
@@ -134,6 +212,9 @@ private fun id(n: Int) = Uuid.parse("00000000-0000-0000-0000-%012d".format(n))
 
 // 每个字段都取了和默认值不同的值
 private val SAMPLE = Settings(
+    graphEdgeStyles = mapOf("fixture" to mapOf(graphEdgeKey("A", "B") to GraphEdgeStyle(0.75f, true))),
+    windowOrder = mapOf("fixture-assistant" to listOf("window-b", "window-a")),
+    timelineHiddenWindows = mapOf("fixture-assistant" to setOf("window-a", "window-b")),
     dynamicColor = false,
     themeId = "custom",
     customThemes = listOf(CustomTheme(id = "theme", name = "Theme")),
@@ -141,6 +222,26 @@ private val SAMPLE = Settings(
     infoOsSettings = InfoOsSettings(boldText = true),
     modelRoutingPolicy = ModelRoutingPolicy(version = 3),
     memorySync = mapOf("sample" to MemorySyncPolicy(true, listOf(MemorySyncCategory.LEDGER), 23, 6)),
+    memoryUniversePolicies = mapOf("sample" to MemoryUniversePolicy(autoMode = UniverseAutoMode.OFF)),
+    memoryUniverseAnalyzerObservations =
+    mapOf(
+        "sample" to
+            listOf(
+                PreviousProposalSnapshot(
+                    kind = UniverseProposalKind.BIRTH,
+                    fingerprint = "fixture",
+                    status = "OBSERVING",
+                    memberIds = setOf("a", "b"),
+                    runsObserved = 2,
+                    firstSeenAt = 100L,
+                    lastSeenAt = 200L,
+                )
+            )
+    ),
+    memoryUniverseEventWatermarks = mapOf("sample" to 123456789L),
+    memoryUniverseCalibrationSummaryReadAt = mapOf("sample" to 987654321L),
+    memoryUniverseV2 = false,
+    memoryUniverseSafeView = true,
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
@@ -217,6 +318,15 @@ private val STORED_KEYS = setOf(
     "info_os_settings",
     "model_routing_policy",
     "memory_sync",
+    "memory_universe_policies",
+    "memory_universe_analyzer_observations",
+    "memory_universe_event_watermarks",
+    "memory_universe_calibration_summary_read_at",
+    "memory_universe_v2",
+    "memory_universe_safe_view",
+    "window_order",
+    "timeline_hidden_windows",
+    "graph_edge_styles",
     "habitat_setting",
     "favorite_models",
     "chat_model",

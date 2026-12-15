@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_reply_bubbles_title">回复分气泡</string>
+    <string name="setting_reply_bubbles_off">关闭</string>
+    <string name="setting_reply_bubbles_auto">前端自动</string>
+    <string name="setting_reply_bubbles_aire">Aire 主动</string>
+    <string name="setting_reply_bubbles_off_hint">整条回复显示为一个气泡</string>
+    <string name="setting_reply_bubbles_auto_hint">按自然段自动拆分，不额外注入提示词</string>
+    <string name="setting_reply_bubbles_aire_hint">由模型决定在哪里换气泡</string>
+    <string name="chat_input_address_assistant">对 %1$s 说…</string>
+    <string name="setting_chat_appearance">聊天外观</string>
+    <string name="setting_chat_bubble_material">气泡材质</string>
+    <string name="setting_chat_bubble_plain">普通</string>
+    <string name="setting_chat_bubble_glass">液态玻璃</string>
+    <string name="setting_chat_sample_question">看到那颗星了吗？</string>
+    <string name="setting_chat_sample_answer">嗯，刚刚在月亮旁边亮起来的那一颗。</string>
+    <string name="setting_chat_reply_rhythm">回复节奏</string>
+    <string name="setting_chat_controls">输入框与顶栏</string>
+    <string name="setting_chat_reasoning">思考过程</string>
+    <string name="setting_chat_reading">排版与阅读</string>
+</resources>

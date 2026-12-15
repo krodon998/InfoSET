@@ -1,13 +1,5 @@
 package me.rerere.rikkahub.ui.components.ai
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.unit.Dp
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import me.rerere.rikkahub.ui.theme.CustomColors
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
@@ -16,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -34,11 +28,14 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,12 +50,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEach
-import kotlin.uuid.Uuid
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -90,9 +88,12 @@ import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.workspace.WorkspaceShellStatus
 import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 
 // 顺序决定切换方向：往后是进入下一级，往前是返回
 private enum class FilesPickerPage {
@@ -117,13 +118,11 @@ internal fun FilesPicker(
     chatModel: Model?,
     state: ChatInputState,
     mcpManager: McpManager,
-    onCompressContext: (additionalPrompt: String, keepRecentMessages: Int) -> Unit,
+    onOpenCompression: () -> Unit,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateWorkspaceCwd: (String?) -> Unit,
     onUpdateSearchMode: (SearchMode) -> Unit,
     onUpdateSearchService: (Int) -> Unit,
-    showCompressDialog: Boolean,
-    onShowCompressDialogChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onTakePic: () -> Unit,
     onPickImage: () -> Unit,
@@ -232,12 +231,47 @@ internal fun FilesPicker(
                 val showMcp = settings.mcpServers.isNotEmpty()
                 // 限制了上下文消息数就是滚动上下文，旧消息会自动移出，不需要压缩
                 val showCompress = assistant.contextMessageLimit <= 0
-                val itemCount = 2 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
+                val itemCount = 3 + listOf(showWorkspace, showWorkspace && showCwd, showMcp, showCompress).count { it }
                 var itemIndex = 0
                 if (LocalSoftwareSurface.current) PickerSectionTitle("快捷配置")
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap),
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (LocalSoftwareSurface.current) 0.dp else ListItemDefaults.SegmentedGap
+                    ),
                 ) {
+                    ChatPickerSettingRow(
+                        onClick = {
+                            onDismiss()
+                            navController.navigate(
+                                Screen.ChatWindowPicker(
+                                    assistantId = assistant.id.toString(),
+                                    currentConversationId = conversation.id.toString(),
+                                )
+                            )
+                        },
+                        shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
+                        leadingContent = {
+                            Icon(HugeIcons.Files02, contentDescription = null)
+                        },
+                        trailingContent = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    conversation.title.ifBlank { "主时间线总窗口" },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(HugeIcons.ArrowRight01, contentDescription = null)
+                            }
+                        },
+                    ) {
+                        Text("选择窗口")
+                    }
+
                     SearchPickerListItem(
                         enableSearch = assistant.enableWebSearch,
                         settings = settings,
@@ -327,28 +361,44 @@ internal fun FilesPicker(
 
                     // Compress History Button
                     if (showCompress) {
+                        val contextTokens = remember(conversation.messageNodes) {
+                            conversation.lastContextTokens()
+                        }
+                        val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
+                        val paper = LocalSoftwareSurface.current
                         ChatPickerSettingRow(
-                            onClick = { onShowCompressDialogChange(true) },
+                            onClick = {
+                                onDismiss()
+                                onOpenCompression()
+                            },
                             shapes = ListItemDefaults.segmentedShapes(index = itemIndex++, count = itemCount),
                             leadingContent = {
-                                Icon(
-                                    imageVector = HugeIcons.Package01,
-                                    contentDescription = null,
-                                )
+                                if (paper) {
+                                    val fraction = if (contextTokens != null && contextLength != null) {
+                                        contextTokens.toFloat() / contextLength
+                                    } else {
+                                        null
+                                    }
+                                    ContextOrbit(fraction, false, Modifier.size(48.dp))
+                                } else {
+                                    Icon(imageVector = HugeIcons.Package01, contentDescription = null)
+                                }
                             },
                             trailingContent = {
-                                val contextTokens = remember(conversation.messageNodes) {
-                                    conversation.lastContextTokens()
-                                }
-                                val contextLength = chatModel?.contextLength?.takeIf { it > 0 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Column(horizontalAlignment = Alignment.End) {
-                                        if (conversation.messageNodes.isNotEmpty()) {
+                                        val liveCount = remember(conversation.messageNodes) {
+                                            conversation.messageNodes.count {
+                                                !it.currentMessage.isPermanentlyDeleted &&
+                                                    !it.currentMessage.isContextCheckpoint
+                                            }
+                                        }
+                                        if (liveCount > 0) {
                                             Text(
-                                                text = stringResource(R.string.chat_page_message_count, conversation.messageNodes.size),
+                                                text = stringResource(R.string.chat_page_message_count, liveCount),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -361,7 +411,7 @@ internal fun FilesPicker(
                                             )
                                         }
                                     }
-                                    if (contextTokens != null && contextLength != null) {
+                                    if (!paper && contextTokens != null && contextLength != null) {
                                         ContextUsageRing(fraction = contextTokens.toFloat() / contextLength)
                                     }
                                 }
@@ -385,14 +435,6 @@ internal fun FilesPicker(
             },
             onDismiss = { showCwdSheet = false },
         )
-    }
-
-    // Compress Context Dialog
-    if (showCompressDialog) {
-        CompressContextDialog(onDismiss = {
-            onShowCompressDialogChange(false)
-            onDismiss()
-        }, onConfirm = onCompressContext)
     }
 }
 
@@ -556,7 +598,8 @@ private fun ExtensionPickerPage(
             onNavigateToSkills = {
                 onDismissAll()
                 navController.navigate(Screen.Skills)
-            })
+            }
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
     }
@@ -611,9 +654,16 @@ private fun AttachmentTile(
             border = BorderStroke(Dp.Hairline, MaterialTheme.colorScheme.outlineVariant),
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Icon(action.icon, null, modifier = Modifier.size(20.dp))
-                Text(stringResource(action.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    stringResource(action.label),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
         return

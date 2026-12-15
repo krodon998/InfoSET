@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.transformLatest
 import me.rerere.rikkahub.data.db.dao.SharedStateDAO
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
@@ -33,6 +36,27 @@ class SharedStateRepository(
 
     fun observeHistory(actorId: String, limit: Int = 100): Flow<List<SharedStateEventEntity>> =
         dao.observeHistory(actorId, limit)
+
+    /** Observe current values independently of how many history rows are displayed. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeCurrent(actorId: String, partner: Boolean): Flow<SharedStateSnapshot> =
+        dao.observeHistory(actorId, 1).transformLatest {
+            while (true) {
+                val now = Clock.System.now().toEpochMilliseconds()
+                fun visible(row: SharedStateEventEntity?) = row?.takeIf { !partner || it.visibleToPartner }
+                val mood = visible(dao.getActive(actorId, SharedStateKinds.MOOD, now))
+                val moment = visible(dao.getActive(actorId, SharedStateKinds.MOMENT, now))
+                emit(SharedStateSnapshot(mood, moment, null))
+                val end = listOfNotNull(mood?.expectedEndAt, moment?.expectedEndAt).minOrNull() ?: break
+                delay((end - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(1L))
+            }
+        }.distinctUntilChanged()
+
+    suspend fun deleteHistory(actorId: String, id: String): Boolean {
+        require(actorId.isNotBlank() && id.isNotBlank())
+        requireNotNull(dao.getOwned(actorId, id)) { "Shared-state history row not found" }
+        return dao.deleteOwned(actorId, id) == 1
+    }
 
     /**
      * Update one or both values with one shared duration.

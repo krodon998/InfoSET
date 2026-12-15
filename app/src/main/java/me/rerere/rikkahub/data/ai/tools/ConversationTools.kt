@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.archive.sourceClock
 import me.rerere.rikkahub.data.model.joinCandidates
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -14,6 +15,8 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.db.fts.MessageSearchResult
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.model.Conversation
@@ -70,6 +73,7 @@ fun createConversationTools(
         }
     ),
     conversationSearchTool { query -> conversationRepo.searchMessages(query, MessageSearchSort.RELEVANCE) },
+    conversationReadTool(conversationRepo, setOf(assistantId)),
 )
 
 private fun conversationSearchTool(search: suspend (query: String) -> List<MessageSearchResult>) = Tool(
@@ -108,7 +112,10 @@ private fun conversationSearchTool(search: suspend (query: String) -> List<Messa
                     put("conversation_id", result.conversationId)
                     put("title", result.title.ifBlank { "Untitled" })
                     put("snippet", result.snippet)
-                    put("date", result.updateAt.toLocalDate())
+                    result.messageTime?.let { clock ->
+                        put("message_time", clock.evidence())
+                        clock.day()?.let { put("date", it.toString()) }
+                    }
                 })
             }
         }
@@ -129,7 +136,13 @@ fun createMemoryConversationTools(
     assistantIds: Set<Uuid>,
 ): List<Tool> = listOf(
     conversationSearchTool { query -> conversationRepo.searchMessagesOfAssistants(query, assistantIds) },
-    Tool(
+    conversationReadTool(conversationRepo, assistantIds),
+)
+
+private fun conversationReadTool(
+    conversationRepo: ConversationRepository,
+    assistantIds: Set<Uuid>,
+) = Tool(
         name = "conversation_read",
         description = """
             Read the messages of one conversation in full, by position.
@@ -175,8 +188,11 @@ fun createMemoryConversationTools(
                     messages.drop(offset).take(limit).forEachIndexed { index, message ->
                         add(buildJsonObject {
                             put("position", offset + index)
+                            put("message_id", message.id.toString())
                             put("role", message.role.name)
-                            put("date", message.createdAt.date.toString())
+                            put("hidden", message.isHiddenFromTimeline)
+                            put("message_time", message.sourceClock().evidence())
+                            message.sourceClock().day()?.let { put("date", it.toString()) }
                             put("text", message.toText().take(READ_MESSAGE_LENGTH))
                         })
                     }
@@ -184,12 +200,13 @@ fun createMemoryConversationTools(
             }
             listOf(UIMessagePart.Text(payload.toString()))
         }
-    ),
-)
+    )
 
 /** 当前分支上用户和助手的消息，位置编号以这个列表为准 */
 internal fun Conversation.dialogueMessages(): List<UIMessage> =
-    currentMessages.filter { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
+    currentMessages.filter {
+        (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT) && !it.isPermanentlyDeleted
+    }
 
 internal fun branchJoinTool(repo: ConversationRepository, assistantId: Uuid, current: Uuid) = Tool(
     name = "infoset_join_branch",

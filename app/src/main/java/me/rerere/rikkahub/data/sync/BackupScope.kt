@@ -35,6 +35,10 @@ enum class InfoSetBackupApp(
             "memory_atom",
             "memory_galaxy",
             "memory_galaxy_membership",
+            "memory_galaxy_alias",
+            "memory_galaxy_lineage",
+            "memory_galaxy_change",
+            "memory_galaxy_proposal",
             "memory_recall_trace",
             "memory_recall_candidate",
         ),
@@ -53,7 +57,33 @@ enum class InfoSetBackupApp(
     WORKSPACE(
         "infoset.workspace",
         "工作区",
-        listOf("workspaces", "github_repository_binding"),
+        listOf(
+            "workspaces",
+            "github_repository_binding",
+            "source_object_registry",
+            "source_document_version",
+            "source_import_receipt",
+        ),
+    ),
+    RANDOM(
+        "infoset.random",
+        "摇一摇",
+        listOf("life_random_pool", "life_random_pool_member", "life_random_draw"),
+    ),
+    READING(
+        "infoset.reading",
+        "共读",
+        listOf(
+            "reading_item",
+            "reading_series",
+            "reading_series_member",
+            "reading_group",
+            "reading_group_membership",
+            "reading_progress",
+            "reading_annotation",
+            "reading_comment",
+            "reading_preference",
+        ),
     ),
     HABITAT(
         "infoset.habitat",
@@ -141,8 +171,18 @@ data class InfoSetBackupManifest(
     internal fun restoresWholeDatabase(requested: BackupSelection): Boolean {
         if (!requested.isAllApps) return false
         if (selection.isAllApps) return true
-        val preHabitatIds = InfoSetBackupApp.allIds.toSet() - InfoSetBackupApp.HABITAT.appId
-        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 && selection.appIds.toSet() == preHabitatIds
+        val currentIds = InfoSetBackupApp.allIds.toSet()
+        val preRandomIds = currentIds - InfoSetBackupApp.RANDOM.appId
+        if (databaseSchemaVersion != null && databaseSchemaVersion in 1..55 &&
+            selection.appIds.toSet() == preRandomIds
+        ) return true
+        val preReadingIds = preRandomIds - InfoSetBackupApp.READING.appId
+        if (databaseSchemaVersion != null && databaseSchemaVersion in 52..54 &&
+            selection.appIds.toSet() == preReadingIds
+        ) return true
+        val preHabitatIds = preReadingIds - InfoSetBackupApp.HABITAT.appId
+        return databaseSchemaVersion != null && databaseSchemaVersion in 1..51 &&
+            selection.appIds.toSet() == preHabitatIds
     }
 
     init {

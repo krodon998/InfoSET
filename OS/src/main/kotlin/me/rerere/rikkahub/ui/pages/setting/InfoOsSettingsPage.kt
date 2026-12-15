@@ -11,34 +11,37 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,20 +51,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.BuildConfig
@@ -72,24 +80,31 @@ import me.rerere.rikkahub.data.datastore.DockMaterial
 import me.rerere.rikkahub.data.datastore.FolderCoverSize
 import me.rerere.rikkahub.data.datastore.FolderGrid
 import me.rerere.rikkahub.data.datastore.HomeGrid
-import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.InfoOsDesktopFolder
+import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.InfoOsWallpaper
+import me.rerere.rikkahub.data.datastore.InfoSetMode
 import me.rerere.rikkahub.data.datastore.NewAppPlacement
 import me.rerere.rikkahub.data.datastore.RequirePasscode
-import me.rerere.rikkahub.ui.pages.desktop.deleteDesktopFolder
+import me.rerere.rikkahub.data.datastore.effectiveModes
+import me.rerere.rikkahub.data.datastore.withModeEnabled
 import me.rerere.rikkahub.data.db.entity.ManagedFileEntity
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.hooks.rememberColorMode
+import me.rerere.rikkahub.ui.pages.desktop.deleteDesktopFolder
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.UiState
@@ -102,7 +117,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 enum class InfoOsSettingSection {
@@ -139,6 +153,7 @@ fun InfoOsSettingsPage(
     val info = settings.infoOsSettings
     val navController = LocalNavController.current
     val context = LocalContext.current
+    val resources = LocalResources.current
     val updateChecker: UpdateChecker = koinInject()
     val filesManager: FilesManager = koinInject()
     val scope = rememberCoroutineScope()
@@ -169,8 +184,16 @@ fun InfoOsSettingsPage(
                 val id = UUID.randomUUID().toString()
                 val value = filesManager.getFile(saved).toUri().toString()
                 val wallpaper = when (target) {
-                    WallpaperTarget.LOCK -> InfoOsWallpaper(id = id, lockUri = value, homeUri = current?.homeUri.orEmpty())
-                    WallpaperTarget.HOME -> InfoOsWallpaper(id = id, lockUri = current?.lockUri.orEmpty(), homeUri = value)
+                    WallpaperTarget.LOCK -> InfoOsWallpaper(
+                        id = id,
+                        lockUri = value,
+                        homeUri = current?.homeUri.orEmpty()
+                    )
+                    WallpaperTarget.HOME -> InfoOsWallpaper(
+                        id = id,
+                        lockUri = current?.lockUri.orEmpty(),
+                        homeUri = value
+                    )
                     WallpaperTarget.BOTH -> InfoOsWallpaper(id = id, lockUri = value, homeUri = value)
                 }
                 updateInfo { it.copy(wallpapers = it.wallpapers + wallpaper) }
@@ -207,13 +230,18 @@ fun InfoOsSettingsPage(
         mutableStateOf(formatMinutes(info.darkAppearanceMinutes))
     }
 
-    val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { OsSettingText(stringResource(section.titleRes(detail)),
-                    osOnly = section == InfoOsSettingSection.HOME_DOCK || section == InfoOsSettingSection.DESKTOP_FOLDERS ||
-                        section == InfoOsSettingSection.WALLPAPER) },
+            SingleTitleBar(
+                title = {
+                    OsSettingText(
+                        stringResource(section.titleRes(detail)),
+                        osOnly =
+                        section == InfoOsSettingSection.HOME_DOCK || section == InfoOsSettingSection.DESKTOP_FOLDERS ||
+                            section == InfoOsSettingSection.WALLPAPER
+                    )
+                },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -221,9 +249,9 @@ fun InfoOsSettingsPage(
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = contentPadding + PaddingValues(horizontal = if (paper) 22.dp else 16.dp, vertical = 8.dp),
+        FadingColumn(
+            modifier = Modifier.fillMaxSize().consumeWindowInsets(contentPadding).imePadding(),
+            contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             when (section) {
@@ -288,7 +316,9 @@ fun InfoOsSettingsPage(
                                         Text(stringResource(R.string.infoos_settings_restore_initial))
                                     }
                                 }
-                            } else null,
+                            } else {
+                                null
+                            },
                         ) {
                             val currentAvatar = settings.displaySetting.userAvatar
                             val currentUrl = (currentAvatar as? Avatar.Image)?.url
@@ -318,14 +348,20 @@ fun InfoOsSettingsPage(
                                             onUpdate = { updated ->
                                                 vm.updateSettings { latest ->
                                                     latest.copy(
-                                                        displaySetting = latest.displaySetting.copy(userAvatar = updated)
+                                                        displaySetting = latest.displaySetting.copy(
+                                                            userAvatar = updated
+                                                        )
                                                     )
                                                 }
                                             },
-                                            additionalActionLabel = if (isCurrent) null else {
+                                            additionalActionLabel = if (isCurrent) {
+                                                null
+                                            } else {
                                                 stringResource(R.string.infoos_settings_use_this_avatar)
                                             },
-                                            onAdditionalAction = if (isCurrent) null else {
+                                            onAdditionalAction = if (isCurrent) {
+                                                null
+                                            } else {
                                                 {
                                                     val selected = requireNotNull(file)
                                                     val value = Avatar.Image(
@@ -333,7 +369,9 @@ fun InfoOsSettingsPage(
                                                     )
                                                     vm.updateSettings { latest ->
                                                         latest.copy(
-                                                            displaySetting = latest.displaySetting.copy(userAvatar = value)
+                                                            displaySetting = latest.displaySetting.copy(
+                                                                userAvatar = value
+                                                            )
                                                         )
                                                     }
                                                     scope.launch { filesManager.markAvatarUsed(selected.id) }
@@ -356,8 +394,11 @@ fun InfoOsSettingsPage(
                             headlineContent = {
                                 Text(
                                     stringResource(
-                                        if (info.passcodeHash.isBlank()) R.string.infoos_settings_set_password
-                                        else R.string.infoos_settings_change_password
+                                        if (info.passcodeHash.isBlank()) {
+                                            R.string.infoos_settings_set_password
+                                        } else {
+                                            R.string.infoos_settings_change_password
+                                        }
                                     )
                                 )
                             },
@@ -371,7 +412,9 @@ fun InfoOsSettingsPage(
                                 headlineContent = { Text(stringResource(R.string.infoos_settings_fingerprint)) },
                                 supportingContent = if (!fingerprintAvailable) {
                                     { Text(stringResource(R.string.infoos_settings_fingerprint_unavailable)) }
-                                } else null,
+                                } else {
+                                    null
+                                },
                             )
                             item(
                                 onClick = { showRequireDialog = true },
@@ -381,7 +424,10 @@ fun InfoOsSettingsPage(
                                         if (info.requirePasscode == RequirePasscode.IMMEDIATELY) {
                                             stringResource(R.string.infoos_settings_immediately)
                                         } else {
-                                            stringResource(R.string.infoos_settings_after_minutes, info.requirePasscodeAfterMinutes)
+                                            stringResource(
+                                                R.string.infoos_settings_after_minutes,
+                                                info.requirePasscodeAfterMinutes
+                                            )
                                         }
                                     )
                                 },
@@ -408,13 +454,21 @@ fun InfoOsSettingsPage(
                         item(
                             onClick = { navController.navigate(Screen.SettingPreferencesGeneral) },
                             headlineContent = { Text(stringResource(R.string.setting_page_preferences_general)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_general_desc)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_page_preferences_general_desc)
+                                )
+                            },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
                             onClick = { navController.navigate(Screen.SettingPreferencesNetwork) },
                             headlineContent = { Text(stringResource(R.string.setting_page_preferences_network)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_network_desc)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_page_preferences_network_desc)
+                                )
+                            },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -470,14 +524,21 @@ fun InfoOsSettingsPage(
                             onClick = {
                                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, context.getString(R.string.setting_page_share_text))
+                                    putExtra(Intent.EXTRA_TEXT, resources.getString(R.string.setting_page_share_text))
                                 }
                                 runCatching {
                                     context.startActivity(
-                                        Intent.createChooser(shareIntent, context.getString(R.string.setting_page_share))
+                                        Intent.createChooser(
+                                            shareIntent,
+                                            resources.getString(R.string.setting_page_share)
+                                        )
                                     )
                                 }.onFailure {
-                                    Toast.makeText(context, R.string.setting_page_no_share_app, Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        context,
+                                        R.string.setting_page_no_share_app,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             },
                             headlineContent = { Text(stringResource(R.string.setting_page_share)) },
@@ -489,6 +550,12 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
+                        item(
+                            onClick = { navController.navigate(Screen.AssistantMemory(settings.assistantId.toString(), management = true)) },
+                            headlineContent = { Text("记忆设置") },
+                            supportingContent = { Text("窗口提取 · 召回 · 整理与打标 · 授权") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
                         item(
                             onClick = { navController.navigate(Screen.SettingProvider) },
                             headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
@@ -505,6 +572,12 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.ContextWorkbench) },
                             headlineContent = { Text("上下文编排") },
                             supportingContent = { Text("Prompt Slots · 顺序 · 预算 · Preset · 最小上下文") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.SourceMigration) },
+                            headlineContent = { Text("迁入 / 来源") },
+                            supportingContent = { Text("扫描来源、稳定对象身份、原始字节迁入、版本与冲突") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -540,6 +613,12 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.SettingWeb) },
                             headlineContent = { Text(stringResource(R.string.setting_page_web_server)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.ReadingSettings) },
+                            headlineContent = { Text("共读") },
+                            supportingContent = { Text("阅读设置 · 全书共用同一份排版与翻页偏好") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -592,7 +671,13 @@ fun InfoOsSettingsPage(
                                 val isNewer = Version(latest.version) > Version(BuildConfig.VERSION_NAME)
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text(
-                                        if (isNewer) latest.version else stringResource(R.string.infoos_settings_up_to_date),
+                                        if (isNewer) {
+                                            latest.version
+                                        } else {
+                                            stringResource(
+                                                R.string.infoos_settings_up_to_date
+                                            )
+                                        },
                                         style = MaterialTheme.typography.titleLarge,
                                     )
                                     if (latest.changelog.isNotBlank()) {
@@ -618,27 +703,21 @@ fun InfoOsSettingsPage(
                     var colorMode by rememberColorMode()
                     CardGroup {
                         formItem(headlineContent = { Text(stringResource(R.string.infoos_settings_appearance)) }) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ColorMode.entries.forEach { mode ->
-                                    ToggleButton(
-                                        checked = colorMode == mode,
-                                        onCheckedChange = { selected -> if (selected) colorMode = mode },
-                                        modifier = Modifier.weight(1f),
-                                        colors = ToggleButtonDefaults.colors(
-                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                        ),
-                                    ) {
-                                        Text(
-                                            stringResource(
-                                                when (mode) {
-                                                    ColorMode.SYSTEM -> R.string.setting_page_color_mode_system
-                                                    ColorMode.LIGHT -> R.string.setting_page_color_mode_light
-                                                    ColorMode.DARK -> R.string.setting_page_color_mode_dark
-                                                }
-                                            )
-                                        )
-                                    }
-                                }
+                            ConnectedChoiceButtons(
+                                options = ColorMode.entries,
+                                selected = colorMode,
+                                onSelect = { colorMode = it },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ) { mode, _ ->
+                                Text(
+                                    stringResource(
+                                        when (mode) {
+                                            ColorMode.SYSTEM -> R.string.setting_page_color_mode_system
+                                            ColorMode.LIGHT -> R.string.setting_page_color_mode_light
+                                            ColorMode.DARK -> R.string.setting_page_color_mode_dark
+                                        }
+                                    )
+                                )
                             }
                         }
                         switchItem(
@@ -646,13 +725,21 @@ fun InfoOsSettingsPage(
                             onCheckedChange = { value -> updateInfo { it.copy(automaticAppearance = value) } },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_appearance_auto)) },
                             supportingContent = {
-                                Text("${formatMinutes(info.lightAppearanceMinutes)} · ${formatMinutes(info.darkAppearanceMinutes)}")
+                                Text(
+                                    "${formatMinutes(
+                                        info.lightAppearanceMinutes
+                                    )} · ${formatMinutes(info.darkAppearanceMinutes)}"
+                                )
                             },
                         )
                         if (info.automaticAppearance) {
                             item(
                                 onClick = { showAppearanceScheduleDialog = true },
-                                headlineContent = { Text(stringResource(R.string.infoos_settings_appearance_schedule)) },
+                                headlineContent = {
+                                    Text(
+                                        stringResource(R.string.infoos_settings_appearance_schedule)
+                                    )
+                                },
                                 trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                             )
                         }
@@ -683,9 +770,13 @@ fun InfoOsSettingsPage(
                 }
 
                 InfoOsSettingSection.OPENING_SCENE -> item {
-                    OpeningSceneSettings(prefs = info.opening, update = { transform ->
-                        updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
-                    })
+                    OpeningSceneSettings(
+                        prefs = info.opening,
+                        enabledModes = info.effectiveModes(),
+                        update = { transform ->
+                            updateInfo { latest -> latest.copy(opening = transform(latest.opening)) }
+                        },
+                    )
                 }
 
                 InfoOsSettingSection.FONT -> item {
@@ -701,9 +792,38 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.HOME_DOCK -> item {
                     CardGroup {
+                        formItem(
+                            headlineContent = { OsSettingText("模式切换") },
+                            supportingContent = { OsSettingText("选择可进入的 InfoSET 模式；至少保留一个") },
+                        ) {}
+                        switchItem(
+                            checked = InfoSetMode.OS in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.OS, checked) }
+                            },
+                            headlineContent = { OsSettingText("伪操作系统") },
+                        )
+                        switchItem(
+                            checked = InfoSetMode.SOFTWARE in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.SOFTWARE, checked) }
+                            },
+                            headlineContent = { OsSettingText("软件") },
+                        )
+                        switchItem(
+                            checked = InfoSetMode.GAME in info.effectiveModes(),
+                            onCheckedChange = { checked ->
+                                updateInfo { it.withModeEnabled(InfoSetMode.GAME, checked) }
+                            },
+                            headlineContent = { OsSettingText("游戏") },
+                        )
                         item(
                             onClick = { showGridDialog = true },
-                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_desktop_layout)) },
+                            headlineContent = {
+                                OsSettingText(
+                                    stringResource(R.string.infoos_settings_desktop_layout)
+                                )
+                            },
                             supportingContent = {
                                 OsSettingText(
                                     desktopLayoutSummary(info.homeGrid, info.dockVisible)
@@ -718,7 +838,11 @@ fun InfoOsSettingsPage(
                         )
                         item(
                             onClick = { navigate(InfoOsSettingSection.DESKTOP_FOLDERS) },
-                            headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_desktop_folders)) },
+                            headlineContent = {
+                                OsSettingText(
+                                    stringResource(R.string.infoos_settings_desktop_folders)
+                                )
+                            },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         switchItem(
@@ -751,18 +875,30 @@ fun InfoOsSettingsPage(
                             switchItem(
                                 checked = info.dockShowsAppDrawer,
                                 onCheckedChange = { value -> updateInfo { it.copy(dockShowsAppDrawer = value) } },
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_drawer_entry)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_drawer_entry)
+                                    )
+                                },
                             )
                             switchItem(
                                 checked = info.dockShowsSuggestions,
                                 onCheckedChange = { value -> updateInfo { it.copy(dockShowsSuggestions = value) } },
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_suggestions)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_suggestions)
+                                    )
+                                },
                             )
                             formItem(
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_dock_scale)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_dock_scale)
+                                    )
+                                },
                                 trailingContent = { OsSettingValue("${(info.dockScale * 100).roundToInt()}%") },
                             ) {
-                                Slider(
+                                SetGlassSlider(
                                     value = info.dockScale,
                                     onValueChange = { value -> updateInfo { it.copy(dockScale = value) } },
                                     valueRange = 0.75f..1.25f,
@@ -784,10 +920,14 @@ fun InfoOsSettingsPage(
                                 },
                             )
                             formItem(
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_transparency)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_transparency)
+                                    )
+                                },
                                 trailingContent = { OsSettingValue("${info.dockTransparencyPercent}%") },
                             ) {
-                                Slider(
+                                SetGlassSlider(
                                     value = info.dockTransparencyPercent.toFloat(),
                                     onValueChange = { value ->
                                         updateInfo { it.copy(dockTransparencyPercent = value.roundToInt()) }
@@ -796,10 +936,14 @@ fun InfoOsSettingsPage(
                                 )
                             }
                             formItem(
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_effect_strength)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_effect_strength)
+                                    )
+                                },
                                 trailingContent = { OsSettingValue("${info.dockEffectStrengthPercent}%") },
                             ) {
-                                Slider(
+                                SetGlassSlider(
                                     value = info.dockEffectStrengthPercent.toFloat(),
                                     onValueChange = { value ->
                                         updateInfo { it.copy(dockEffectStrengthPercent = value.roundToInt()) }
@@ -836,7 +980,11 @@ fun InfoOsSettingsPage(
                                         editingFolderId = folder.id
                                         showFolderCoverDialog = true
                                     },
-                                    headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_folder_cover_size)) },
+                                    headlineContent = {
+                                        OsSettingText(
+                                            stringResource(R.string.infoos_settings_folder_cover_size)
+                                        )
+                                    },
                                     trailingContent = {
                                         OsSettingValue("${folder.coverSize.columns} × ${folder.coverSize.rows}")
                                     },
@@ -846,7 +994,11 @@ fun InfoOsSettingsPage(
                                         editingFolderId = folder.id
                                         showFolderGridDialog = true
                                     },
-                                    headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_folder_expanded_grid)) },
+                                    headlineContent = {
+                                        OsSettingText(
+                                            stringResource(R.string.infoos_settings_folder_expanded_grid)
+                                        )
+                                    },
                                     trailingContent = {
                                         OsSettingValue("${folder.expandedGrid.columns} × ${folder.expandedGrid.rows}")
                                     },
@@ -871,7 +1023,11 @@ fun InfoOsSettingsPage(
                                                 })
                                             }
                                         },
-                                        headlineContent = { OsSettingText(stringResource(appId.notificationTitleRes())) },
+                                        headlineContent = {
+                                            OsSettingText(
+                                                stringResource(appId.notificationTitleRes())
+                                            )
+                                        },
                                     )
                                 }
                                 item(
@@ -893,21 +1049,33 @@ fun InfoOsSettingsPage(
                                     wallpaperTarget = WallpaperTarget.LOCK
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_lock_wallpaper)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_lock_wallpaper)
+                                    )
+                                },
                             )
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.HOME
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_home_wallpaper)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_home_wallpaper)
+                                    )
+                                },
                             )
                             item(
                                 onClick = {
                                     wallpaperTarget = WallpaperTarget.BOTH
                                     wallpaperPicker.launch(arrayOf("image/*"))
                                 },
-                                headlineContent = { OsSettingText(stringResource(R.string.infoos_settings_both_wallpapers)) },
+                                headlineContent = {
+                                    OsSettingText(
+                                        stringResource(R.string.infoos_settings_both_wallpapers)
+                                    )
+                                },
                             )
                         }
                     }
@@ -935,10 +1103,13 @@ fun InfoOsSettingsPage(
                                                 .clip(MaterialTheme.shapes.large)
                                                 .graphicsLayer {
                                                     val lockPreview = index == 0
-                                                    scaleX = if (lockPreview) wallpaper.lockScale else wallpaper.homeScale
+                                                    scaleX =
+                                                        if (lockPreview) wallpaper.lockScale else wallpaper.homeScale
                                                     scaleY = scaleX
-                                                    translationX = if (lockPreview) wallpaper.lockOffsetX else wallpaper.homeOffsetX
-                                                    translationY = if (lockPreview) wallpaper.lockOffsetY else wallpaper.homeOffsetY
+                                                    translationX =
+                                                        if (lockPreview) wallpaper.lockOffsetX else wallpaper.homeOffsetX
+                                                    translationY =
+                                                        if (lockPreview) wallpaper.lockOffsetY else wallpaper.homeOffsetY
                                                 },
                                             contentScale = ContentScale.Crop,
                                         )
@@ -951,13 +1122,17 @@ fun InfoOsSettingsPage(
                                         }
                                     }
                                     OutlinedButton(onClick = {
-                                        customizingWallpaperId = if (customizingWallpaperId == wallpaper.id) null else wallpaper.id
+                                        customizingWallpaperId =
+                                            if (customizingWallpaperId == wallpaper.id) null else wallpaper.id
                                     }) { OsSettingText(stringResource(R.string.infoos_settings_customize)) }
                                     OutlinedButton(onClick = {
                                         updateInfo { current ->
                                             current.copy(
                                                 wallpapers = current.wallpapers.filterNot { it.id == wallpaper.id },
-                                                activeWallpaperId = current.activeWallpaperId.takeUnless { it == wallpaper.id }.orEmpty(),
+                                                activeWallpaperId = current.activeWallpaperId.takeUnless {
+                                                    it ==
+                                                        wallpaper.id
+                                                }.orEmpty(),
                                             )
                                         }
                                     }) { OsSettingText(stringResource(R.string.delete)) }
@@ -984,7 +1159,11 @@ fun InfoOsSettingsPage(
                         item(
                             onClick = { navController.navigate(Screen.SettingPreferencesNotification) },
                             headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_desc)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_page_preferences_notification_desc)
+                                )
+                            },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         listOf("chat", "memory", "habitat", "mailbox", "settings").forEach { appId ->
@@ -1056,7 +1235,9 @@ fun InfoOsSettingsPage(
                     isError = passcodeError,
                     supportingText = if (passcodeError) {
                         { Text(stringResource(R.string.infoos_settings_password_invalid)) }
-                    } else null,
+                    } else {
+                        null
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
@@ -1137,9 +1318,12 @@ fun InfoOsSettingsPage(
             options = NewAppPlacement.entries,
             selected = info.newAppPlacement,
             label = {
-                context.getString(
-                    if (it == NewAppPlacement.DRAWER_ONLY) R.string.infoos_settings_drawer_only
-                    else R.string.infoos_settings_home_and_drawer
+                resources.getString(
+                    if (it == NewAppPlacement.DRAWER_ONLY) {
+                        R.string.infoos_settings_drawer_only
+                    } else {
+                        R.string.infoos_settings_home_and_drawer
+                    }
                 )
             },
             onSelect = { updateInfo { current -> current.copy(newAppPlacement = it) } },
@@ -1153,9 +1337,12 @@ fun InfoOsSettingsPage(
             options = DockMaterial.entries,
             selected = info.dockMaterial,
             label = {
-                context.getString(
-                    if (it == DockMaterial.FROSTED_GLASS) R.string.infoos_settings_frosted_glass
-                    else R.string.infoos_settings_liquid_glass
+                resources.getString(
+                    if (it == DockMaterial.FROSTED_GLASS) {
+                        R.string.infoos_settings_frosted_glass
+                    } else {
+                        R.string.infoos_settings_liquid_glass
+                    }
                 )
             },
             onSelect = { updateInfo { current -> current.copy(dockMaterial = it) } },
@@ -1168,9 +1355,12 @@ fun InfoOsSettingsPage(
             options = AutomaticUpdates.entries,
             selected = info.automaticUpdates,
             label = {
-                context.getString(
-                    if (it == AutomaticUpdates.WIFI_ONLY) R.string.infoos_settings_wifi_auto
-                    else R.string.infoos_settings_manual_update
+                resources.getString(
+                    if (it == AutomaticUpdates.WIFI_ONLY) {
+                        R.string.infoos_settings_wifi_auto
+                    } else {
+                        R.string.infoos_settings_manual_update
+                    }
                 )
             },
             onSelect = { updateInfo { current -> current.copy(automaticUpdates = it) } },
@@ -1361,7 +1551,7 @@ private fun TransformSlider(
     onChange: (Float) -> Unit,
 ) {
     OsSettingText(label, style = MaterialTheme.typography.bodySmall)
-    Slider(value = value, onValueChange = onChange, valueRange = range)
+    SetGlassSlider(value = value, onValueChange = onChange, valueRange = range)
 }
 
 @Composable
@@ -1378,18 +1568,23 @@ private fun <T> ChoiceDialog(
         onDismissRequest = onDismiss,
         title = { OsSettingText(title, osOnly) },
         text = {
-            Column {
+            Column(Modifier.selectableGroup().verticalScroll(rememberScrollState())) {
                 options.forEach { option ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                             selected = option == selected,
+                            role = Role.RadioButton,
                             onClick = {
                                 onSelect(option)
                                 onDismiss()
                             },
+                        ).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = option == selected,
+                            onClick = null,
                         )
                         OsSettingText(label(option), osOnly)
                     }

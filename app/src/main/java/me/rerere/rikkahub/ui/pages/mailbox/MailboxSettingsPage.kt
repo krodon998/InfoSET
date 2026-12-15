@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
@@ -37,8 +36,8 @@ import me.rerere.rikkahub.MAILBOX_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
-import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
 import me.rerere.rikkahub.data.gifts.MailboxArchiveImporter
+import me.rerere.rikkahub.data.repository.HistoricalImportService
 import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -47,6 +46,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.setting.SettingVM
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -67,9 +67,9 @@ fun MailboxSettingsPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val preference = settings.infoOsSettings.notifications["mailbox"] ?: InfoOsNotificationPreference()
 
-    val dao = koinInject<MailboxLetterDAO>()
+    val history = koinInject<HistoricalImportService>()
     val scheduler = koinInject<RecoverySchedulerRepository>()
-    val importer = remember(dao) { MailboxArchiveImporter(dao) }
+    val importer = remember(history) { MailboxArchiveImporter(history) }
     val scope = rememberCoroutineScope()
     var isImporting by remember { mutableStateOf(false) }
     var importDialogTitle by remember { mutableStateOf<String?>(null) }
@@ -109,8 +109,14 @@ fun MailboxSettingsPage(
 
     fun CardGroupScope.importLettersItem() {
         item(
-            onClick = if (isImporting) null else {
-                { importLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }
+            onClick = if (isImporting) {
+                null
+            } else {
+                {
+                    importLauncher.launch(
+                        arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                    )
+                }
             },
             headlineContent = { Text(if (isImporting) "正在导入…" else "导入历史信件") },
             supportingContent = { Text("从 ZIP 文件追加信件，自动跳过重复内容。") },
@@ -283,7 +289,7 @@ fun MailboxSettingsPage(
     }
 
     if (importDialogMessage != null) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = {
                 importDialogTitle = null
                 importDialogMessage = null

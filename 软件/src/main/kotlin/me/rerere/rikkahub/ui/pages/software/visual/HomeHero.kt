@@ -2,13 +2,13 @@ package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,32 +27,32 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -69,6 +69,7 @@ object HomeHeroSpec {
     /** Height of the title row under the status bar. */
     val HeaderHeight = 64.dp
     fun heroHeight(width: Dp): Dp = (width * 1.0f).coerceIn(300.dp, 430.dp)
+
     /** Far orbit radius as a fraction of min(width·.41, height·.45). */
     fun farR(widthPx: Float, heroHeightPx: Float) = minOf(widthPx * .41f, heroHeightPx * .45f)
     internal fun nodeChipLeft(requestedX: Float, layoutWidth: Int, chipWidth: Int, margin: Float): Int {
@@ -78,6 +79,7 @@ object HomeHeroSpec {
     }
 
     const val CenterY = .5f
+
     /** Rest phases for reduced motion: the binary star split across the core, meridians at 25°. */
     const val RestBinary = .62f
     const val RestSpin = .44f
@@ -111,6 +113,7 @@ fun HomeHero(
     val p = Infoset.palette
     val t = Infoset.type
     val env = Infoset.env
+    val daylight = rememberDaylight()
     val coreTouch = remember { MutableInteractionSource() }
     val pressed by coreTouch.collectIsPressedAsState()
     val focused by coreTouch.collectIsFocusedAsState()
@@ -120,7 +123,7 @@ fun HomeHero(
     )
     var touching by remember { mutableStateOf(false) }
     var hasFocus by remember { mutableStateOf(false) }
-    val ambient by rememberAmbientSeconds(paused = touching || hasFocus)
+    val ambient by rememberAmbientSeconds(paused = touching || hasFocus || env.lowGpu || env.thermalSevere)
     val clock = if (env.reducedMotion) 0f else ambient
     val glints = remember { List(34) { i -> Offset(((i * 47 + 7) % 101) / 101f, ((i * 73 + 9) % 97) / 97f) } }
     val density = LocalDensity.current
@@ -128,8 +131,11 @@ fun HomeHero(
     // hands over without a jump.
     val shaderIn = remember { androidx.compose.animation.core.Animatable(if (env.reducedMotion) 1f else 0f) }
     androidx.compose.runtime.LaunchedEffect(env.shaders != null, env.reducedMotion) {
-        if (env.reducedMotion) shaderIn.snapTo(1f)
-        else if (env.shaders != null) shaderIn.animateTo(1f, tween(1400, delayMillis = 700, easing = InfosetMotion.Std))
+        if (env.reducedMotion) {
+            shaderIn.snapTo(1f)
+        } else if (env.shaders != null) {
+            shaderIn.animateTo(1f, tween(1400, delayMillis = 700, easing = InfosetMotion.Std))
+        }
     }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         // Navigation lookahead can collapse the departing home to zero width for one frame.
@@ -150,51 +156,123 @@ fun HomeHero(
         val spin = HomeHeroSpec.RestSpin + clock * TAU / 30f
         val binary = HomeHeroSpec.RestBinary + clock * TAU / 160f
         val breath = sin(clock * TAU / 6f)
-        val core = g.core * mix(1f, 1.63f, furniture) * (1f - (if (env.reducedMotion) 0f else .055f) * pressure)
+        val core =
+            g.core * mix(1f, 1.63f, furniture) * (1f + (if (env.reducedMotion || env.lowGpu) 0f else .065f) * pressure)
         val mesh = remember(p, env.lowGpu) { HomeOrbitMesh(p, env.lowGpu) }
         val radii = remember(g.farR) { g.radii }
         val planes = HomeOrbit.entries.mapIndexed { i, orbit -> OrbitPlane(g, orbit, radii[i + 1], furniture, clock) }
         val planets = nodes.map { node -> planes[node.orbit.ordinal].planet(node.angleDeg) }
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(heroTop + heroH)
-                .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
-                .pointerInput(Unit) {
-                    try {
-                        awaitPointerEventScope {
-                            while (true) touching = awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+            Box(
+                Modifier.fillMaxWidth().height(heroTop + heroH).skyLoupe(heroTopPx)
+                    .onFocusChanged { hasFocus = it.hasFocus }.focusGroup()
+                    .pointerInput(Unit) {
+                        try {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    touching =
+                                        awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }
+                                }
+                            }
+                        } finally {
+                            touching = false
                         }
-                    } finally { touching = false }
-                }) {
+                    }
+            ) {
                 Ornament(Modifier.fillMaxSize()) {
                     val colTop = -columnTopFromItem.toPx() + (statusInset + 9.dp).toPx() * furniture
-                    abyssColumn(g.center.x, colTop, g.center.y, g.columnWidth * mix(1f, 1.45f, furniture), p, glints, twinkle = clock, feather = furniture)
-                    halftoneMoon(Offset(size.width - 44.dp.toPx(), heroTopPx + 18.dp.toPx()), 34.dp.toPx(), p, alpha = .9f)
+                    abyssColumn(
+                        g.center.x,
+                        colTop,
+                        g.center.y,
+                        g.columnWidth * mix(1f, 1.45f, furniture),
+                        p,
+                        glints,
+                        twinkle = clock,
+                        feather = furniture
+                    )
+                    if (furniture > 0f) {
+                        halo(g.center, g.farR * 1.18f, p.glow.copy(alpha = if (p.night) .14f else .45f), furniture)
+                        if (pressure > 0f) {
+                            halo(g.center, core * 3.4f, p.accent.copy(alpha = .29f), pressure)
+                        }
+                    }
                     // The header, orbit and core share one registration grid.
-                    val faint = p.lineFaint
+                    val faint = p.lineFaint.copy(alpha = .055f)
                     drawLine(faint, Offset(0f, g.center.y), Offset(size.width, g.center.y), .7.dp.toPx())
                     drawLine(faint, Offset(22.dp.toPx(), heroTopPx), Offset(22.dp.toPx(), size.height), .7.dp.toPx())
-                    drawLine(faint, Offset(size.width - 22.dp.toPx(), heroTopPx), Offset(size.width - 22.dp.toPx(), size.height), .7.dp.toPx())
+                    drawLine(
+                        faint,
+                        Offset(size.width - 22.dp.toPx(), heroTopPx),
+                        Offset(size.width - 22.dp.toPx(), size.height),
+                        .7.dp.toPx()
+                    )
                     drawLine(p.lineFaint, Offset(g.center.x, colTop), Offset(g.center.x, g.bottom), .8.dp.toPx())
                     drawLine(p.lineFaint, Offset(0f, heroTopPx), Offset(size.width, heroTopPx), .8.dp.toPx())
                     if (furniture < 1f) {
                         orbits(g, p, ink = 1f - furniture)
                         tickRing(g.center, g.farR, p, alpha = 1f - furniture)
-                        if (furniture == 0f) nodes.forEachIndexed { i, node ->
-                            orbitNode(planets[i].position, p, if (node.gold) p.gold else p.accent)
+                        if (furniture == 0f) {
+                            nodes.forEachIndexed { i, node ->
+                                orbitNode(planets[i].position, p, if (node.gold) p.gold else p.accent)
+                            }
+                        }
+                    }
+                    meridian(g.center, g.farR * 1.11f, daylight, p, furniture, pressure)
+                    if (furniture > 0f && !env.lowGpu && !env.thermalSevere) {
+                        for (i in nodes.indices) {
+                            val body = planets[i]
+                            val node = nodes[i]
+                            val plane = planes[node.orbit.ordinal]
+                            val color = if (node.gold) p.gold else p.accent
+                            val emphasis = if (node.badgeCount > 0) 1f else .55f
+                            val front = if (body.depth < 0f) .44f else .85f
+                            var prev = body.position
+                            for (j in 1..14) {
+                                val trail = plane.planet(node.angleDeg - j * 1.54f).position
+                                val glow = (1f - j / 15f) * emphasis * front * furniture
+                                drawLine(color, prev, trail, (1.2f + glow * 3f).dp.toPx(), alpha = glow * .47f)
+                                prev = trail
+                            }
+                            if (node.badgeCount > 0 || (node.gold && !activityTitle.isNullOrBlank())) {
+                                val phase = .5f + .5f * sin(clock * 2.77f + i)
+                                halo(body.position, (13f + phase * 9f).dp.toPx(), color, furniture * .52f)
+                            }
                         }
                     }
                     mesh.update(planes, nodes, density.density)
                     mesh.draw(this, near = false, alpha = furniture)
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = false)
-                    drawOval(p.line2.copy(alpha = .5f), Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
-                        Size(core * 3.68f, core * 1.42f), style = Stroke(.75.dp.toPx()))
-                    aireCore(g.center, core, p, spin = spin, breath = breath, body = env.shaders?.brush(ShaderKind.CoreGlobe, g.center.x - core, g.center.y - core, core * 2, core * 2, clock, p.night), ringTilt = -.32f + .17f * sin(phase(clock, 42f)), bodyAlpha = shaderIn.value)
+                    drawOval(
+                        p.line2.copy(alpha = .5f),
+                        Offset(g.center.x - core * 1.84f, g.center.y - core * .71f),
+                        Size(core * 3.68f, core * 1.42f),
+                        style = Stroke(.75.dp.toPx())
+                    )
+                    aireCore(g.center, core, p, spin = spin, breath = breath, body = env.shaders?.brush(
+                        ShaderKind.CoreGlobe,
+                        g.center.x - core,
+                        g.center.y - core,
+                        core * 2,
+                        core * 2,
+                        clock,
+                        p.night
+                    ), ringTilt =
+                        -.32f + .17f * sin(phase(clock, 42f)),
+                        bodyAlpha = if (env.shaders == null) 1f else shaderIn.value,
+                        detail = if (env.lowGpu) .7f else 1f,
+                    )
                     binaryStar(g.center, core * 1.84f, core * .71f, binary, p, front = true)
                     val rim = core * 1.32f
-                    drawArc(p.accent.copy(alpha = .82f * furniture), -76f + phase(clock, 28f) * 360f / TAU,
-                        128f + pressure * 32f, false, Offset(g.center.x - rim, g.center.y - rim),
+                    drawArc(
+                        p.accent.copy(alpha = .82f * furniture),
+                        -76f + phase(clock, 28f) * 360f / TAU,
+                        128f + pressure * 32f,
+                        false,
+                        Offset(g.center.x - rim, g.center.y - rim),
                         Size(2f * rim, 2f * rim),
-                        style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
+                        style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round)
+                    )
                     mesh.draw(this, near = true, alpha = furniture)
                 }
                 Row(
@@ -202,20 +280,25 @@ fun HomeHero(
                         .graphicsLayer { alpha = furniture },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        if (!large) IText("Here & Now", t.script.copy(fontSize = 25.sp, lineHeight = 30.sp, fontStyle = FontStyle.Italic))
-                        IText("此间", t.heading, Modifier.semantics { heading() })
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        if (!large) IText("今日总览", t.label)
-                        Mono(dateLabel, color = p.ink2)
-                    }
+                    PlateTitle("此间", "Here", Modifier.weight(1f))
+                    if (!large) IText(dateLabel, t.label, color = p.ink2)
+                }
+                if (large) {
+                    IText(
+                        dateLabel,
+                        t.label,
+                        Modifier.offset(y = statusInset + 64.dp).padding(horizontal = 22.dp),
+                        color = p.ink2
+                    )
                 }
                 // core hit target
                 val coreDp = with(density) { (g.core * 2.6f * mix(1f, 1.63f, furniture)).toDp() }.coerceAtLeast(56.dp)
                 Box(
                     Modifier
-                        .offset { IntOffset((g.center.x - coreDp.toPx() / 2).roundToInt(), (g.center.y - coreDp.toPx() / 2).roundToInt()) }
+                        .offset {
+                            IntOffset((g.center.x - coreDp.toPx() / 2).roundToInt(), (g.center.y -
+                                coreDp.toPx() / 2).roundToInt())
+                        }
                         .size(coreDp)
                         .focusRing(focused, CircleShape)
                         .clip(CircleShape)
@@ -235,9 +318,11 @@ fun HomeHero(
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).graphicsLayer { alpha = furniture },
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Mono(caption, color = p.ink2)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 22.dp).graphicsLayer { alpha = furniture },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (caption.isNotBlank()) IText(caption, t.label, color = p.ink2)
                 val habitat = nodes.firstOrNull { it.orbit == HomeOrbit.Habitat }
                 if (habitat != null && !activityTitle.isNullOrBlank()) {
                     QuietAction("去栖所 · $activityTitle", habitat.onClick)
@@ -267,10 +352,21 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
     ) {
         val metal = if (n.gold) p.gold else p.accent
         val capsule = RoundedCornerShape(50)
-        IText(n.label, t.label.copy(fontSize = 14.sp, color = p.ink, fontFamily = Infoset.fonts.serif),
-            Modifier.background(Brush.horizontalGradient(listOf(p.paper.copy(alpha = .94f), p.base.copy(alpha = .82f))), capsule)
-                .border(.75.dp, Brush.horizontalGradient(listOf(p.gold.copy(alpha = .32f), p.line, metal.copy(alpha = .65f))), capsule)
-                .padding(horizontal = 7.dp, vertical = 2.dp), maxLines = 1)
+        IText(
+            n.label,
+            t.label.copy(fontSize = 13.sp, color = p.ink, letterSpacing = 0.sp),
+            Modifier.background(
+                Brush.horizontalGradient(listOf(p.paper.copy(alpha = .94f), p.base.copy(alpha = .82f))),
+                capsule
+            )
+                .border(
+                    .75.dp,
+                    Brush.horizontalGradient(listOf(p.gold.copy(alpha = .32f), p.line, metal.copy(alpha = .65f))),
+                    capsule
+                )
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            maxLines = 1
+        )
         if (n.badgeCount > 0) {
             Box(
                 Modifier.size(18.dp).clip(CircleShape).background(p.accent),
@@ -290,13 +386,13 @@ internal fun NodeLabel(n: HomeNode, modifier: Modifier = Modifier) {
 @Composable
 fun HomeAnnotations(items: List<Triple<HomeNode, String, String?>>, modifier: Modifier = Modifier) {
     val env = Infoset.env
-    val columns = if (env.fontScale >= 1.3f) 1 else 2
+    val columns = if (env.fontScale >= 1.3f || items.size == 1) 1 else 2
     Column(modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         items.chunked(columns).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 row.forEach { (node, title, sub) ->
                     Annotation(
-                        category = node.label.let { categoryOf(it) },
+                        category = node.label,
                         title = title,
                         sub = sub,
                         modifier = Modifier.weight(1f),
@@ -307,14 +403,6 @@ fun HomeAnnotations(items: List<Triple<HomeNode, String, String?>>, modifier: Mo
             }
         }
     }
-}
-
-private fun categoryOf(label: String) = when (label) {
-    "信箱" -> "MAILBOX · 未来信"
-    "栖所" -> "HABITAT · 生活痕迹"
-    "记忆之宇" -> "UNIVERSE · 记忆"
-    "此刻" -> "MOMENT · 动态"
-    else -> label
 }
 
 @Suppress("unused")

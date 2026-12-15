@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -16,26 +15,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
-import me.rerere.rikkahub.data.datastore.activityPolicyFor
-import me.rerere.rikkahub.data.datastore.updateActivityPolicy
+import androidx.lifecycle.ViewModel
+import androidx.compose.runtime.remember
+import java.text.DateFormat
+import java.util.Date
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
+import me.rerere.rikkahub.data.datastore.updateActivityPolicy
+import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
+import me.rerere.rikkahub.data.repository.ActivityPeriod
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.activityRange
+import me.rerere.rikkahub.service.AIRE_NUDGE_EXECUTION_SOURCE
+import me.rerere.rikkahub.service.AireNudgeRuntime
+import me.rerere.rikkahub.service.AireNudgeRuntimeState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
+import me.rerere.rikkahub.ui.components.ui.SetGlassSlider
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
+import kotlin.math.roundToInt
 
 @Composable
-fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = koinViewModel()) {
+fun AutonomousActivitySettingsPage(
+    assistantId: String? = null,
+    vm: SettingVM = koinViewModel(),
+    activityVm: AutonomousActivityVM = koinViewModel(),
+) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val target = settings.assistants.firstOrNull {
         if (assistantId == null) it.id == settings.assistantId else it.id.toString() == assistantId
     } ?: return
     val policy = settings.activityPolicyFor(target.id)
+    val runtimeStates by activityVm.runtimeState.collectAsStateWithLifecycle()
+    val runtimeSnapshot = runtimeStates[target.id.toString()]
+    val recentFlow = remember(target.id) { activityVm.recent(target.id.toString()) }
+    val recent by recentFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
     fun update(transform: (AutonomousActivityPolicy) -> AutonomousActivityPolicy) {
         vm.updateSettings { latest ->
@@ -79,6 +100,34 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                 }
             }
 
+            item("nudge-state") {
+                CardGroup(title = { Text("街机状态") }) {
+                    item(
+                        headlineContent = { Text("当前状态") },
+                        supportingContent = {
+                            Text(runtimeSnapshot?.detail ?: if (policy.enabled) "等待系统调度" else "街机已关闭")
+                        },
+                        trailingContent = {
+                            CardGroupValue(runtimeSnapshot?.state?.label() ?: if (policy.enabled) "待调度" else "已关闭")
+                        },
+                    )
+                    if (recent.isEmpty()) {
+                        item(
+                            headlineContent = { Text("最近活动") },
+                            supportingContent = { Text("还没有后台轻拍记录。") },
+                        )
+                    } else {
+                        recent.take(4).forEach { row ->
+                            item(
+                                headlineContent = { Text(nudgeTimeLabel(row.startedAt)) },
+                                supportingContent = { Text(row.summary ?: row.title) },
+                                trailingContent = { CardGroupValue(row.result.resultLabel()) },
+                            )
+                        }
+                    }
+                }
+            }
+
             item("rhythm") {
                 CardGroup(title = { Text("节奏与预算") }) {
                     formItem(
@@ -86,7 +135,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         supportingContent = { Text("每次唤醒都可以选择继续休息。") },
                         trailingContent = { CardGroupValue("${policy.heartbeatIntervalMinutes} 分钟") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.heartbeatIntervalMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30
@@ -102,7 +151,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         supportingContent = { Text("只统计真正开始并完成的自主活动；选择休息不扣额度。") },
                         trailingContent = { CardGroupValue("${policy.maxActivitiesPerDay} 次") },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.maxActivitiesPerDay.toFloat(),
                             onValueChange = { raw ->
                                 update { it.copy(maxActivitiesPerDay = raw.roundToInt()) }
@@ -121,7 +170,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         headlineContent = { Text("开始") },
                         trailingContent = { CardGroupValue(minutesLabel(policy.activeStartMinutes)) },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.activeStartMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30
@@ -141,7 +190,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
                         },
                         trailingContent = { CardGroupValue(minutesLabel(policy.activeEndMinutes)) },
                     ) {
-                        Slider(
+                        SetGlassSlider(
                             value = policy.activeEndMinutes.toFloat(),
                             onValueChange = { raw ->
                                 val value = (raw / 30f).roundToInt() * 30
@@ -180,7 +229,7 @@ fun AutonomousActivitySettingsPage(assistantId: String? = null, vm: SettingVM = 
 
             item("note") {
                 Text(
-                    "同一时刻只允许一个自主活动。聊天、人工接管、设备忙等运行条件由 heartbeat runtime 读取这份策略后统一判断。",
+                    "同一时刻只允许一个自主活动。聊天、人工接管、设备忙等运行条件由 heartbeat runtime 统一判断；Android 只提供近似后台时机，不常驻，也不发送通知。",
                 )
             }
         }
@@ -202,4 +251,40 @@ private fun AutonomousActivityKind.description(): String = when (this) {
     AutonomousActivityKind.ORGANIZE -> "整理房间、收藏、记忆或自己的资料"
     AutonomousActivityKind.CREATE -> "写作、设计、生成可保存的生活产出"
     AutonomousActivityKind.MAINTAIN -> "低风险维护、检查与可幂等修复"
+}
+
+
+class AutonomousActivityVM(
+    private val home: DaddyHomeRepository,
+    runtime: AireNudgeRuntime,
+) : ViewModel() {
+    val runtimeState = runtime.state
+
+    fun recent(assistantId: String): Flow<List<ActivityJournalEntity>> =
+        home.observeAssistantActivities(assistantId, activityRange(ActivityPeriod.DAY))
+            .map { rows ->
+                rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE }.take(12)
+            }
+}
+
+private fun AireNudgeRuntimeState.label(): String = when (this) {
+    AireNudgeRuntimeState.DISABLED -> "已关闭"
+    AireNudgeRuntimeState.PAUSED -> "已暂停"
+    AireNudgeRuntimeState.SCHEDULED -> "已排队"
+    AireNudgeRuntimeState.RUNNING -> "醒着"
+    AireNudgeRuntimeState.QUIET -> "安静中"
+    AireNudgeRuntimeState.DEFERRED -> "已延后"
+    AireNudgeRuntimeState.PERMISSION_NEEDED -> "待授权"
+    AireNudgeRuntimeState.FAILED -> "本轮失败"
+}
+
+private fun nudgeTimeLabel(epochMillis: Long): String =
+    DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(epochMillis))
+
+private fun String.resultLabel(): String = when (this) {
+    "SUCCEEDED" -> "完成"
+    "RESTED" -> "休息"
+    "FAILED" -> "失败"
+    "CANCELLED" -> "取消"
+    else -> this
 }

@@ -18,4 +18,16 @@ class ChatSelectionTest {
         assertEquals(false, state.selecting)
         assertEquals(emptyList<Uuid>(), state.selectedItems.toList())
     }
+
+    @Test
+    fun `window select all toggles to deselect all`() {
+        val windows = listOf("a", "b", "c")
+        val all = toggledWindowSelection(listOf("a"), windows)
+        assertEquals(windows, all)
+        assertEquals(true, windowSelectionIsAllSelected(all, windows))
+
+        val none = toggledWindowSelection(all, windows)
+        assertEquals(emptyList<String>(), none)
+        assertEquals(false, windowSelectionIsAllSelected(none, windows))
+    }
 }

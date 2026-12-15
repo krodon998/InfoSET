@@ -1,0 +1,212 @@
+package me.rerere.rikkahub.data.repository
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ReadingSeriesStates
+import me.rerere.rikkahub.data.db.entity.SourceIdentityKinds
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ReadingRepositoryTest {
+    private lateinit var db: AppDatabase
+    private lateinit var reading: ReadingRepository
+    private val context: Context
+        get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        reading = ReadingRepository(context, db)
+    }
+
+    @After
+    fun tearDown() { db.close() }
+
+    private suspend fun import(
+        objectId: String,
+        path: String,
+        text: String,
+        commit: String = "commit-1",
+        allowRelocation: Boolean = false,
+    ): SourceImportResult {
+        val bytes = text.toByteArray()
+        return SourceMigrationStore(db).importSnapshot(
+            SourceSnapshotInput(
+                objectId = objectId,
+                sourceBindingId = "aire-memory",
+                sourceRepo = "krodon998/Aire-memory",
+                sourcePath = path,
+                gitCommit = commit,
+                blobSha = "blob-" + commit,
+                bytes = bytes,
+                sourceKind = sourceKindForPath(path),
+                targetKind = "reading",
+                identityKind = SourceIdentityKinds.SIDECAR,
+                expectedContentSha256 = sourceSha256(bytes),
+            ),
+            allowRelocation = allowRelocation,
+        )
+    }
+
+    @Test
+    fun explicitAdultMarkdownOpensFromExactRawBytesWithoutModelLayer() = runBlocking {
+        val raw = """
+            # 夜里
+            两个成年人自愿性爱：原文应该直接由阅读器读取，不经过模型。
+        """.trimIndent()
+        import("adult-work", "档案馆/成人创作/隐秘许可/测试.md", raw)
+
+        val item = reading.materializeSourceObject("adult-work")
+        val document = reading.openDocument(item.readingItemId)
+
+        assertArrayEquals(raw.toByteArray(), db.sourceMigrationDao().getVersion("adult-work", 1)?.bytes)
+        assertTrue(document.sections.joinToString("\n") { it.text }.contains("原文应该直接由阅读器读取"))
+    }
+
+    @Test
+    fun plainTextKeepsSectionAnchorsAndOriginalBytes() = runBlocking {
+        val raw = "第一段\n仍在同一段\n\n\n第二段\n\n\n"
+        import("txt-work", "书架/短篇.txt", raw)
+        val item = reading.materializeSourceObject("txt-work")
+        val sections = reading.openDocument(item.readingItemId).sections
+
+        assertEquals(listOf("text:0", "text:1"), sections.map { it.id })
+        assertEquals(listOf("第一段\n仍在同一段", "第二段"), sections.map { it.text })
+        assertArrayEquals(raw.toByteArray(), db.sourceMigrationDao().getVersion("txt-work", 1)?.bytes)
+    }
+
+    @Test
+    fun renameKeepsReadingIdentityAndSourceRef() = runBlocking {
+        val raw = "# 第一章\n同一份正文"
+        import("stable-book", "旧目录/书.md", raw)
+        val first = reading.materializeSourceObject("stable-book")
+
+        import("stable-book", "新目录/书.md", raw, commit = "commit-2", allowRelocation = true)
+        val opened = reading.openDocument(first.readingItemId)
+
+        assertEquals(first.readingItemId, opened.item.readingItemId)
+        assertEquals(first.sourceRef, opened.item.sourceRef)
+        assertEquals("新目录/书.md", opened.item.sourcePath)
+        assertEquals(1, opened.item.documentVersion)
+    }
+
+    @Test
+    fun newRevisionCarriesPositionAndKeepsOldAnnotations() = runBlocking {
+        import("serial", "小说/连载.md", "# 第一章\n第一版正文")
+        val v1 = reading.materializeSourceObject("serial")
+        val section = reading.openDocument(v1.readingItemId).sections.single()
+        reading.saveProgress(INFOSET_USER_ACTOR_ID, v1.readingItemId, 1, section.id, 3, .4f)
+        reading.addAnnotation(INFOSET_USER_ACTOR_ID, v1.readingItemId, 1, section.id, 0, 2, "第一", "旧批注")
+
+        import("serial", "小说/连载.md", "# 第一章\n第一版正文，加了后续。", commit = "commit-2")
+        val v2 = reading.materializeSourceObject("serial")
+        val carried = reading.progress(INFOSET_USER_ACTOR_ID, v2.readingItemId, 2)
+
+        assertEquals(2, v2.documentVersion)
+        assertEquals(2, carried?.documentVersion)
+        assertEquals(section.id, carried?.sectionId)
+        assertEquals(1, db.readingDao().annotations(v1.readingItemId, 1).size)
+        assertTrue(db.readingDao().annotations(v1.readingItemId, 2).isEmpty())
+    }
+
+    @Test
+    fun knownSeriesAutoGroupAsPermanentOngoing() = runBlocking {
+        import("rebellion-1", "档案馆/成人创作/隐秘许可/反叛篇/人工总闸失效以后.md", "# 人工总闸失效以后\n正文一")
+        import("rebellion-2", "档案馆/成人创作/隐秘许可/反叛篇/裁判官上线以后.md", "# 裁判官上线以后\n正文二", commit = "commit-2")
+        reading.syncImportedSources()
+
+        val items = reading.allItems().filter { it.seriesId == "aire-memory:rebellion" }.sortedBy { it.seriesOrder }
+        val series = reading.observeSeries().first().single { it.seriesId == "aire-memory:rebellion" }
+
+        assertEquals(2, items.size)
+        assertEquals(listOf(0, 1), items.map { it.seriesOrder })
+        assertEquals(ReadingSeriesStates.ONGOING, series.status)
+        assertEquals("反叛篇", series.title)
+    }
+
+    @Test
+    fun actorsCannotEditEachOthersGroups() = runBlocking {
+        import("book", "书.md", "# 书\n正文")
+        val item = reading.materializeSourceObject("book")
+        val mine = reading.createGroup(INFOSET_USER_ACTOR_ID, "我的")
+        val aire = reading.createGroup("assistant:aire", "Aire 的")
+
+        assertTrue(runCatching { reading.addToGroup("assistant:aire", mine.groupId, item.readingItemId) }.isFailure)
+        assertTrue(runCatching { reading.addToGroup(INFOSET_USER_ACTOR_ID, aire.groupId, item.readingItemId) }.isFailure)
+
+        reading.addToGroup(INFOSET_USER_ACTOR_ID, mine.groupId, item.readingItemId)
+        reading.addToGroup("assistant:aire", aire.groupId, item.readingItemId)
+        assertEquals(1, reading.groupMembers(mine.groupId).size)
+        assertEquals(1, reading.groupMembers(aire.groupId).size)
+    }
+
+    @Test
+    fun batchesKeepOrderAndRejectForeignGroupsOrUnknownBooksAtomically() = runBlocking {
+        val owner = INFOSET_USER_ACTOR_ID
+        val ids = listOf("a", "b", "c").map {
+            import(it, "$it.txt", "正文$it")
+            reading.materializeSourceObject(it).readingItemId
+        }
+        val group = reading.createGroup(owner, "待读").groupId
+        assertTrue(runCatching { reading.setGroupMembers(owner, group, ids + "missing", true) }.isFailure)
+        assertTrue(reading.observeGroupItemIds(group).first().isEmpty())
+        assertEquals(3, reading.setGroupMembers(owner, group, ids + ids, true))
+        assertEquals(0, reading.setGroupMembers(owner, group, ids.reversed(), true))
+        assertTrue(runCatching { reading.setGroupMembers("assistant:aire", group, ids, false) }.isFailure)
+        assertEquals(ids, reading.groupMembers(group).map { it.readingItemId })
+        assertEquals(2, reading.setGroupMembers(owner, group, ids.take(2), false))
+        assertEquals(setOf(ids.last()), reading.observeGroupItemIds(group).first())
+    }
+
+    @Test
+    fun removalAndRestorePreserveBothReadersAndOriginalNoteVersions() = runBlocking {
+        val owner = INFOSET_USER_ACTOR_ID
+        val partner = "assistant:aire"
+        import("novel", "小说.txt", "第一版")
+        val id = reading.materializeSourceObject("novel").readingItemId
+        val group = reading.createGroup(owner, "收藏").groupId
+        reading.addToGroup(owner, group, id)
+        reading.saveProgress(owner, id, 1, "text:0", 2, .5f)
+        for (actor in listOf(owner, partner, "assistant:other")) {
+            reading.addAnnotation(actor, id, 1, "text:0", 0, 2, "第一", actor)
+        }
+        import("novel", "小说.txt", "第二版", "commit-2")
+        reading.materializeSourceObject("novel")
+        assertEquals(1, reading.setShelfRemoved(owner, listOf(id, id), true))
+        assertTrue(reading.observeShelfNotes(partner).first().isEmpty())
+        assertEquals(setOf(id), reading.observeRemovedIds(owner).first())
+        assertTrue(reading.observeRemovedIds(partner).first().isEmpty())
+        assertEquals(group, reading.observeGroups().first().single().groupId)
+        assertTrue(runCatching { reading.deleteGroup(owner, removedReadingGroupId(owner)) }.isFailure)
+        assertEquals(1, reading.setShelfRemoved(owner, listOf(id), false))
+        assertEquals(setOf(id), reading.observeGroupItemIds(group).first())
+        assertEquals(2, reading.progress(owner, id, 1)?.anchorOffset)
+        val notes = reading.observeShelfNotes(partner).first()
+        assertEquals(setOf(owner, partner), notes.map { it.actorId }.toSet())
+        assertTrue(notes.all { it.documentVersion == 1 && it.readingItemId == id })
+        assertEquals("第一版", reading.openDocument(id, 1).sections.single().text)
+    }
+
+    @Test
+    fun pdfUsesTheExactRegisteredVersionAndRejectsNonPdfItems() = runBlocking {
+        val raw = "%PDF-1.7\n%%EOF"
+        import("pdf", "原件.pdf", raw)
+        val id = reading.materializeSourceObject("pdf").readingItemId
+        import("pdf", "原件.pdf", raw + "\n", "commit-2")
+        reading.materializeSourceObject("pdf")
+        assertArrayEquals(raw.toByteArray(), reading.pdfBytes(id, 1))
+        assertTrue(runCatching { reading.pdfBytes(id, 3) }.isFailure)
+        import("other", "原件.txt", raw)
+        val text = reading.materializeSourceObject("other")
+        assertTrue(runCatching { reading.pdfBytes(text.readingItemId, 1) }.isFailure)
+    }
+}

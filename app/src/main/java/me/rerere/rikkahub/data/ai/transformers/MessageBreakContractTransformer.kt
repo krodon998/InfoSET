@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.ai.ui.MessageBreakConfig
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -10,13 +11,17 @@ object MessageBreakContractTransformer : InputMessageTransformer {
         ctx: TransformerContext,
         messages: List<UIMessage>,
     ): List<UIMessage> {
-        if (!ctx.settings.displaySetting.enableAssistantMessageBreaks) return messages
-        return injectMessageBreakContract(messages, ctx.settings.displaySetting.messageBreakMaxSegments)
+        val display = ctx.settings.displaySetting
+        return injectMessageBreakContract(messages, display.messageBreakMaxSegments, display.assistantMessageBreakMode)
     }
 }
 
-internal fun injectMessageBreakContract(messages: List<UIMessage>, maxSegments: Int): List<UIMessage> {
-    val contract = buildMessageBreakContract(maxSegments)
+internal fun injectMessageBreakContract(
+    messages: List<UIMessage>,
+    maxSegments: Int,
+    mode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
+): List<UIMessage> {
+    val contract = messageBreakContract(mode, maxSegments) ?: return messages
     val systemIndex = messages.indexOfFirst { it.role == MessageRole.SYSTEM }
     if (systemIndex == -1) return listOf(UIMessage.system(contract).copy(isSynthetic = true)) + messages
     return messages.toMutableList().apply {
@@ -33,7 +38,10 @@ internal fun injectMessageBreakContract(messages: List<UIMessage>, maxSegments: 
     }
 }
 
-internal fun buildMessageBreakContract(maxSegments: Int): String = """
+internal fun messageBreakContract(mode: AssistantMessageBreakMode, maxSegments: Int): String? =
+    mode.authoredLimit(maxSegments)?.let(::buildMessageBreakContract)
+
+private fun buildMessageBreakContract(maxSegments: Int): String = """
     <message_break_contract>
     When a reply contains separate conversational beats, put ${MessageBreakConfig.TAG} on its own line with no surrounding spaces.
     - Use at most ${maxSegments.coerceAtLeast(1)} segments in one reply. Do not use the marker merely for visual layout.

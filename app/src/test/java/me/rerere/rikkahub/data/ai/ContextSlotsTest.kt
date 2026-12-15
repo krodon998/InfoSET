@@ -6,6 +6,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ContextSlotsTest {
+    @Test fun deletingCustomSlotRemovesPresetReferencesAndSupportsRollback() {
+        val slot = ContextSlot(id = "fixture", name = "fixture")
+        val state = ContextPresetSlotState(slot.id, true, 3)
+        val config = ContextConfiguration(slots = listOf(slot), presets = listOf(ContextPreset(name = "p", slots = listOf(state))))
+        val removed = config.changed(actor = "test", reason = "delete", source = "test") { it.removeEditableSlot(slot.id) }
+        assertTrue(removed.slots.none { it.id == slot.id })
+        assertTrue(removed.presets.single().slots.isEmpty())
+        val restored = removed.rollbackLast("test")
+        assertTrue(restored.slots.any { it.id == slot.id })
+        assertEquals(listOf(state), restored.presets.single().slots)
+        assertTrue(runCatching { config.copy(slots = listOf(slot.copy(locked = true))).removeEditableSlot(slot.id) }.isFailure)
+    }
+
+    @Test fun customSlotImportIsVersionedIdempotentAndRejectsSystemSlots() {
+        val config = ContextConfiguration()
+        val slot = ContextSlot(id = "portable", name = "提示", content = "test")
+        val changed = config.importCustomSlots(listOf(slot), config.version, "fixture")
+        assertEquals(changed, changed.importCustomSlots(listOf(slot), changed.version, "fixture"))
+        assertTrue(runCatching { changed.importCustomSlots(listOf(slot), config.version, "fixture") }.isFailure)
+        assertTrue(runCatching { config.importCustomSlots(listOf(slot.copy(id = "current_user_message")), config.version, "fixture") }.isFailure)
+        assertFalse(changed.rollbackLast().slots.any { it.id == slot.id })
+    }
+
     private val environment = ContextSlotEnvironment(
         assistantId = "assistant-a",
         conversationId = "conversation-a",

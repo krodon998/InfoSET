@@ -3,8 +3,8 @@ package me.rerere.rikkahub.service
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.localFileUrls
@@ -22,6 +22,7 @@ data class QueuedMessage(
     val annotations: List<UIMessageAnnotation> = emptyList(),
     val answer: Boolean = true,
     val isEditing: Boolean = false,
+    val immediate: Boolean = false,
     // Optional in-memory observer; null result means the queued message was withdrawn.
     val reply: CompletableDeferred<String?>? = null,
 ) : InboxItem
@@ -82,19 +83,29 @@ class ConversationInbox {
         annotations: List<UIMessageAnnotation> = emptyList(),
         answer: Boolean = true,
         reply: CompletableDeferred<String?>? = null,
+        first: Boolean = false,
     ) {
         if (parts.isEmptyInputMessage() && parts.none { it is UIMessagePart.Notice }) {
             reply?.complete(null)
             return
         }
-        mutableState.value = state.value.copy(
-            items = state.value.items + QueuedMessage(
-                parts = parts.toList(),
-                annotations = annotations.toList(),
-                answer = answer,
-                reply = reply,
-            ),
-        )
+        val item =
+            QueuedMessage(immediate = first, parts = parts.toList(), annotations = annotations.toList(), answer = answer, reply = reply)
+        val items = state.value.items
+        mutableState.value = state.value.copy(items = if (first) {
+            val at = items.indexOfLast { it is QueuedMessage && it.immediate } + 1
+            items.take(at) + item + items.drop(at)
+        } else items + item)
+    }
+
+    @Synchronized
+    fun promote(id: Uuid): Boolean {
+        val current = state.value
+        val item = current.messages.firstOrNull { it.id == id && !it.isEditing } ?: return false
+        val rest = current.items.filterNot { it.id == id }
+        val at = rest.indexOfLast { it is QueuedMessage && it.immediate } + 1
+        mutableState.value = current.copy(items = rest.take(at) + item.copy(immediate = true) + rest.drop(at))
+        return true
     }
 
     /** 放入一条通知；同一来源已有没发出的通知时原地替换 */

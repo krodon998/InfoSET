@@ -424,14 +424,19 @@ class CrossAppOperationRepository(
     }
 
     suspend fun reconcileRestoredIncidents(
+        actorId: String? = null,
         now: Long = System.currentTimeMillis(),
     ): CrossAppIncidentRecoveryResult {
+        actorId?.let { require(it.isNotBlank()) { "actorId must not be blank" } }
         var diagnosed = 0
         var notReproduced = 0
         var retried = 0
         var repaired = 0
         var needsManual = 0
-        dao.getOpenIncidents().forEach { incident ->
+        dao.getOpenIncidents()
+            .asSequence()
+            .filter { actorId == null || it.actorId == actorId }
+            .forEach { incident ->
             val operation = dao.getOperation(incident.operationId)
             val handler = operation?.let { runCatching { handlers.require(it.actionKey) }.getOrNull() }
             val request = operation?.toRequest()
@@ -551,9 +556,13 @@ class CrossAppOperationRepository(
 
     suspend fun verifyIncidentResolved(
         incidentId: String,
+        requestingActorId: String? = null,
         now: Long = System.currentTimeMillis(),
     ): HomeMaintenanceIncidentEntity {
         val incident = requireNotNull(dao.getIncidentById(incidentId)) { "Incident not found" }
+        requestingActorId?.let {
+            requireActorAccess(incident.actorId, it)
+        }
         check(incident.status == MaintenanceIncidentStatuses.NEEDS_VERIFICATION) {
             "Incident is not waiting for verification"
         }

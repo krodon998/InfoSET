@@ -5,9 +5,40 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.model.MemoryRecallFilterReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import me.rerere.rikkahub.data.model.RecallWeights
+import me.rerere.rikkahub.data.model.RecallPolicy
 import org.junit.Test
 
 class AtomicMemoryRecallEngineTest {
+    @Test
+    fun dateWeightRanksByOriginalEventDateAndLeavesUndatedImportsNeutral() {
+        val now = 90L * 86_400_000
+        val recent = atom("recent", "fixture").copy(occurredAt = now)
+        val old = atom("old", "fixture").copy(occurredAt = 0L, importedAt = now)
+        val undated = atom("undated", "fixture").copy(importedAt = now)
+        fun ranked(weights: RecallWeights) = AtomicMemoryRecallEngine.recall(
+            listOf(old, undated, recent), "fixture", 400, weights = weights, now = now,
+        ).candidates.map { it.atom.id }
+        assertEquals(listOf("old", "recent", "undated"), ranked(RecallWeights()))
+        assertEquals(listOf("recent", "old", "undated"), ranked(RecallWeights(chronology = 1.0)))
+        assertEquals("old", ranked(RecallWeights(chronology = 1.0, preferRecent = 0.0)).first())
+        assertTrue(runCatching { RecallWeights(importance = Double.NaN) }.isFailure)
+    }
+
+    @Test
+    fun recallPolicyRejectsStaleUpdatesAndKeepsTheUserBudgetAcrossUndo() {
+        val initial = RecallPolicy()
+        val tuned = initial.change(initial.revision, initial.current.copy(topK = 3, tokenBudget = 1800, includeArchive = false))
+        assertEquals(400, tuned.current.budget(400))
+        assertEquals(1800, tuned.current.budget(2500))
+        assertTrue(runCatching { tuned.undo(initial.revision) }.isFailure)
+        assertTrue(runCatching { tuned.change(initial.revision, initial.current) }.isFailure)
+        val restored = tuned.undo(tuned.revision)
+        assertEquals(initial.current, restored.current)
+        assertEquals(null, restored.previous)
+        assertTrue(runCatching { restored.current.copy(threshold = Double.NaN) }.isFailure)
+    }
+
     @Test
     fun `chinese cue ranks matching sparse atom and keeps empty fields valid`() {
         val result = AtomicMemoryRecallEngine.recall(
@@ -69,6 +100,18 @@ class AtomicMemoryRecallEngineTest {
 
         assertTrue(candidate.injected)
         assertEquals(null, candidate.filteredReason)
+    }
+
+    @Test
+    fun rankedLimitsApplyBeforeInjectionAndPreserveRejectionReasons() {
+        val rows = listOf(atom("first", "quartz"), atom("second", "quartz"), atom("other", "sand"))
+        val selection = AtomicMemoryRecallEngine.recall(rows, "quartz", 200, topK = 1)
+        assertEquals(listOf("first"), selection.candidates.filter { it.injected }.map { it.atom.id })
+        assertEquals(MemoryRecallFilterReason.TOP_K_LIMIT, selection.candidates[1].filteredReason)
+        assertEquals(MemoryRecallFilterReason.NO_LEXICAL_MATCH, selection.candidates.last().filteredReason)
+        val strict = AtomicMemoryRecallEngine.recall(rows, "quartz", 200, threshold = 2.0)
+        assertTrue(strict.content.isEmpty())
+        assertEquals(MemoryRecallFilterReason.BELOW_THRESHOLD, strict.candidates.first().filteredReason)
     }
 
     private fun atom(id: String, statement: String, state: MemoryAtomState = MemoryAtomState.ACTIVE) = MemoryAtom(

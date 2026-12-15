@@ -7,6 +7,80 @@ import org.junit.Test
 
 class SettingCatalogTest {
     @Test
+    fun bubbleMaterialAndReplySegmentationHaveDistinctSettings() {
+        for (word in listOf("液态玻璃", "玻璃气泡", "bubble material")) {
+            val hit = SettingCatalog.search(word) { "" }.first()
+            assertEquals("interface.bubble_material", hit.id)
+            assertEquals(SettingDestination.INTERFACE, hit.destination)
+            assertEquals(R.string.setting_chat_appearance, hit.breadcrumbRes.last())
+        }
+        assertEquals("interface.split_bubble", SettingCatalog.search("前端自动") { "" }.first().id)
+    }
+
+    @Test
+    fun repeatedKeystrokesReuseLabelsAndStillRankTheExactTitleFirst() {
+        var calls = 0
+        val index = SettingCatalog.SearchIndex { id ->
+            calls++
+            if (id == R.string.infoos_settings_font) "Font sample" else ""
+        }
+        val compiled = calls
+        assertTrue(compiled > 0)
+        assertTrue(index.search(" / — ").isEmpty())
+        assertTrue(index.search("Fo").isNotEmpty())
+        assertEquals(R.string.infoos_settings_font, index.search("FONT › sample").first().titleRes)
+        assertEquals("interface.font_size", index.search("字号").first().id)
+        assertEquals(compiled, calls)
+    }
+
+    @Test
+    fun fontControlsAndLegacyShortcutsLeadToFontSettings() {
+        val font = listOf(R.string.settings, R.string.infoos_settings_display_brightness, R.string.infoos_settings_font)
+        for (word in listOf("字体大小", "文字大小", "字号", "聊天字体", "导入字体", "TTF", "text size")) {
+            val hit = SettingCatalog.search(word) { "" }.first()
+            assertEquals(SettingDestination.FONT, hit.destination)
+            assertEquals(font, hit.breadcrumbRes)
+        }
+        assertEquals("interface.font_size", SettingCatalog.recentEntry("infoos.text_size")?.id)
+        assertEquals("interface.custom_font", SettingCatalog.recentEntry("infoos.custom_font")?.id)
+        for (word in listOf("上下文压缩", "压缩阈值", "token阈值")) {
+            assertEquals(SettingDestination.MEMORY, SettingCatalog.search(word) { "" }.first().destination)
+        }
+    }
+
+    @Test fun recallItemsAreDiscoverableAndReopenAtTheirOwnControl() {
+        val index = SettingCatalog.SearchIndex { "" }
+        assertEquals("memory.recall", index.search("召回").first().id)
+        assertTrue(index.search("召回").size >= 5)
+        for ((q, route) in mapOf(
+            "原子记忆最低匹配分" to "recall/score",
+            "最低匹配分" to "recall/score",
+            "召回条数" to "recall/count",
+            "召回预算上限" to "recall/limit",
+            "召回默认预算" to "recall/budget",
+            "召回检查器" to "recall/inspector",
+            "请求上下文总预算" to "recall/request",
+            "回滚批次" to "windows",
+            "历史压缩" to "compression",
+            "同步目录" to "sync",
+            "原子打标" to "organize",
+        )) {
+            val entry = index.search(q).first()
+            assertEquals(q, route, entry.memoryRoute)
+            assertEquals(route, SettingCatalog.recentEntry(entry.id)?.memoryRoute)
+            assertEquals(R.string.memory_settings_title, entry.breadcrumbRes[2])
+        }
+    }
+
+    @Test fun recallSearchOpensAireMemoryGroup() {
+        for (q in listOf("召回", "召回条数", "最低匹配分", "召回检查器")) {
+            val hit = SettingCatalog.search(q) { "" }.first()
+            assertEquals("recall", hit.memorySection)
+            assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
+        }
+    }
+
+    @Test
     fun everyEntryHasUniqueStableIdentityAndDestination() {
         val entries = SettingCatalog.entries
 
@@ -87,9 +161,14 @@ class SettingCatalogTest {
             "theme.amoled" to listOf(settings, display, R.string.setting_page_preferences_theme),
             "interface.background_effect" to listOf(settings, display, R.string.setting_page_preferences_ui),
             "interface.background_effect_type" to listOf(settings, display, R.string.setting_page_preferences_ui),
-            "general.voice_listen" to listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
-            "extensions.mode_injections" to listOf(settings, R.string.infoos_settings_apps_services,
-                R.string.setting_page_extensions, R.string.extensions_page_prompts),
+            "general.voice_listen" to
+                listOf(settings, R.string.infoos_settings_general, R.string.setting_page_preferences_general),
+            "extensions.mode_injections" to listOf(
+                settings,
+                R.string.infoos_settings_apps_services,
+                R.string.setting_page_extensions,
+                R.string.extensions_page_prompts
+            ),
         )
         val entries = SettingCatalog.entries.associateBy { it.id }
         routes.forEach { (id, path) -> assertEquals(id, path, entries.getValue(id).breadcrumbRes) }

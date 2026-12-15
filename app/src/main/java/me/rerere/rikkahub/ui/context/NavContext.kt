@@ -85,6 +85,11 @@ class Navigator(
         return true
     }
 
+    fun returnToCurrentChat() {
+        val index = backStack.indexOfLast { it is Screen.Chat }
+        if (index >= 0) while (backStack.lastIndex > index) removeLastAndCompleteOrigin()
+    }
+
     fun popBackStack() {
         if (onSurfaceBack()) return
         if (backStack.size > 1) {

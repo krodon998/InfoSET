@@ -22,7 +22,9 @@ class MemoryPromptTest {
         updatedAt = 0,
     )
 
-    private fun String.block(tag: String) = substringAfter("<$tag").substringAfter(">").substringBefore("</$tag>").trim()
+    private fun String.block(tag: String) = substringAfter(
+        "<$tag"
+    ).substringAfter(">").substringBefore("</$tag>").trim()
 
     @Test
     fun `profile is injected in full with its version and other files only appear in the listing`() {
@@ -32,7 +34,9 @@ class MemoryPromptTest {
         assertEquals("- [stated] Name is Lin", prompt.block("profile"))
 
         val listing = prompt.block("memory_listing")
-        assertTrue(listing.startsWith("/topics/food.md | What the user eats and avoids | aliases: diet, 饮食 | updated: "))
+        assertTrue(
+            listing.startsWith("/topics/food.md | What the user eats and avoids | aliases: diet, 饮食 | updated: ")
+        )
         assertFalse(listing.contains(MemoryFile.PROFILE_PATH))
         assertFalse(prompt.contains("Allergic to peanuts"))
     }
@@ -80,5 +84,17 @@ class MemoryPromptTest {
     fun `whole-store tidying is only asked for in a full review`() {
         assertFalse(buildMemoryConsolidationPrompt(fullReview = false).contains("## Full review"))
         assertTrue(buildMemoryConsolidationPrompt(fullReview = true).contains("## Full review"))
+    }
+
+    @Test
+    fun `organization lists existing galaxies and only adds evidenced memberships`() {
+        val prompt = buildMemoryOrganizationPrompt(fullReview = false)
+
+        assertTrue(prompt.contains("列出现有星系"))
+        assertTrue(prompt.contains("一个原子可以属于多个星系"))
+        assertTrue(prompt.contains("不确定的保持漂流"))
+        assertTrue(prompt.contains("不要新建星系"))
+        assertTrue(prompt.contains("新星系由分析器提议"))
+        assertFalse(prompt.contains("Do not create first-level galaxies"))
     }
 }

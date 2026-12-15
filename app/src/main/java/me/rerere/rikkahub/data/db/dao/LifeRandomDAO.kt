@@ -1,0 +1,47 @@
+package me.rerere.rikkahub.data.db.dao
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+import me.rerere.rikkahub.data.db.entity.LifeRandomDrawEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolMemberEntity
+
+@Dao
+interface LifeRandomDAO {
+    @Query("SELECT * FROM life_random_pool ORDER BY adult_only, created_at, pool_id")
+    fun observePools(): Flow<List<LifeRandomPoolEntity>>
+
+    @Query("SELECT * FROM life_random_pool ORDER BY adult_only, created_at, pool_id")
+    suspend fun allPools(): List<LifeRandomPoolEntity>
+
+    @Query("SELECT * FROM life_random_pool WHERE pool_id = :poolId LIMIT 1")
+    suspend fun getPool(poolId: String): LifeRandomPoolEntity?
+
+    @Upsert
+    suspend fun upsertPool(pool: LifeRandomPoolEntity)
+
+    @Query("SELECT * FROM life_random_pool_member ORDER BY pool_id, source_object_id")
+    suspend fun allMembers(): List<LifeRandomPoolMemberEntity>
+
+    @Query("SELECT * FROM life_random_pool_member WHERE source_object_id = :sourceObjectId ORDER BY pool_id")
+    suspend fun membersForSource(sourceObjectId: String): List<LifeRandomPoolMemberEntity>
+
+    @Upsert
+    suspend fun upsertMember(member: LifeRandomPoolMemberEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDraw(draw: LifeRandomDrawEntity)
+
+    @Query("SELECT * FROM life_random_draw ORDER BY drawn_at DESC, draw_id DESC LIMIT :limit")
+    fun observeHistory(limit: Int = 40): Flow<List<LifeRandomDrawEntity>>
+
+    @Query("SELECT * FROM life_random_draw WHERE draw_id = :drawId LIMIT 1")
+    suspend fun getDraw(drawId: String): LifeRandomDrawEntity?
+
+    @Query("UPDATE life_random_draw SET favorite = :favorite WHERE draw_id = :drawId")
+    suspend fun setFavorite(drawId: String, favorite: Boolean): Int
+}

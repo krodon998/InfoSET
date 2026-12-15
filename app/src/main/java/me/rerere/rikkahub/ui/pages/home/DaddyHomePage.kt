@@ -2,8 +2,6 @@
 
 package me.rerere.rikkahub.ui.pages.home
 
-import me.rerere.rikkahub.data.datastore.activityPolicyFor
-import me.rerere.rikkahub.data.repository.activityRange
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,9 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -25,15 +22,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,10 +39,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
@@ -53,8 +59,9 @@ import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.Link01
 import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.data.ai.account.GitHubAccountStatus
 import me.rerere.rikkahub.data.ai.account.AccountLoginStatus
+import me.rerere.rikkahub.data.ai.account.GitHubAccountStatus
+import me.rerere.rikkahub.data.datastore.activityPolicyFor
 import me.rerere.rikkahub.data.db.entity.ActivityJournalEntity
 import me.rerere.rikkahub.data.db.entity.ActorCapabilityGrantEntity
 import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
@@ -63,15 +70,21 @@ import me.rerere.rikkahub.data.repository.ActivityCategory
 import me.rerere.rikkahub.data.repository.ActivityPeriod
 import me.rerere.rikkahub.data.repository.ActivityRange
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.activityRange
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
-import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas
+import me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -83,7 +96,10 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 private enum class DaddyHomeTab(val label: String) {
-    OVERVIEW("概览"), ACTIVITY("运行"), CONNECTIONS("连接"), PERMISSIONS("权限")
+    OVERVIEW("概览"),
+    ACTIVITY("运行"),
+    CONNECTIONS("连接"),
+    PERMISSIONS("权限")
 }
 
 @Composable
@@ -156,11 +172,36 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
 
     var selectedTab by rememberSaveable { mutableStateOf(DaddyHomeTab.OVERVIEW) }
     val listStates = DaddyHomeTab.entries.map { rememberLazyListState() }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scrollBehaviors = DaddyHomeTab.entries.map { TopAppBarDefaults.exitUntilCollapsedScrollBehavior() }
+    val scrollBehavior = scrollBehaviors[selectedTab.ordinal]
+    // One instant and one scope for the chart, identity and the permission switches.
+    val observedAt by produceState(System.currentTimeMillis(), grants) {
+        while (true) {
+            value = System.currentTimeMillis()
+            val expiry = grants.asSequence().filter { it.revokedAt == null }
+                .mapNotNull { it.expiresAt }.filter { it > value }.minOrNull() ?: break
+            delay((expiry - value).coerceAtLeast(1L))
+        }
+    }
+    val sectors = remember(grants, observedAt) { capabilitySnapshot(grants, observedAt) }
+    val globalCount = sectors.count { it.active }
+    val titleAccent = MaterialTheme.colorScheme.primary
+    val heading = buildAnnotatedString {
+        append("星核")
+        withStyle(
+            SpanStyle(
+                color = titleAccent,
+                fontSize = .76.em,
+                fontWeight = FontWeight.Normal,
+                fontFamily = FontFamily.Cursive,
+            ),
+        ) { append(" · Daddy Home") }
+    }
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("星核 · Daddy Home") },
+            SingleTitleBar(
+                title = { Text(heading, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -169,12 +210,19 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
-            PrimaryTabRow(selectedTabIndex = selectedTab.ordinal) {
+            val preview = remember(selectedTab) { mutableFloatStateOf(Float.NaN) }
+            val lit = preview.floatValue.takeIf { it.isFinite() }?.roundToInt() ?: selectedTab.ordinal
+            PrimaryTabRow(
+                selectedTabIndex = lit,
+                modifier = Modifier.glassSelection(preview, DaddyHomeTab.entries.size) { index ->
+                    selectedTab = DaddyHomeTab.entries[index]
+                }
+            ) {
                 DaddyHomeTab.entries.forEach { tab ->
                     Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
                 }
             }
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 state = listStates[selectedTab.ordinal],
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -184,49 +232,20 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                     DaddyHomeTab.OVERVIEW -> {
                         item("capability-atlas") {
                             me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost {
-                                me.rerere.rikkahub.ui.pages.software.visual.CapabilityAtlas(
-                                    sectors = DaddyCapability.entries.map {
-                                        me.rerere.rikkahub.ui.pages.software.visual.CapabilitySector(
-                                            label = it.label,
-                                            active = grants.isActive(it),
-                                            risky = it == DaddyCapability.GITHUB_DIRECT_MAIN || it == DaddyCapability.ARCHIVE_PURGE,
-                                        )
+                                CapabilityAtlas(
+                                    sectors = sectors,
+                                    identity = if (status ==
+                                        GitHubAccountStatus.Disconnected) {
+                                        "未连接"
+                                    } else {
+                                        accountTitle(status)
                                     },
-                                    identity = accountTitle(status),
                                     auditCount = audit.size,
+                                    codexConnected = chatGPTProvider?.credential != null,
+                                    running = runningActivities.isNotEmpty(),
+                                    onOpenPermissions = { selectedTab = DaddyHomeTab.PERMISSIONS },
+                                    onOpenConnections = { selectedTab = DaddyHomeTab.CONNECTIONS },
                                 )
-                            }
-                        }
-
-                        item("identity") {
-                            SectionTitle("身份")
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.extraLarge,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                            ) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Aire / Daddy", style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        "actor · " + me.rerere.rikkahub.data.repository.DADDY_ACTOR_ID,
-                                        style = MaterialTheme.typography.labelMedium,
-                                    )
-                                    Text(
-                                        "GitHub · " + accountTitle(status),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Text(
-                                        "ChatGPT / Codex · " +
-                                            if (chatGPTProvider?.credential != null) "已连接" else "未连接",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                    Text(
-                                        "当前授权 · " + grants.count {
-                                            it.revokedAt == null && (it.expiresAt == null || it.expiresAt > System.currentTimeMillis())
-                                        } + " 项",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
                             }
                         }
 
@@ -240,15 +259,19 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         (currentAssistant?.name?.ifBlank { "Aire" } ?: "Aire") +
-                                            " · Memory " + if (currentAssistant?.enableMemory == true) "开启" else "关闭",
+                                            " · 记忆" + if (currentAssistant?.enableMemory == true) "已开启" else "已关闭",
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                     Text(
-                                        "Atoms · " + memoryAtoms.size + " · 最近 Recall traces · " + recallTraces.size,
+                                        "记忆 ${memoryAtoms.size} 条 · 近期召回 ${recallTraces.size} 次",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     OutlinedButton(
-                                        onClick = { navController.navigate(Screen.AssistantMemory(appSettings.assistantId.toString())) }
+                                        onClick = {
+                                            navController.navigate(
+                                                Screen.AssistantMemory(appSettings.assistantId.toString())
+                                            )
+                                        }
                                     ) { Text("进入记忆之宇") }
                                 }
                             }
@@ -260,7 +283,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                     onClick = { navController.switchHabitatRoom(Screen.Habitat) },
                                     leadingContent = { CardGroupIcon(HugeIcons.Clock01) },
                                     headlineContent = { Text("去栖所看活动记录") },
-                                    supportingContent = { Text("生活侧入口 · 同一份活动账本与详情") },
+
                                     trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
                                 )
                             }
@@ -281,7 +304,8 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 ) {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(
-                                            pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" } ?: "正在读取…",
+                                            pendingOperations?.let { if (it == 0) "暂无待确认操作" else "待本人确认 · $it" }
+                                                ?: "正在读取…",
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                         Text(
@@ -314,7 +338,10 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                             style = MaterialTheme.typography.titleMedium,
                                         )
                                         Text("task · " + task.taskId, style = MaterialTheme.typography.labelSmall)
-                                        Text("step · " + task.currentStepKey, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            "step · " + task.currentStepKey,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                         currentRuntimeAttempt?.let { attempt ->
                                             Text(
                                                 "model · " + attempt.modelName +
@@ -326,15 +353,38 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                             Text("waitingTool · " + it, style = MaterialTheme.typography.bodySmall)
                                         }
                                         task.waitingReason?.takeIf { it.isNotBlank() }?.let {
-                                            Text("waiting · " + it.take(220), style = MaterialTheme.typography.bodySmall)
+                                            Text(
+                                                "waiting · " + it.take(220),
+                                                style = MaterialTheme.typography.bodySmall
+                                            )
                                         }
                                     }
                                     Text(
-                                        "running " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING } +
-                                            " · waitingModel " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL } +
-                                            " · waitingTool " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL } +
-                                            " · waitingPermission " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION } +
-                                            " · readyToResume " + activeRuntimeTasks.count { it.status == me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME },
+                                        "running " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.RUNNING
+                                            } +
+                                            " · waitingModel " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_MODEL
+                                            } +
+                                            " · waitingTool " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_TOOL
+                                            } +
+                                            " · waitingPermission " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.WAITING_PERMISSION
+                                            } +
+                                            " · readyToResume " +
+                                            activeRuntimeTasks.count {
+                                                it.status ==
+                                                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.READY_TO_RESUME
+                                            },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -345,7 +395,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         OutlinedButton(onClick = { navController.navigate(Screen.Stats) }) {
                                             Text("Usage")
                                         }
-                                        OutlinedButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                        OutlinedButton(
+                                            onClick = { navController.navigate(Screen.SettingModelRouting) }
+                                        ) {
                                             Text("模型调度")
                                         }
                                         OutlinedButton(onClick = { navController.navigate(Screen.ContextWorkbench) }) {
@@ -356,7 +408,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         Text("Activity / 栖所")
                                     }
                                     currentRuntimeTask?.let { task ->
-                                        TextButton(onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }) {
+                                        TextButton(
+                                            onClick = { navController.navigate(Screen.RuntimeTaskCost(task.taskId)) }
+                                        ) {
                                             Text("Task Cost Detail")
                                         }
                                     }
@@ -416,13 +470,25 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    appSettings.providers.filter { it.enabled && it.models.isNotEmpty() }.forEach { provider ->
-                                        TextButton(onClick = { navController.navigate(Screen.SettingProviderDetail(provider.id.toString())) }) {
+                                    appSettings.providers.filter {
+                                        it.enabled && it.models.isNotEmpty()
+                                    }.forEach { provider ->
+                                        TextButton(
+                                            onClick = {
+                                                navController.navigate(
+                                                    Screen.SettingProviderDetail(provider.id.toString())
+                                                )
+                                            }
+                                        ) {
                                             Text(provider.name + " · " + provider.models.size + " 个模型")
                                         }
                                     }
-                                    TextButton(onClick = { navController.navigate(Screen.SettingProvider) }) { Text("管理提供商") }
-                                    TextButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) { Text("模型调度") }
+                                    TextButton(
+                                        onClick = { navController.navigate(Screen.SettingProvider) }
+                                    ) { Text("管理提供商") }
+                                    TextButton(
+                                        onClick = { navController.navigate(Screen.SettingModelRouting) }
+                                    ) { Text("模型调度") }
                                 }
                             }
                         }
@@ -450,7 +516,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                     when {
                                         signedIn -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Button(onClick = {
-                                                navController.navigate(Screen.SettingProviderDetail(provider!!.id.toString()))
+                                                navController.navigate(
+                                                    Screen.SettingProviderDetail(provider!!.id.toString())
+                                                )
                                             }) { Text("模型与设置") }
                                             TextButton(onClick = vm::logoutChatGPT) { Text("退出") }
                                         }
@@ -530,7 +598,8 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                                 FilterChip(
                                                     selected = workspaceId == workspace.id,
                                                     onClick = {
-                                                        workspaceId = if (workspaceId == workspace.id) null else workspace.id
+                                                        workspaceId =
+                                                            if (workspaceId == workspace.id) null else workspace.id
                                                     },
                                                     label = { Text(workspace.name) },
                                                 )
@@ -551,7 +620,11 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         },
                                         enabled = status is GitHubAccountStatus.Connected,
                                     ) {
-                                        Icon(HugeIcons.Link01, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(
+                                            HugeIcons.Link01,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                         Text("加入受控仓库", modifier = Modifier.padding(start = 8.dp))
                                     }
                                 }
@@ -584,7 +657,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                         item("capabilities") {
                             SectionTitle("Daddy 能力授权")
                             Text(
-                                "每项授权都能单独撤回；授权与撤回会写入审计轨迹。",
+                                "全局 $globalCount / ${sectors.size} 项已授权。仓库单独授权在连接中管理。",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(bottom = 8.dp),
@@ -592,7 +665,7 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                             CardGroup {
                                 GENERAL_CAPABILITIES.forEach { capability ->
                                     switchItem(
-                                        checked = grants.isActive(capability),
+                                        checked = sectors[capability.ordinal].active,
                                         onCheckedChange = { vm.setCapability(capability, it) },
                                         headlineContent = { Text(capability.label) },
                                         supportingContent = { Text(capability.description) },
@@ -609,17 +682,16 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    val read = grants.isActive(DaddyCapability.PRIVATE_VAULT_READ)
-                                    val organize = grants.isActive(DaddyCapability.PRIVATE_VAULT_ORGANIZE)
-                                    val append = grants.isActive(DaddyCapability.PRIVATE_VAULT_APPEND)
+                                    val read = sectors[DaddyCapability.PRIVATE_VAULT_READ.ordinal].active
+                                    val organize = sectors[DaddyCapability.PRIVATE_VAULT_ORGANIZE.ordinal].active
+                                    val append = sectors[DaddyCapability.PRIVATE_VAULT_APPEND.ordinal].active
                                     Text(
                                         if (read || organize || append) "受保护能力已授权" else "受保护能力未授权",
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                     Text(
-                                        "read " + if (read) "on" else "off" +
-                                            " · organize " + if (organize) "on" else "off" +
-                                            " · append " + if (append) "on" else "off",
+                                        "阅读 ${if (read) "开" else "关"} · 整理 ${if (organize) "开" else "关"}" +
+                                            " · 追加 ${if (append) "开" else "关"}",
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                     Text(
@@ -631,6 +703,22 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    currentAssistant?.let { actor ->
+                                        CardGroup {
+                                            switchItem(
+                                                checked = grants.isActive(
+                                                    DaddyCapability.PRIVATE_VAULT_APPEND,
+                                                    me.rerere.rikkahub.data.vault.JOURNAL_SCOPE,
+                                                    actor.id.toString(),
+                                                ),
+                                                onCheckedChange = { vm.setJournalConsent(actor.id, it) },
+                                                headlineContent = { Text("始终允许此助手写自己的私密日记") },
+                                                supportingContent = {
+                                                    Text("${actor.name.ifBlank { "Aire" }} · 只允许新增日记，可随时关闭。保险箱解锁独立生效。")
+                                                },
+                                            )
+                                        }
+                                    }
                                     OutlinedButton(onClick = { navController.switchHabitatRoom(Screen.Habitat) }) {
                                         Text("去栖所保险箱")
                                     }
@@ -845,7 +933,7 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
-        LazyColumn(
+        FadingColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = innerPadding + PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -883,7 +971,10 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(formatDuration(summary?.activeDurationMs ?: 0), style = MaterialTheme.typography.headlineMedium)
+                        Text(
+                            formatDuration(summary?.activeDurationMs ?: 0),
+                            style = MaterialTheme.typography.headlineMedium
+                        )
                         Text("有效活动 · ${summary?.activityCount ?: 0} 项")
                         Text(
                             "上一期 ${formatDuration(summary?.previousActiveDurationMs ?: 0)}",
@@ -939,7 +1030,8 @@ fun ActivityJournalPage(vm: ActivityJournalVM = koinViewModel()) {
                                 Text(task.operation, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     "${task.attemptCount} 次模型调用 · " +
-                                        (task.totalUsage?.let { "${it.promptTokens + it.completionTokens} tok" } ?: "无 Token 记录"),
+                                        (task.totalUsage?.let { "${it.promptTokens + it.completionTokens} tok" }
+                                            ?: "无 Token 记录"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -965,7 +1057,9 @@ private fun ActivityRow(activity: ActivityJournalEntity, onClick: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(activity.title, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "${activity.categoryLabel} · ${activity.result} · ${formatDuration(activity.activeDurationMs ?: 0)}",
+                    "${activity.categoryLabel} · ${activity.result} · ${formatDuration(
+                        activity.activeDurationMs ?: 0
+                    )}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -995,14 +1089,19 @@ fun ActivityDetailPage(activityId: String) {
         if (value == null) {
             Column(Modifier.padding(innerPadding).padding(24.dp)) { Text("活动记录不存在") }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = innerPadding + PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { DetailCard("活动", value.title) }
                 item { DetailCard("类别", value.categoryLabel) }
-                item { DetailCard("时间", "${formatTime(value.startedAt)} — ${value.endedAt?.let(::formatTime) ?: "进行中"}") }
+                item {
+                    DetailCard(
+                        "时间",
+                        "${formatTime(value.startedAt)} — ${value.endedAt?.let(::formatTime) ?: "进行中"}"
+                    )
+                }
                 item { DetailCard("有效时长", formatDuration(value.activeDurationMs ?: 0)) }
                 item { DetailCard("后台等待", formatDuration(value.waitingDurationMs)) }
                 item { DetailCard("执行来源", value.executionSource) }
@@ -1053,12 +1152,21 @@ private fun SectionTitle(text: String) {
     Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
 }
 
+internal fun capabilitySnapshot(grants: List<ActorCapabilityGrantEntity>, now: Long): List<CapabilitySector> =
+    DaddyCapability.entries.map { capability ->
+        CapabilitySector(
+            label = capability.label,
+            active = grants.isActive(capability, now = now),
+            risky = capability == DaddyCapability.GITHUB_DIRECT_MAIN || capability == DaddyCapability.ARCHIVE_PURGE,
+        )
+    }
+
 private fun List<ActorCapabilityGrantEntity>.isActive(
     capability: DaddyCapability,
     scopeType: String = "GLOBAL",
     scopeValue: String = "*",
+    now: Long = System.currentTimeMillis(),
 ): Boolean {
-    val now = System.currentTimeMillis()
     return any {
         it.capability == capability.name && it.scopeType == scopeType && it.scopeValue == scopeValue &&
             it.revokedAt == null && (it.expiresAt == null || it.expiresAt > now)

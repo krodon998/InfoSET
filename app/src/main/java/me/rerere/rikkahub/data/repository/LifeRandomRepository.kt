@@ -1,0 +1,520 @@
+package me.rerere.rikkahub.data.repository
+
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import kotlin.random.Random
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.DynamicPostEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
+import me.rerere.rikkahub.data.db.entity.LifeRandomDrawEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolEntity
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolIds
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolKinds
+import me.rerere.rikkahub.data.db.entity.LifeRandomPoolMemberEntity
+import me.rerere.rikkahub.data.db.entity.MailboxLetterEntity
+import me.rerere.rikkahub.data.db.entity.SourceObjectStates
+
+object LifeMigrationTargets {
+    const val MAILBOX = "mailbox"
+    const val NOW = "moment"
+    const val NOTE = "note"
+    const val LOTTERY = "lottery"
+    const val REWARD = "reward"
+    const val ADULT = "adult_random"
+    const val READING = "reading"
+    const val DOCUMENT = "document"
+
+    val random = setOf(NOTE, LOTTERY, REWARD, ADULT)
+    val selectable = listOf(MAILBOX, NOW, NOTE, LOTTERY, REWARD, ADULT, READING, DOCUMENT)
+}
+
+fun lifeTargetLabel(target: String): String = when (target) {
+    LifeMigrationTargets.MAILBOX -> "信箱"
+    LifeMigrationTargets.NOW -> "此刻"
+    LifeMigrationTargets.NOTE -> "纸条池"
+    LifeMigrationTargets.LOTTERY -> "抽奖池"
+    LifeMigrationTargets.REWARD -> "小奖励"
+    LifeMigrationTargets.ADULT -> "成人随机池"
+    LifeMigrationTargets.READING -> "书架"
+    else -> "未分类"
+}
+
+private fun explicitLifeTarget(kind: String?): String? {
+    val value = kind?.trim()?.lowercase().orEmpty()
+    if (value.isBlank() || value in setOf("document", "markdown", "text")) return null
+    return when {
+        value in setOf("mailbox", "future_letter", "future-letter", "letter", "sealed_letter") ||
+            value.contains("未来信") || value.contains("待拆信") -> LifeMigrationTargets.MAILBOX
+        value in setOf("moment", "now", "dynamic_post", "dynamic-post", "timeline_post") ||
+            value.contains("此刻") || value.contains("动态") -> LifeMigrationTargets.NOW
+        value in setOf("note", "paper_note", "paper-note", "slip") ||
+            value.contains("纸条") -> LifeMigrationTargets.NOTE
+        value in setOf("lottery", "lottery_jar", "lottery-jar", "random") ||
+            value.contains("抽奖") -> LifeMigrationTargets.LOTTERY
+        value in setOf("reward", "small_reward", "small-reward") ||
+            value.contains("奖励") -> LifeMigrationTargets.REWARD
+        value in setOf("adult_random", "adult-random", "desire_fragment", "desire-fragment") ||
+            value.contains("欲望") -> LifeMigrationTargets.ADULT
+        value in setOf("reading", "reading_document", "reading-document", "novel", "work", "fiction") ||
+            value.contains("小说") || value.contains("作品") -> LifeMigrationTargets.READING
+        else -> null
+    }
+}
+
+fun suggestLifeTarget(explicitKind: String?, path: String): String {
+    explicitLifeTarget(explicitKind)?.let { return it }
+    val p = path.lowercase()
+    return when {
+        "欲望碎片" in p -> LifeMigrationTargets.ADULT
+        "抽奖罐" in p || "抽奖" in p -> LifeMigrationTargets.LOTTERY
+        "小奖励" in p -> LifeMigrationTargets.REWARD
+        "小纸条" in p || "纸条" in p -> LifeMigrationTargets.NOTE
+        "此刻动态" in p -> LifeMigrationTargets.NOW
+        "待拆信" in p || "未来信" in p || "信箱" in p -> LifeMigrationTargets.MAILBOX
+        "小说" in p || "作品" in p -> LifeMigrationTargets.READING
+        else -> LifeMigrationTargets.DOCUMENT
+    }
+}
+
+fun isLivingMigrationCandidate(target: String, path: String): Boolean {
+    val fileName = path.substringAfterLast('/').lowercase()
+    if (fileName == "readme.md" || fileName.startsWith("manifest.")) return false
+    val sourceKind = sourceKindForPath(path)
+    return when (target) {
+        LifeMigrationTargets.READING -> sourceKind in setOf("markdown", "text", "epub", "pdf")
+        LifeMigrationTargets.MAILBOX,
+        LifeMigrationTargets.NOW,
+        LifeMigrationTargets.NOTE,
+        LifeMigrationTargets.LOTTERY,
+        LifeMigrationTargets.REWARD,
+        LifeMigrationTargets.ADULT -> sourceKind in setOf("markdown", "text")
+        else -> false
+    }
+}
+
+internal fun filterRandomCandidates(
+    members: Collection<RandomPoolCandidate>,
+    selectedPoolIds: Set<String>,
+    excludedPoolIds: Set<String>,
+): List<String> {
+    val active = selectedPoolIds - excludedPoolIds
+    return members.asSequence()
+        .filter { it.poolId in active }
+        .map { it.sourceObjectId }
+        .distinct()
+        .sorted()
+        .toList()
+}
+
+data class LifeRandomDrawResult(
+    val draw: LifeRandomDrawEntity,
+    val title: String,
+    val text: String,
+    val sourcePath: String,
+    val sourceAvailable: Boolean,
+    val poolIds: List<String>,
+)
+
+data class LifeRouteResult(
+    val objectId: String,
+    val target: String,
+    val targetRef: String?,
+    val documentVersion: Int,
+)
+
+data class LifeMigrationSyncResult(
+    val scanned: Int,
+    val routed: Int,
+    val failed: Int,
+)
+
+internal data class LifeMailboxSource(
+    val title: String,
+    val body: String,
+    val writtenAt: Long,
+    val unlockAt: Long,
+)
+
+internal fun decodeLifeSnapshot(bytes: ByteArray): String = bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+
+private fun stripFrontmatter(text: String): String {
+    val clean = text.removePrefix("\uFEFF")
+    val lines = clean.lines()
+    if (lines.firstOrNull()?.trim() != "---") return clean
+    val end = lines.drop(1).indexOfFirst { it.trim() == "---" }
+    return if (end < 0) clean else lines.drop(end + 2).joinToString("\n")
+}
+
+private val lifeWrittenRegex = Regex("""^>\s*写于[：:]\s*(\d{4}-\d{2}-\d{2}).*$""")
+private val lifeOpenRegex = Regex("""^>\s*(?:打开时间|开启时间|开启日|开启日期)[：:]\s*(.+?)\s*$""")
+private val lifeAuthorRegex = Regex("""^>\s*(?:作者|寄件人|From)[：:]\s*(.+?)\s*$""", RegexOption.IGNORE_CASE)
+
+internal fun parseLifeMailboxSource(
+    bytes: ByteArray,
+    fallbackTitle: String,
+    fallbackAt: Long,
+    zone: ZoneId = ZoneId.of("Asia/Shanghai"),
+): LifeMailboxSource {
+    val text = stripFrontmatter(decodeLifeSnapshot(bytes))
+    val lines = text.lines()
+    val first = lines.indexOfFirst { it.isNotBlank() }
+    require(first >= 0)
+    val heading = lines[first].trim()
+    val title = heading.takeIf { it.startsWith("# ") }?.removePrefix("# ")?.trim()
+        ?.takeIf(String::isNotBlank) ?: fallbackTitle
+    var writtenAt: Long? = null
+    var unlockAt: Long? = null
+    var index = if (heading.startsWith("# ")) first + 1 else first
+    while (index < lines.size && lines[index].isBlank()) index++
+    var headerEnd = index
+    while (headerEnd < lines.size && lines[headerEnd].trimStart().startsWith(">")) {
+        val line = lines[headerEnd].trim()
+        lifeWrittenRegex.matchEntire(line)?.groupValues?.getOrNull(1)?.let { date ->
+            writtenAt = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
+        }
+        lifeOpenRegex.matchEntire(line)?.groupValues?.getOrNull(1)?.let { hint ->
+            Regex("""\d{4}-\d{2}-\d{2}""").find(hint)?.value?.let { date ->
+                unlockAt = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
+            }
+        }
+        headerEnd++
+    }
+    while (headerEnd < lines.size && lines[headerEnd].isBlank()) headerEnd++
+    val body = lines.drop(headerEnd).joinToString("\n").trim().ifBlank { text.trim() }
+    val written = writtenAt ?: fallbackAt
+    return LifeMailboxSource(title, body, written, unlockAt ?: written)
+}
+
+private fun lifeSurfaceBody(bytes: ByteArray): String {
+    val text = stripFrontmatter(decodeLifeSnapshot(bytes))
+    val lines = text.lines()
+    var index = lines.indexOfFirst { it.isNotBlank() }.coerceAtLeast(0)
+    if (lines.getOrNull(index)?.trim()?.startsWith("# ") == true) index++
+    while (index < lines.size && lines[index].isBlank()) index++
+    while (index < lines.size && lines[index].trimStart().startsWith(">")) index++
+    while (index < lines.size && lines[index].isBlank()) index++
+    return lines.drop(index).joinToString("\n").trim().ifBlank { text.trim() }
+}
+
+private fun lifeTitle(bytes: ByteArray, fallback: String): String {
+    val text = stripFrontmatter(decodeLifeSnapshot(bytes))
+    return text.lineSequence().map(String::trim)
+        .firstOrNull { it.startsWith("# ") }
+        ?.removePrefix("# ")?.trim()?.takeIf(String::isNotBlank)
+        ?: fallback
+}
+
+class LifeRandomRepository(
+    private val db: AppDatabase,
+    private val migration: SourceMigrationRepository?,
+    private val reading: ReadingRepository?,
+    private val mailbox: MailboxRepository,
+) {
+    internal constructor(db: AppDatabase) : this(
+        db = db,
+        migration = null,
+        reading = null,
+        mailbox = MailboxRepository(db.mailboxLetterDao()),
+    )
+    private val dao = db.lifeRandomDao()
+    private val sourceDao = db.sourceMigrationDao()
+    private val dynamicDao = db.dynamicPostDao()
+
+    fun observePools(): Flow<List<LifeRandomPoolEntity>> = dao.observePools()
+    fun observeHistory(limit: Int = 40): Flow<List<LifeRandomDrawEntity>> = dao.observeHistory(limit)
+
+    suspend fun ensureBuiltinPools(now: Long = System.currentTimeMillis()) {
+        listOf(
+            LifeRandomPoolEntity(LifeRandomPoolIds.LOTTERY, "抽奖罐罐", LifeRandomPoolKinds.LOTTERY, false, now, now),
+            LifeRandomPoolEntity(LifeRandomPoolIds.NOTES, "小纸条", LifeRandomPoolKinds.NOTES, false, now, now),
+            LifeRandomPoolEntity(LifeRandomPoolIds.REWARDS, "小奖励", LifeRandomPoolKinds.REWARDS, false, now, now),
+            LifeRandomPoolEntity(LifeRandomPoolIds.ADULT, "欲望碎片", LifeRandomPoolKinds.ADULT, true, now, now),
+        ).forEach { desired ->
+            val prior = dao.getPool(desired.poolId)
+            dao.upsertPool(desired.copy(createdAt = prior?.createdAt ?: desired.createdAt))
+        }
+    }
+
+    suspend fun importAndRoute(
+        bindingId: String,
+        path: String,
+        revisionOrBranch: String?,
+        expectedBlobSha: String?,
+        manualTarget: String? = null,
+    ): LifeRouteResult {
+        require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
+        val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
+        val suggested = manualTarget ?: suggestLifeTarget(inspection.frontmatter?.kind, inspection.path)
+        val imported = sourceMigration.importDocument(
+            bindingId = bindingId,
+            path = inspection.path,
+            revisionOrBranch = inspection.revision,
+            expectedBlobSha = inspection.blobSha,
+            expectedContentSha256 = inspection.contentSha256,
+            targetKind = suggested,
+        )
+        return routeImported(imported.objectId, manualTarget)
+    }
+
+    suspend fun importLocalAndRoute(
+        sourceLocator: String,
+        sourceBindingId: String,
+        relativePath: String,
+        bytes: ByteArray,
+        manualTarget: String? = null,
+    ): LifeRouteResult {
+        require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
+        val target = manualTarget ?: suggestLifeTarget(parseSourceFrontmatter(bytes)?.kind, relativePath)
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
+        val imported = sourceMigration.importLocalDocument(
+            sourceLocator = sourceLocator,
+            sourceBindingId = sourceBindingId,
+            relativePath = relativePath,
+            bytes = bytes,
+            targetKind = target,
+        )
+        return routeImported(imported.objectId, manualTarget)
+    }
+
+    suspend fun routeImported(objectId: String, manualTarget: String? = null): LifeRouteResult {
+        ensureBuiltinPools()
+        val source = requireNotNull(sourceDao.getObject(objectId)) { "Source object not found" }
+        require(source.documentVersion > 0) { "Source object has not been imported" }
+        val target = manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
+        val targetRef = when (target) {
+            LifeMigrationTargets.READING -> {
+                val readingRepository = requireNotNull(reading) { "Reading service is unavailable" }
+                val item = readingRepository.materializeSourceObject(objectId)
+                readingItemRef(item.readingItemId).stableKey
+            }
+            LifeMigrationTargets.MAILBOX -> materializeMailbox(source.objectId)
+            LifeMigrationTargets.NOW -> materializeMoment(source.objectId)
+            LifeMigrationTargets.NOTE,
+            LifeMigrationTargets.LOTTERY,
+            LifeMigrationTargets.REWARD,
+            LifeMigrationTargets.ADULT -> materializeRandomMember(source.objectId, target)
+            else -> null
+        }
+        check(sourceDao.setTarget(objectId, target, targetRef, System.currentTimeMillis()) == 1)
+        return LifeRouteResult(objectId, target, targetRef, source.documentVersion)
+    }
+
+    suspend fun syncLivingSources(
+        bindingId: String,
+        revisionOrBranch: String? = null,
+    ): LifeMigrationSyncResult {
+        val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
+        var after = ""
+        var scanned = 0
+        var routed = 0
+        var failed = 0
+        do {
+            val page = sourceMigration.listSourceTree(
+                bindingId = bindingId,
+                revisionOrBranch = revisionOrBranch,
+                after = after,
+                limit = 500,
+            )
+            for (entry in page.entries) {
+                val target = suggestLifeTarget(entry.targetKind, entry.path)
+                if (!isLivingMigrationCandidate(target, entry.path)) continue
+                scanned++
+                runCatching {
+                    importAndRoute(
+                        bindingId = bindingId,
+                        path = entry.path,
+                        revisionOrBranch = page.revision,
+                        expectedBlobSha = entry.blobSha,
+                    )
+                }.onSuccess { routed++ }.onFailure { failed++ }
+            }
+            after = page.next.orEmpty()
+        } while (after.isNotEmpty())
+        return LifeMigrationSyncResult(scanned, routed, failed)
+    }
+
+    private suspend fun materializeRandomMember(objectId: String, target: String): String {
+        val poolId = when (target) {
+            LifeMigrationTargets.NOTE -> LifeRandomPoolIds.NOTES
+            LifeMigrationTargets.REWARD -> LifeRandomPoolIds.REWARDS
+            LifeMigrationTargets.ADULT -> LifeRandomPoolIds.ADULT
+            else -> LifeRandomPoolIds.LOTTERY
+        }
+        val prior = dao.membersForSource(objectId).firstOrNull { it.poolId == poolId }
+        dao.upsertMember(
+            LifeRandomPoolMemberEntity(
+                poolId = poolId,
+                sourceObjectId = objectId,
+                enabled = true,
+                addedAt = prior?.addedAt ?: System.currentTimeMillis(),
+            )
+        )
+        return "infoset.random/pool_member/" + poolId + ":" + objectId
+    }
+
+    private suspend fun materializeMailbox(objectId: String): String {
+        val source = requireNotNull(sourceDao.getObject(objectId))
+        val version = requireNotNull(sourceDao.getVersion(objectId, source.documentVersion))
+        val fallback = source.currentPath.substringAfterLast('/').substringBeforeLast('.')
+        val parsed = parseLifeMailboxSource(version.bytes, fallback, version.createdAt)
+        val id = "source-mailbox:" + objectId
+        val prior = mailbox.getLetter(id)
+        val sourceRef = buildJsonObject {
+            put("sourceObjectId", objectId)
+            put("sourceRef", sourceObjectRef(objectId).stableKey)
+            put("sourcePath", source.currentPath)
+            put("documentVersion", source.documentVersion)
+            put("contentHash", source.contentSha256)
+        }.toString()
+        val row = MailboxLetterEntity(
+            id = id,
+            title = parsed.title,
+            summary = prior?.summary,
+            salutation = prior?.salutation,
+            body = parsed.body,
+            signature = prior?.signature,
+            unlockAt = parsed.unlockAt,
+            writtenAt = parsed.writtenAt,
+            openedAt = prior?.openedAt,
+            source = "import",
+            sourceRef = sourceRef,
+        )
+        if (prior == null) mailbox.insert(row) else mailbox.update(row)
+        return ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, id).stableKey
+    }
+
+    private suspend fun materializeMoment(objectId: String): String {
+        val source = requireNotNull(sourceDao.getObject(objectId))
+        val version = requireNotNull(sourceDao.getVersion(objectId, source.documentVersion))
+        val id = "source-moment:" + objectId
+        val prior = dynamicDao.getPost(id)
+        val text = decodeLifeSnapshot(version.bytes)
+        val author = text.lineSequence()
+            .map(String::trim)
+            .mapNotNull { lifeAuthorRegex.matchEntire(it)?.groupValues?.getOrNull(1) }
+            .firstOrNull()?.take(40) ?: "Aire"
+        val body = lifeSurfaceBody(version.bytes)
+        val publishedAt = Regex("""\d{4}-\d{2}-\d{2}""")
+            .find(source.currentPath)?.value
+            ?.let { runCatching { LocalDate.parse(it).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli() }.getOrNull() }
+            ?: version.createdAt
+        val now = System.currentTimeMillis()
+        val row = DynamicPostEntity(
+            id = id,
+            authorId = "assistant:aire",
+            authorLabel = author,
+            body = body,
+            status = DynamicPostStatuses.PUBLISHED,
+            publishedAt = publishedAt,
+            sourceKind = "SOURCE_MIGRATION",
+            sourceRef = sourceObjectRef(objectId).stableKey,
+            originalText = text,
+            originalCreatedAt = publishedAt,
+            createdAt = prior?.createdAt ?: now,
+            updatedAt = now,
+        )
+        if (prior == null) dynamicDao.insertPost(row) else check(dynamicDao.updatePost(row) == 1)
+        return ObjectRef(InfoSetObjectTypes.NOW_APP, InfoSetObjectTypes.NOW_POST, id).stableKey
+    }
+
+    suspend fun chooseSkyPool(
+        selected: Set<String>, previous: String?, random: Random = Random.Default
+    ): String {
+        val candidates = dao.allMembers().filter { it.enabled && it.poolId in selected }
+        val available = candidates.map { it.sourceObjectId }.distinct().filter { id ->
+            sourceDao.getObject(id)?.let { it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT } == true
+        }.toSet()
+        return skyPool(candidates.filter { it.sourceObjectId in available }.map {
+            RandomPoolCandidate(it.poolId, it.sourceObjectId)
+        }, selected, previous, random)
+    }
+
+    suspend fun draw(
+        selectedPoolIds: Set<String>,
+        excludedPoolIds: Set<String> = emptySet(),
+        previousSourceObjectId: String? = null,
+        now: Long = System.currentTimeMillis(),
+        random: Random = Random.Default,
+    ): LifeRandomDrawResult {
+        ensureBuiltinPools(now)
+        require(selectedPoolIds.isNotEmpty()) { "Choose at least one pool" }
+        val members = dao.allMembers().filter { it.enabled }
+        val candidateIds = filterRandomCandidates(
+            members.map { RandomPoolCandidate(it.poolId, it.sourceObjectId) },
+            selectedPoolIds,
+            excludedPoolIds,
+        )
+        val available = candidateIds.mapNotNull { id ->
+            sourceDao.getObject(id)?.takeIf { it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT }
+        }
+        require(available.isNotEmpty()) { "Selected pools are empty" }
+        val redraw = available.filterNot { available.size > 1 && it.objectId == previousSourceObjectId }
+            .ifEmpty { available }
+        val source = redraw[random.nextInt(redraw.size)]
+        val version = requireNotNull(sourceDao.getVersion(source.objectId, source.documentVersion))
+        val pools = members.asSequence()
+            .filter { it.sourceObjectId == source.objectId && it.poolId in selectedPoolIds && it.poolId !in excludedPoolIds }
+            .map { it.poolId }.distinct().sorted().toList()
+        val draw = LifeRandomDrawEntity(
+            drawId = UUID.randomUUID().toString(),
+            sourceObjectId = source.objectId,
+            documentVersion = source.documentVersion,
+            poolIdsJson = JsonArray(pools.map(::JsonPrimitive)).toString(),
+            favorite = false,
+            drawnAt = now,
+        )
+        dao.insertDraw(draw)
+        return drawResult(draw, source.currentPath, source.state != SourceObjectStates.SOURCE_UNAVAILABLE, version.bytes, pools)
+    }
+
+    suspend fun readDraw(drawId: String): LifeRandomDrawResult {
+        val draw = requireNotNull(dao.getDraw(drawId)) { "Draw not found" }
+        val source = requireNotNull(sourceDao.getObject(draw.sourceObjectId)) { "Source object not found" }
+        val version = requireNotNull(sourceDao.getVersion(draw.sourceObjectId, draw.documentVersion)) {
+            "Draw snapshot is unavailable"
+        }
+        val pools = runCatching {
+            Json.parseToJsonElement(draw.poolIdsJson).jsonArray.map { it.jsonPrimitive.content }
+        }.getOrDefault(emptyList())
+        return drawResult(
+            draw,
+            source.currentPath,
+            source.state != SourceObjectStates.SOURCE_UNAVAILABLE,
+            version.bytes,
+            pools,
+        )
+    }
+
+    suspend fun setFavorite(drawId: String, favorite: Boolean): LifeRandomDrawEntity {
+        check(dao.setFavorite(drawId, favorite) == 1)
+        return requireNotNull(dao.getDraw(drawId))
+    }
+
+    private fun drawResult(
+        draw: LifeRandomDrawEntity,
+        path: String,
+        sourceAvailable: Boolean,
+        bytes: ByteArray,
+        pools: List<String>,
+    ): LifeRandomDrawResult {
+        val text = decodeLifeSnapshot(bytes)
+        return LifeRandomDrawResult(
+            draw = draw,
+            title = lifeTitle(bytes, path.substringAfterLast('/').substringBeforeLast('.')),
+            text = text,
+            sourcePath = path,
+            sourceAvailable = sourceAvailable,
+            poolIds = pools,
+        )
+    }
+}

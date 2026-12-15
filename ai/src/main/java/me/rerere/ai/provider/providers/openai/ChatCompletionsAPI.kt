@@ -1,11 +1,7 @@
 package me.rerere.ai.provider.providers.openai
 
 import android.util.Log
-import java.io.IOException
 import kotlinx.coroutines.CancellationException
-import me.rerere.ai.core.VaultToolRequest
-import me.rerere.ai.core.VAULT_UNAVAILABLE
-import me.rerere.ai.core.isPrivateVaultTool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -36,6 +32,10 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.VAULT_UNAVAILABLE
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.core.carriesVaultTools
+import me.rerere.ai.core.hasDirectory
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -76,6 +76,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
+import java.io.IOException
 import kotlin.time.Clock
 
 private const val TAG = "ChatCompletionsAPI"
@@ -102,10 +103,10 @@ class ChatCompletionsAPI(
                 providerSetting = providerSetting
             )
 
-        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
-            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
+        val privateTurn = carriesVaultTools(params.tools, messages)
+        val suppressLogging = privateTurn || params.tools.hasDirectory()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -117,7 +118,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (!privateTurn) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         try {
             val response = client.newCall(request).await()
@@ -168,10 +169,10 @@ class ChatCompletionsAPI(
             stream = true,
         )
 
-        val privateTurn = params.tools.any { isPrivateVaultTool(it.name) } ||
-            messages.any { message -> message.getTools().any { isPrivateVaultTool(it.toolName) } }
+        val privateTurn = carriesVaultTools(params.tools, messages)
+        val suppressLogging = privateTurn || params.tools.hasDirectory()
         val request = Request.Builder()
-            .tag(VaultToolRequest::class.java, if (privateTurn) VaultToolRequest else null)
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url("${providerSetting.baseUrl}${providerSetting.chatCompletionsPath}")
             .headers(providerSetting.mergeCustomHeaders(params.customHeaders))
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
@@ -184,7 +185,7 @@ class ChatCompletionsAPI(
             .configureSessionHeaders(providerSetting.baseUrl, params.sessionId)
             .build()
 
-        if (!privateTurn) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         // just for debugging response body
         // println(client.newCall(request).await().body?.string())
@@ -194,7 +195,7 @@ class ChatCompletionsAPI(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    if (!privateTurn) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!suppressLogging) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
             }
         }
@@ -206,7 +207,7 @@ class ChatCompletionsAPI(
                 type: String?,
                 data: String
             ) {
-                if (!privateTurn) Log.d(TAG, "onEvent: $data")
+                if (!suppressLogging) Log.d(TAG, "onEvent: $data")
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -476,7 +477,7 @@ class ChatCompletionsAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
     }
 
     private fun isModelAllowTemperature(model: Model): Boolean {
@@ -686,7 +687,7 @@ class ChatCompletionsAPI(
 
     private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage) {
         add(buildJsonObject {
-            put("role", JsonPrimitive(message.role.name.lowercase()))
+            put("role", JsonPrimitive(if (message.isSynthetic && message.developerInstruction) "developer" else message.role.name.lowercase()))
 
             if (message.parts.isOnlyTextPart()) {
                 put("content", message.parts.filterIsInstance<UIMessagePart.Text>().first().text)

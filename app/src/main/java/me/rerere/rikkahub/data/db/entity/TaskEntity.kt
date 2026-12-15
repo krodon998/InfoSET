@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
+@kotlinx.serialization.Serializable
 @Entity(tableName = "todo_task", indices = [Index("ownerId", "createdAt")])
 data class TaskEntity(
     @PrimaryKey val id: String,

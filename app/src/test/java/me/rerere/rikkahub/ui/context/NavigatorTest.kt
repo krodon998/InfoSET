@@ -16,6 +16,20 @@ class NavigatorTest {
     }
 
     @Test
+    fun readingAHitKeepsSearchAndTheOriginalChatOnTheStack() {
+        val chat = Screen.Chat("live")
+        val stack = mutableListOf<NavKey>(Screen.SoftwareHome, chat, Screen.ChatSettings("owner"), Screen.MessageSearch)
+        val nav = Navigator(stack)
+        val reader = Screen.HistoryReader("old", "窗口", "node", "message")
+        nav.navigate(reader)
+        nav.popBackStack()
+        assertEquals(Screen.MessageSearch, stack.last())
+        nav.navigate(reader)
+        nav.returnToCurrentChat()
+        assertEquals(listOf(Screen.SoftwareHome, chat), stack)
+    }
+
+    @Test
     fun ordinaryChatKeysKeepStableValueEquality() {
         assertEquals(Screen.Chat("chat"), Screen.Chat("chat"))
     }

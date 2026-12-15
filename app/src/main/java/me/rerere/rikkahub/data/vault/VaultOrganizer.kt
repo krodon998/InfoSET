@@ -10,10 +10,14 @@ internal interface VaultMetadataGrant {
     val expiresAt: Long
     suspend fun inspect(): JsonObject
     suspend fun revise(version: String, patch: JsonObject)
+    suspend fun rollback(version: String) {
+        throw UnsupportedOperationException("Vault metadata rollback is unavailable")
+    }
 }
 
 internal enum class VaultMetadataChange(val fields: Set<String>) {
-    TITLE(setOf("title")), CATEGORY(setOf("category")), BOTH(setOf("title", "category")), CLEAR_TITLE(emptySet())
+    TITLE(setOf("title")), CATEGORY(setOf("category")), BOTH(setOf("title", "category")),
+    CLEAR_TITLE(emptySet()), ROLLBACK(emptySet())
 }
 
 internal class VaultOrganization(val lease: VaultActorLease, val grant: VaultMetadataGrant)
@@ -37,6 +41,13 @@ internal object VaultOrganizer {
             val grant = checkNotNull(session).grant
             val snapshot = grant.inspect()
             val version = snapshot.getValue("version").jsonPrimitive.content
+            if (change == VaultMetadataChange.ROLLBACK) {
+                check(allowed())
+                grant.rollback(version)
+                check(allowed())
+                success = true
+                return "已整理"
+            }
             val patch = if (change == VaultMetadataChange.CLEAR_TITLE) {
                 buildJsonObject { put("clear_title", true) }
             } else {

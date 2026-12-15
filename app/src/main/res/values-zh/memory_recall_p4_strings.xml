@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_access_simulation">模拟</string>
+    <string name="memory_recall_simulation_notice">模拟，不计入统计</string>
+    <string name="memory_recall_legacy_inspector_notice">旧版测试召回（当时计入了统计）</string>
+</resources>

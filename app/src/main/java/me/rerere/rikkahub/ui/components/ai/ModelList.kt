@@ -24,7 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -40,13 +40,12 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,8 +61,6 @@ import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFilter
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
@@ -85,6 +82,7 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
@@ -104,6 +102,7 @@ class ModelListState internal constructor(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
     type: ModelType,
+    allowedCandidates: Set<ModelCandidateRef>? = null,
 ) {
     var modelId by mutableStateOf(modelId)
         private set
@@ -114,6 +113,9 @@ class ModelListState internal constructor(
     var type by mutableStateOf(type)
         private set
 
+    var allowedCandidates by mutableStateOf(allowedCandidates)
+        private set
+
     var visible by mutableStateOf(false)
         private set
 
@@ -121,8 +123,13 @@ class ModelListState internal constructor(
         get() = modelId?.let { providers.findModelById(it) }
 
     val filteredProviders: List<ProviderSetting>
-        get() = providers.fastFilter { provider ->
-            provider.enabled && provider.models.fastAny { model -> model.type == type }
+        get() = providers.mapNotNull { provider ->
+            if (!provider.enabled) return@mapNotNull null
+            val models = provider.models.fastFilter { model ->
+                model.type == type &&
+                    (allowedCandidates == null || ModelCandidateRef(provider.id, model.id) in allowedCandidates.orEmpty())
+            }
+            provider.takeIf { models.isNotEmpty() }?.copyProvider(models = models)
         }
 
     fun open() {
@@ -137,10 +144,12 @@ class ModelListState internal constructor(
         modelId: Uuid?,
         providers: List<ProviderSetting>,
         type: ModelType,
+        allowedCandidates: Set<ModelCandidateRef>? = null,
     ) {
         this.modelId = modelId
         this.providers = providers
         this.type = type
+        this.allowedCandidates = allowedCandidates
     }
 }
 
@@ -149,18 +158,21 @@ fun rememberModelListState(
     modelId: Uuid?,
     providers: List<ProviderSetting>,
     type: ModelType,
+    allowedCandidates: Set<ModelCandidateRef>? = null,
 ): ModelListState {
     return remember {
         ModelListState(
             modelId = modelId,
             providers = providers,
             type = type,
+            allowedCandidates = allowedCandidates,
         )
     }.also {
         it.update(
             modelId = modelId,
             providers = providers,
             type = type,
+            allowedCandidates = allowedCandidates,
         )
     }
 }
@@ -396,6 +408,9 @@ private fun ColumnScope.ModelList(
     }
 
     var searchKeywords by remember { mutableStateOf("") }
+    var providerFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedProvider = providers.firstOrNull { it.id.toString() == providerFilter }
+    val displayedProviders = selectedProvider?.let { listOf(it) } ?: providers
 
     // 折叠的供应商（持久化），搜索时全部展开
     var collapsedProvidersPref by rememberSharedPreferenceString("model_list_collapsed_providers", "")
@@ -419,12 +434,6 @@ private fun ColumnScope.ModelList(
 
     val searchFilteredModelsByProvider = remember(typeFilteredModelsByProvider, searchKeywords) {
         typeFilteredModelsByProvider.mapValues { (_, models) -> models.filterByKeywords(searchKeywords) }
-    }
-
-    val visibleModelsByProvider = remember(providers, searchFilteredModelsByProvider, collapsedProviders, searchKeywords) {
-        providers.associate { provider ->
-            provider.id to if (isCollapsed(provider)) emptyList() else searchFilteredModelsByProvider[provider.id].orEmpty()
-        }
     }
 
     // 计算当前选中模型的位置
@@ -488,24 +497,6 @@ private fun ColumnScope.ModelList(
     }
     val haptic = LocalHapticFeedback.current
 
-    val providerPositions = remember(providers, favoriteModels, visibleModelsByProvider) {
-        var currentIndex = 0
-        if (providers.isEmpty()) {
-            currentIndex = 1 // no providers item
-        }
-        if (favoriteModels.isNotEmpty()) {
-            currentIndex += 1 // favorite header
-            currentIndex += favoriteModels.size // favorite models
-        }
-
-        providers.map { provider ->
-            val position = currentIndex
-            currentIndex += 1 // provider header
-            currentIndex += visibleModelsByProvider[provider.id].orEmpty().size
-            provider.id to position
-        }.toMap()
-    }
-
     Surface(
         shape = RoundedCornerShape(50),
         modifier = Modifier
@@ -554,7 +545,7 @@ private fun ColumnScope.ModelList(
             }
         }
 
-        if (favoriteModels.isNotEmpty()) {
+        if (selectedProvider == null && favoriteModels.isNotEmpty()) {
             stickyHeader {
                 Text(
                     text = stringResource(R.string.model_list_favorite),
@@ -630,25 +621,28 @@ private fun ColumnScope.ModelList(
             }
         }
 
-        providers.fastForEach { providerSetting ->
-            val collapsed = isCollapsed(providerSetting)
+        displayedProviders.fastForEach { providerSetting ->
+            val canCollapse = selectedProvider == null && searchKeywords.isBlank()
+            val collapsed = canCollapse && isCollapsed(providerSetting)
             stickyHeader(key = "header:${providerSetting.id}") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.small)
-                        .clickable { toggleCollapsed(providerSetting) }
+                        .then(if (canCollapse) Modifier.clickable { toggleCollapsed(providerSetting) } else Modifier)
                         .padding(horizontal = 8.dp)
                         .padding(bottom = 4.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = if (collapsed) HugeIcons.ArrowRight01 else HugeIcons.ArrowDown01,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    if (canCollapse) {
+                        Icon(
+                            imageVector = if (collapsed) HugeIcons.ArrowRight01 else HugeIcons.ArrowDown01,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
 
                     Text(
                         text = providerSetting.name,
@@ -667,7 +661,7 @@ private fun ColumnScope.ModelList(
             }
 
             items(
-                items = visibleModelsByProvider[providerSetting.id].orEmpty(),
+                items = if (collapsed) emptyList() else searchFilteredModelsByProvider[providerSetting.id].orEmpty(),
                 key = { it.id }
             ) { model ->
                 val favorite = settings.value.favoriteModels.contains(model.id)
@@ -720,43 +714,19 @@ private fun ColumnScope.ModelList(
         }
     }
 
-    // 供应商Badge行
-    val providerBadgeListState = rememberLazyListState()
-    LaunchedEffect(lazyListState) {
-        // 当LazyColumn滚动时，LazyRow也跟随滚动
-        snapshotFlow { lazyListState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .debounce(100) // 防抖处理
-            .collect { index ->
-                if (index > 0) {
-                    val currentProvider = providerPositions.entries.findLast {
-                        index > it.value
-                    }
-                    val index = providers.indexOfFirst { it.id == currentProvider?.key }
-                    if (index >= 0) {
-                        providerBadgeListState.animateScrollToItem(index)
-                    } else {
-                        providerBadgeListState.requestScrollToItem(0)
-                    }
-                } else {
-                    providerBadgeListState.requestScrollToItem(0)
-                }
-            }
-    }
     if (providers.isNotEmpty()) {
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 8.dp),
-            state = providerBadgeListState
         ) {
-            items(providers) { provider ->
-                AssistChip(
+            items(providers, key = { it.id.toString() }) { provider ->
+                val selected = provider.id == selectedProvider?.id
+                FilterChip(
+                    selected = selected,
                     onClick = {
-                        val position = providerPositions[provider.id] ?: 0
-                        coroutineScope.launch {
-                            lazyListState.animateScrollToItem(position)
-                        }
+                        providerFilter = if (selected) null else provider.id.toString()
+                        lazyListState.requestScrollToItem(0)
                     },
                     label = {
                         Text(provider.name)

@@ -1,13 +1,13 @@
 package me.rerere.rikkahub.ui.components.message
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
-import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import androidx.compose.ui.zIndex
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.border
-import androidx.compose.ui.graphics.RectangleShape
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -39,31 +39,41 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.layout.HorizontalAlignmentLine
-import androidx.compose.ui.layout.VerticalAlignmentLine
-import androidx.compose.ui.layout.layout
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.HorizontalAlignmentLine
+import androidx.compose.ui.layout.VerticalAlignmentLine
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CollectionInfo
@@ -74,25 +84,27 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
+import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.derivedMessageSegments
@@ -104,20 +116,30 @@ import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.MusicNote03
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.archive.normalizeChatGptDisplayArtifacts
+import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.MessageReaction
 import me.rerere.rikkahub.data.model.replaceRegexes
 import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 import me.rerere.rikkahub.ui.components.ui.Favicon
 import me.rerere.rikkahub.ui.components.ui.FaviconRow
-import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
+import me.rerere.rikkahub.ui.modifier.shimmer
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.replyWake
 import me.rerere.rikkahub.ui.theme.LocalChatFontFamily
 import me.rerere.rikkahub.ui.theme.rememberChatFontFamily
 import me.rerere.rikkahub.utils.JsonInstant
@@ -141,8 +163,9 @@ fun ChatMessage(
     onRegenerate: () -> Unit,
     onEdit: () -> Unit,
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
-    onShare: () -> Unit,
+    onShare: (() -> Unit)?,
     onDelete: () -> Unit,
+    onBubbleVisibility: ((String, Boolean) -> Unit)? = null,
     onReply: (partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onUpdate: (MessageNode) -> Unit,
@@ -154,14 +177,19 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    readOnly: Boolean = false,
+    highlighted: Boolean = false,
 ) {
-    val message = node.currentMessage.forOrdinaryChat(keepPendingApproval = true)
+    val message = node.currentMessage
+        .forOrdinaryChat(keepPendingApproval = true)
+        .normalizeGitHubArchiveMarkdownEnvelope()
+        .normalizeChatGptDisplayArtifacts()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
-            onMultiSelect = onShare,
+            onMultiSelect = onShare ?: {},
             modifier = modifier,
         )
         return
@@ -173,7 +201,7 @@ fun ChatMessage(
             // 回复失败时这是最后一个节点，没有助手消息可以点重新生成
             onRetry = onRegenerate.takeIf { lastMessage && !loading },
             onDelete = onDelete,
-            onMultiSelect = onShare,
+            onMultiSelect = onShare ?: {},
             modifier = modifier,
         )
         return
@@ -185,21 +213,121 @@ fun ChatMessage(
         lineHeight = LocalTextStyle.current.lineHeight * settings.fontSizeRatio,
         fontFamily = chatFontFamily
     )
-    var actionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
-    var previewTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
-    var reactionTarget by remember { mutableStateOf<MessageBubbleTarget?>(null) }
+    var actionTarget by remember(message.id, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments) {
+        mutableStateOf<MessageBubbleTarget?>(null)
+    }
+    var previewTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
+    var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
+    var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val contact = remember(message.id) { OrbitContact() }
+    val inlineActions = LocalSoftwareSurface.current && !readOnly && LocalOrbitHost.current != null
+    var removing by remember(message.id, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments) {
+        mutableStateOf<Pair<MessageBubbleTarget, String?>?>(null)
+    }
+    removing?.let { (selection, originalKey) ->
+        val current = message.segmentForBubbleTarget(
+            selection.copy(streaming = loading),
+            settings.assistantMessageBreakMode,
+            settings.messageBreakMaxSegments,
+        )
+        val stable = !loading && originalKey != null && current?.visibilityKey(message) == originalKey
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("选中的气泡") },
+            text = {
+                Text(when {
+                    loading -> "这条回复还在生成，结束后可以单独隐藏。"
+                    !stable -> "这段文字已经变化，请重新选择气泡。"
+                    else -> "只隐藏这一段，可在原位恢复。"
+                })
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    enabled = stable,
+                    onClick = {
+                        if (stable && originalKey != null) onBubbleVisibility?.invoke(originalKey, true)
+                        removing = null
+                    },
+                    modifier = Modifier.testTag("chat.hide.segment"),
+                ) { Text("隐藏此气泡") }
+            },
+            dismissButton = {
+                if (stable) {
+                    androidx.compose.material3.TextButton({ removing = null; onDelete() }) { Text("管理整条回复") }
+                } else {
+                    androidx.compose.material3.TextButton({ removing = null }) { Text("返回") }
+                }
+            },
+        )
+    }
+    val actionMenu: @Composable () -> Unit = {
+        actionTarget?.let { target ->
+            ChatMessageContextMenu(
+                contact = contact,
+                isFavorite = isFavorite,
+                onCopy = {
+                    context.writeClipboardText(
+                        message.textForBubbleTarget(
+                            target = target,
+                            mode = settings.assistantMessageBreakMode,
+                            maxSegments = settings.messageBreakMaxSegments,
+                        )
+                    )
+                },
+                onToggleFavorite = onToggleFavorite,
+                onRegenerate = onRegenerate,
+                onReply = { onReply(target.partIndex, target.segmentIndex) },
+                onReact = { reactionTarget = target },
+                onMultiSelect = onShare,
+                onTranslate = onTranslate?.let { { showTranslateDialog = true } },
+                onEdit = {
+                    if (!loading && onCorrectText != null &&
+                        target.partIndex?.let(message.parts::getOrNull) is UIMessagePart.Text) {
+                        directEditTarget = target
+                    } else {
+                        onEdit()
+                    }
+                },
+                onDelete = {
+                    if (target.segmentIndex != null && onBubbleVisibility != null) {
+                        val part = message.segmentForBubbleTarget(
+                            target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments,
+                        )
+                        removing = target to part?.visibilityKey(message)
+                    } else onDelete()
+                },
+                onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
+                readOnly = readOnly,
+                onDismissRequest = {
+                    contact.active = false
+                    contact.finger = null
+                    actionTarget = null
+                },
+            )
+        }
+    }
     ChatMessageLayout(
-        message = message, assistant = assistant, model = model, loading = loading,
-        modifier = modifier, onTapAssistant = onTapAssistant,
+        message = message,
+        assistant = assistant,
+        model = model,
+        loading = loading,
+        modifier = if (inlineActions) modifier.observeOrbit(contact) else modifier,
+        onTapAssistant = onTapAssistant,
     ) {
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
+            LocalBubbleHighlight provides highlighted,
             LocalWorkspaceId provides assistant?.workspaceId?.toString(),
         ) {
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
                 ChatReplyReferenceBlock(reference = reference, onClick = { onOpenReplyReference(reference) })
+            }
+            if (message.hiddenSegments.isNotEmpty() && !readOnly) {
+                androidx.compose.material3.TextButton({ onBubbleVisibility?.invoke("", false) }) {
+                    Text("恢复隐藏气泡 · " + message.hiddenSegments.size)
+                }
             }
             MessagePartsBlock(
                 message = message,
@@ -211,8 +339,14 @@ fun ChatMessage(
                 model = model,
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
-                onBubbleLongPress = { actionTarget = it },
-                onBubbleDoubleClick = { previewTarget = it },
+                menuTarget = actionTarget,
+                menuContent = actionMenu,
+                restore = { onBubbleVisibility?.invoke(it, false) },
+                onBubbleLongPress = { target ->
+                    if (inlineActions) contact.open()
+                    actionTarget = target
+                },
+                onBubbleDoubleClick = { target -> previewTarget = target },
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )
 
@@ -232,37 +366,7 @@ fun ChatMessage(
         ProvideTextStyle(textStyle) {
             ChatMessageNerdLine(message = message)
         }
-
-
-
     }
-    actionTarget?.let { target ->
-        ChatMessageContextMenu(
-            message = message,
-            target = target,
-            isFavorite = isFavorite,
-            onCopy = {
-                context.writeClipboardText(
-                    message.textForBubbleTarget(
-                        target = target,
-                        breaksEnabled = settings.enableAssistantMessageBreaks,
-                        maxSegments = settings.messageBreakMaxSegments,
-                    )
-                )
-            },
-            onToggleFavorite = onToggleFavorite,
-            onRegenerate = onRegenerate,
-            onReply = { onReply(target.partIndex, target.segmentIndex) },
-            onReact = { reactionTarget = target },
-            onMultiSelect = onShare,
-            onTranslate = onTranslate?.let { { showTranslateDialog = true } },
-            onEdit = onEdit,
-            onDelete = onDelete,
-            onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
-            onDismissRequest = { actionTarget = null },
-        )
-    }
-
     reactionTarget?.let { target ->
         MessageReactionPicker(
             onSelect = { emoji ->
@@ -273,6 +377,15 @@ fun ChatMessage(
         )
     }
 
+    directEditTarget?.let { target ->
+        ChatMessageCopySheet(
+            message = message,
+            target = target,
+            onCorrectText = onCorrectText,
+            editImmediately = true,
+            onDismissRequest = { directEditTarget = null }
+        )
+    }
     previewTarget?.let { target ->
         ChatMessageCopySheet(
             message = message,
@@ -324,8 +437,11 @@ private fun MessageReactionRow(
                 shape = RoundedCornerShape(999.dp),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .45f)
-                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f),
+                    if (selected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = .45f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = .55f)
+                    },
                 ),
             ) {
                 Text(
@@ -349,9 +465,16 @@ private fun ReactionCorner(
         content()
         return
     }
-    Column(horizontalAlignment = if (role == MessageRole.USER) Alignment.Start else Alignment.End,
-        verticalArrangement = Arrangement.spacedBy((-4).dp)) {
-        Box(Modifier.padding(start = if (role == MessageRole.USER) 24.dp else 0.dp).zIndex(1f)) { MessageReactionRow(reactions, INFOSET_USER_ACTOR_ID, onToggle) }
+    Column(
+        horizontalAlignment = if (role == MessageRole.USER) Alignment.Start else Alignment.End,
+        verticalArrangement = Arrangement.spacedBy((-4).dp)
+    ) {
+        Box(Modifier.padding(start = if (role ==
+            MessageRole.USER) {
+            24.dp
+        } else {
+            0.dp
+        }).zIndex(1f)) { MessageReactionRow(reactions, INFOSET_USER_ACTOR_ID, onToggle) }
         content()
     }
 }
@@ -377,42 +500,63 @@ private fun MessageReactionPicker(
         ) {
             if (allEmoji) {
                 me.rerere.rikkahub.ui.components.ui.EmojiPicker(onEmojiSelected = { onSelect(it.emoji) })
-            } else FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                maxItemsInEachRow = 5,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quickReactionEmoji.forEach { emoji ->
-                    Surface(
-                        onClick = { onSelect(emoji) },
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
-                        color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        border = if (software) androidx.compose.foundation.BorderStroke(1.dp, infoset.lineFaint) else null,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(emoji, style = MaterialTheme.typography.titleMedium)
+            } else {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    maxItemsInEachRow = 5,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickReactionEmoji.forEach { emoji ->
+                        Surface(
+                            onClick = { onSelect(emoji) },
+                            modifier = Modifier.weight(1f).height(52.dp),
+                            shape = if (LocalSoftwareSurface.current) {
+                                MaterialTheme.shapes.small
+                            } else {
+                                RoundedCornerShape(
+                                    18.dp
+                                )
+                            },
+                            color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
+                            border = if (software) {
+                                androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    infoset.lineFaint
+                                )
+                            } else {
+                                null
+                            },
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(emoji, style = MaterialTheme.typography.titleMedium)
+                            }
                         }
                     }
-                }
-                Surface(
-                    onClick = { allEmoji = true },
-                    modifier = Modifier.weight(1f).height(52.dp),
-                    shape = if (LocalSoftwareSurface.current) MaterialTheme.shapes.small else RoundedCornerShape(18.dp),
-                    color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.5.dp,
-                        if (software) infoset.accent else MaterialTheme.colorScheme.primary,
-                    ),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = HugeIcons.Add01,
-                            contentDescription = "更多表情",
-                            tint = if (software) infoset.accent else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
+                    Surface(
+                        onClick = { allEmoji = true },
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = if (LocalSoftwareSurface.current) {
+                            MaterialTheme.shapes.small
+                        } else {
+                            RoundedCornerShape(
+                                18.dp
+                            )
+                        },
+                        color = if (software) infoset.paper else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.5.dp,
+                            if (software) infoset.accent else MaterialTheme.colorScheme.primary,
+                        ),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = HugeIcons.Add01,
+                                contentDescription = "更多表情",
+                                tint = if (software) infoset.accent else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -435,9 +579,12 @@ private fun MessagePartsBlock(
     loading: Boolean,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
-    onBubbleLongPress: (MessageBubbleTarget) -> Unit,
-    onBubbleDoubleClick: (MessageBubbleTarget) -> Unit,
-    onBubbleSwipeReply: (MessageBubbleTarget) -> Unit,
+    menuTarget: MessageBubbleTarget?,
+    menuContent: @Composable () -> Unit,
+    restore: (String) -> Unit,
+    onBubbleLongPress: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleDoubleClick: ((MessageBubbleTarget) -> Unit)?,
+    onBubbleSwipeReply: ((MessageBubbleTarget) -> Unit)?,
 ) {
     val role = message.role
     val parts = message.parts
@@ -448,17 +595,25 @@ private fun MessagePartsBlock(
     val partsState by rememberUpdatedState(parts)
     val forkAnchor = LocalForkBubble.current
     val forkPart = remember(parts, forkAnchor) {
-        if (forkAnchor == null) -1 else parts.indexOfLast { it is UIMessagePart.Text && (forkAnchor.partId == null || it.partId == forkAnchor.partId) }
+        if (forkAnchor ==
+            null) {
+            -1
+        } else {
+            parts.indexOfLast {
+                it is UIMessagePart.Text &&
+                    (forkAnchor.partId == null || it.partId == forkAnchor.partId)
+            }
+        }
     }
     val messageSegments = remember(
         message.id,
         parts,
         loading,
-        settings.displaySetting.enableAssistantMessageBreaks,
+        settings.displaySetting.assistantMessageBreakMode,
         settings.displaySetting.messageBreakMaxSegments,
     ) {
         message.derivedMessageSegments(
-            enabled = settings.displaySetting.enableAssistantMessageBreaks,
+            mode = settings.displaySetting.assistantMessageBreakMode,
             streaming = loading,
             maxSegments = settings.displaySetting.messageBreakMaxSegments,
         )
@@ -466,7 +621,8 @@ private fun MessagePartsBlock(
 
     val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text }
     val byTextPart = reactions.groupBy { reaction ->
-        parts.indices.firstOrNull { parts[it] is UIMessagePart.Text && message.partIdAt(it) == reaction.partId } ?: firstTextIndex
+        parts.indices.firstOrNull { parts[it] is UIMessagePart.Text && message.partIdAt(it) == reaction.partId }
+            ?: firstTextIndex
     }
     byTextPart[-1]?.let { MessageReactionRow(it, INFOSET_USER_ACTOR_ID, onToggleReaction) }
 
@@ -476,7 +632,11 @@ private fun MessagePartsBlock(
                 if (part is UIMessagePart.Tool && part.toolName == "search_web" && part.isExecuted) {
                     val outputText = part.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
                     val items =
-                        runCatching { JsonInstant.parseToJsonElement(outputText).jsonObject["items"]?.jsonArray }.getOrNull()
+                        runCatching {
+                            JsonInstant.parseToJsonElement(
+                                outputText
+                            ).jsonObject["items"]?.jsonArray
+                        }.getOrNull()
                             ?: return@forEach
                     items.forEach { item ->
                         val id = item.jsonObject["id"]?.jsonPrimitive?.content ?: return@forEach
@@ -490,11 +650,13 @@ private fun MessagePartsBlock(
             }
         }
     }
-    LaunchedEffect(settings.displaySetting) {
+    val generationHaptics = loading && settings.displaySetting.enableMessageGenerationHapticEffect
+    LaunchedEffect(message.id, generationHaptics) {
+        if (!generationHaptics) return@LaunchedEffect
         snapshotFlow { partsState }
             .debounce(50.milliseconds)
             .collect { parts ->
-                if (parts.isNotEmpty() && loading && settings.displaySetting.enableMessageGenerationHapticEffect) {
+                if (parts.isNotEmpty()) {
                     hapticFeedback.performHapticFeedback(HapticFeedbackType.KeyboardTap)
                 }
             }
@@ -508,20 +670,31 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ThinkingBlock -> {
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
-                    // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
-                    val firstPendingIndex = block.steps.indexOfFirst { it is ThinkingStep.ToolStep && it.tool.isPending }
-                    val collapsedVisibleCount = if (firstPendingIndex == -1) {
-                        COLLAPSED_VISIBLE_STEPS
-                    } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
+                    // Interactive cards and approvals remain mounted outside any group fold.
+                    val foldable = remember(block.steps) { block.steps.all { it.canFoldTool() } }
+                    val calls = remember(block.steps) { block.steps.filter {
+                        it is ThinkingStep.ToolStep || it is ThinkingStep.ServerToolStep
+                    } }
+                    val grouped = foldable && calls.size > 1
+                    val collapsedVisibleCount = when {
+                        grouped -> 0
+                        !foldable || calls.isNotEmpty() -> block.steps.size
+                        else -> COLLAPSED_VISIBLE_STEPS
                     }
                     ChainOfThought(
-                        modifier = Modifier.animateContentSize(),
+                        modifier = Modifier
+                            .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
+                            .testTag("chat.toolBlock"),
                         steps = block.steps,
                         collapsedVisibleCount = collapsedVisibleCount,
+                        foldedSummary = if (grouped) {
+                            { ToolGroupHeader(calls, loading) }
+                        } else null,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         cardColors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                alpha = settings.displaySetting.bubbleOpacity
+                            ),
                         ),
                     ) { step ->
                         when (step) {
@@ -537,24 +710,31 @@ private fun MessagePartsBlock(
                             }
 
                             is ThinkingStep.ToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                                key(message.id, step.tool.toolCallId, step.tool.partId) {
                                     ChatMessageToolStep(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
                                         onQuestionnaireLongPress = {
-                                            onBubbleLongPress(MessageBubbleTarget(parts.indexOf(step.tool).takeIf { it >= 0 }))
+                                            val partIndex = parts.indexOf(step.tool)
+                                            if (partIndex >=
+                                                0) {
+                                                onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
+                                            }
                                         },
-                                        loading = loading && !step.tool.isExecuted,
+                                        loading = loading,
                                         assistant = assistant,
                                         onToolApproval = onToolApproval,
                                         onToolAnswer = onToolAnswer,
                                     )
+                                    if (menuTarget != null && menuTarget.partIndex == parts.indexOf(step.tool)) {
+                                        menuContent()
+                                    }
                                 }
                             }
 
                             is ThinkingStep.ServerToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
-                                    ChatMessageServerToolStep(tool = step.tool)
+                                key(message.id, step.tool.toolCallId, step.tool.partId) {
+                                    ChatMessageServerToolStep(tool = step.tool, live = loading)
                                 }
                             }
 
@@ -581,14 +761,16 @@ private fun MessagePartsBlock(
                                 ChatMessageBubble(
                                     role = role,
                                     forkAnchor = block.index == forkPart,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                    onLongClick = { onBubbleLongPress(bubbleTarget) },
-                                    onDoubleClick = { onBubbleDoubleClick(bubbleTarget) },
-                                    onSwipeReply = { onBubbleSwipeReply(bubbleTarget) },
-                                    // 用户气泡不占满整行，和助手的回复错开
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(
+                                        alpha = settings.displaySetting.bubbleOpacity
+                                    ),
+                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
+                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
+                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
+                                    sourcePartId = part.partId,
                                     modifier = Modifier
-                                        .padding(start = 24.dp)
-                                        .animateContentSize(),
+                                        .padding(start = if (LocalSoftwareSurface.current) 0.dp else 24.dp)
+                                        .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
                                 ) {
                                     ChatBubbleText(
                                         content = part.text.replaceRegexes(
@@ -598,44 +780,75 @@ private fun MessagePartsBlock(
                                         ),
                                         onClickCitation = handleClickCitation
                                     )
+                                    if (menuTarget == bubbleTarget) menuContent()
                                 }
                             }
                         } else {
                             val segments = messageSegments.filter { it.sourcePartIndex == block.index }
                             if (segments.isNotEmpty()) {
                                 Column(
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
                                     modifier = Modifier.semantics {
                                         collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
                                     },
                                 ) {
                                     segments.fastForEach { segment ->
+                                        val keyId = segment.visibilityKey(message)
+                                        if (keyId in message.hiddenSegments) {
+                                            androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
+                                            return@fastForEach
+                                        }
                                         key(segment.id) {
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
                                                 segmentIndex = segment.index,
+                                                streaming = loading,
                                             )
                                             ReactionCorner(byTextPart[block.index].orEmpty().filter { reaction ->
-                                                reaction.segmentIndex == segment.index || (segment == segments.first() && segments.none { it.index == reaction.segmentIndex })
+                                                reaction.segmentIndex == segment.index ||
+                                                    (segment == segments.first() &&
+                                                        segments.none { it.index == reaction.segmentIndex })
                                             }, role, onToggleReaction) {
                                                 ChatMessageBubble(
                                                     role = role,
                                                     forkAnchor = block.index == forkPart && segment == segments.last(),
-                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = settings.displaySetting.bubbleOpacity),
-                                                    onLongClick = { onBubbleLongPress(segmentTarget) },
-                                                    onDoubleClick = { onBubbleDoubleClick(segmentTarget) },
-                                                    onSwipeReply = { onBubbleSwipeReply(segmentTarget) },
-                                                    modifier = Modifier
-                                                        .animateContentSize()
-                                                        .semantics {
-                                                            collectionItemInfo = CollectionItemInfo(
-                                                                rowIndex = segment.index,
-                                                                rowSpan = 1,
-                                                                columnIndex = 0,
-                                                                columnSpan = 1,
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                                        alpha = settings.displaySetting.bubbleOpacity
+                                                    ),
+                                                    onLongClick = onBubbleLongPress?.let { handler ->
+                                                        {
+                                                            handler(
+                                                                segmentTarget
                                                             )
-                                                            stateDescription = "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
-                                                        },
+                                                        }
+                                                    },
+                                                    onDoubleClick = onBubbleDoubleClick?.let { handler ->
+                                                        {
+                                                            handler(
+                                                                segmentTarget
+                                                            )
+                                                        }
+                                                    },
+                                                    onSwipeReply = onBubbleSwipeReply?.let { handler ->
+                                                        {
+                                                            handler(
+                                                                segmentTarget
+                                                            )
+                                                        }
+                                                    },
+                                                    arrivalMessage = message.id,
+                                                    arrivalSegment = segment.index,
+                                                    liveReply = loading,
+                                                    modifier = Modifier.semantics {
+                                                        collectionItemInfo = CollectionItemInfo(
+                                                            rowIndex = segment.index,
+                                                            rowSpan = 1,
+                                                            columnIndex = 0,
+                                                            columnSpan = 1,
+                                                        )
+                                                        stateDescription =
+                                                            "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
+                                                    },
                                                 ) {
                                                     ChatBubbleText(
                                                         content = segment.text.replaceRegexes(
@@ -643,9 +856,15 @@ private fun MessagePartsBlock(
                                                             scope = AssistantAffectScope.ASSISTANT,
                                                             visual = true,
                                                         ),
-                                                        streaming = streamingText && segment.index == messageSegments.lastIndex,
+                                                        streaming =
+                                                        streamingText && segment.index == messageSegments.lastIndex,
                                                         onClickCitation = handleClickCitation,
                                                     )
+                                                    if (menuTarget != null && menuTarget.partIndex == block.index &&
+                                                        menuTarget.segmentIndex == segment.index
+                                                    ) {
+                                                        menuContent()
+                                                    }
                                                 }
                                             }
                                         }
@@ -747,6 +966,16 @@ private fun MessagePartsBlock(
         }
     }
 
+    val arrivals = LocalBubbleMotion.current
+    if (arrivals != null && loading && role == MessageRole.ASSISTANT &&
+        messageSegments.isEmpty() && parts.all { it is UIMessagePart.Text || it is UIMessagePart.Reasoning }) {
+        ReplySeed(
+            arrivals,
+            branchBubbleFill(role, settings.displaySetting.bubbleOpacity),
+            Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
+        )
+    }
+
     // Annotations (always rendered at the end)
     val citations = annotations.filterIsInstance<UIMessageAnnotation.UrlCitation>()
     if (citations.isNotEmpty()) {
@@ -754,16 +983,34 @@ private fun MessagePartsBlock(
     }
 }
 
+internal val ChatBubbleGap = 10.dp
+internal val ChatSpeakerGap = 14.dp
+private val OppositePortraitInset = 34.dp
+private val LocalBubbleHighlight = androidx.compose.runtime.compositionLocalOf { false }
+
 // A single paragraph without markup can be measured and drawn by the same native Text layout.
-private val plainChatLine = Regex("""[\p{L}\p{N} ，。！？、；：]+""")
+private val plainChatLine = Regex("""[\p{L}\p{M}\p{N}\p{So} ，。！？、；：…（）～!?,]+(?:\.{2,})?""")
+
+internal fun isPlainBubbleLine(content: String): Boolean =
+    content.length in 1..128 && !content.first().isWhitespace() &&
+        !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
+
+internal fun canDrawNativeBubble(content: String, streaming: Boolean): Boolean =
+    isPlainBubbleLine(if (streaming && content.length <= 129) content.removeSuffix(" ") else content)
 
 @Composable
-private fun ChatBubbleText(content: String, onClickCitation: (String) -> Unit, streaming: Boolean = false) {
-    if (!streaming && content.length in 1..128 && !content.first().isWhitespace() &&
-        !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)) {
-        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = LocalTextStyle.current)
+internal fun ChatBubbleText(
+    content: String,
+    onClickCitation: (String) -> Unit,
+    streaming: Boolean = false,
+    style: androidx.compose.ui.text.TextStyle = LocalTextStyle.current,
+) {
+    // A single trailing space may be the latest token. Keep the same text layout until
+    // real Markdown arrives, while still passing the unmodified text to the renderer.
+    if (canDrawNativeBubble(content, streaming)) {
+        Text(text = content, modifier = Modifier.padding(horizontal = 4.dp), style = style)
     } else {
-        MarkdownBlock(content = content, streaming = streaming, onClickCitation = onClickCitation)
+        MarkdownBlock(content = content, style = style, streaming = streaming, onClickCitation = onClickCitation)
     }
 }
 
@@ -818,44 +1065,136 @@ internal val ForkBottom = HorizontalAlignmentLine(::maxOf)
 private fun Modifier.markForkBubble() = layout { measurable, constraints ->
     val bubble = measurable.measure(constraints)
     layout(bubble.width, bubble.height, mapOf(
-        ForkLeft to 0, ForkRight to bubble.width, ForkTop to 0, ForkBottom to bubble.height,
+        ForkLeft to 0,
+        ForkRight to bubble.width,
+        ForkTop to 0,
+        ForkBottom to bubble.height,
     )) { bubble.place(0, 0) }
 }
 
 @Composable
-internal fun restingBubbleCorner() = if (LocalSoftwareSurface.current) 9.dp else 24.dp
+internal fun restingBubbleCorner() = if (LocalSoftwareSurface.current) 16.dp else 24.dp
 
 @Composable
 internal fun branchBubbleFill(role: MessageRole, opacity: Float): Color {
     val paper = LocalSoftwareSurface.current
-    val color = if (role == MessageRole.USER) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHigh
-    return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .44f else opacity)
+    val color = if (role == MessageRole.USER) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    return color.copy(alpha = if (paper && role == MessageRole.USER) opacity * .72f else opacity)
+}
+
+internal val LocalBubbleBackdrop = staticCompositionLocalOf<HazeState?> { null }
+
+// Shared by the settings sample and real bubbles. Limit optical passes to small surfaces.
+// Long Markdown and history without a wallpaper keep the same highlights with no GPU layer.
+@Composable
+internal fun Modifier.liquidBubble(
+    shape: RoundedCornerShape,
+    fill: Color,
+    outgoing: Boolean,
+    recipe: me.rerere.rikkahub.data.datastore.GlassRecipe =
+        LocalSettings.current.displaySetting.glassLab.resolve(GlassSurface.Message),
+): Modifier {
+    val colors = MaterialTheme.colorScheme
+    val night = colors.surface.luminance() < .4f
+    val accent = colors.primary
+    val opacity = fill.alpha.coerceIn(0f, 1f)
+    val backdrop = LocalBubbleBackdrop.current
+    var compact by remember { mutableStateOf(false) }
+    val base = if (backdrop != null) {
+        val heightLimit = with(LocalDensity.current) { 320.dp.roundToPx() }
+        val observed = onSizeChanged { compact = it.height in 1..heightLimit }
+        if (compact) {
+            observed.chatSurfaceGlass(
+                backdrop,
+                fill,
+                shape,
+                GlassSurface.Message,
+                recipe.copy(tint = recipe.tint * opacity),
+            )
+        } else {
+            observed
+        }
+    } else {
+        this
+    }
+    val glint = recipe.light * if (night) .67f else 1f
+    val rim = remember(glint, opacity, accent) {
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = glint * opacity),
+            .30f to accent.copy(alpha = glint * .12f * opacity),
+            .62f to Color.White.copy(alpha = glint * .21f * opacity),
+            1f to accent.copy(alpha = glint * .61f * opacity),
+        )
+    }
+    val veil = if (backdrop != null && compact) {
+        // The optical layer already applied the chosen tint.
+        0f
+    } else {
+        (recipe.tint + if (night) .34f else .25f).coerceAtMost(.88f)
+    }
+    return base
+        .background(fill.copy(alpha = opacity * veil))
+        .drawWithCache {
+            val height = size.height.coerceAtLeast(1f)
+            val rimDepth = minOf(recipe.rim.dp.toPx(), height * .32f)
+            val mist = Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (night) .12f else .24f),
+                rimDepth / height to Color.White.copy(alpha = if (night) .016f else .034f),
+                1f - rimDepth / height to accent.copy(alpha = .02f),
+                1f to accent.copy(alpha = .12f),
+            )
+            val glow = Brush.radialGradient(
+                listOf(Color(0xFF8EAFFF).copy(alpha = if (outgoing) .19f else .085f), Color.Transparent),
+                center = Offset(if (outgoing) size.width else 0f, size.height),
+                radius = minOf(88.dp.toPx(), size.width.coerceAtLeast(1f)),
+            )
+            onDrawBehind {
+                drawRect(mist, alpha = opacity * recipe.light)
+                drawRect(glow, alpha = opacity * recipe.light)
+            }
+        }
+        .border(1.dp, rim, shape)
 }
 
 private val BubbleCorner = 24.dp
 private val BubbleTailCorner = 6.dp
 private val BubblePressedCorner = 12.dp
 
-internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role == MessageRole.USER) {
-        RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
-    } else {
-        RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
-    }
+internal fun chatBubbleMaxWidth(screenWidthDp: Int): androidx.compose.ui.unit.Dp =
+    // 右/左边最多给对方头像留一口“呼吸宽度”，避免正文被过度挤成窄长条。
+    (screenWidthDp.dp - 64.dp).coerceAtLeast(160.dp)
+
+internal fun chatBubbleShape(role: MessageRole, corner: androidx.compose.ui.unit.Dp = BubbleCorner) = if (role ==
+    MessageRole.USER) {
+    RoundedCornerShape(topStart = corner, topEnd = BubbleTailCorner, bottomEnd = corner, bottomStart = corner)
+} else {
+    RoundedCornerShape(topStart = BubbleTailCorner, topEnd = corner, bottomEnd = corner, bottomStart = corner)
+}
 
 /**
  * 消息气泡：大圆角，靠头像一侧的顶角收紧；可点击时按下其余圆角也跟着收紧
  */
 @Composable
-private fun ChatMessageBubble(
+internal fun ChatMessageBubble(
     role: MessageRole,
     forkAnchor: Boolean = false,
     color: Color,
+    showBubble: Boolean = role == MessageRole.USER || forkAnchor ||
+        LocalSettings.current.displaySetting.showAssistantBubble,
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onDoubleClick: (() -> Unit)? = null,
     onSwipeReply: (() -> Unit)? = null,
+    highlighted: Boolean = LocalBubbleHighlight.current,
+    sourcePartId: kotlin.uuid.Uuid? = null,
+    arrivalMessage: kotlin.uuid.Uuid? = null,
+    arrivalSegment: Int = 0,
+    liveReply: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -863,50 +1202,106 @@ private fun ChatMessageBubble(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val haptic = LocalHapticFeedback.current
-    val replyThresholdPx = with(density) { configuration.screenWidthDp.dp.toPx() / 4f }
+    val replyThresholdPx = with(density) {
+        (configuration.screenWidthDp.dp / 4f).coerceIn(64.dp, 96.dp).toPx()
+    }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     var thresholdHapticSent by remember { mutableStateOf(false) }
     val paper = LocalSoftwareSurface.current
-    val user = role == MessageRole.USER
-    val corner = lerp(restingBubbleCorner(), if (paper) 6.dp else BubblePressedCorner, pressProgress)
-    val showBubble = user || forkAnchor || LocalSettings.current.displaySetting.showAssistantBubble
-    val shape = if (showBubble) chatBubbleShape(role, corner) else RectangleShape
+    val corner = lerp(restingBubbleCorner(), BubblePressedCorner, pressProgress)
+    val bubbleShape = chatBubbleShape(role, corner)
+    val shape = if (showBubble) bubbleShape else RectangleShape
+    val glass = showBubble && LocalSettings.current.displaySetting.liquidGlassBubbles
     val contentColor = if (paper) MaterialTheme.colorScheme.onSurface else contentColorFor(color)
     val fill = when {
         !showBubble -> Color.Transparent
         paper -> branchBubbleFill(role, color.alpha)
         else -> color
     }
+    // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
+    // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
+    val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
+    val outgoing = role == MessageRole.USER
+    val outline = MaterialTheme.colorScheme.outlineVariant
+    val edge = remember(outline, color.alpha, outgoing) {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = color.alpha * if (outgoing) .34f else .22f),
+                outline.copy(alpha = color.alpha * .30f),
+                outline.copy(alpha = color.alpha * .68f),
+            )
+        )
+    }
+    val arrivals = if (paper && showBubble) LocalBubbleMotion.current else null
+    val departing = rememberDeparture(arrivals, sourcePartId, fill, outline)
+    val incoming = if (arrivalMessage != null) {
+        Modifier.arrivingReply(arrivals, arrivalMessage, arrivalSegment, liveReply, fill)
+    } else Modifier
+    val orbitBubble = remember { OrbitBounds() }
+    val wake = Infoset.palette
+    val reply by rememberUpdatedState(onSwipeReply)
+    val settleImmediately by rememberUpdatedState(
+        Infoset.env.reducedMotion || Infoset.env.lowGpu || systemReducedMotion()
+    )
+    val scope = rememberCoroutineScope()
+    var returnJob by remember { mutableStateOf<Job?>(null) }
+    fun settleSwipe(cancelled: Boolean = false) {
+        thresholdHapticSent = false
+        val from = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
+        if (from == 0f || settleImmediately) {
+            horizontalDrag = 0f
+            return
+        }
+        returnJob = scope.launch {
+            val spec = when {
+                !paper -> spring<Float>(dampingRatio = .88f, stiffness = 650f)
+                cancelled -> InfosetMotion.cancel()
+                else -> InfosetMotion.release()
+            }
+            animate(from, 0f, animationSpec = spec) { value, _ ->
+                horizontalDrag = value
+            }
+        }
+    }
     Box(
         modifier = modifier
+            .padding(start = if (outgoing) opposite else 0.dp, end = if (outgoing) 0.dp else opposite)
+            .widthIn(max = chatBubbleMaxWidth(configuration.screenWidthDp))
+            .then(
+                if (paper && onSwipeReply != null) {
+                    Modifier.drawWithContent {
+                        if (horizontalDrag < 0f) replyWake(-horizontalDrag, replyThresholdPx, wake, settleImmediately)
+                        drawContent()
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .graphicsLayer {
                 translationX = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
             }
             .then(
                 if (onSwipeReply != null) {
-                    Modifier.pointerInput(onSwipeReply, replyThresholdPx) {
+                    Modifier.pointerInput(replyThresholdPx) {
                         detectHorizontalDragGestures(
                             onDragStart = {
-                                horizontalDrag = 0f
+                                returnJob?.cancel()
+                                horizontalDrag = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
                                 thresholdHapticSent = false
                             },
                             onHorizontalDrag = { change, dragAmount ->
                                 change.consume()
-                                horizontalDrag = (horizontalDrag + dragAmount).coerceAtMost(0f)
+                                horizontalDrag = (horizontalDrag + dragAmount).coerceIn(-replyThresholdPx, 0f)
                                 if (-horizontalDrag >= replyThresholdPx && !thresholdHapticSent) {
                                     thresholdHapticSent = true
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 }
                             },
                             onDragEnd = {
-                                if (-horizontalDrag >= replyThresholdPx) onSwipeReply()
-                                horizontalDrag = 0f
-                                thresholdHapticSent = false
+                                if (-horizontalDrag >= replyThresholdPx) reply?.invoke()
+                                settleSwipe()
                             },
-                            onDragCancel = {
-                                horizontalDrag = 0f
-                                thresholdHapticSent = false
-                            },
+                            onDragCancel = { settleSwipe(cancelled = true) },
                         )
                     }
                 } else {
@@ -915,14 +1310,28 @@ private fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
+            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
+            .then(incoming)
+            .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
             .clipDrawing(shape)
-            .background(fill)
-            .then(if (paper && showBubble) Modifier.border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = color.alpha), shape) else Modifier)
+            .then(
+                when {
+                    departing != null -> Modifier
+                    glass -> Modifier.liquidBubble(bubbleShape, fill, outgoing)
+                    paper && showBubble -> Modifier.background(fill).border(.75.dp, edge, shape)
+                    else -> Modifier.background(fill)
+                },
+            )
+            .then(if (highlighted) Modifier.border(1.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .then(
                 if (onClick != null || onLongClick != null || onDoubleClick != null) {
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
-                        indication = ripple(),
+                        indication = when {
+                            glass -> GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false)
+                            paper -> LocalIndication.current
+                            else -> ripple()
+                        },
                         onClick = onClick ?: {},
                         onLongClick = onLongClick,
                         onDoubleClick = onDoubleClick,
@@ -934,7 +1343,7 @@ private fun ChatMessageBubble(
             // MarkdownBlock 自带 4dp 的水平内边距
             .padding(horizontal = if (showBubble) 10.dp else 0.dp, vertical = if (paper) 6.dp else 10.dp),
     ) {
-        CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
+        CompositionLocalProvider(LocalContentColor provides contentColor, LocalOrbitBubble provides orbitBubble) { content() }
     }
 }
 
@@ -1002,3 +1411,7 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation.UrlCitati
         }
     }
 }
+
+private fun me.rerere.ai.ui.DerivedMessageSegment.visibilityKey(message: UIMessage): String =
+    listOf(message.id, message.parts.getOrNull(sourcePartIndex)?.partId ?: sourcePartIndex,
+        sourceRange.first, sourceRange.last, text.hashCode()).joinToString("/")

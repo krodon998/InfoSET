@@ -3,6 +3,7 @@ package me.rerere.ai.provider.providers.chatgpt
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -12,8 +13,13 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.UsageWindow
 import me.rerere.ai.provider.providers.openai.ResponseAPI
+import me.rerere.ai.provider.providers.openai.resolveResponseProviderCapabilities
 import me.rerere.ai.provider.supportsBuiltInSearch
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.OpenAIReasoningMetadata
+import me.rerere.ai.ui.ReasoningType
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -109,6 +115,61 @@ class ChatGPTProviderTest {
         assertEquals(1, body["include"]!!.jsonArray.size)
         assertTrue("reasoning" in body)
         assertNull(body["prompt_cache_key"])
+    }
+
+    @Test
+    fun `stateless requests omit legacy plaintext reasoning without dropping dialogue or encrypted replay`() {
+        val legacy = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "legacy thought", reasoningType = ReasoningType.REASONING_TEXT),
+                UIMessagePart.Reasoning(
+                    reasoning = "foreign reasoning",
+                    reasoningType = ReasoningType.REASONING_TEXT,
+                    metadata = OpenAIReasoningMetadata(reasoningId = "rs_old").toMetadata(),
+                ),
+                UIMessagePart.Text("Historical answer"),
+            ),
+        )
+        val live = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Reasoning(
+                    reasoning = "summary",
+                    reasoningType = ReasoningType.SUMMARY_TEXT,
+                    metadata = OpenAIReasoningMetadata(reasoningId = "rs_live").toMetadata(),
+                ),
+                UIMessagePart.Reasoning(
+                    reasoning = "",
+                    reasoningType = ReasoningType.REASONING_TEXT,
+                    metadata = OpenAIReasoningMetadata(
+                        reasoningId = "rs_live", encryptedContent = "opaque-encrypted"
+                    ).toMetadata(),
+                ),
+                UIMessagePart.Text("Current answer"),
+            ),
+        )
+        val messages = listOf(
+            UIMessage.system("System"), UIMessage.user("First"), legacy,
+            UIMessage.user("Second"), live, UIMessage.user("Continue"),
+        )
+        val params = TextGenerationParams(model = Model(modelId = "gpt-5.5"))
+        for (capabilities in listOf(CODEX_CAPABILITIES, resolveResponseProviderCapabilities("api.openai.com"),
+            resolveResponseProviderCapabilities("example.openai-compatible.test"))) {
+            val input = api.buildRequestBody(capabilities, messages, params, stream = true)["input"]!!.jsonArray
+            val reasoning = input.filter { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" }
+            assertEquals(1, reasoning.size)
+            val item = reasoning.single().jsonObject
+            assertEquals("rs_live", item["id"]!!.jsonPrimitive.content)
+            assertEquals("opaque-encrypted", item["encrypted_content"]!!.jsonPrimitive.content)
+            assertFalse("content" in item)
+            assertTrue(input.toString().contains("Historical answer"))
+            assertTrue(input.toString().contains("Current answer"))
+            assertTrue(input.toString().contains("Continue"))
+            assertFalse(input.toString().contains("legacy thought"))
+            assertFalse(input.toString().contains("foreign reasoning"))
+        }
+        assertEquals(3, legacy.parts.size)
     }
 
     @Test

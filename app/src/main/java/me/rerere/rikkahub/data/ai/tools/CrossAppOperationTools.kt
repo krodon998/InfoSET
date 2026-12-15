@@ -7,12 +7,15 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRequest
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 
@@ -23,6 +26,7 @@ object CrossAppOperationToolNames {
 fun buildCrossAppOperationTools(
     assistant: Assistant,
     repository: CrossAppOperationRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = CrossAppOperationToolNames.MANAGE,
@@ -51,9 +55,11 @@ fun buildCrossAppOperationTools(
             )
         },
         execute = { args ->
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val obj = args.jsonObject
+            val action = obj.requiredString("action")
             val actorId = assistant.id.toString()
-            val output = when (obj.requiredString("action")) {
+            val output = when (action) {
                 "move_reference" -> {
                     val snapshot = repository.submit(
                         request = CrossAppOperationRequest(
@@ -128,6 +134,16 @@ fun buildCrossAppOperationTools(
                     })
                 }
                 else -> error("Unsupported cross-app operation action")
+            }
+            if (action == "move_reference") {
+                home?.recordAudit(
+                    action = "CROSS_APP_MOVE_REFERENCE",
+                    capability = DaddyCapability.TOOL_EXECUTE,
+                    sourceRef = actorId,
+                    targetRef = output["operation_id"]?.jsonPrimitive?.contentOrNull,
+                    result = "SUCCEEDED",
+                    executionSource = "CHAT_TOOL",
+                )
             }
             listOf(UIMessagePart.Text(output.toString()))
         },

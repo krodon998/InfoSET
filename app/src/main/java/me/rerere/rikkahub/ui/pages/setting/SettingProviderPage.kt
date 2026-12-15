@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,18 +55,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ui.toast.ToastType
-import kotlin.uuid.Uuid
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -82,14 +78,14 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
-import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.RECOMMENDED_PROVIDERS
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
+import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
+import me.rerere.rikkahub.ui.components.ui.QRCodeScannerDialog
 import me.rerere.rikkahub.ui.components.ui.Tag
 import me.rerere.rikkahub.ui.components.ui.TagType
 import me.rerere.rikkahub.ui.components.ui.cardGroupItemShape
@@ -97,13 +93,17 @@ import me.rerere.rikkahub.ui.components.ui.decodeProviderSetting
 import me.rerere.rikkahub.ui.components.ui.longPressReorder
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.ImageUtils
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.uuid.Uuid
 
 @Composable
 fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
@@ -218,7 +218,6 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 ),
             )
 
-
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -250,8 +249,11 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                 }
                 if (filteredProviders.isEmpty() && searchQuery.isNotBlank()) {
                     item {
-                        Text(stringResource(R.string.setting_search_no_results), style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(16.dp))
+                        Text(
+                            stringResource(R.string.setting_search_no_results),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(16.dp)
+                        )
                     }
                 }
                 items(filteredProviders, key = { it.id }) { provider ->
@@ -265,7 +267,9 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                                 .then(longPressReorder(isDragging, enabled = searchQuery.isBlank())),
                             provider = provider,
                             onClick = {
-                                navController.navigate(Screen.SettingProviderDetail(providerId = provider.id.toString()))
+                                navController.navigate(
+                                    Screen.SettingProviderDetail(providerId = provider.id.toString())
+                                )
                             },
                             onDelete = {
                                 deleteTarget = provider
@@ -445,7 +449,7 @@ private fun ImportProviderButton(
     }
 
     if (showImportDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showImportDialog = false },
             title = {
                 Text(
@@ -600,7 +604,6 @@ private fun handleImageQRCode(
     }
 }
 
-
 // 新建时只选类型，其余配置到详情页里填
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
@@ -701,7 +704,9 @@ private fun ProviderItem(
         colors = CardDefaults.cardColors(
             containerColor = if (provider.enabled) {
                 CustomColors.listItemColors.containerColor
-            } else MaterialTheme.colorScheme.errorContainer,
+            } else {
+                MaterialTheme.colorScheme.errorContainer
+            },
         ),
         onClick = {
             onClick()
@@ -736,7 +741,11 @@ private fun ProviderItem(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Tag(type = if (provider.enabled) TagType.SUCCESS else TagType.WARNING) {
-                        Text(stringResource(if (provider.enabled) R.string.setting_provider_page_enabled else R.string.setting_provider_page_disabled))
+                        Text(
+                            stringResource(
+                                if (provider.enabled) R.string.setting_provider_page_enabled else R.string.setting_provider_page_disabled
+                            )
+                        )
                     }
                     Tag(type = TagType.INFO) {
                         Text(

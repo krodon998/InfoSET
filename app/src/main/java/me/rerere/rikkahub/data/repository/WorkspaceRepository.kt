@@ -45,6 +45,20 @@ import java.io.InputStream
 import java.io.OutputStream
 import kotlin.uuid.Uuid
 
+data class WorkspaceTextSearchMatch(
+    val path: String,
+    val line: Int?,
+    val text: String?,
+    val pathMatch: Boolean,
+)
+
+data class WorkspaceFileDigest(
+    val path: String,
+    val sizeBytes: Long,
+    val updatedAt: Long,
+    val sha256: String,
+)
+
 class WorkspaceRepository(
     private val dao: WorkspaceDAO,
     private val manager: WorkspaceManager,
@@ -260,12 +274,139 @@ class WorkspaceRepository(
         path: String,
     ): String = readFromBackend(id) { it.readText(path) }
 
+    suspend fun searchFiles(
+        id: String,
+        query: String,
+        path: String = "",
+        limit: Int = 50,
+    ): List<WorkspaceTextSearchMatch> = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val needle = query.trim()
+        require(needle.isNotEmpty()) { "Search query is required" }
+        require(limit in 1..100) { "limit must be between 1 and 100" }
+
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val results = mutableListOf<WorkspaceTextSearchMatch>()
+        val visited = hashSetOf<String>()
+
+        while (pending.isNotEmpty() && results.size < limit) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            val entries = try {
+                backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            for (entry in entries) {
+                if (results.size >= limit) break
+                val relative = entry.path.trimStart('/')
+                if (entry.isDirectory) {
+                    pending.addLast(relative)
+                    continue
+                }
+                val pathMatch = relative.contains(needle, ignoreCase = true)
+                if (pathMatch) {
+                    results += WorkspaceTextSearchMatch(relative, null, null, true)
+                    if (results.size >= limit) break
+                }
+                val text = try {
+                    backend.readText(relative)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    continue
+                }
+                text.lineSequence().forEachIndexed { index, line ->
+                    if (results.size >= limit) return@forEachIndexed
+                    if (line.contains(needle, ignoreCase = true)) {
+                        results += WorkspaceTextSearchMatch(
+                            path = relative,
+                            line = index + 1,
+                            text = line.take(2_000),
+                            pathMatch = pathMatch,
+                        )
+                    }
+                }
+            }
+        }
+        results
+    }
+
+
     suspend fun writeText(
         id: String,
         path: String,
         text: String,
         overwrite: Boolean,
     ): WorkspaceFileEntry = withBackend(id) { it.writeText(path, text, overwrite) }
+
+    suspend fun inventoryFiles(
+        id: String,
+        path: String = "",
+        limit: Int = 2_000,
+    ): List<WorkspaceFileEntry> = withContext(Dispatchers.IO) {
+        require(limit in 1..5_000) { "limit must be between 1 and 5000" }
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val pending = ArrayDeque<String>()
+        pending.addLast(path.trim('/'))
+        val visited = hashSetOf<String>()
+        val files = mutableListOf<WorkspaceFileEntry>()
+        var directories = 0
+        while (pending.isNotEmpty() && files.size < limit && directories < limit * 2) {
+            val directory = pending.removeFirst()
+            if (!visited.add(directory)) continue
+            directories++
+            // Inventory is an integrity primitive: an unreadable directory must not silently
+            // become a valid partial fingerprint.
+            val entries = backend.listFiles(WorkspaceStorageArea.FILES, directory)
+            for (entry in entries) {
+                if (entry.isDirectory) {
+                    pending.addLast(entry.path.trimStart('/'))
+                } else {
+                    files += entry
+                    if (files.size >= limit) break
+                }
+            }
+        }
+        files.sortedBy { it.path }
+    }
+
+    suspend fun digestFile(
+        id: String,
+        path: String,
+    ): WorkspaceFileDigest = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        val backend = backendOf(workspace)
+        val relative = path.replace('\\', '/').trim().trimStart('/')
+        require(relative.isNotBlank()) { "File path is required" }
+        val parent = relative.substringBeforeLast('/', "")
+        val name = relative.substringAfterLast('/')
+        val entry = backend.listFiles(WorkspaceStorageArea.FILES, parent)
+            .firstOrNull { it.name == name && !it.isDirectory }
+            ?: error("File not found: $path")
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val sink = object : java.io.OutputStream() {
+            override fun write(value: Int) {
+                digest.update(value.toByte())
+            }
+            override fun write(buffer: ByteArray, offset: Int, length: Int) {
+                digest.update(buffer, offset, length)
+            }
+        }
+        backend.exportFile(WorkspaceStorageArea.FILES, relative, sink)
+        WorkspaceFileDigest(
+            path = relative,
+            sizeBytes = entry.sizeBytes,
+            updatedAt = entry.updatedAt,
+            sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+        )
+    }
+
 
     /**
      * 读取文本用于应用内预览/编辑, 支持两个存储区.
@@ -362,6 +503,17 @@ class WorkspaceRepository(
     ): Boolean = withContext(Dispatchers.IO) {
         val workspace = dao.getById(id) ?: return@withContext false
         backendOf(workspace).deleteFile(area, path, recursive)
+    }
+
+    suspend fun moveFile(
+        id: String,
+        area: WorkspaceStorageArea,
+        source: String,
+        target: String,
+        overwrite: Boolean = false,
+    ): WorkspaceFileEntry = withContext(Dispatchers.IO) {
+        val workspace = dao.getById(id) ?: error("Workspace not found: $id")
+        backendOf(workspace).moveFile(area, source, target, overwrite)
     }
 
     suspend fun executeCommand(

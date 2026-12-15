@@ -2,8 +2,12 @@ package me.rerere.rikkahub.data.vault
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.isPrivateVaultTool
+import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.core.safeVaultStatus
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -22,7 +26,7 @@ private fun UIMessagePart.ServerTool.isVaultCall(): Boolean {
 
 @Suppress("DEPRECATION")
 private fun UIMessagePart.isVaultPart(): Boolean = when (this) {
-    is UIMessagePart.Tool -> isPrivateVaultTool(toolName) || output.any { it.isVaultPart() }
+    is UIMessagePart.Tool -> isProtectedVaultInvocation() || output.any { it.isVaultPart() }
     is UIMessagePart.ServerTool -> isVaultCall()
     is UIMessagePart.ToolCall -> isPrivateVaultTool(toolName)
     is UIMessagePart.ToolResult -> isPrivateVaultTool(toolName)
@@ -62,15 +66,45 @@ internal fun UIMessage.sealPrivateVaultParts(): UIMessage {
     )
 }
 
+private val privateMailboxTools = setOf("mailbox_write_letter", "mailbox_draft")
+private val privateMailboxSourceTools = setOf(
+    "discover_history_sources",
+    "workspace_historical_import",
+    "archive_import_attachment",
+    "webdav_historical_import",
+)
+private const val INFOSET_TOOL_DIRECTORY = "infoset_tool_directory"
+
+private fun mailboxPrivateInvocation(toolName: String, raw: String): Boolean {
+    if (toolName in privateMailboxTools) return true
+    val obj = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        ?: return toolName == INFOSET_TOOL_DIRECTORY
+    if (toolName in privateMailboxSourceTools) {
+        return obj["domain"]?.jsonPrimitive?.contentOrNull in setOf("mailbox_draft", "mailbox-draft")
+    }
+    if (toolName != INFOSET_TOOL_DIRECTORY) return false
+    return when (obj["action"]?.jsonPrimitive?.contentOrNull) {
+        "catalog", "search", "describe" -> false
+        "execute" -> {
+            val target = obj["tool_name"]?.jsonPrimitive?.contentOrNull ?: return true
+            if (target in privateMailboxTools) return true
+            if (target !in privateMailboxSourceTools) return false
+            val arguments = obj["arguments"]?.jsonObject ?: return true
+            arguments["domain"]?.jsonPrimitive?.contentOrNull in setOf("mailbox_draft", "mailbox-draft")
+        }
+        else -> true
+    }
+}
+
 /** Ordinary chat surfaces use a receipt. Only the mailbox opens the original. */
 @Suppress("DEPRECATION")
 internal fun UIMessage.forOrdinaryChat(keepPendingApproval: Boolean = false): UIMessage {
     val sealed = sealPrivateVaultParts()
     fun isLetter(part: UIMessagePart): Boolean = when (part) {
-        is UIMessagePart.Tool -> part.toolName == "mailbox_write_letter" || part.output.any(::isLetter)
-        is UIMessagePart.ToolCall -> part.toolName == "mailbox_write_letter"
-        is UIMessagePart.ToolResult -> part.toolName == "mailbox_write_letter"
-        is UIMessagePart.ServerTool -> part.toolName == "mailbox_write_letter"
+        is UIMessagePart.Tool -> mailboxPrivateInvocation(part.toolName, part.input) || part.output.any(::isLetter)
+        is UIMessagePart.ToolCall -> mailboxPrivateInvocation(part.toolName, part.arguments)
+        is UIMessagePart.ToolResult -> mailboxPrivateInvocation(part.toolName, part.arguments.toString())
+        is UIMessagePart.ServerTool -> mailboxPrivateInvocation(part.toolName, part.input?.toString().orEmpty())
         else -> false
     }
     val letters = sealed.parts.filter(::isLetter)

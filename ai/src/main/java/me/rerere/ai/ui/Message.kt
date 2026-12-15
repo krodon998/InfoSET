@@ -58,6 +58,10 @@ data class UIMessage(
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
+    // Request-only authority. Archive/imported messages can never set this bit.
+    @Transient val developerInstruction: Boolean = false,
+    val interruption: String? = null,
+    val hiddenSegments: Set<String> = emptySet(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -86,10 +90,17 @@ data class UIMessage(
     fun getTools() = parts.filterIsInstance<UIMessagePart.Tool>()
 
     /** A compact, grapheme-safe excerpt suitable for a persisted reply-reference snapshot. */
-    fun replyPreview(partIndex: Int? = null, segmentIndex: Int? = null): String {
+    fun replyPreview(
+        partIndex: Int? = null,
+        segmentIndex: Int? = null,
+        mode: AssistantMessageBreakMode = AssistantMessageBreakMode.MODEL_AUTHORED,
+        maxSegments: Int = MessageBreakConfig.DEFAULT_MAX_SEGMENTS,
+        streaming: Boolean = false,
+    ): String {
         if (segmentIndex != null) {
-            return derivedMessageSegments(enabled = true)
+            return derivedMessageSegments(mode, streaming, maxSegments)
                 .getOrNull(segmentIndex)
+                ?.takeIf { partIndex == null || it.sourcePartIndex == partIndex }
                 ?.text
                 .orEmpty()
                 .asReplyReferenceExcerpt()
@@ -213,10 +224,15 @@ val UIMessage.isHiddenFromTimeline: Boolean
 val UIMessage.isPermanentlyDeleted: Boolean
     get() = lifecycleState == MessageLifecycleState.DELETED
 
-fun UIMessage.withLifecycleState(state: MessageLifecycleState?): UIMessage {
+fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveBatch: String? = null): UIMessage {
     val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
     return copy(
-        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state),
+        annotations = if (state ==
+            null) {
+            kept
+        } else {
+            kept + UIMessageAnnotation.MessageLifecycle(state, hiddenByArchiveBatch)
+        },
     )
 }
 
@@ -352,6 +368,7 @@ data class ContextItemSnapshot(
     val slotId: String? = null,
     val insertionPoint: String? = null,
     val mappedRole: String? = null,
+    val scope: String? = null,
     val depth: Int = 0,
     val cachePolicy: String = "FOLLOW_PROVIDER",
     val trimmedFromTokens: Int? = null,

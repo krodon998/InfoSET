@@ -1,0 +1,374 @@
+package me.rerere.rikkahub.ui.pages.reading
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
+import kotlin.math.*
+import me.rerere.rikkahub.data.db.entity.ReadingAnnotationEntity
+import me.rerere.rikkahub.data.repository.*
+
+internal val markInks =
+    listOf(Color(0xff9db9cb), Color(0xff9ebaaa), Color(0xffcb9fa9), Color(0xffcfb88c))
+
+internal data class ReaderMark(val mode: Int = 0, val tint: Int = 0) {
+    val code
+        get() = (mode * markInks.size + tint).toString()
+
+    companion object {
+        fun decode(value: String?): ReaderMark {
+            val i =
+                value?.toIntOrNull()?.takeIf { it in 0 until 3 * markInks.size }
+                    ?: return ReaderMark(2, 3)
+            return ReaderMark(i / markInks.size, i % markInks.size)
+        }
+    }
+}
+
+internal data class ReaderChoice(val range: ReaderRange, val top: Float, val bottom: Float)
+
+internal fun leafText(source: String, size: Float, line: Float, paragraph: Float): AnnotatedString =
+    buildAnnotatedString {
+        append(source)
+        // Vary the leading of each paragraph's final line without inserting characters.
+        var from = 0
+        for (i in source.indices) if (source[i] == '\n') {
+            if (from < i)
+                addStyle(
+                    ParagraphStyle(lineHeight = (size * line + paragraph * 5f).sp),
+                    from,
+                    i + 1,
+                )
+            from = i + 1
+        }
+    }
+
+private fun DrawScope.strokeMark(
+    layout: TextLayoutResult,
+    start: Int,
+    end: Int,
+    mark: ReaderMark,
+    ink: Color,
+) {
+    if (end <= start) return
+    if (mark.mode == 2) {
+        drawPath(layout.getPathForRange(start, end), ink, alpha = .32f)
+        return
+    }
+    for (i in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
+        val a = start.coerceAtLeast(layout.getLineStart(i))
+        val b = end.coerceAtMost(layout.getLineEnd(i, visibleEnd = true))
+        if (b <= a) continue
+        val x = layout.getBoundingBox(a).left
+        val right = layout.getBoundingBox(b - 1).right
+        val y = layout.getLineBottom(i) - 2.dp.toPx()
+        val width = 1.25.dp.toPx()
+        if (mark.mode == 0) drawLine(ink, Offset(x, y), Offset(right, y), width, StrokeCap.Round)
+        else {
+            val step = 3.dp.toPx()
+            val inkPath =
+                Path().apply {
+                    moveTo(x, y)
+                    var cursor = x
+                    var sign = 1
+                    while (cursor < right) {
+                        val dest = min(cursor + step, right)
+                        quadraticTo((cursor + dest) * .5f, y + step * .71f * sign, dest, y)
+                        sign = -sign
+                        cursor = dest
+                    }
+                }
+            drawPath(inkPath, ink, style = androidx.compose.ui.graphics.drawscope.Stroke(width))
+        }
+    }
+}
+
+@Composable
+internal fun AnnotatableLeaf(
+    section: ReadingSection,
+    leaf: ReaderLeaf,
+    styled: AnnotatedString,
+    bodyStyle: TextStyle,
+    notes: List<ReadingAnnotationEntity>,
+    markOf: (String) -> ReaderMark,
+    selection: ReaderChoice?,
+    preview: ReaderMark?,
+    c: LeafInk,
+    select: (ReaderChoice) -> Unit,
+    show: (ReadingAnnotationEntity) -> Unit,
+    tap: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var layout by remember(leaf, styled) { mutableStateOf<TextLayoutResult?>(null) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    val annotations =
+        remember(notes, leaf) {
+            notes
+                .filter {
+                    it.sectionId == section.id &&
+                        it.endOffset > leaf.start &&
+                        it.startOffset < leaf.end
+                }
+                .map { it to markOf(it.annotationId) }
+        }
+    val selected =
+        selection?.range?.takeIf {
+            it.section == leaf.section && it.start >= leaf.start && it.end <= leaf.end
+        }
+    val latestSelect by rememberUpdatedState(select)
+    val latestTap by rememberUpdatedState(tap)
+    val latestShow by rememberUpdatedState(show)
+    val latestNotes by rememberUpdatedState(annotations)
+    fun choose(r: ReaderRange?) {
+        val result = layout ?: return
+        if (r == null || section.text.substring(r.start, r.end).isBlank()) return
+        val first = result.getBoundingBox(r.start - leaf.start)
+        val last = result.getBoundingBox(r.end - leaf.start - 1)
+        latestSelect(ReaderChoice(r, origin.y + first.top, origin.y + last.bottom))
+    }
+    Text(
+        styled,
+        style = bodyStyle,
+        onTextLayout = { layout = it },
+        modifier =
+            modifier
+                .onGloballyPositioned { origin = it.positionInRoot() }
+                .drawWithContent {
+                    val measured = layout
+                    if (measured != null) {
+                        for ((note, mark) in annotations) {
+                            val a = max(note.startOffset, leaf.start) - leaf.start
+                            val b = min(note.endOffset, leaf.end) - leaf.start
+                            strokeMark(measured, a, b, mark, markInks[mark.tint])
+                        }
+                        if (selected != null) {
+                            val a = selected.start - leaf.start
+                            val b = selected.end - leaf.start
+                            if (preview != null)
+                                strokeMark(measured, a, b, preview, markInks[preview.tint])
+                            else {
+                                drawPath(measured.getPathForRange(a, b), c.accent, alpha = .3f)
+                                drawCircle(
+                                    c.accent,
+                                    3.8.dp.toPx(),
+                                    measured.getBoundingBox(a).topLeft,
+                                )
+                                drawCircle(
+                                    c.accent,
+                                    3.8.dp.toPx(),
+                                    measured.getBoundingBox(b - 1).bottomRight,
+                                )
+                            }
+                        }
+                    }
+                    drawContent()
+                }
+                .pointerInput(leaf, section.id) {
+                    var first = leaf.start
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { at ->
+                            first = (layout?.getOffsetForPosition(at) ?: 0) + leaf.start
+                            choose(leaf.sentence(section.text, first))
+                        }
+                    ) { change, _ ->
+                        val index =
+                            layout?.getOffsetForPosition(change.position)
+                                ?: return@detectDragGesturesAfterLongPress
+                        choose(leaf.boundary(section.text, first, index + leaf.start))
+                        change.consume()
+                    }
+                }
+                .pointerInput(leaf, selection != null) {
+                    detectTapGestures { at ->
+                        val idx = layout?.getOffsetForPosition(at)?.plus(leaf.start)
+                        val hit =
+                            if (idx != null && selection == null)
+                                latestNotes
+                                    .lastOrNull { (note, _) ->
+                                        idx in note.startOffset until note.endOffset
+                                    }
+                                    ?.first
+                            else null
+                        if (hit != null) latestShow(hit)
+                        else latestTap(at.x / size.width.coerceAtLeast(1))
+                    }
+                }
+                .semantics {
+                    customActions =
+                        listOf(
+                            CustomAccessibilityAction("选择这段文字") {
+                                choose(leaf.boundary(section.text, leaf.start, leaf.end - 1))
+                                true
+                            }
+                        )
+                },
+    )
+}
+
+@Composable
+internal fun ChoiceBar(
+    c: LeafInk,
+    preview: ReaderMark?,
+    setMode: (ReaderMark?) -> Unit,
+    copy: () -> Unit,
+    mark: (ReaderMark) -> Unit,
+    note: () -> Unit,
+    share: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier.padding(horizontal = 6.dp).testTag("reading.selection")) {
+        Row(Modifier.fillMaxWidth()) {
+            val choices =
+                listOf(
+                    "复制" to copy,
+                    "划线评" to { setMode(if (preview == null) ReaderMark() else null) },
+                    "段评" to note,
+                    "分享" to share,
+                )
+            for ((label, action) in choices) {
+                Box(
+                    Modifier.weight(1f).heightIn(min = 46.dp).clickable(onClick = action),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (label == "划线评" && preview != null) c.accent else c.ink,
+                    )
+                }
+            }
+        }
+        if (preview != null) {
+            HorizontalDivider(color = c.ink.copy(.10f))
+            Row(Modifier.fillMaxWidth()) {
+                listOf("直线", "波浪线", "高亮").forEachIndexed { i, name ->
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 43.dp).clickable {
+                            setMode(preview.copy(mode = i))
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            name,
+                            fontSize = 14.sp,
+                            color = if (i == preview.mode) c.accent else c.ink,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = c.ink.copy(.10f))
+            Row(Modifier.fillMaxWidth()) {
+                markInks.forEachIndexed { i, color ->
+                    Box(
+                        Modifier.weight(1f)
+                            .height(44.dp)
+                            .clickable { mark(preview.copy(tint = i)) }
+                            .semantics {
+                                contentDescription = "保存" + listOf("蓝色", "绿色", "粉色", "金色")[i] + "标记"
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(20.dp)
+                                .background(color, CircleShape)
+                                .border(
+                                    1.dp,
+                                    if (preview.tint == i) c.ink else Color.Transparent,
+                                    CircleShape,
+                                )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MarginNote(
+    c: LeafInk,
+    thread: ReadingAnnotationEntity?,
+    repository: ReadingRepository,
+    busy: Boolean,
+    partner: String,
+    submit: (String) -> Unit,
+) {
+    var note by remember(thread?.annotationId, partner) { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    Column(
+        Modifier.fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (thread != null) {
+            val comments by
+                remember(thread.annotationId) { repository.observeComments(thread.annotationId) }
+                    .collectAsState(initial = emptyList())
+            Text("“" + thread.quote + "”", color = c.quiet)
+            thread.note?.let {
+                Text(
+                    (if (thread.actorId == INFOSET_USER_ACTOR_ID) "我  " else "Aire  ") + it,
+                    color = c.ink,
+                )
+            }
+            comments
+                .filter { it.actorId == INFOSET_USER_ACTOR_ID || it.actorId == partner }
+                .forEach {
+                    Text(
+                        (if (it.actorId == INFOSET_USER_ACTOR_ID) "我  " else "Aire  ") + it.body,
+                        color = c.ink,
+                    )
+                }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (thread == null) "段评" else "回复",
+                Modifier.weight(1f),
+                color = c.ink,
+                fontWeight = FontWeight.Bold,
+            )
+            LeafAction(LeafGlyph.Save, "保存", c.accent, note.isNotBlank() && !busy) {
+                submit(note.trim())
+            }
+        }
+        BasicTextField(
+            note,
+            { note = it },
+            modifier =
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .focusRequester(focus)
+                    .background(c.paper.copy(alpha = .65f), RoundedCornerShape(15.dp))
+                    .padding(12.dp)
+                    .testTag("reading.note")
+                    .semantics { contentDescription = "段评正文" },
+            textStyle = TextStyle(fontSize = 17.sp, color = c.ink),
+            cursorBrush = SolidColor(c.accent),
+            maxLines = 6,
+        )
+        if (thread == null) LaunchedEffect(focus) { focus.requestFocus() }
+    }
+}

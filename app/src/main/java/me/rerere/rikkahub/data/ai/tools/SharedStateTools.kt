@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -12,6 +14,8 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 
 object SharedStateToolNames {
@@ -21,21 +25,25 @@ object SharedStateToolNames {
 fun buildSharedStateTools(
     assistant: Assistant,
     repository: SharedStateRepository,
+    home: DaddyHomeRepository? = null,
 ): List<Tool> = listOf(
     Tool(
         name = SharedStateToolNames.STATE,
         description = """
-            Manage your own InfoSET shared Mood and Moment.
+            查询自己当前和历史心情、此刻状态。Manage your own InfoSET shared Mood and Moment.
             Mood is how you feel; Moment is what you are doing/thinking right now.
             Both are independent values, but one edit uses one shared duration. Updating only one value
             preserves the other active value and retimes both to the chosen duration.
             Omit duration_minutes to reuse your previous duration; the first ever edit requires it.
             Shared state is temporary context and history, not long-term memory.
         """.trimIndent(),
+        needsApproval = { it.jsonObject.optionalString("action") == "delete_history" },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("set", "end"))
+                    put("action", enumSchema("read", "history", "set", "end", "delete_history"))
+                    put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 100) })
+                    put("id", stringSchema("Exact history row id returned by history."))
                     put("mood", stringSchema("Optional mood text or preset display label."))
                     put("mood_preset_key", stringSchema("Optional stable preset key; omit for free-form mood."))
                     put("mood_intensity", numberSchema("Optional mood intensity."))
@@ -53,8 +61,30 @@ fun buildSharedStateTools(
         execute = { args ->
             val obj = args.jsonObject
             val actorId = assistant.id.toString()
+            home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val actorLabel = assistant.name.ifBlank { "Aire" }
             when (obj.string("action")) {
+                "read", "history" -> {
+                    val entries = if (obj.string("action") == "read") {
+                        val current = repository.snapshot(actorId)
+                        listOfNotNull(current.mood, current.moment)
+                    } else {
+                        val limit = obj.optionalString("limit")?.toInt() ?: 30
+                        require(limit in 1..100)
+                        repository.observeHistory(actorId, limit).first()
+                    }
+                    listOf(UIMessagePart.Text(buildJsonArray {
+                        entries.forEach { row -> add(buildJsonObject {
+                            put("id", row.id)
+                            put("kind", row.kind)
+                            put("value", row.value)
+                            put("startedAt", row.startedAt)
+                            put("expectedEndAt", row.expectedEndAt)
+                            put("endedAt", row.endedAt)
+                            put("sourceRef", row.sourceRef)
+                        }) }
+                    }.toString()))
+                }
                 "set" -> {
                     val durationMinutes = obj.double("duration_minutes")
                     require(durationMinutes == null || durationMinutes > 0.0) {
@@ -73,6 +103,13 @@ fun buildSharedStateTools(
                         affectsContext = obj.boolean("affects_context") ?: true,
                         source = "ASSISTANT_TOOL",
                         sourceRef = obj.optionalString("source_ref"),
+                    )
+                    home?.recordAudit(
+                        action = "shared_state_set",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        result = "SUCCEEDED",
+                        executionSource = "CHAT_TOOL",
                     )
                     listOf(
                         UIMessagePart.Text(
@@ -94,6 +131,14 @@ fun buildSharedStateTools(
                         else -> error("Unsupported end_kind")
                     }
                     val ended = repository.end(actorId, kind)
+                    home?.recordAudit(
+                        action = "shared_state_end",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        result = "SUCCEEDED",
+                        detail = "ended=$ended",
+                        executionSource = "CHAT_TOOL",
+                    )
                     listOf(
                         UIMessagePart.Text(
                             buildJsonObject {
@@ -102,6 +147,25 @@ fun buildSharedStateTools(
                             }.toString()
                         )
                     )
+                }
+
+                "delete_history" -> {
+                    val id = obj.string("id")
+                    val gate = requireNotNull(home) { "Shared-state deletion requires the controlled tool runtime" }
+                    gate.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                    val deleted = repository.deleteHistory(actorId, id)
+                    if (deleted) gate.recordAudit(
+                        action = "shared_state_delete_history",
+                        capability = DaddyCapability.TOOL_EXECUTE,
+                        sourceRef = actorId,
+                        targetRef = id,
+                        result = "SUCCEEDED",
+                        executionSource = "CHAT_TOOL",
+                    )
+                    listOf(UIMessagePart.Text(buildJsonObject {
+                        put("status", if (deleted) "deleted" else "unchanged")
+                        put("id", id)
+                    }.toString()))
                 }
 
                 else -> error("Unsupported shared-state action")

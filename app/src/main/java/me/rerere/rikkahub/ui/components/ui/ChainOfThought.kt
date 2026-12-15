@@ -1,5 +1,11 @@
 package me.rerere.rikkahub.ui.components.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.core.snap
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,10 +76,13 @@ fun <T> ChainOfThought(
     steps: List<T>,
     collapsedVisibleCount: Int = 2,
     collapsedAdaptiveWidth: Boolean = false,
+    foldedSummary: (@Composable () -> Unit)? = null,
     content: @Composable ChainOfThoughtScope.(T) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     val canCollapse = steps.size > collapsedVisibleCount
+    val env = Infoset.env
+    val still = env.reducedMotion || env.lowGpu || env.thermalSevere
     val shouldFillCollapseControlWidth = expanded || !collapsedAdaptiveWidth
 
     Card(
@@ -85,7 +94,7 @@ fun <T> ChainOfThought(
             modifier = Modifier
                 .padding(horizontal = 10.dp, vertical = 2.dp)
                 .animateContentSize(
-                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
+                    animationSpec = if (still) snap() else InfosetMotion.settle()
                 ),
         ) {
             val visibleSteps = if (expanded || !canCollapse) {
@@ -107,6 +116,8 @@ fun <T> ChainOfThought(
                         )
                         .clip(MaterialTheme.shapes.small)
                         .clickable { expanded = !expanded }
+                        .semantics { stateDescription = if(expanded) "已展开" else "已收起" }
+                        .heightIn(min=44.dp)
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -124,7 +135,9 @@ fun <T> ChainOfThought(
                     }
 
                     // 右侧：文字区域（8.dp 间距后开始，和步骤 label 对齐）
-                    Text(
+                    if(!expanded && foldedSummary!=null) {
+                        Box(Modifier.weight(1f).padding(start=8.dp)) { foldedSummary() }
+                    } else Text(
                         modifier = Modifier.padding(start = 8.dp),
                         text = if (expanded) {
                             stringResource(R.string.chain_of_thought_collapse)
@@ -340,6 +353,7 @@ private class ChainOfThoughtScopeImpl(
                             Modifier
                         }
                     )
+                    .then(if(hasContent || onClick!=null) Modifier.heightIn(min=44.dp) else Modifier)
                     .padding(vertical = 3.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,

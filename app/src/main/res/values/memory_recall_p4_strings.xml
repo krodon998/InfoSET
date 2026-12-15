@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="memory_access_simulation">Simulation</string>
+    <string name="memory_recall_simulation_notice">Simulation, excluded from statistics</string>
+    <string name="memory_recall_legacy_inspector_notice">Legacy test recall (counted in statistics at the time)</string>
+</resources>

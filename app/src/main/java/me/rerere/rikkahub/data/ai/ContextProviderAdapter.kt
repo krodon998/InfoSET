@@ -6,15 +6,23 @@ import me.rerere.ai.ui.UIMessagePart
 
 data class ProviderContextProjection(
     val messages: List<UIMessage>,
-    /** Context item id -> final Provider request location. */
     val mappings: Map<String, String>,
 )
 
-/**
- * Maps a Provider-independent [CompiledContext] onto the existing generic message/tool boundary.
- * Every system-like layer is deliberately folded into one message because Claude, Google and
- * OpenAI Responses consume only the first system message.
- */
+internal fun ContextItem.authority(): ContextSlotRole? = when {
+    layer in setOf(ContextLayerKind.RECENT_RAW, ContextLayerKind.CURRENT_USER_MESSAGE) -> null
+    layer in setOf(ContextLayerKind.USER_PROFILE, ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+        ContextLayerKind.RETRIEVED_EVIDENCE, ContextLayerKind.CHECKPOINT, ContextLayerKind.RUNTIME_STATE) ||
+        provenance.sourceType.lowercase() in setOf(
+            "workspace", "workspace_file", "project_file", "project", "memory_file", "memory_atom",
+            "memory_store", "conversation_archive", "branch_join",
+        ) ||
+        (layer == ContextLayerKind.PROJECT_CONTEXT && contentKind != ContextContentKind.RULE) -> ContextSlotRole.USER
+    provenance.sourceType.equals("project_instructions", true) -> ContextSlotRole.DEVELOPER
+    layer == ContextLayerKind.TOOL_CONTRACT -> ContextSlotRole.DEVELOPER
+    else -> mappedRole ?: ContextSlotRole.SYSTEM
+}
+
 object ContextProviderAdapter {
     fun project(
         compiled: CompiledContext,
@@ -33,100 +41,112 @@ object ContextProviderAdapter {
             ContextInsertionPoint.BEFORE_CURRENT_USER,
             ContextInsertionPoint.BEFORE_MESSAGE_DEPTH,
         )
-        val injectedDialogueItems = selected.filter { it.insertionPoint in dialogueInsertionPoints }
+        val injectedDialogueItems = selected.filter { it.layer !in dialogueKinds && it.insertionPoint in dialogueInsertionPoints }
         val baseSystemItems = selected.filter { it.layer !in dialogueKinds && it !in injectedDialogueItems }
-        val baseOrder = selected.mapIndexed { index, item -> item.id to index * 100 }.toMap()
-        val toolOrder = selected.indexOfFirst { it.layer == ContextLayerKind.TOOL_CONTRACT }
-            .takeIf { it >= 0 }?.times(100) ?: 9_000
-        val runtimeOrder = selected.indexOfFirst { it.layer == ContextLayerKind.RUNTIME_STATE }
-            .takeIf { it >= 0 }?.times(100) ?: 10_000
+        // Rank the prefix only once. Anchored slots must travel with the actual contract or
+        // runtime block, even when their role differs from the block's role.
+        fun phase(item: ContextItem): Int = when (item.insertionPoint) {
+            ContextInsertionPoint.SYSTEM_START -> 0
+            ContextInsertionPoint.DEVELOPER_EQUIVALENT -> 2
+            ContextInsertionPoint.SYSTEM_END -> 3
+            ContextInsertionPoint.BEFORE_TOOL_CONTRACT -> 5
+            ContextInsertionPoint.AFTER_TOOL_CONTRACT -> 7
+            ContextInsertionPoint.BEFORE_RUNTIME -> 8
+            ContextInsertionPoint.AFTER_RUNTIME -> 10
+            else -> when {
+                item.layer == ContextLayerKind.TOOL_CONTRACT -> 6
+                item.layer == ContextLayerKind.RUNTIME_STATE -> 9
+                item.authority() == ContextSlotRole.USER || item.authority() == ContextSlotRole.ASSISTANT -> 4
+                else -> 1
+            }
+        }
         val systemItems = baseSystemItems.sortedWith(
-            compareBy<ContextItem> { item ->
-                when (item.insertionPoint) {
-                    ContextInsertionPoint.SYSTEM_START -> -10_000
-                    ContextInsertionPoint.BEFORE_TOOL_CONTRACT -> toolOrder - 10
-                    ContextInsertionPoint.AFTER_TOOL_CONTRACT -> toolOrder + 10
-                    ContextInsertionPoint.BEFORE_RUNTIME -> runtimeOrder - 10
-                    ContextInsertionPoint.AFTER_RUNTIME -> runtimeOrder + 10
-                    ContextInsertionPoint.DEVELOPER_EQUIVALENT -> 19_000
-                    ContextInsertionPoint.SYSTEM_END -> 20_000
-                    else -> baseOrder[item.id] ?: 0
-                }
-            }.thenBy(ContextItem::insertionOrder)
+            compareBy<ContextItem> { phase(it) }
+                .thenBy { if (it.insertionPoint != null) it.insertionOrder else 0 }
         )
-        val dialogueItems = selected.filter { it.layer in dialogueKinds }.toMutableList()
-        injectedDialogueItems.sortedBy(ContextItem::insertionOrder).forEach { item ->
-            val currentIndex = dialogueItems.indexOfFirst { it.layer == ContextLayerKind.CURRENT_USER_MESSAGE }
-                .takeIf { it >= 0 } ?: dialogueItems.size
-            val recentIndex = dialogueItems.indexOfFirst { it.layer == ContextLayerKind.RECENT_RAW }
-                .takeIf { it >= 0 } ?: currentIndex
-            val insertAt = when (item.insertionPoint) {
+        // Anchor to the undisturbed transcript. Inserting one mode must not change the
+        // depth of a second. Round depth to the start of an atomic historical exchange.
+        val dialogue = selected.filter { it.layer in dialogueKinds }
+        val currentIndex = dialogue.indexOfFirst { it.layer == ContextLayerKind.CURRENT_USER_MESSAGE }
+            .takeIf { it >= 0 } ?: dialogue.size
+        val recentIndex = dialogue.indexOfFirst { it.layer == ContextLayerKind.RECENT_RAW }
+            .takeIf { it >= 0 } ?: currentIndex
+        val slots = injectedDialogueItems.sortedBy(ContextItem::insertionOrder).groupBy { item ->
+            when (item.insertionPoint) {
                 ContextInsertionPoint.BEFORE_RECENT -> recentIndex
-                ContextInsertionPoint.AFTER_RECENT, ContextInsertionPoint.BEFORE_CURRENT_USER -> currentIndex
-                ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> (dialogueItems.size - item.depth).coerceIn(0, dialogueItems.size)
+                ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> {
+                    var index = dialogue.size
+                    var remaining = item.depth.coerceAtLeast(0)
+                    while (index > 0 && remaining > 0) {
+                        index--
+                        remaining -= dialogue[index].messages.size
+                    }
+                    index
+                }
                 else -> currentIndex
             }
-            dialogueItems.add(insertAt, item)
         }
-        val systemTextItems = systemItems.mapNotNull { item ->
-            item.messages
-                .flatMap(UIMessage::parts)
-                .filterIsInstance<UIMessagePart.Text>()
-                .joinToString("\n") { it.text }
-                .takeIf(String::isNotBlank)
-                ?.let { item to it }
-        }
-        val messages = buildList {
-            if (systemTextItems.isNotEmpty()) {
-                add(
-                    UIMessage(
-                        role = me.rerere.ai.core.MessageRole.SYSTEM,
-                        parts = systemTextItems.map { UIMessagePart.Text(it.second) },
-                        isSynthetic = true,
-                    )
-                )
+        val dialogueItems = buildList {
+            for (index in 0..dialogue.size) {
+                addAll(slots[index].orEmpty())
+                dialogue.getOrNull(index)?.let { add(it) }
             }
-            dialogueItems.forEach { addAll(it.messages) }
         }
-
-        val systemTarget = provider.systemTarget()
+        val responses = provider is ProviderSetting.ChatGPT ||
+            provider is ProviderSetting.OpenAI && provider.useResponseApi
+        val nativeDeveloper = responses || provider is ProviderSetting.OpenAI &&
+            provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1"
         val mappings = linkedMapOf<String, String>()
-        systemItems.forEach { item ->
-            val targets = buildList {
-                if (systemTextItems.any { it.first.id == item.id }) {
-                    add(
-                        if (item.mappedRole == ContextSlotRole.DEVELOPER) {
-                            "$systemTarget (developer/equivalent mapped by adapter)"
-                        } else {
-                            systemTarget
-                        }
-                    )
-                }
-                if (item.contentKind == ContextContentKind.TOOL) {
-                    val toolName = item.provenance.sourceId
-                    if (toolName in selectedToolNames) add("tools[$toolName]")
+        val messages = mutableListOf<UIMessage>()
+        fun top(item: ContextItem) = when (item.authority()) {
+            ContextSlotRole.SYSTEM -> true
+            ContextSlotRole.DEVELOPER -> !nativeDeveloper
+            else -> false
+        }
+        val ordered = systemItems + dialogueItems
+        val systemParts = ordered.filter(::top).flatMap { item ->
+            val parts = item.messages.flatMap { it.parts }.filterIsInstance<UIMessagePart.Text>()
+            if (parts.isNotEmpty()) {
+                mappings[item.id] = provider.systemTarget() + when {
+                    item.authority() == ContextSlotRole.DEVELOPER -> " (degraded developer equivalent)"
+                    item in injectedDialogueItems -> " (prefix)"
+                    else -> ""
                 }
             }
-            if (targets.isNotEmpty()) mappings[item.id] = targets.joinToString(" + ")
+            parts
         }
-        var messageIndex = if (systemTextItems.isEmpty()) 0 else 1
-        dialogueItems.forEach { item ->
-            val range = if (item.messages.size <= 1) {
-                "messages[$messageIndex]"
-            } else {
-                "messages[$messageIndex..${messageIndex + item.messages.lastIndex}]"
+        if (systemParts.isNotEmpty()) messages += UIMessage(
+            role = me.rerere.ai.core.MessageRole.SYSTEM, parts = systemParts, isSynthetic = true
+        )
+        for (item in ordered.filterNot(::top)) {
+            val role = item.authority()
+            val index = messages.size
+            for (message in item.messages) {
+                messages += when (role) {
+                    null -> message.copy(developerInstruction = false)
+                    ContextSlotRole.DEVELOPER -> message.copy(role = me.rerere.ai.core.MessageRole.USER,
+                        isSynthetic = true, developerInstruction = true)
+                    else -> message.copy(role = role.toMessageRole(), isSynthetic = true, developerInstruction = false)
+                }
             }
-            mappings[item.id] = range
-            messageIndex += item.messages.size
+            if (messages.size > index) {
+                val label = role?.name?.lowercase() ?: item.messages.map { it.role.name.lowercase() }.distinct().joinToString("/")
+                mappings[item.id] = if (responses) "input · $label" else "messages[$index] · $label"
+            }
         }
-        return ProviderContextProjection(messages = messages, mappings = mappings)
+        for (item in selected.filter { it.contentKind == ContextContentKind.TOOL }) {
+            val name = item.provenance.sourceId
+            if (name in selectedToolNames) mappings[item.id] =
+                listOfNotNull(mappings[item.id], "tools[$name]").joinToString(" + ")
+        }
+        return ProviderContextProjection(messages, mappings)
     }
 
     private fun ProviderSetting.systemTarget(): String = when (this) {
         is ProviderSetting.Claude -> "system"
         is ProviderSetting.Google -> "systemInstruction"
         is ProviderSetting.OpenAI -> if (useResponseApi) "instructions" else "messages[0].system"
-        is ProviderSetting.ChatGPT -> "instructions"
+        is ProviderSetting.ChatGPT -> "input · developer (system equivalent)"
         is ProviderSetting.Grok -> "messages[0].system"
     }
 }

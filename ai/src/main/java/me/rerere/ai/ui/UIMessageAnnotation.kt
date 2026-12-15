@@ -57,6 +57,7 @@ sealed class UIMessageAnnotation {
     @SerialName("message_lifecycle")
     data class MessageLifecycle(
         val state: MessageLifecycleState,
+        val hiddenByArchiveBatch: String? = null,
     ) : UIMessageAnnotation()
 
     /**
@@ -101,6 +102,12 @@ sealed class UIMessageAnnotation {
 enum class ArchiveTimePrecision {
     @SerialName("exact")
     EXACT,
+
+    @SerialName("window_anchor")
+    WINDOW_ANCHOR,
+
+    @SerialName("range")
+    RANGE,
 
     @SerialName("date")
     DATE,

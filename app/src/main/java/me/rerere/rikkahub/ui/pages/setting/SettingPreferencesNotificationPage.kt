@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -37,7 +36,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.Instant
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.BuildConfig
@@ -55,10 +53,12 @@ import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionNotification
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import me.rerere.rikkahub.utils.toLocalDateTime
 import org.koin.androidx.compose.koinViewModel
+import java.time.Instant
 
 private val UPDATE_PAUSE_DAY_OPTIONS = listOf(7, 14, 21)
 private const val MILLIS_PER_DAY = 24 * 60 * 60 * 1_000L
@@ -80,9 +80,13 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
         displaySetting.updateCheckDisabledUntilEpochMillis <= System.currentTimeMillis()
 
     val permissionState = rememberPermissionState(
-        permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setOf(
-            PermissionNotification
-        ) else emptySet(),
+        permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setOf(
+                PermissionNotification
+            )
+        } else {
+            emptySet()
+        },
     )
     PermissionManager(permissionState = permissionState)
 
@@ -134,7 +138,11 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                                 selectedUpdatePauseDays = UPDATE_PAUSE_DAY_OPTIONS.first()
                                 showUpdatePauseDialog = true
                             },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_show_updates_title)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_show_updates_title)
+                                )
+                            },
                             supportingContent = {
                                 Text(
                                     if (updateChecksEnabled) {
@@ -163,7 +171,8 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             val refresh = notificationChannelRefresh
                             Text(
-                                if (refresh >= 0 && isNotificationChannelEnabled(context, MAILBOX_NOTIFICATION_CHANNEL_ID)) {
+                                if (refresh >= 0 &&
+                                    isNotificationChannelEnabled(context, MAILBOX_NOTIFICATION_CHANNEL_ID)) {
                                     "系统允许 · 通知内容保持封存"
                                 } else {
                                     "系统已关闭"
@@ -204,7 +213,13 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                 }
             }
             item {
-                CardGroup(title = { Text(stringResource(R.string.setting_page_preferences_notification_background_generation)) }) {
+                CardGroup(
+                    title = {
+                        Text(
+                            stringResource(R.string.setting_page_preferences_notification_background_generation)
+                        )
+                    }
+                ) {
                     switchItem(
                         checked = displaySetting.enableNotificationOnMessageGeneration,
                         onCheckedChange = {
@@ -213,8 +228,16 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             }
                             updateDisplaySetting(displaySetting.copy(enableNotificationOnMessageGeneration = it))
                         },
-                        supportingContent = { Text(stringResource(R.string.setting_display_page_notification_message_generated_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_display_page_notification_message_generated)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_notification_message_generated_desc)
+                            )
+                        },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_display_page_notification_message_generated)
+                            )
+                        },
                     )
                     if (displaySetting.enableNotificationOnMessageGeneration) {
                         switchItem(
@@ -222,8 +245,16 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                             onCheckedChange = {
                                 updateDisplaySetting(displaySetting.copy(enableLiveUpdateNotification = it))
                             },
-                            supportingContent = { Text(stringResource(R.string.setting_display_page_live_update_notification_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_display_page_live_update_notification)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_live_update_notification_desc)
+                                )
+                            },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_display_page_live_update_notification)
+                                )
+                            },
                         )
                     }
                     switchItem(
@@ -235,13 +266,27 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = {
                             Text(stringResource(R.string.setting_page_preferences_notification_floating_window_desc))
                         },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_floating_window)) },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_page_preferences_notification_floating_window)
+                            )
+                        },
                     )
                     if (displaySetting.enableFloatingChatWindow && !canDrawOverlays) {
                         item(
                             onClick = ::requestOverlayPermission,
-                            headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_preferences_notification_overlay_permission_desc)) },
+                            headlineContent = {
+                                Text(
+                                    stringResource(R.string.setting_page_preferences_notification_overlay_permission)
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    stringResource(
+                                        R.string.setting_page_preferences_notification_overlay_permission_desc
+                                    )
+                                )
+                            },
                             trailingContent = {
                                 Icon(HugeIcons.ArrowRight01, contentDescription = null)
                             },
@@ -249,7 +294,11 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                     }
                     item(
                         onClick = { openBatteryOptimizationSettings(context, ignoringBatteryOptimizations) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_preferences_notification_battery_optimization)) },
+                        headlineContent = {
+                            Text(
+                                stringResource(R.string.setting_page_preferences_notification_battery_optimization)
+                            )
+                        },
                         supportingContent = {
                             Text(
                                 stringResource(
@@ -271,7 +320,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
     }
 
     if (showUpdatePauseDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showUpdatePauseDialog = false },
             title = { Text(stringResource(R.string.setting_update_reminder_pause_title)) },
             text = {
@@ -312,7 +361,7 @@ fun SettingPreferencesNotificationPage(vm: SettingVM = koinViewModel()) {
                         updateDisplaySetting(
                             displaySetting.copy(
                                 updateCheckDisabledUntilEpochMillis =
-                                    System.currentTimeMillis() + selectedUpdatePauseDays * MILLIS_PER_DAY,
+                                System.currentTimeMillis() + selectedUpdatePauseDays * MILLIS_PER_DAY,
                             )
                         )
                         showUpdatePauseDialog = false

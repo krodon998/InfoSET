@@ -76,7 +76,10 @@ fun MomentDetailPage(
         lines.associate { line ->
             var d = 0
             var parent = line.parent
-            while (parent != null && d < 6) { d++; parent = byId[parent.id]?.parent }
+            while (parent != null && d < 6) {
+                d++
+                parent = byId[parent.id]?.parent
+            }
             line.row.id to d
         }
     }
@@ -118,11 +121,11 @@ fun MomentDetailPage(
     }
     SoftwareVisualHost {
         deleteTarget?.let { target ->
-            androidx.compose.material3.AlertDialog(
+            SoftwareAlertDialog(
                 containerColor = Infoset.palette.paper,
                 onDismissRequest = { if (!vm.changing) deleteTarget = null },
                 title = { IText("删除这条评论？", Infoset.type.title) },
-                text = { IText("正文会变成删除占位，原 commentId 和回复关系会保留。", Infoset.type.body) },
+                text = { IText("评论内容将被删除，下面的回复会保留。", Infoset.type.body) },
                 confirmButton = {
                     QuietAction("删除", {
                         vm.deleteComment(target.id)
@@ -133,6 +136,18 @@ fun MomentDetailPage(
             )
         }
         MomentDetailScreen(
+            historicalTimes = remember(lines) {
+                lines.mapNotNull { line ->
+                    val row = line.row
+                    if (row.source != "historical_comment") return@mapNotNull null
+                    val meta = runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(row.sourceRef.orEmpty()) as kotlinx.serialization.json.JsonObject
+                    }.getOrNull() ?: return@mapNotNull null
+                    val date = meta["createdAt"] as? kotlinx.serialization.json.JsonPrimitive ?: return@mapNotNull null
+                    val precision = (meta["timePrecision"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    if (date.isString) row.id to "${date.content}／$precision" else null
+                }.toMap()
+            },
             postId = postId,
             moment = moment,
             loading = state == MomentState.Loading,
@@ -175,6 +190,9 @@ fun MomentDetailPage(
                         MomentTaskCard(postId, member.ref, onOpenTask)
                     }
                 }
+                if (open != null) {
+                    MomentObjectReferenceMembers(open.objects)
+                }
                 val files = LocalMomentFiles.current
                 if (open != null && files != null) {
                     open.objects.filter { it.kind == "VIDEO" }.forEach { member ->
@@ -184,7 +202,13 @@ fun MomentDetailPage(
             },
             ownerActions = {
                 if (open != null && open.post.authorId == INFOSET_USER_ACTOR_ID) {
-                    MomentOwnerActions(!vm.changing, open.post.body, open.objects.isNotEmpty(), vm::editPublishedBody, vm::removePublished)
+                    MomentOwnerActions(
+                        !vm.changing,
+                        open.post.body,
+                        open.objects.isNotEmpty(),
+                        vm::editPublishedBody,
+                        vm::removePublished
+                    )
                 }
             },
             interactionFailed = vm.interactionFailed,

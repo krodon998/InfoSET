@@ -1,0 +1,960 @@
+package me.rerere.rikkahub.ui.pages.reading
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import kotlin.math.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.flowOf
+import me.rerere.rikkahub.data.db.entity.*
+import me.rerere.rikkahub.data.repository.*
+import me.rerere.rikkahub.ui.pages.software.visual.*
+
+internal enum class BindingView(val label: String) {
+    Flat("平铺"),
+    Large("大封面"),
+    List("列表"),
+    Spine("书脊"),
+}
+
+private const val owner = INFOSET_USER_ACTOR_ID
+
+@Composable
+internal fun ShelfScene(
+    repository: ReadingRepository,
+    actor: String,
+    notice: SnackbarHostState,
+    onOpenBook: (String, Int, String?, Int?) -> Unit,
+    onOpenSettings: () -> Unit,
+    pickFile: () -> Unit,
+    back: @Composable () -> Unit,
+    source: Modifier,
+    lens: Modifier,
+    rail: @Composable (Modifier) -> Unit,
+    initialView: BindingView = BindingView.Flat,
+) {
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val p = Infoset.palette
+    val env = Infoset.env
+    val quiet = env.lowGpu || env.thermalSevere || env.reducedMotion
+    val lift = remember(scope, quiet) { BookLift(scope, quiet) }
+    val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
+    val removed by
+        remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(emptySet())
+    val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
+    val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
+    val marks by
+        remember(repository, actor) { repository.shelfMarks(actor) }.collectAsState(emptyList())
+    val byBook = remember(marks) { marks.groupBy { it.readingItemId } }
+    var view by rememberSaveable { mutableStateOf(initialView) }
+    var tab by rememberSaveable { mutableStateOf("all") }
+    var notes by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableIntStateOf(0) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var edit by rememberSaveable { mutableStateOf(false) }
+    var chosen by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var panel by rememberSaveable { mutableStateOf("") }
+    var expandedSearch by rememberSaveable { mutableStateOf(false) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var migrating by remember { mutableStateOf(false) }
+    val position = rememberLazyListState()
+    val group = groups.find { it.groupId == tab }
+    val mine = groups.filter { it.ownerActorId == owner }
+    val inside by
+        remember(repository, group) {
+                group?.let { repository.observeGroupItemIds(it.groupId) } ?: flowOf(emptySet())
+            }
+            .collectAsState(emptySet())
+    var hits by remember { mutableStateOf<List<ReadingSearchHit>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    LaunchedEffect(repository, query, all) {
+        hits = emptyList()
+        searching = query.isNotBlank()
+        if (searching) {
+            delay(260)
+            try {
+                hits = repository.search(query)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice.showSnackbar("搜索失败 · " + e.message)
+            }
+            searching = false
+        }
+    }
+    val found = remember(hits) { hits.associateBy { it.item.readingItemId } }
+    val books =
+        remember(all, tab, sort, group, inside, removed, query, found, byBook, series) {
+            val data =
+                all.filter { b ->
+                    val id = b.readingItemId
+                    ((id in removed) == (tab == "removed")) &&
+                        (query.isBlank() ||
+                            id in found ||
+                            b.title.contains(query, true) ||
+                            b.author?.contains(query, true) == true) &&
+                        when (tab) {
+                            "star" -> b.favorite
+                            "recent" ->
+                                b.lastOpenedAt != null ||
+                                    byBook[id]?.any { it.actorId == owner } == true
+                            "all",
+                            "removed" -> true
+                            else -> if (group != null) id in inside else b.seriesId == tab
+                        }
+                }
+            when {
+                tab == "recent" ->
+                    data.sortedByDescending { b ->
+                        max(
+                            b.lastOpenedAt ?: 0L,
+                            byBook[b.readingItemId]?.find { it.actorId == owner }?.updatedAt ?: 0L,
+                        )
+                    }
+                sort == 1 -> data.sortedBy { it.title }
+                sort == 2 -> data.sortedByDescending { it.createdAt }
+                group == null && series.any { it.seriesId == tab } ->
+                    data.sortedBy { it.seriesOrder }
+                else -> data
+            }
+        }
+    val ids = remember(books) { books.mapTo(hashSetOf()) { it.readingItemId } }
+    fun finish() {
+        edit = false
+        chosen = arrayListOf()
+    }
+    fun select(key: String) {
+        tab = key
+        finish()
+        scope.launch { position.scrollToItem(0) }
+    }
+    fun update(task: suspend () -> Unit) {
+        panel = ""
+        scope.launch {
+            try {
+                task()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice.showSnackbar(e.message ?: "操作失败")
+            }
+        }
+    }
+    val current = lift.id?.let { id -> all.find { it.readingItemId == id } }
+    val tray = tab == "removed"
+    val choices = remember(chosen, ids) { chosen.filter { it in ids } }
+    LaunchedEffect(lift.id, current) { if (lift.id != null && current == null) lift.settle(false) }
+    BackHandler(
+        panel.isNotEmpty() || lift.id != null || edit || notes || tab != "all" || query.isNotEmpty()
+    ) {
+        when {
+            lift.id != null -> lift.settle(false)
+            panel.isNotEmpty() -> panel = ""
+            edit -> finish()
+            notes -> notes = false
+            query.isNotEmpty() -> {
+                query = ""
+                focus.clearFocus()
+            }
+            else -> select("all")
+        }
+    }
+    Box(Modifier.fillMaxSize().background(p.base).testTag("reading.shelf")) {
+        val spine = view == BindingView.Spine
+        val trayOpen = panel in setOf("new", "group", "ungroup", "remove")
+        val accent = if (p.night) Color(0xffc2cdda) else Color(0xff384f67)
+        Box(
+            Modifier.fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (p.night) Color(0xff20232b) else Color(0xfff1f3f5),
+                            if (p.night) Color(0xff11141a) else Color(0xfffafafa),
+                        )
+                    )
+                )
+        )
+        BoxWithConstraints(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
+        ) {
+            val zoom = LocalDensity.current.fontScale
+            val narrow = maxWidth.value < 264 + 72 * zoom
+            val compactSpine = spine && (narrow || tray)
+            val title = if (notes) "见闻" else if (tray) "已移除" else "存所"
+            val room =
+                maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 4 else 3) * 46
+            val em = min(26f, room / (zoom * title.length * 1.12f)).coerceAtLeast(14f)
+
+            val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
+            Box(
+                Modifier.fillMaxSize().then(behind).graphicsLayer {
+                    val a = window(lift.progress, 0f, .49f)
+                    alpha = 1f - a
+                }
+            ) {
+                Column(Modifier.fillMaxSize().then(source)) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(start = 4.dp, end = 14.dp, top = 6.dp)
+                            .heightIn(min = 54.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        back()
+                        Text(
+                            title,
+                            Modifier.weight(1f),
+                            color = p.ink,
+                            fontSize = em.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        if (!notes) {
+                            if (spine && !compactSpine) {
+                                ShelfButton(
+                                    ShelfTool.Search,
+                                    enabled = !edit,
+                                    active = expandedSearch || query.isNotEmpty(),
+                                ) {
+                                    expandedSearch = !expandedSearch
+                                    if (!expandedSearch) {
+                                        query = ""
+                                        focus.clearFocus()
+                                    }
+                                    panel = ""
+                                }
+                            }
+                            ShelfButton(
+                                if (spine) ShelfTool.Grid else ShelfTool.Stack,
+                                Modifier.testTag("reading.toggleSpines"),
+                                enabled = !edit,
+                            ) {
+                                view = if (spine) BindingView.Flat else BindingView.Spine
+                                panel = ""
+                                expandedSearch = query.isNotEmpty()
+                                focus.clearFocus()
+                            }
+                            ShelfButton(
+                                ShelfTool.Tune,
+                                Modifier.testTag("reading.view"),
+                                enabled = !edit,
+                                active = panel == "view",
+                            ) {
+                                panel = if (panel == "view") "" else "view"
+                                focus.clearFocus()
+                            }
+                            ShelfButton(
+                                if (edit) ShelfTool.Done else ShelfTool.Edit,
+                                Modifier.testTag("reading.edit"),
+                                active = edit,
+                            ) {
+                                panel = ""
+                                if (edit) finish()
+                                else {
+                                    focus.clearFocus()
+                                    edit = true
+                                }
+                            }
+                        }
+                    }
+                    if (notes) {
+                        ShelfNotes(repository, actor, all, onOpenBook)
+                    } else {
+                        androidx.compose.animation.AnimatedVisibility(panel == "view") {
+                            ShelfViewTools(
+                                view,
+                                sort,
+                                tray,
+                                group?.ownerActorId == owner,
+                                migrating,
+                                switch = {
+                                    view = it
+                                    panel = ""
+                                    expandedSearch = query.isNotEmpty()
+                                },
+                                order = { sort = it },
+                                toggleTray = {
+                                    select(if (tray) "all" else "removed")
+                                    panel = ""
+                                },
+                                dropGroup = { panel = "ungroup" },
+                                migrate = {
+                                    update {
+                                        migrating = true
+                                        try {
+                                            val m = repository.importKnownAireMemoryWorks()
+                                            notice.showSnackbar(
+                                                "发现 " +
+                                                    m.discovered +
+                                                    " 本，新增 " +
+                                                    m.imported +
+                                                    "，更新 " +
+                                                    m.updated +
+                                                    "，失败 " +
+                                                    m.failedPaths.size
+                                            )
+                                        } finally {
+                                            migrating = false
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        if (
+                            !spine ||
+                                (compactSpine && panel == "view") ||
+                                expandedSearch ||
+                                query.isNotBlank()
+                        )
+                            Row(
+                                Modifier.padding(
+                                    start = 21.dp,
+                                    end = 12.dp,
+                                    top = 3.dp,
+                                    bottom = 3.dp,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ShelfQuery(query, !edit, Modifier.weight(1f)) { query = it }
+                                Spacer(Modifier.width(8.dp))
+                                ShelfButton(
+                                    if (tray) ShelfTool.Grid else ShelfTool.Plus,
+                                    enabled = !edit,
+                                    name = if (tray) "回到书架" else "导入",
+                                ) {
+                                    if (tray) select("all") else pickFile()
+                                }
+                            }
+                        if (!spine || expandedSearch || panel == "view" || tab != "all")
+                            Row(
+                                Modifier.padding(horizontal = 21.dp)
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(23.dp),
+                            ) {
+                                @Composable
+                                fun choice(key: String, name: String) {
+                                    val selected = tab == key
+                                    Column(
+                                        Modifier.clickable(enabled = !edit) { select(key) },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        Text(
+                                            name,
+                                            Modifier.padding(vertical = 11.dp),
+                                            color =
+                                                if (selected) accent
+                                                else if (p.night) p.ink.copy(.84f) else p.ink2,
+                                            fontSize = 14.sp,
+                                            fontWeight =
+                                                if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                        Spacer(
+                                            Modifier.size(21.dp, 2.5.dp)
+                                                .background(
+                                                    if (selected) accent else Color.Transparent,
+                                                    CircleShape,
+                                                )
+                                        )
+                                    }
+                                }
+                                if (tray) choice("removed", "已移除")
+                                else {
+                                    choice("all", "全部")
+                                    groups.forEach { choice(it.groupId, it.name) }
+                                    choice("recent", "最近阅读")
+                                    choice("star", "收藏")
+                                    series.forEach { choice(it.seriesId, it.title) }
+                                    ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
+                                        name = ""
+                                        panel = "new"
+                                    }
+                                }
+                            }
+                        if (!spine)
+                            HorizontalDivider(
+                                Modifier.padding(horizontal = 21.dp),
+                                .5.dp,
+                                p.ink.copy(.07f),
+                            )
+                        if (trayOpen) {
+                            val adding = panel == "new"
+                            val dropping = panel == "ungroup"
+                            val sorting = panel == "group"
+                            val message =
+                                when {
+                                    dropping -> "删除「" + group?.name + "」，保留书籍"
+                                    tray -> "恢复所选 " + choices.size + " 本书"
+                                    else -> "移除 " + choices.size + " 本，原文与笔记保留"
+                                }
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ShelfButton(ShelfTool.Close) { panel = "" }
+                                when {
+                                    adding ->
+                                        BasicTextField(
+                                            name,
+                                            { name = it },
+                                            modifier =
+                                                Modifier.weight(1f).testTag("reading.group.name"),
+                                            singleLine = true,
+                                            textStyle = TextStyle(color = p.ink, fontSize = 15.sp),
+                                            decorationBox = { inner ->
+                                                if (name.isEmpty())
+                                                    Text("分组名称", color = p.ink2, fontSize = 15.sp)
+                                                inner()
+                                            },
+                                        )
+                                    sorting ->
+                                        Row(
+                                            Modifier.weight(1f)
+                                                .horizontalScroll(rememberScrollState())
+                                        ) {
+                                            mine.forEach { g ->
+                                                val include = g.groupId != tab
+                                                ShelfAction(
+                                                    (if (include) "加入 " else "移出 ") + g.name
+                                                ) {
+                                                    update {
+                                                        repository.setGroupMembers(
+                                                            owner,
+                                                            g.groupId,
+                                                            choices,
+                                                            include,
+                                                        )
+                                                        finish()
+                                                    }
+                                                }
+                                            }
+                                            ShelfAction("新建分组") {
+                                                name = ""
+                                                panel = "new"
+                                            }
+                                        }
+                                    else ->
+                                        Text(
+                                            message,
+                                            Modifier.weight(1f),
+                                            fontSize = 14.sp,
+                                            color = p.ink,
+                                        )
+                                }
+                                if (!sorting)
+                                    ShelfButton(
+                                        ShelfTool.Done,
+                                        enabled = !adding || name.isNotBlank(),
+                                        name = "确认",
+                                        tone =
+                                            if (dropping || (!adding && !tray)) p.signal else p.ink,
+                                    ) {
+                                        update {
+                                            when {
+                                                adding -> {
+                                                    val g = repository.createGroup(owner, name)
+                                                    if (choices.isNotEmpty())
+                                                        repository.setGroupMembers(
+                                                            owner,
+                                                            g.groupId,
+                                                            choices,
+                                                            true,
+                                                        )
+                                                    select(g.groupId)
+                                                }
+                                                dropping -> {
+                                                    if (group != null)
+                                                        repository.deleteGroup(owner, group.groupId)
+                                                    select("all")
+                                                }
+                                                else -> {
+                                                    repository.setShelfRemoved(
+                                                        owner,
+                                                        choices,
+                                                        !tray,
+                                                    )
+                                                    finish()
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                        if (books.isEmpty()) {
+                            Column(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    when {
+                                        searching -> "正在查找…"
+                                        query.isNotBlank() -> "没有找到相关书籍"
+                                        tray -> "这里还没有移除的书"
+                                        tab == "all" -> "书架上还没有书"
+                                        else -> "这里还没有书"
+                                    },
+                                    color = p.ink2,
+                                )
+                                if (tab == "all" && query.isBlank())
+                                    ShelfAction("导入第一本书") { pickFile() }
+                                Spacer(Modifier.height(80.dp))
+                            }
+                        } else
+                            ShelfRows(books, byBook, view, position, edit, chosen, rail, lift) {
+                                b,
+                                bounds ->
+                                val id = b.readingItemId
+                                when {
+                                    edit ->
+                                        chosen =
+                                            ArrayList(
+                                                if (id in chosen) chosen - id else chosen + id
+                                            )
+                                    tray -> {
+                                        edit = true
+                                        chosen = arrayListOf(id)
+                                    }
+                                    else -> {
+                                        focus.clearFocus()
+                                        panel = ""
+                                        lift.take(id, bounds, view == BindingView.Spine)
+                                        lift.settle(true)
+                                    }
+                                }
+                            }
+                    }
+                }
+                ShelfDock(
+                    Modifier.align(Alignment.BottomCenter),
+                    lens,
+                    notes,
+                    edit,
+                    choices.size,
+                    tray,
+                    quiet,
+                    home = { notes = false },
+                    journal = { notes = true },
+                    settings = onOpenSettings,
+                    group = { panel = "group" },
+                    remove = { panel = "remove" },
+                )
+            }
+            if (current != null) {
+                BookFlight(
+                    current,
+                    lift,
+                    repository,
+                    actor,
+                    byBook[current.readingItemId].orEmpty(),
+                    onOpenBook,
+                    notice,
+                )
+            }
+            SnackbarHost(notice, Modifier.align(Alignment.BottomCenter).padding(bottom = 82.dp))
+        }
+    }
+}
+
+@Composable
+private fun ShelfAction(name: String, enabled: Boolean = true, run: () -> Unit) {
+    val p = Infoset.palette
+    Box(
+        Modifier.heightIn(min = 44.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, onClick = run)
+            .padding(horizontal = 9.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            name,
+            color = if (!enabled) p.ink3 else if (p.night) Color(0xffafccff) else p.accent,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun ShelfQuery(
+    query: String,
+    enabled: Boolean,
+    modifier: Modifier,
+    change: (String) -> Unit,
+) {
+    val p = Infoset.palette
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(p.ink.copy(.055f), p.ink.copy(.038f))))
+            .border(.8.dp, Brush.linearGradient(listOf(p.sheet, p.lineFaint, p.sheet)), shape)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(17.dp)) {
+            drawCircle(p.ink2, size.width * .356f, center * .83f, style = Stroke(1.6.dp.toPx()))
+            drawLine(p.ink2, center * 1.36f, center * 1.9f, 1.6.dp.toPx(), StrokeCap.Round)
+        }
+        Spacer(Modifier.width(9.dp))
+        BasicTextField(
+            query,
+            change,
+            modifier = Modifier.weight(1f).testTag("reading.search"),
+            enabled = enabled,
+            singleLine = true,
+            textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
+            cursorBrush = SolidColor(p.accent),
+            decorationBox = { inner ->
+                Box {
+                    if (query.isEmpty()) Text("搜索书架", color = p.ink2, fontSize = 14.sp)
+                    inner()
+                }
+            },
+        )
+        if (query.isNotEmpty())
+            Text(
+                "×",
+                Modifier.clickable(enabled = enabled) { change("") }.padding(horizontal = 6.dp),
+                fontSize = 22.sp,
+                color = p.ink2,
+            )
+    }
+}
+
+internal fun shelfColumns(view: BindingView, width: Float, scale: Float): Int {
+    val usable = width / scale.coerceIn(1f, 1.55f)
+    return when (view) {
+        BindingView.Flat -> (usable / 108).toInt().coerceIn(2, 8)
+        BindingView.Large -> (usable / 166).toInt().coerceIn(2, 6)
+        BindingView.Spine -> (width / 48).roundToInt().coerceIn(4, 17)
+        BindingView.List -> 1
+    }
+}
+
+@Composable
+private fun ShelfRows(
+    books: List<ReadingItemEntity>,
+    marks: Map<String, List<ReadingProgressEntity>>,
+    view: BindingView,
+    position: LazyListState,
+    editing: Boolean,
+    selected: List<String>,
+    rail: @Composable (Modifier) -> Unit,
+    lift: BookLift,
+    tap: (ReadingItemEntity, Rect) -> Unit,
+) {
+    val p = Infoset.palette
+    if (view == BindingView.Spine) {
+        SpineShelf(books, marks, editing, selected, rail, lift, tap)
+        return
+    }
+    val list = view == BindingView.List
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cols = shelfColumns(view, maxWidth.value, fontScale)
+        val gap = 18.dp
+        val width = (maxWidth - 42.dp - gap * (cols - 1)) / cols
+        val side =
+            when {
+                list -> 100.dp
+                else -> width / .72f
+            }
+        val stacks = remember(books, cols) { books.chunked(cols) }
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = position,
+            userScrollEnabled = lift.id == null,
+            contentPadding = PaddingValues(top = 13.dp, bottom = 105.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            items(stacks, key = { it.first().readingItemId }) { row ->
+                Box(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.padding(horizontal = 21.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        for (b in row) key(b.readingItemId) {
+                            val id = b.readingItemId
+                            val entries =
+                                marks[id].orEmpty().filter {
+                                    it.documentVersion == b.documentVersion
+                                }
+                            val mine = entries.find { it.actorId == owner }
+                            val partner = entries.find { it.actorId != owner }
+                            val progress =
+                                when {
+                                    mine == null -> "未读"
+                                    mine.progress >= .9999f -> "读完"
+                                    else -> (mine.progress * 100).roundToInt().toString() + "%"
+                                }
+                            var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                            val modifier =
+                                Modifier.width(width)
+                                    .testTag("reading.book." + id)
+                                    .semantics(mergeDescendants = true) {
+                                        if (editing) this.selected = id in selected
+                                    }
+                                    .clickable(enabled = lift.id == null) {
+                                        anchor
+                                            ?.takeIf { it.isAttached }
+                                            ?.let { tap(b, it.jacketBounds()) }
+                                    }
+                            @Composable
+                            fun cover() {
+                                Box(
+                                    Modifier.width(if (list) 80.dp else width).height(side),
+                                    contentAlignment = Alignment.TopCenter,
+                                ) {
+                                    Box(
+                                        Modifier.wrapContentSize(Alignment.Center, unbounded = true)
+                                            .size(side)
+                                            .onGloballyPositioned {
+                                                anchor = it
+                                                lift.trackSource(id, it.jacketBounds())
+                                            }
+                                    ) {
+                                        if (id != lift.id || !lift.placed)
+                                            SolidVolume(b, 0f, Modifier.fillMaxSize())
+                                    }
+                                    if (editing) {
+                                        val chosen = id in selected
+                                        val c = if (chosen) p.accent else p.sheet
+                                        Box(
+                                            Modifier.align(Alignment.TopEnd)
+                                                .padding(top = 8.dp, end = 4.dp)
+                                                .size(23.dp)
+                                                .shadow(2.dp, CircleShape)
+                                                .background(c, CircleShape)
+                                                .border(
+                                                    1.5.dp,
+                                                    if (chosen) p.sheet else p.accent,
+                                                    CircleShape,
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (chosen)
+                                                Canvas(Modifier.size(12.dp)) {
+                                                    drawLine(
+                                                        p.sheet,
+                                                        Offset(0f, center.y),
+                                                        Offset(
+                                                            size.width * .38f,
+                                                            size.height * .87f,
+                                                        ),
+                                                        2.dp.toPx(),
+                                                        StrokeCap.Round,
+                                                    )
+                                                    drawLine(
+                                                        p.sheet,
+                                                        Offset(
+                                                            size.width * .38f,
+                                                            size.height * .87f,
+                                                        ),
+                                                        Offset(size.width, size.height * .15f),
+                                                        2.dp.toPx(),
+                                                        StrokeCap.Round,
+                                                    )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                            @Composable
+                            fun caption() {
+                                Column(Modifier.padding(top = 4.dp)) {
+                                    Text(
+                                        b.title,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = if (list) 17.sp else 14.sp,
+                                        color = p.ink,
+                                        maxLines = if (list) 2 else 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        b.author?.takeIf { it.isNotBlank() } ?: "佚名",
+                                        color = p.ink2,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    ) {
+                                        Text(
+                                            progress,
+                                            color = p.ink2,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                        )
+                                        if (partner != null) {
+                                            Spacer(Modifier.width(7.dp))
+                                            Canvas(Modifier.size(7.dp)) {
+                                                drawCircle(p.gold, style = Stroke(1.dp.toPx()))
+                                                drawCircle(p.gold, 1.dp.toPx())
+                                            }
+                                            Text(
+                                                " " + (partner.progress * 100).roundToInt() + "%",
+                                                fontSize = 11.sp,
+                                                color = p.ink2,
+                                                maxLines = 1,
+                                                modifier =
+                                                    Modifier.semantics {
+                                                        contentDescription =
+                                                            "共读进度 " +
+                                                                (partner.progress * 100)
+                                                                    .roundToInt() +
+                                                                "%"
+                                                    },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (list)
+                                Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                                    cover()
+                                    Spacer(Modifier.width(15.dp))
+                                    caption()
+                                }
+                            else
+                                Column(modifier) {
+                                    cover()
+                                    caption()
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun travelPose(source: Rect, destination: Rect, t: Float): Rect {
+    if (t <= 0f) return source
+    if (t >= 1f) return destination
+    val u = smooth(t)
+    val center = source.center + (destination.center - source.center) * u
+    val length = mix(source.width, destination.width, u)
+    return Rect(
+        center - Offset(length / 2, length / 2),
+        androidx.compose.ui.geometry.Size(length, length),
+    )
+}
+
+@Composable
+private fun BookFlight(
+    book: ReadingItemEntity,
+    lift: BookLift,
+    repository: ReadingRepository,
+    actor: String,
+    marks: List<ReadingProgressEntity>,
+    open: (String, Int, String?, Int?) -> Unit,
+    notice: SnackbarHostState,
+) {
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    var slot by remember(book.readingItemId) { mutableStateOf(Rect.Zero) }
+    var attached by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { viewport = it.jacketBounds() }
+            .clip(androidx.compose.ui.graphics.RectangleShape)
+            .testTag("reading.detail." + book.readingItemId)
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+    ) {
+        val density = LocalDensity.current
+        val length = with(density) { (maxHeight * .39f).coerceIn(132.dp, 360.dp).toPx() }
+        val handle =
+            Modifier.pointerInput(lift, length) {
+                if (lift.quiet) return@pointerInput
+                val speed = VelocityTracker()
+                detectVerticalDragGestures(
+                    onDragStart = { speed.resetTracking() },
+                    onDragCancel = { lift.settle(lift.progress >= .5f) },
+                    onDragEnd = { lift.release(speed.calculateVelocity().y, length) },
+                ) { event, dy ->
+                    speed.addPosition(event.uptimeMillis, event.position)
+                    lift.drag(dy, length)
+                }
+            }
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = window(lift.progress, .38f, .955f) }) {
+            ShelfDetail(
+                book,
+                repository,
+                actor,
+                marks,
+                open,
+                { lift.settle(false) },
+                Modifier.onGloballyPositioned {
+                    slot = it.jacketBounds()
+                    attached = it
+                    lift.placed = true
+                },
+                handle,
+                lift.progress >= .91f,
+                notice,
+            )
+        }
+        if (slot.width > 0f && viewport.width > 0f) {
+            val t = lift.progress
+            val target =
+                if (attached?.isAttached == true) slot
+                else slot.translate(0f, viewport.top - slot.bottom)
+            val pose = travelPose(lift.source, target, t)
+            val sizePx = min(viewport.width, viewport.height)
+            // Draw once in a full-resolution local square. Geometry stays independent of lazy
+            // clipping.
+            Box(
+                Modifier.size(with(density) { sizePx.toDp() }).graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    translationX = pose.left - viewport.left
+                    translationY = pose.top - viewport.top
+                    scaleX = pose.width / sizePx
+                    scaleY = scaleX
+                }
+            ) {
+                SolidVolume(
+                    book,
+                    t,
+                    Modifier.fillMaxSize(),
+                    false,
+                    mix(if (lift.fromSpine) .067f else -.022f, .119f, smooth(t)),
+                    mix(if (lift.fromSpine) -.025f else .015f, -.041f, smooth(t)),
+                    if (lift.fromSpine) -.018f * (1f - smooth(t)) else 0f,
+                )
+            }
+            if (t < .91f && !lift.quiet) Box(Modifier.fillMaxSize().then(handle))
+        }
+    }
+}

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.data.model.InjectionPosition
 import java.util.UUID
 
 @Serializable
@@ -315,14 +316,39 @@ private fun ContextSlotScope.matches(environment: ContextSlotEnvironment): Boole
 
 private fun ContextActivationCondition.matches(environment: ContextSlotEnvironment): Boolean = when (kind) {
     ContextActivationKind.ALWAYS -> true
-    ContextActivationKind.CURRENT_PROJECT -> value == null || value == environment.projectId
+    ContextActivationKind.CURRENT_PROJECT ->
+        !environment.projectId.isNullOrBlank() && (value == null || value == environment.projectId)
     ContextActivationKind.CURRENT_ASSISTANT -> value == null || value == environment.assistantId
-    ContextActivationKind.CURRENT_MODE -> value == null || value in environment.modeIds
+    ContextActivationKind.CURRENT_MODE ->
+        environment.modeIds.isNotEmpty() && (value == null || value in environment.modeIds)
     ContextActivationKind.CURRENT_PROVIDER -> value == null || value == environment.providerId
     ContextActivationKind.CURRENT_MODEL -> value == null || value == environment.modelId
-    ContextActivationKind.TOOL_ACTIVE -> value == null || value in environment.activeToolNames
+    ContextActivationKind.TOOL_ACTIVE ->
+        environment.activeToolNames.isNotEmpty() && (value == null || value in environment.activeToolNames)
     ContextActivationKind.MEMORY_RECALL_HAPPENED -> environment.memoryRecallHappened
 }
+
+internal fun InjectionPosition.toContextInsertionPoint() = when (this) {
+    InjectionPosition.BEFORE_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_START
+    InjectionPosition.AFTER_SYSTEM_PROMPT -> ContextInsertionPoint.SYSTEM_END
+    InjectionPosition.TOP_OF_CHAT -> ContextInsertionPoint.BEFORE_RECENT
+    InjectionPosition.BOTTOM_OF_CHAT -> ContextInsertionPoint.BEFORE_CURRENT_USER
+    InjectionPosition.AT_DEPTH -> ContextInsertionPoint.BEFORE_MESSAGE_DEPTH
+}
+
+// Unmaterialized legacy mode and lorebook entries must match the workbench preview.
+// Only an explicit ContextSlot can request developer authority. A malformed legacy TOOL
+// entry has no call id and therefore remains ordinary context.
+internal fun MessageRole.toContextSlotRole(): ContextSlotRole = when (this) {
+    MessageRole.SYSTEM -> ContextSlotRole.SYSTEM
+    MessageRole.ASSISTANT -> ContextSlotRole.ASSISTANT
+    MessageRole.USER, MessageRole.TOOL -> ContextSlotRole.USER
+}
+
+/** One immutable configuration per user turn, including retries after a once-slot is consumed.
+ * A deliberate reload or rollback starts using the new configuration immediately. */
+internal fun ContextConfiguration.forRequest(latest: ContextConfiguration): ContextConfiguration =
+    if (latest.reloadGeneration == reloadGeneration) this else latest
 
 fun ContextSlotRole.toMessageRole(): MessageRole = when (this) {
     ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER -> MessageRole.SYSTEM
@@ -331,8 +357,8 @@ fun ContextSlotRole.toMessageRole(): MessageRole = when (this) {
 }
 
 fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
-    systemSlot("core_identity", "Core Identity / 仿官提示词", ContextSlotSourceType.CORE_IDENTITY, 0, editable = true, now = now),
-    systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now),
+    systemSlot("core_identity", "Core Identity / 仿官提示词", ContextSlotSourceType.CORE_IDENTITY, 0, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
+    systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
@@ -390,4 +416,32 @@ fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
     ContextSlotSourceType.TOOL_CONTRACT -> ContextLayerKind.TOOL_CONTRACT
     ContextSlotSourceType.RUNTIME_STATE -> ContextLayerKind.RUNTIME_STATE
     ContextSlotSourceType.CURRENT_USER_MESSAGE -> ContextLayerKind.CURRENT_USER_MESSAGE
+}
+
+internal fun ContextConfiguration.removeEditableSlot(id: String): ContextConfiguration {
+    val selected = slots.first { it.id == id }
+    require(!selected.locked && selected.managedBy != ContextSlotManager.SYSTEM) { "不能删除受保护的系统插槽" }
+    return copy(
+        slots = slots.filterNot { it.id == id },
+        presets = presets.map { preset -> preset.copy(slots = preset.slots.filterNot { it.slotId == id }) },
+    )
+}
+
+internal fun ContextConfiguration.importCustomSlots(incoming: List<ContextSlot>, expectedVersion: Int, actor: String): ContextConfiguration {
+    require(version == expectedVersion) { "插槽配置已变化" }
+    require(incoming.isNotEmpty() && incoming.distinctBy { it.id }.size == incoming.size)
+    val byId = slots.associateBy { it.id }.toMutableMap()
+    val reserved = defaultContextSlots().mapTo(hashSetOf()) { it.id }
+    for (slot in incoming) {
+        require(slot.sourceType == ContextSlotSourceType.CUSTOM_PROMPT && slot.editable && !slot.locked &&
+            slot.managedBy != ContextSlotManager.SYSTEM && slot.id.isNotBlank() && slot.id !in reserved)
+        require(slot.name.isNotBlank() && slot.name.length <= 120 && slot.version >= 1)
+        require(listOfNotNull(slot.tokenBudget, slot.maxTokens).all { it > 0 })
+        val old = byId[slot.id]
+        require(old == null || old.editable && !old.locked && old.sourceType == ContextSlotSourceType.CUSTOM_PROMPT)
+        if (old != null && old.copy(version = slot.version, updatedAt = slot.updatedAt) == slot) continue
+        byId[slot.id] = if (old == null) slot else slot.copy(version = old.version + 1, updatedAt = System.currentTimeMillis())
+    }
+    val next = byId.values.toList()
+    return if (next == slots) this else changed(actor, "导入选定提示词插槽", "aire_context_workbench") { it.copy(slots = next) }
 }

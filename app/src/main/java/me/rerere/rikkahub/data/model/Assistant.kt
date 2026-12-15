@@ -37,6 +37,12 @@ data class Assistant(
     val contextMinimumRecentTurns: Int = 6,
     val streamOutput: Boolean = true,
     val enableMemory: Boolean = false,
+    val atomizationEnabled: Boolean = false,
+    val atomizationInterval: Int = 12,
+    val atomizationModelEnabled: Boolean = false,
+    val atomizationTrigger: String = "interval",
+    val atomizationWindow: String? = null,
+    val autoCommitAtoms: Boolean = false,
     val useGlobalMemory: Boolean = false, // 使用全局共享记忆而非助手隔离记忆
     val autoConsolidateMemory: Boolean = true, // 对话停下来后在后台自动整理记忆; 关闭后只能手动整理
     val enableRecentChatsReference: Boolean = false,
@@ -64,6 +70,7 @@ data class Assistant(
     // Conversation mode style; copied into ConversationConfig when a conversation becomes persistent.
     val styleProfileOverride: StyleProfileOverride? = null,
     val autonomousActivityOverride: AutonomousActivityPolicy? = null,
+    val recallPolicy: RecallPolicy = RecallPolicy(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000
@@ -81,7 +88,7 @@ internal fun Assistant.contextBudgetFor(model: me.rerere.ai.provider.Model): Int
 }
 
 fun Assistant.withContextTokenBudgetOverride(value: Int?): Assistant {
-    require(value == null || value in SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES)
+    require(value == null || value in 1_000..16_000_000)
     return copy(contextTokenBudgetOverride = value)
 }
 

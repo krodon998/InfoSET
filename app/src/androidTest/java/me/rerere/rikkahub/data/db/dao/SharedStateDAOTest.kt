@@ -78,6 +78,34 @@ class SharedStateDAOTest {
     }
 
     @Test
+    fun deleteHistoryIsScopedToOwningActor() = runBlocking {
+        repository.update(
+            actorId = "assistant:aire",
+            actorLabel = "Aire",
+            mood = "专注",
+            durationMs = 60_000,
+            source = "TEST",
+            now = 1_000,
+        )
+        repository.update(
+            actorId = "assistant:other",
+            actorLabel = "Other",
+            mood = "安静",
+            durationMs = 60_000,
+            source = "TEST",
+            now = 1_000,
+        )
+
+        val aireId = dao.observeHistory("assistant:aire").first().single().id
+        val otherId = dao.observeHistory("assistant:other").first().single().id
+
+        assertTrue(repository.deleteHistory("assistant:aire", aireId))
+        assertTrue(dao.observeHistory("assistant:aire").first().isEmpty())
+        assertTrue(runCatching { repository.deleteHistory("assistant:aire", otherId) }.isFailure)
+        assertEquals(otherId, dao.observeHistory("assistant:other").first().single().id)
+    }
+
+    @Test
     fun previousDurationBecomesNextDefaultAndExpiryClearsCurrentView() = runBlocking {
         repository.update(
             actorId = "assistant:aire",

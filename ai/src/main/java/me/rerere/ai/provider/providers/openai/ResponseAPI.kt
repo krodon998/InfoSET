@@ -30,6 +30,9 @@ import kotlinx.serialization.json.putJsonArray
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.VaultToolRequest
+import me.rerere.ai.core.carriesVaultTools
+import me.rerere.ai.core.hasDirectory
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -126,23 +129,27 @@ class ResponseAPI(
             params = params,
             stream = false,
         )
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory()
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .addHeader("Content-Type", "application/json")
             .build()
 
-        logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
+                if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
                 throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
             }
 
             val bodyStr = response.body.string()
-            Log.i(TAG, "generateText: $bodyStr")
+            if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
             parseResponseOutput(bodyJson)
         }
@@ -159,13 +166,16 @@ class ResponseAPI(
             params = params,
             stream = true,
         )
+        val protectedPayload = carriesVaultTools(params.tools, messages)
+        val suppressLogging = protectedPayload || params.tools.hasDirectory()
         val request = Request.Builder()
+            .tag(VaultToolRequest::class.java, if (suppressLogging) VaultToolRequest else null)
             .url(endpoint.url)
             .apply { endpoint.configureRequest(this) }
             .post(json.encodeToString(requestBody).toRequestBody("application/json".toMediaType()))
             .build()
 
-        logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
+        if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         val decoder = ResponseApiStreamDecoder()
 
@@ -184,7 +194,7 @@ class ResponseAPI(
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: $id/$type $data")
+                if (!suppressLogging) Log.d(TAG, "onEvent: $id/$type $data")
                 try {
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
@@ -195,6 +205,10 @@ class ResponseAPI(
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                if (protectedPayload) {
+                    close(java.io.IOException("Provider request failed (${response?.code ?: 0})"))
+                    return
+                }
                 var exception = t
 
                 t?.printStackTrace()
@@ -264,7 +278,7 @@ class ResponseAPI(
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages).forEach { add(it) }
+                buildMessages(messages, capabilities).forEach { add(it) }
             }
 
             // reasoning
@@ -274,7 +288,10 @@ class ResponseAPI(
                     if (capabilities.supportsReasoningSummary) {
                         put("summary", "auto")
                     }
-                    capabilities.reasoningEffort(params.reasoningLevel, params.model.modelId)?.let { put("effort", it) }
+                    capabilities.reasoningEffort(params.reasoningLevel, params.model.modelId)?.let {
+                        val floor = it == "none" && params.model.modelId.contains("gpt-6.3-astra", ignoreCase = true)
+                        put("effort", if (floor) "low" else it)
+                    }
                 }
                 if (reasoning.isNotEmpty()) put("reasoning", reasoning)
             }
@@ -333,10 +350,13 @@ class ResponseAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
     }
 
-    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
+    internal fun buildMessages(
+        messages: List<UIMessage>,
+        capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
+    ) = buildJsonArray {
         messages
             .filter { message ->
                 message.role != MessageRole.SYSTEM && (
@@ -348,14 +368,22 @@ class ResponseAPI(
             }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message)
+                    addAssistantItems(message, capabilities)
                 } else {
-                    addUserItems(message)
+                    if (message.isSynthetic && message.developerInstruction) {
+                        add(buildJsonObject {
+                            put("role", "developer")
+                            put("content", message.toText())
+                        })
+                    } else addUserItems(message)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage) {
+    private fun JsonArrayBuilder.addAssistantItems(
+        message: UIMessage,
+        capabilities: ResponseProviderCapabilities,
+    ) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
 
@@ -371,18 +399,27 @@ class ResponseAPI(
                                 if (reasoningId != null && !emittedReasoningIds.add(reasoningId)) {
                                     return@forEach
                                 }
-                                // 先输出累积的文本/图片内容
-                                if (contentBuffer.isNotEmpty()) {
-                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
-                                    contentBuffer.clear()
-                                }
-                                // 输出 reasoning item
+                                // Resolve the completed metadata across all parts of this reasoning item.
                                 val reasoningParts = if (reasoningId == null) {
                                     listOf(part)
                                 } else {
                                     group.parts.filterIsInstance<UIMessagePart.Reasoning>().filter {
                                         it.metadataAs<OpenAIReasoningMetadata>()?.reasoningId == reasoningId
                                     }
+                                }
+                                val encryptedContent = reasoningParts.firstNotNullOfOrNull {
+                                    it.metadataAs<OpenAIReasoningMetadata>()?.encryptedContent
+                                        ?.takeIf(String::isNotBlank)
+                                }
+                                // Stateless OpenAI-compatible requests cannot replay arbitrary historical
+                                // reasoning_text as native reasoning. Keep it in local history; only project
+                                // replayable encrypted items, unless this endpoint explicitly supports plaintext.
+                                if (encryptedContent == null && !capabilities.supportsPlaintextReasoningReplay) {
+                                    return@forEach
+                                }
+                                if (contentBuffer.isNotEmpty()) {
+                                    addContentItem(MessageRole.ASSISTANT, contentBuffer)
+                                    contentBuffer.clear()
                                 }
                                 add(buildJsonObject {
                                     put("type", "reasoning")
@@ -398,11 +435,11 @@ class ResponseAPI(
                                                 })
                                             }
                                     })
-                                    val encryptedContent = reasoningMetadata?.encryptedContent
                                     val content = reasoningParts
                                         .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                         .filter { it.reasoning.isNotEmpty() }
-                                    if (encryptedContent == null && content.isNotEmpty()) {
+                                    if (capabilities.supportsPlaintextReasoningReplay && encryptedContent == null &&
+                                        content.isNotEmpty()) {
                                         put("content", buildJsonArray {
                                             content.forEach {
                                                 add(buildJsonObject {
@@ -798,15 +835,36 @@ internal data class ResponseProviderCapabilities(
         ReasoningLevel,
         String,
     ) -> String? = { level, _ -> level.effort.takeIf { level != ReasoningLevel.AUTO } },
+    // OpenAI stateless reasoning uses encrypted_content; plaintext replay is endpoint-specific.
+    val supportsPlaintextReasoningReplay: Boolean = false,
 )
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {
     return when (host) {
         "ark.cn-beijing.volces.com" -> ResponseProviderCapabilities(
             supportsReasoningSummary = false,
-            supportEncryptedContent = false
+            supportEncryptedContent = false,
+            supportsPlaintextReasoningReplay = true,
         )
 
         else -> ResponseProviderCapabilities()
     }
+}
+
+internal fun JsonObject.normalizeEffort(model: String): JsonObject {
+    // A custom body can select a different model after routing. Normalize the payload
+    // that actually goes over the wire and leave explicit supported settings intact.
+    val target = (this["model"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: model
+    if (!target.contains("gpt-6.3-astra", ignoreCase = true)) return this
+    fun JsonObject.off(key: String) =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.trim().equals("none", ignoreCase = true)
+    val reasoning = this["reasoning"] as? JsonObject
+    if (!off("reasoning_effort") && reasoning?.off("effort") != true) return this
+    val fields = toMutableMap()
+    val low = JsonPrimitive("low")
+    if (off("reasoning_effort")) fields["reasoning_effort"] = low
+    if (reasoning != null && reasoning.off("effort")) {
+        fields["reasoning"] = JsonObject(reasoning + ("effort" to low))
+    }
+    return JsonObject(fields)
 }

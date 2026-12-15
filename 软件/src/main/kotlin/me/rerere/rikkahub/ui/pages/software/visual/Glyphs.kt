@@ -20,7 +20,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 
 /** Hairline glyphs built from the orbit grammar's basic shapes (circle, arc, dot, star, fold). */
-enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Settings, Search, Import, Pen }
+enum class Glyph { Heart, Reply, Star, Envelope, Door, Spiral, Moment, River, Core, Book, Seal, Back, Arrow, Menu, Settings, Search, Import, Pen, Trash }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp, filled: Boolean = false) {
@@ -58,6 +58,18 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
             drawLine(color, p(.5f, .68f), p(.72f, .46f), k.width, StrokeCap.Round)
             drawLine(color, p(.14f, .86f), p(.86f, .86f), k.width, StrokeCap.Round)
         }
+        Glyph.Trash -> {
+            drawLine(color, p(.15f, .25f), p(.85f, .25f), k.width, StrokeCap.Round)
+            drawLine(color, p(.39f, .12f), p(.61f, .12f), k.width, StrokeCap.Round)
+            val bin = Path().apply {
+                moveTo(.23f * s, .26f * s)
+                lineTo(.28f * s, .88f * s)
+                lineTo(.72f * s, .88f * s)
+                lineTo(.77f * s, .26f * s)
+            }
+            drawPath(bin, color, style = k)
+            for (x in listOf(.42f, .58f)) drawLine(color, p(x, .41f), p(x, .71f), k.width, StrokeCap.Round)
+        }
         Glyph.Pen -> {
             val nib = Path().apply {
                 moveTo(.12f * s, .88f * s)
@@ -83,8 +95,11 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
         }
         Glyph.Reply -> {
             val path = Path().apply {
-                moveTo(.38f * s, .22f * s); lineTo(.14f * s, .45f * s); lineTo(.38f * s, .68f * s)
-                moveTo(.16f * s, .45f * s); quadraticTo(.78f * s, .42f * s, .86f * s, .82f * s)
+                moveTo(.38f * s, .22f * s)
+                lineTo(.14f * s, .45f * s)
+                lineTo(.38f * s, .68f * s)
+                moveTo(.16f * s, .45f * s)
+                quadraticTo(.78f * s, .42f * s, .86f * s, .82f * s)
             }
             drawPath(path, color, style = k)
         }
@@ -102,14 +117,20 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
         }
         Glyph.Envelope -> {
             drawRect(color, p(.1f, .24f), Size(.8f * s, .54f * s), style = k)
-            drawPath(Path().apply { moveTo(.1f * s, .24f * s); lineTo(.5f * s, .56f * s); lineTo(.9f * s, .24f * s) }, color, style = k)
+            drawPath(Path().apply {
+                moveTo(.1f * s, .24f * s)
+                lineTo(.5f * s, .56f * s)
+                lineTo(.9f * s, .24f * s)
+            }, color, style = k)
             drawCircle(color, .07f * s, p(.5f, .58f))
         }
         Glyph.Door -> {
             drawPath(Path().apply {
-                moveTo(.24f * s, .88f * s); lineTo(.24f * s, .38f * s)
+                moveTo(.24f * s, .88f * s)
+                lineTo(.24f * s, .38f * s)
                 quadraticTo(.24f * s, .12f * s, .5f * s, .12f * s)
-                quadraticTo(.76f * s, .12f * s, .76f * s, .38f * s); lineTo(.76f * s, .88f * s)
+                quadraticTo(.76f * s, .12f * s, .76f * s, .38f * s)
+                lineTo(.76f * s, .88f * s)
             }, color, style = k)
             drawLine(color, p(.12f, .88f), p(.88f, .88f), k.width)
             drawCircle(color, .04f * s, p(.64f, .56f))
@@ -146,21 +167,41 @@ fun DrawScope.drawGlyph(glyph: Glyph, color: Color, filled: Boolean = false) {
         }
         Glyph.Book -> {
             drawPath(Path().apply {
-                moveTo(.5f * s, .26f * s); quadraticTo(.3f * s, .16f * s, .1f * s, .22f * s); lineTo(.1f * s, .8f * s)
-                quadraticTo(.3f * s, .74f * s, .5f * s, .84f * s); quadraticTo(.7f * s, .74f * s, .9f * s, .8f * s)
-                lineTo(.9f * s, .22f * s); quadraticTo(.7f * s, .16f * s, .5f * s, .26f * s); lineTo(.5f * s, .84f * s)
+                moveTo(.5f * s, .26f * s)
+                quadraticTo(.3f * s, .16f * s, .1f * s, .22f * s)
+                lineTo(.1f * s, .8f * s)
+                quadraticTo(.3f * s, .74f * s, .5f * s, .84f * s)
+                quadraticTo(.7f * s, .74f * s, .9f * s, .8f * s)
+                lineTo(.9f * s, .22f * s)
+                quadraticTo(.7f * s, .16f * s, .5f * s, .26f * s)
+                lineTo(.5f * s, .84f * s)
             }, color, style = k)
         }
         Glyph.Seal -> {
             drawCircle(color, .32f * s, p(.5f, .5f), style = k)
             drawPath(Path().apply {
-                moveTo(.5f * s, .3f * s); lineTo(.7f * s, .5f * s); lineTo(.5f * s, .7f * s); lineTo(.3f * s, .5f * s); close()
+                moveTo(.5f * s, .3f * s)
+                lineTo(.7f * s, .5f * s)
+                lineTo(.5f * s, .7f * s)
+                lineTo(.3f * s, .5f * s)
+                close()
             }, color, style = k)
         }
-        Glyph.Back -> drawPath(Path().apply { moveTo(.62f * s, .2f * s); lineTo(.32f * s, .5f * s); lineTo(.62f * s, .8f * s) }, color, style = k)
+        Glyph.Back -> drawPath(Path().apply {
+            moveTo(.62f * s, .2f * s)
+            lineTo(.32f * s, .5f * s)
+            lineTo(
+                .62f * s,
+                .8f * s
+            )
+        }, color, style = k)
         Glyph.Arrow -> {
             drawLine(color, p(.24f, .76f), p(.76f, .24f), k.width)
-            drawPath(Path().apply { moveTo(.38f * s, .24f * s); lineTo(.76f * s, .24f * s); lineTo(.76f * s, .62f * s) }, color, style = k)
+            drawPath(Path().apply {
+                moveTo(.38f * s, .24f * s)
+                lineTo(.76f * s, .24f * s)
+                lineTo(.76f * s, .62f * s)
+            }, color, style = k)
         }
     }
 }

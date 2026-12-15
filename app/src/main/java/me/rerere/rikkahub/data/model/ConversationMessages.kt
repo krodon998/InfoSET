@@ -1,17 +1,22 @@
 package me.rerere.rikkahub.data.model
 
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.core.VaultWriteError
+import me.rerere.ai.core.discardUnfinishedTools
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.asPermanentDeleteTombstone
-import me.rerere.ai.ui.isPermanentlyDeleted
-import me.rerere.ai.ui.withLifecycleState
-import me.rerere.ai.ui.withDirectCorrection
 import me.rerere.ai.ui.finishPendingTools
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
+import me.rerere.ai.ui.withDirectCorrection
+import me.rerere.ai.ui.withLifecycleState
 import me.rerere.ai.ui.withoutPartIds
+import me.rerere.rikkahub.data.archive.archiveOrigin
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
@@ -29,8 +34,10 @@ fun Conversation.locateReplyTarget(
 ): ReplyTargetLocation? {
     return locateMessage(reference.targetMessageId)?.let { location ->
         val message = messageNodes[location.nodeIndex].messages[location.branchIndex]
-        location.copy(partIndex = reference.targetPartId?.let(message::partIndexOf)
-            ?: reference.targetPartIndex?.takeIf { it in message.parts.indices })
+        location.copy(
+            partIndex = reference.targetPartId?.let(message::partIndexOf)
+                ?: reference.targetPartIndex?.takeIf { it in message.parts.indices }
+        )
     }
 }
 
@@ -68,6 +75,59 @@ internal fun Conversation.hideMessage(messageId: Uuid): Conversation? {
     return if (found) copy(messageNodes = nodes) else null
 }
 
+internal sealed interface ArchiveVisibilityScope {
+    data object Batch : ArchiveVisibilityScope
+    data object Window : ArchiveVisibilityScope
+    data class Group(val name: String) : ArchiveVisibilityScope
+    data class AssistantSource(val name: String) : ArchiveVisibilityScope
+    data class Source(val name: String) : ArchiveVisibilityScope
+    data class Message(val id: Uuid) : ArchiveVisibilityScope
+}
+
+/** Restore only messages hidden by the requested scope. */
+internal fun Conversation.setArchiveBatchHidden(
+    batchId: String,
+    hidden: Boolean,
+    scope: ArchiveVisibilityScope = ArchiveVisibilityScope.Batch,
+): Conversation {
+    require(batchId.isNotBlank())
+    val marker = when (scope) {
+        ArchiveVisibilityScope.Batch -> batchId
+        ArchiveVisibilityScope.Window -> "window:$id"
+        is ArchiveVisibilityScope.Group -> "group:${scope.name}"
+        is ArchiveVisibilityScope.AssistantSource -> "assistant-source:$assistantId:${scope.name}"
+        is ArchiveVisibilityScope.Source -> "source:$id:${scope.name}"
+        is ArchiveVisibilityScope.Message -> "message:${scope.id}"
+    }
+    val nodes = messageNodes.map { node ->
+        val messages = node.messages.map { message ->
+            val origin = message.archiveOrigin
+            val selected = when (scope) {
+                ArchiveVisibilityScope.Batch -> (origin?.metadata?.get("batch") as? JsonPrimitive)?.content == batchId
+                ArchiveVisibilityScope.Window -> origin != null
+                is ArchiveVisibilityScope.Group -> (origin?.metadata?.get(
+                    "maintenanceGroup"
+                ) as? JsonPrimitive)?.content ==
+                    scope.name
+                is ArchiveVisibilityScope.AssistantSource -> origin?.source == scope.name
+                is ArchiveVisibilityScope.Source -> origin?.source == scope.name
+                is ArchiveVisibilityScope.Message -> message.id == scope.id
+            }
+            val lifecycle = message.annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()
+            when {
+                origin == null -> message
+                hidden && lifecycle == null && selected ->
+                    message.withLifecycleState(MessageLifecycleState.HIDDEN, marker)
+                !hidden && lifecycle?.state == MessageLifecycleState.HIDDEN &&
+                    lifecycle.hiddenByArchiveBatch == marker -> message.withLifecycleState(null)
+                else -> message
+            }
+        }
+        if (messages == node.messages) node else node.copy(messages = messages)
+    }
+    return if (nodes == messageNodes) this else copy(messageNodes = nodes)
+}
+
 /** Restore a previously hidden message to the ordinary timeline. */
 internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
     var found = false
@@ -86,48 +146,41 @@ internal fun Conversation.restoreHiddenMessage(messageId: Uuid): Conversation? {
  * Permanently clear one message's user content while preserving its stable messageId and branch position.
  * Reply snapshots in the same Conversation are invalidated immediately so cached excerpts cannot reveal deleted text.
  */
-internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? {
-    val targetNodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
-    if (targetNodeIndex == -1) return null
+internal fun Conversation.deleteMessage(messageId: Uuid): Conversation? = deleteMessages(listOf(messageId))
 
-    val nodes = messageNodes.mapIndexed { nodeIndex, node ->
-        node.copy(
-            messages = node.messages.map { message ->
-                when {
-                    message.id == messageId -> message.asPermanentDeleteTombstone()
-                    nodeIndex > targetNodeIndex && message.isContextCheckpoint ->
-                        message.asPermanentDeleteTombstone()
-                    else -> message.invalidateReplySnapshot(messageId)
-                }
-            },
-            reactions = node.reactions.filterNot { it.messageId == messageId },
-        )
-    }
-    return copy(
-        messageNodes = nodes,
-        chatSuggestions = emptyList(),
-    )
-}
-
-/** Apply the single-message tombstone lifecycle to a selected set in one conversation mutation. */
 internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversation? {
-    var updated = this
-    var changed = false
-    messageIds.distinct().forEach { messageId ->
-        updated.deleteMessage(messageId)?.let { next ->
-            updated = next
-            changed = true
+    val requested = messageIds.toHashSet()
+    if (requested.isEmpty()) return null
+    val targets = mutableSetOf<Uuid>()
+    var first = Int.MAX_VALUE
+    messageNodes.forEachIndexed { index, node ->
+        node.messages.forEach { message ->
+            if (message.id in requested) {
+                targets.add(message.id)
+                first = minOf(first, index)
+            }
         }
     }
-    return updated.takeIf { changed }
+    if (targets.isEmpty()) return null
+    val nodes = messageNodes.mapIndexed { index, node ->
+        node.copy(messages = node.messages.map { message ->
+            if (message.id in targets || (index > first && message.isContextCheckpoint)) {
+                message.asPermanentDeleteTombstone()
+            } else {
+                message.invalidateReplySnapshots(targets)
+            }
+        }, reactions = node.reactions.filterNot { it.messageId in targets })
+    }
+    return copy(messageNodes = nodes, chatSuggestions = emptyList())
 }
 
 /** Invalidate cached reply excerpts to [targetMessageId] while keeping the stable target identity. */
 internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conversation {
+    val targets = setOf(targetMessageId)
     var changed = false
     val nodes = messageNodes.map { node ->
         val messages = node.messages.map { message ->
-            val updated = message.invalidateReplySnapshot(targetMessageId)
+            val updated = message.invalidateReplySnapshots(targets)
             if (updated !== message) changed = true
             updated
         }
@@ -136,10 +189,10 @@ internal fun Conversation.invalidateReplySnapshots(targetMessageId: Uuid): Conve
     return if (changed) copy(messageNodes = nodes) else this
 }
 
-private fun UIMessage.invalidateReplySnapshot(targetMessageId: Uuid): UIMessage {
+private fun UIMessage.invalidateReplySnapshots(targets: Set<Uuid>): UIMessage {
     var changed = false
     val next = annotations.map { annotation ->
-        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId == targetMessageId) {
+        if (annotation is UIMessageAnnotation.ReplyReference && annotation.targetMessageId in targets) {
             if (annotation.previewSnapshot == DELETED_REPLY_PREVIEW) {
                 annotation
             } else {
@@ -262,7 +315,7 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
         messageNodes = messageNodes.map { node ->
             node.copy(messages = node.messages.map { message ->
                 message.copy(parts = message.parts.map { part ->
-                    if (part is UIMessagePart.Tool && part.toolCallId == toolCallId) {
+                    if (message.id == currentMessages.lastOrNull()?.id && part is UIMessagePart.Tool && part.isPending && part.toolCallId == toolCallId) {
                         part.copy(approvalState = approvalState)
                     } else {
                         part
@@ -273,21 +326,30 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
     )
 }
 
-/**
- * 生成被停止时，最后一条消息里还没执行的工具补上取消的结果，否则这条消息之后没法继续发给模型。
- * 没有需要补的工具时返回 null。
- */
-internal fun Conversation.cancelInterruptedTools(): Conversation? {
-    val lastNode = messageNodes.lastOrNull() ?: return null
-    val updatedMessage = lastNode.currentMessage.finishPendingTools(::cancelToolByUser)
-    if (updatedMessage === lastNode.currentMessage) return null
-    return upsertMessage(lastNode.id, updatedMessage)
+/** 再生成旧分支时，当前回复可能在历史中间。指定目标失效时绝不改写别的回复。 */
+internal fun Conversation.cancelInterruptedTools(status: String? = null, messageId: Uuid? = null): Conversation? {
+    val node = if (messageId == null) messageNodes.lastOrNull() else
+        messageNodes.lastOrNull { it.currentMessage.id == messageId }
+    val original = node?.currentMessage ?: return null
+    if (original.isPermanentlyDeleted) return null
+    val updated = original.discardUnfinishedTools().finishPendingTools(::cancelToolByUser)
+    if (status != null && updated.role == me.rerere.ai.core.MessageRole.ASSISTANT) {
+        return upsertMessage(node.id, updated.copy(
+            interruption = status,
+            parts = updated.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) },
+        ))
+    }
+    return if (updated === original) null else upsertMessage(node.id, updated)
 }
 
 private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool = tool.copy(
     output = listOf(
         UIMessagePart.Text(
-            """{"status":"cancelled","error":"Generation cancelled by user before tool execution completed."}"""
+            when {
+                tool.startedAt == null -> """{"status":"cancelled"}"""
+                tool.isProtectedVaultInvocation() -> VaultWriteError.CANCEL_REQUESTED.json()
+                else -> """{"status":"cancel_requested"}"""
+            }
         )
     ),
     // 执行到一半被停止的工具，耗时算到取消为止

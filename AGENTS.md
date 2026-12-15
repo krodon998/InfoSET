@@ -27,6 +27,20 @@ For shared chat, Moment data, navigation/back, permissions or backup, record in 
 what the other work line needs to do, and the commit/test evidence. Reference snapshots, demos,
 desktop previews, Android emulator checks and device acceptance are different evidence levels.
 
+## Aire autonomy is part of every business feature
+
+Every new, moved, edited or refactored persistent business operation must review its Aire counterpart
+in the same PR, using the product feature ID and [Aire autonomy matrix](docs/maintenance/aire-autonomy-matrix.md).
+Record UI entry, Tool Directory tool/action, shared Service/Repository and persistent truth, stable
+identity/provenance, actor/capability/approval, result/error, cross-mode refresh, and executable tests
+with commit/run evidence. Mark gaps or pending verification explicitly. UI and Aire must use the same
+business layer across OS/software/Game; do not create parallel data stores or success-only tools.
+Discover schemas through search → describe → execute; tool discovery never grants permission.
+Routine reversible operations with standing grants do not need repeated authorization; preserve
+private and irreversible action boundaries under P200/P212/P229/P234. A source path is a mutable locator;
+a content hash is version evidence, not object identity. Preserve frozen acceptance semantics and
+do not move Later product work into an autonomy-only task.
+
 ## Design Language
 
 > **Implementation baseline, not final visual authority:** the current codebase uses Material 3 Expressive

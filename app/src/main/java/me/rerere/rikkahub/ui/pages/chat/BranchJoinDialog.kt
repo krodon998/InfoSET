@@ -10,21 +10,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.rikkahub.data.repository.ConversationRepository
-import org.koin.compose.koinInject
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.GitFork
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.BranchMetadata
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
 @Composable
@@ -35,7 +36,7 @@ internal fun BranchActionsDialog(
     onRename: () -> Unit,
     onMerge: () -> Unit,
 ) {
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -75,18 +76,27 @@ internal fun BranchJoinDialog(
     val all = relatives + current
     fun label(route: BranchMetadata): String {
         val title = route.title.ifBlank { "主线" }
-        return if (all.count { it.title.ifBlank { "主线" } == title } > 1) "$title · ${route.id.toString().take(6)}" else title
+        return if (all.count { it.title.ifBlank { "主线" } == title } >
+            1) {
+            "$title · ${route.id.toString().take(6)}"
+        } else {
+            title
+        }
     }
     val other = relatives.find { it.id.toString() == selected }
-    AlertDialog(
+    SoftwareAlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("合并分支") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("选择参与合并的另一条分支")
                 relatives.forEach { route ->
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { selected = route.id.toString() }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(
+                            enabled = !busy
+                        ) { selected = route.id.toString() }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         RadioButton(selected = route == other, onClick = null)
                         Text(label(route), Modifier.padding(start = 8.dp))
                     }
@@ -94,14 +104,23 @@ internal fun BranchJoinDialog(
                 Text("保留为主线", style = MaterialTheme.typography.titleSmall)
                 listOfNotNull(current, other).forEach { route ->
                     val isCurrent = route.id == current.id
-                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) { keepCurrent = isCurrent }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(
+                            enabled = !busy
+                        ) { keepCurrent = isCurrent }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         RadioButton(selected = keepCurrent == isCurrent, onClick = null)
                         Text((if (isCurrent) "当前 · " else "") + label(route), Modifier.padding(start = 8.dp))
                     }
                 }
-                OutlinedTextField(note, { note = it.take(300) }, enabled = !busy,
-                    label = { Text("补充摘要（选填）") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    note,
+                    { note = it.take(300) },
+                    enabled = !busy,
+                    label = { Text("补充摘要（选填）") },
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Text("另一条分支将归档，可从合流记录查看原文。", style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -115,9 +134,15 @@ internal fun BranchJoinDialog(
                         val main = if (keepCurrent) current else target
                         val side = if (keepCurrent) target else current
                         onMerge(main.id, side.id, note)
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { error = e.message ?: "合并失败" }
-                    finally { busy = false }
+                    } catch (
+                        e: CancellationException
+                    ) {
+                        throw e
+                    } catch (e: Exception) {
+                        error = e.message ?: "合并失败"
+                    } finally {
+                        busy = false
+                    }
                 }
             }) { Text("确认合并") }
         },

@@ -44,6 +44,9 @@ class FavoriteVM(
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val searchableNodes = favoriteRepository.searchableNodes()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyMap())
+
     suspend fun removeFavorite(refKey: String) {
         favoriteRepository.deleteByRefKey(refKey)
     }

@@ -68,9 +68,11 @@ import me.rerere.rikkahub.data.db.dao.SourceUsage
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
 import me.rerere.rikkahub.ui.components.nav.BackButton
-import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.components.nav.SingleTitleBar
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
@@ -113,7 +115,7 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeFlexibleTopAppBar(
+            SingleTitleBar(
                 title = { Text(stringResource(R.string.stats_page_title)) },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
@@ -132,14 +134,14 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                 CircularProgressIndicator()
             }
         } else {
-            LazyColumn(
+            FadingColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = padding + PaddingValues(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
                     HeatmapCard(
-                        requestsPerDay = stats.requestsPerDay,
+                        messagesPerDay = stats.messagesPerDay,
                         modifier = Modifier.padding(horizontal = 8.dp),
                     )
                 }
@@ -172,7 +174,8 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                             RankingCard(
                                 title = stringResource(R.string.stats_page_by_model),
                                 items = usage.models.map { model ->
-                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to model.totalTokens
+                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to
+                                        model.totalTokens
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
@@ -199,7 +202,6 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
         }
     }
 }
-
 
 @Composable
 private fun RuntimeTaskCostCard(
@@ -247,11 +249,14 @@ private fun RuntimeTaskCostCard(
 }
 
 private fun runtimeCostLabel(micros: Long): String =
-    if (micros <= 0L) "\$0"
-    else "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
+    if (micros <= 0L) {
+        "\$0"
+    } else {
+        "\$" + String.format(Locale.US, "%.6f", micros / 1_000_000.0).trimEnd('0').trimEnd('.')
+    }
 
 @Composable
-private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
+private fun HeatmapCard(messagesPerDay: Map<LocalDate, Int>, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CustomColors.cardColorsOnSurfaceContainer,
@@ -262,7 +267,7 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
         ) {
             Text(stringResource(R.string.stats_page_heatmap_title), style = MaterialTheme.typography.titleMedium)
 
-            ChatHeatmap(requestsPerDay = requestsPerDay)
+            ChatHeatmap(messagesPerDay = messagesPerDay)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -290,14 +295,14 @@ private fun HeatmapCard(requestsPerDay: Map<LocalDate, Int>, modifier: Modifier 
 }
 
 @Composable
-private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
+private fun ChatHeatmap(messagesPerDay: Map<LocalDate, Int>) {
     val today = LocalDate.now()
     val startSunday = today
         .with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
         .minusWeeks(52)
 
     val numWeeks = 53
-    val activeCounts = requestsPerDay.values.filter { it > 0 }.sorted()
+    val activeCounts = messagesPerDay.values.filter { it > 0 }.sorted()
     val q1 = activeCounts.getOrElse((activeCounts.size * 0.25).toInt()) { 1 }
     val q2 = activeCounts.getOrElse((activeCounts.size * 0.50).toInt()) { 2 }
     val q3 = activeCounts.getOrElse((activeCounts.size * 0.75).toInt()) { 3 }
@@ -388,7 +393,7 @@ private fun ChatHeatmap(requestsPerDay: Map<LocalDate, Int>) {
                         for (dow in 0..6) {
                             val date = startSunday.plusDays((weekIdx * 7 + dow).toLong())
                             val isFuture = date.isAfter(today)
-                            val count = if (isFuture) 0 else (requestsPerDay[date] ?: 0)
+                            val count = if (isFuture) 0 else (messagesPerDay[date] ?: 0)
                             val alpha = when {
                                 isFuture -> -1f
                                 count == 0 -> 0f
@@ -633,7 +638,12 @@ private fun UsageColumnChart(
     }
     val xFormatter = remember(byMonth) { DateTimeFormatter.ofPattern(if (byMonth) "yyyy-MM" else "M/d") }
     val xLabels = remember(points, labelStyle) {
-        val indexes = if (points.size >= 3) listOf(0, points.lastIndex / 2, points.lastIndex) else points.indices.toList()
+        val indexes = if (points.size >=
+            3) {
+            listOf(0, points.lastIndex / 2, points.lastIndex)
+        } else {
+            points.indices.toList()
+        }
         indexes.map { it to textMeasurer.measure(points[it].date.format(xFormatter), labelStyle) }
     }
     val axisWidth = (yLabels.maxOfOrNull { it.size.width } ?: 0).toFloat()
@@ -805,6 +815,7 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.TRANSLATION -> R.string.stats_page_source_translation
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
+            UsageSource.BACKGROUND -> R.string.infoos_settings_autonomous_activity
         }
     )
 }

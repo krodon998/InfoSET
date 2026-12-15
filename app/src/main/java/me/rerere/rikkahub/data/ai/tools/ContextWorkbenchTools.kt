@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.rikkahub.data.ai.importCustomSlots
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -21,6 +25,7 @@ import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.ai.ContextSlotManager
 import me.rerere.rikkahub.data.ai.ContextSlotRole
 import me.rerere.rikkahub.data.ai.ContextSlotScope
+import me.rerere.rikkahub.data.ai.removeEditableSlot
 import me.rerere.rikkahub.data.ai.changed
 import me.rerere.rikkahub.data.ai.rollbackLast
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -37,6 +42,7 @@ fun buildContextWorkbenchTools(
     assistant: Assistant,
     settingsStore: SettingsStore,
     home: DaddyHomeRepository,
+    lastCompiled: suspend () -> List<me.rerere.ai.ui.ContextBlockSnapshot> = { emptyList() },
 ): List<Tool> = listOf(
     Tool(
         name = ContextWorkbenchToolNames.MANAGE,
@@ -45,15 +51,21 @@ fun buildContextWorkbenchTools(
             visible to the next request, and can be rolled back. Locked system slots cannot be
             disabled, moved, deleted, or overwritten. Use list before editing.
         """.trimIndent().replace("\n", " "),
+        needsApproval = { it.jsonObject.text("action") in setOf("delete", "export_slots", "import_slots") },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("list", "update", "create", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("action", enumSchema("list", "export_slots", "import_slots", "inspect_compiled", "update", "create", "delete", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("slot_ids", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","string") }) })
+                    put("slots", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","object") }) })
+                    put("version", integerSchema("Expected current configuration version for import."))
                     put("slot_id", stringSchema("Slot id for update."))
                     put("name", stringSchema("Slot or preset name."))
                     put("content", stringSchema("Editable prompt body."))
                     put("enabled", booleanSchema("Enable or disable an editable slot."))
                     put("order", integerSchema("Actual Context Composer order."))
+                    put("drop_priority", integerSchema("Drop priority when fitting the request budget."))
+                    put("token_budget", integerSchema("Layer budget; 0 clears this limit."))
                     put("max_tokens", integerSchema("Per-slot token limit. Use 0 to clear the limit."))
                     put("insertion_point", enumSchema(*ContextInsertionPoint.entries.map { it.name }.toTypedArray()))
                     put("role", enumSchema(*ContextSlotRole.entries.map { it.name }.toTypedArray()))
@@ -71,7 +83,7 @@ fun buildContextWorkbenchTools(
         execute = { args ->
             val obj = args.jsonObject
             val action = obj.text("action") ?: error("action is required")
-            if (action != "list") {
+            if (action !in setOf("list", "inspect_compiled", "export_slots")) {
                 check(home.hasCapability(DaddyCapability.CONTEXT_TUNE)) { "Context tuning capability is not granted" }
                 check(home.hasCapability(DaddyCapability.SETTINGS_WRITE)) { "Settings write capability is not granted" }
             }
@@ -98,6 +110,54 @@ fun buildContextWorkbenchTools(
                     }.asToolResult()
                 }
 
+                "export_slots" -> {
+                    home.requireCapability(DaddyCapability.CONTEXT_TUNE)
+                    val current = settingsStore.awaitLoaded().contextConfiguration
+                    val ids = obj.getValue("slot_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
+                    val slots = current.slots.filter { it.id in ids && it.editable && !it.locked &&
+                        it.sourceType == me.rerere.rikkahub.data.ai.ContextSlotSourceType.CUSTOM_PROMPT }
+                    require(ids.isNotEmpty() && slots.size == ids.size)
+                    buildJsonObject {
+                        put("version", current.version)
+                        put("slots", JsonArray(slots.map { Json.encodeToJsonElement(ContextSlot.serializer(), it) }))
+                    }.asToolResult()
+                }
+                "import_slots" -> {
+                    val slots = obj.getValue("slots").jsonArray.map { Json.decodeFromJsonElement(ContextSlot.serializer(), it) }
+                    val version = requireNotNull(obj.integer("version"))
+                    settingsStore.update { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
+                        slots, version, assistant.name.ifBlank { "Aire" })) }
+                    ok("imported")
+                }
+                "inspect_compiled" -> {
+                    home.requireCapability(DaddyCapability.CONTEXT_TUNE)
+                    val blocks = lastCompiled()
+                    buildJsonObject {
+                        put("status", if (blocks.isEmpty()) "no_recorded_request" else "recorded_request")
+                        put("layers", buildJsonArray { for (block in blocks) add(buildJsonObject {
+                            put("kind", block.kind)
+                            put("estimated_tokens", block.estimatedTokens)
+                            put("selected", buildJsonArray { for (item in block.items) add(buildJsonObject {
+                                put("slot", item.slotId); put("source", item.provenance.sourceType)
+                                put("tokens", item.estimatedTokens); put("role", item.mappedRole)
+                            }) })
+                            put("dropped", buildJsonArray { for (item in block.droppedCandidates) add(buildJsonObject {
+                                put("source", item.provenance.sourceType); put("reason", item.reason); put("tokens", item.estimatedTokens)
+                            }) })
+                        }) })
+                    }.asToolResult()
+                }
+                "delete" -> {
+                    val id = obj.text("slot_id") ?: error("slot_id is required")
+                    settingsStore.update { settings ->
+                        settings.copy(contextConfiguration = settings.contextConfiguration.changed(
+                            actor = assistant.name.ifBlank { "Aire" },
+                            reason = obj.text("reason") ?: "删除自定义插槽",
+                            source = "aire_context_workbench",
+                        ) { it.removeEditableSlot(id) })
+                    }
+                    ok("deleted", id)
+                }
                 "update" -> {
                     val id = obj.text("slot_id") ?: error("slot_id is required")
                     settingsStore.update { settings ->
@@ -112,6 +172,8 @@ fun buildContextWorkbenchTools(
                             content = obj.textPreserveBlank("content") ?: original.content,
                             enabled = obj.boolean("enabled") ?: original.enabled,
                             order = obj.integer("order") ?: original.order,
+                            dropPriority = obj.integer("drop_priority") ?: original.dropPriority,
+                            tokenBudget = if ("token_budget" in obj) obj.integer("token_budget")?.takeIf { it > 0 } else original.tokenBudget,
                             maxTokens = obj.integer("max_tokens")?.takeIf { it > 0 } ?: if (obj.containsKey("max_tokens")) null else original.maxTokens,
                             insertionPoint = obj.enumOrNull<ContextInsertionPoint>("insertion_point") ?: original.insertionPoint,
                             role = obj.enumOrNull<ContextSlotRole>("role") ?: original.role,
@@ -141,6 +203,8 @@ fun buildContextWorkbenchTools(
                         val slot = ContextSlot(
                             name = name.take(120),
                             content = content,
+                            dropPriority = obj.integer("drop_priority") ?: 500,
+                            tokenBudget = obj.integer("token_budget")?.takeIf { it > 0 },
                             order = obj.integer("order") ?: ((current.slots.maxOfOrNull(ContextSlot::order) ?: 100) + 10),
                             maxTokens = obj.integer("max_tokens")?.takeIf { it > 0 },
                             insertionPoint = obj.enumOrNull<ContextInsertionPoint>("insertion_point") ?: ContextInsertionPoint.SYSTEM_END,
@@ -236,6 +300,8 @@ private fun ContextSlot.toToolJson() = buildJsonObject {
     put("editable", editable)
     put("source_type", sourceType.name)
     put("order", order)
+    put("drop_priority", dropPriority)
+    tokenBudget?.let { put("token_budget", it) }
     put("role", role.name)
     put("insertion_point", insertionPoint.name)
     put("estimated_tokens", if (content.isBlank()) 0 else (content.length + 3) / 4)

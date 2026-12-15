@@ -1,6 +1,5 @@
 package me.rerere.rikkahub.ui.pages.setting
 
-import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -35,7 +34,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -47,7 +45,6 @@ import androidx.compose.material3.FloatingToolbarDefaults.floatingToolbarVertica
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -79,16 +76,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import me.rerere.ui.toast.ToastType
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.supportedReasoningLevels
-import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.ModelType
@@ -96,6 +89,7 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.filterByKeywords
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.ai.provider.supportsQuota
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.UIMessage
@@ -114,12 +108,14 @@ import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.account.preserveCredential
+import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelAbilityTag
 import me.rerere.rikkahub.ui.components.ai.ModelModalityTag
 import me.rerere.rikkahub.ui.components.ai.ModelSelector
 import me.rerere.rikkahub.ui.components.ai.ModelTypeTag
 import me.rerere.rikkahub.ui.components.ai.ProviderQuotaText
+import me.rerere.rikkahub.ui.components.ai.reasoningLabel
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -130,6 +126,7 @@ import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
+import me.rerere.rikkahub.ui.components.ui.RouteProgressLine
 import me.rerere.rikkahub.ui.components.ui.ShareSheet
 import me.rerere.rikkahub.ui.components.ui.SiliconFlowPowerByIcon
 import me.rerere.rikkahub.ui.components.ui.Tag
@@ -145,16 +142,20 @@ import me.rerere.rikkahub.ui.pages.assistant.detail.CustomHeaders
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConfigure
 import me.rerere.rikkahub.ui.pages.setting.components.ProviderConnectionTestDialog
 import me.rerere.rikkahub.ui.pages.setting.components.SettingProviderQuotaQuery
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.extendColors
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.components.RikkaConfirmDialog
+import me.rerere.ui.toast.ToastType
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
+import kotlin.uuid.Uuid
 
 private enum class ProviderDetailTab(
     override val icon: ImageVector,
@@ -341,7 +342,9 @@ private fun SettingProviderConfigPage(
                     // 额度按已保存的配置查，没开就不留这一行
                     supportingContent = if (provider.supportsQuota) {
                         { ProviderQuotaText(providerSetting = provider) }
-                    } else null,
+                    } else {
+                        null
+                    },
                     onEdit = { internalProvider = apiKeyProvider.withQuotaQuery(it) }
                 )
             }
@@ -420,7 +423,7 @@ private fun SettingProviderConfigPage(
 
     // Delete confirmation dialog
     if (showDeleteDialog) {
-        AlertDialog(
+        SoftwareAlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = {
                 Text(stringResource(R.string.confirm_delete))
@@ -486,6 +489,7 @@ private fun ModelList(
     onUpdateProvider: (ProviderSetting) -> Unit
 ) {
     val providerManager = koinInject<ProviderManager>()
+    val diagnosticCenter = koinInject<AppDiagnosticCenter>()
     // 增删、排序已添加的模型不影响远端列表，去掉 models 再作为 key，避免每次编辑都重新请求
     val listKey = remember(providerSetting) { providerSetting.copyProvider(models = emptyList()) }
     var refreshCount by remember { mutableIntStateOf(0) }
@@ -500,6 +504,7 @@ private fun ModelList(
             throw e
         } catch (e: Exception) {
             e.printStackTrace()
+            diagnosticCenter.report(e, title = "Provider 模型列表读取失败")
             // 失败时保留上次拿到的列表
             value.copy(loading = false, error = e)
         }
@@ -509,8 +514,12 @@ private fun ModelList(
             val catalog = remoteModels.models.associateBy { it.modelId }
             val updated = providerSetting.models.map { saved ->
                 val remote = catalog[saved.modelId]
-                if (remote == null || remote.reasoningLevels.isEmpty() || saved.reasoningLevels.isNotEmpty()) saved
-                else saved.copy(reasoningLevels = remote.reasoningLevels, abilities = (saved.abilities + ModelAbility.REASONING).distinct())
+                if (remote == null || remote.reasoningLevels.isEmpty() || saved.reasoningLevels.isNotEmpty()) {
+                    saved
+                } else {
+                    saved.copy(reasoningLevels = remote.reasoningLevels, abilities = (saved.abilities +
+                        ModelAbility.REASONING).distinct())
+                }
             }
             if (updated != providerSetting.models) onUpdateProvider(providerSetting.copyProvider(models = updated))
         }
@@ -653,7 +662,13 @@ private fun ModelSettingsForm(
                             onValueChange = {
                                 onModelChange(model.copy(displayName = it))
                             },
-                            label = { Text(stringResource(if (isEdit) R.string.setting_provider_page_model_name else R.string.setting_provider_page_model_display_name)) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (isEdit) R.string.setting_provider_page_model_name else R.string.setting_provider_page_model_display_name
+                                    )
+                                )
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             placeholder = {
                                 if (!isEdit) {
@@ -693,7 +708,10 @@ private fun ModelSettingsForm(
                                 Text("模型支持的思考档位")
                                 val levels = model.supportedReasoningLevels()
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    me.rerere.ai.core.ReasoningLevel.entries.filterNot { it == me.rerere.ai.core.ReasoningLevel.OFF }.forEach { level ->
+                                    me.rerere.ai.core.ReasoningLevel.entries.filterNot {
+                                        it ==
+                                            me.rerere.ai.core.ReasoningLevel.OFF
+                                    }.forEach { level ->
                                         androidx.compose.material3.FilterChip(selected = level in levels, onClick = {
                                             val next = if (level in levels) levels - level else levels + level
                                             onModelChange(model.copy(reasoningLevels = next))
@@ -882,7 +900,9 @@ private fun AddModelButton(
                             model.copy(
                                 inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(model.modelId),
                                 outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(model.modelId),
-                                abilities = (ModelRegistry.MODEL_ABILITIES.getData(model.modelId) + model.abilities).distinct()
+                                abilities = (ModelRegistry.MODEL_ABILITIES.getData(
+                                    model.modelId
+                                ) + model.abilities).distinct()
                             )
                         }
                     )
@@ -925,7 +945,11 @@ private fun AddModelButton(
 
     if (dialogState.isEditing) {
         dialogState.currentState?.let { modelState ->
-            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+            val sheetState =
+                rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+                )
             ModalBottomSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
@@ -1012,7 +1036,10 @@ private fun ModelPicker(
     if (showModal) {
         ModalBottomSheet(
             onDismissRequest = { showModal = false },
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+            ),
         ) {
             var filterText by remember { mutableStateOf("") }
             val filteredModels = remoteModels.models.filterByKeywords(filterText)
@@ -1059,10 +1086,14 @@ private fun ModelPicker(
                         },
                     ) {
                         Text(
-                            if (unselectedCount > 0) stringResource(
-                                R.string.setting_provider_page_select_all,
-                                unselectedCount
-                            ) else stringResource(R.string.setting_provider_page_deselect_models)
+                            if (unselectedCount > 0) {
+                                stringResource(
+                                    R.string.setting_provider_page_select_all,
+                                    unselectedCount
+                                )
+                            } else {
+                                stringResource(R.string.setting_provider_page_deselect_models)
+                            }
                         )
                     }
                 }
@@ -1136,8 +1167,12 @@ private fun ModelPicker(
                                     ) {
                                         val modelMeta = remember(it) {
                                             it.copy(
-                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(it.modelId),
-                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(it.modelId),
+                                                inputModalities = ModelRegistry.MODEL_INPUT_MODALITIES.getData(
+                                                    it.modelId
+                                                ),
+                                                outputModalities = ModelRegistry.MODEL_OUTPUT_MODALITIES.getData(
+                                                    it.modelId
+                                                ),
                                                 abilities = ModelRegistry.MODEL_ABILITIES.getData(it.modelId),
                                             )
                                         }
@@ -1157,8 +1192,10 @@ private fun ModelPicker(
                                             onModelSelected(it)
                                         } else {
                                             // 从selectedModels中计算出要删除的model，因为删除需要id匹配，而不是ModelId
-                                            onModelDeselected(selectedModels.firstOrNull { model -> model.modelId == it.modelId }
-                                                ?: it)
+                                            onModelDeselected(
+                                                selectedModels.firstOrNull { model -> model.modelId == it.modelId }
+                                                    ?: it
+                                            )
                                         }
                                     }
                                 ) {
@@ -1378,10 +1415,13 @@ private fun ModelCard(
     val scope = rememberCoroutineScope()
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-
     if (dialogState.isEditing) {
         dialogState.currentState?.let { editingModel ->
-            val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
+            val sheetState =
+                rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+                )
             ModalBottomSheet(
                 onDismissRequest = {
                     dialogState.dismiss()
@@ -1500,7 +1540,7 @@ private fun ModelCard(
                         Tag(type = TagType.INFO) {
                             Text(
                                 model.providerOverwrite?.javaClass?.simpleName ?: model.providerOverwrite?.name
-                                ?: "ProviderOverwrite"
+                                    ?: "ProviderOverwrite"
                             )
                         }
                     }
@@ -1689,7 +1729,10 @@ private fun ProviderOverrideSettings(
                     showProviderConfig = false
                     editingProvider = null
                 },
-                sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
+                sheetState = rememberBottomSheetState(
+                    initialValue = SheetValue.Hidden,
+                    enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+                ),
                 // 和服务商详情页同一个底色，里面的分段表单才分得开
                 containerColor = CustomColors.topBarColors.containerColor,
             ) {
@@ -1734,7 +1777,9 @@ private fun ProviderOverrideSettings(
                         }
                         Button(
                             onClick = {
-                                onUpdateProviderOverride(internalProvider.copyProvider(name = internalProvider.name.trim()))
+                                onUpdateProviderOverride(
+                                    internalProvider.copyProvider(name = internalProvider.name.trim())
+                                )
                                 showProviderConfig = false
                                 editingProvider = null
                             },

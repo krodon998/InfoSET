@@ -2,9 +2,7 @@ package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +19,7 @@ import me.rerere.rikkahub.data.datastore.InfoOsNotificationPreference
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.MomentNotificationRow
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
@@ -79,7 +78,7 @@ internal fun MomentNotificationCenter(
         }
     }
 
-    AlertDialog(
+    SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = { open = false },
         title = { IText("此刻通知", Infoset.type.title) },
@@ -110,7 +109,7 @@ internal fun MomentNotificationCenter(
                 } else if (visible.isEmpty()) {
                     IText("还没有此刻通知。", Infoset.type.bodySmall)
                 } else {
-                    LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    FadingColumn(Modifier.heightIn(max = 360.dp)) {
                         items(visible, key = { it.id }) { row ->
                             QuietAction(
                                 row.notificationLabel(),

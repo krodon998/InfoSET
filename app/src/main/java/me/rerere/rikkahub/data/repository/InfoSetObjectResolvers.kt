@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.repository
 
 import me.rerere.rikkahub.data.db.dao.DynamicPostDAO
 import me.rerere.rikkahub.data.db.dao.MailboxLetterDAO
+import me.rerere.rikkahub.data.db.dao.ReadingDAO
+import me.rerere.rikkahub.data.db.dao.SourceMigrationDAO
 import me.rerere.rikkahub.data.db.entity.DynamicPostStatuses
 
 object InfoSetObjectTypes {
@@ -11,6 +13,10 @@ object InfoSetObjectTypes {
     const val NOW_POST = "post"
     const val MAILBOX_APP = "infoset.mailbox"
     const val MAILBOX_LETTER = "letter"
+    const val SOURCE_APP = "infoset.source"
+    const val SOURCE_DOCUMENT = "document"
+    const val READING_APP = "infoset.reading"
+    const val READING_ITEM = "item"
 }
 
 class DynamicPostObjectResolver(
@@ -76,5 +82,57 @@ class TaskObjectResolver(private val dao: me.rerere.rikkahub.data.db.dao.TaskDAO
             else -> ObjectResolution(ref, ObjectAvailability.AVAILABLE, task.title,
                 if (task.completedAt == null) "未完成" else "已完成")
         }
+    }
+}
+
+
+class SourceDocumentObjectResolver(
+    private val dao: SourceMigrationDAO,
+) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.SOURCE_APP
+    override val objectType = InfoSetObjectTypes.SOURCE_DOCUMENT
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val row = dao.getObject(ref.objectId) ?: return null
+        if (row.documentVersion <= 0) {
+            return ObjectResolution(
+                ref = ref,
+                availability = ObjectAvailability.UNRESTORED,
+                title = row.currentPath.substringAfterLast('/'),
+                summary = "来源已登记，尚未迁入",
+                updatedAt = row.updatedAt,
+            )
+        }
+        return ObjectResolution(
+            ref = ref,
+            availability = ObjectAvailability.AVAILABLE,
+            title = row.currentPath.substringAfterLast('/'),
+            summary = "已迁入 v" + row.documentVersion + " · 来源状态 " + row.state,
+            updatedAt = row.updatedAt,
+        )
+    }
+}
+
+
+class ReadingItemObjectResolver(
+    private val dao: ReadingDAO,
+) : ObjectSourceResolver {
+    override val sourceAppId = InfoSetObjectTypes.READING_APP
+    override val objectType = InfoSetObjectTypes.READING_ITEM
+
+    override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
+        val item = dao.getItem(ref.objectId) ?: return null
+        return ObjectResolution(
+            ref = ref,
+            availability = ObjectAvailability.AVAILABLE,
+            title = item.title,
+            summary = buildString {
+                item.author?.let { append(it); append(" · ") }
+                append(item.sourceKind.uppercase())
+                append(" · v")
+                append(item.documentVersion)
+            },
+            updatedAt = item.updatedAt,
+        )
     }
 }

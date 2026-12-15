@@ -38,6 +38,15 @@ class ProviderFixture(BaseHTTPRequestHandler):
             return self.send_json({"id": "vivo_mode", "model": model,
                                    "choices": [{"index": 0, "message": answer, "finish_reason": "stop"}]})
         if self.path == "/v1/responses" and model == "gpt-fixture":
+            serialized = json.dumps(payload, ensure_ascii=False)
+            reasoning_items = [
+                item for item in payload.get("input", [])
+                if isinstance(item, dict) and item.get("type") == "reasoning"
+            ]
+            if ("DEVICE-PLAINTEXT-REASONING-MUST-NOT-REPLAY" in serialized
+                    or any(item.get("content") for item in reasoning_items)):
+                return self.send_json({"error": "historical plaintext reasoning leaked into Responses input"}, 422)
+            print("Responses payload omitted historical plaintext reasoning")
             prefix = payload.get("instructions", "")
         elif self.path == "/v1/chat/completions" and model == "deepseek-fixture":
             messages = payload["messages"]

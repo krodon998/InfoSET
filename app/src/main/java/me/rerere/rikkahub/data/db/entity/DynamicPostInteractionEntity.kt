@@ -19,6 +19,7 @@ object DynamicPostInteractionTypes {
  * Reaction/Favorite 保存当前状态；Comment/Reply 发出后正文固定，删除时只清正文并留下
  * deletedAt tombstone，保证后代回复仍有稳定 parentInteractionId。
  */
+@kotlinx.serialization.Serializable
 @Entity(
     tableName = "dynamic_post_interaction",
     foreignKeys = [

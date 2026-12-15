@@ -61,12 +61,18 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
     withTransform({ scale(1f, .18f, shadowAt) }) {
         drawCircle(
             Brush.radialGradient(listOf(Color(0xFF0A1440).copy(alpha = if (night) .55f else .22f), Color.Transparent), shadowAt, w * .56f),
-            w * .56f, shadowAt,
+            w * .56f,
+            shadowAt,
         )
     }
     // flap behind (open)
     if (flapBack) {
-        val p = Path().apply { moveTo(l, t); lineTo(area.center.x, apexY); lineTo(r, t); close() }
+        val p = Path().apply {
+            moveTo(l, t)
+            lineTo(area.center.x, apexY)
+            lineTo(r, t)
+            close()
+        }
         drawPath(p, Brush.verticalGradient(listOf(pocketShade, body), apexY, t))
         drawPath(p, edge, style = Stroke(.75.dp.toPx()))
     }
@@ -90,15 +96,35 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
     }
     // front pocket: two side folds and the bottom fold
     val pocket = Path().apply {
-        moveTo(l, t + radius); lineTo(area.center.x, t + h * .58f); lineTo(r, t + radius)
-        lineTo(r, b - radius); quadraticTo(r, b, r - radius, b); lineTo(l + radius, b); quadraticTo(l, b, l, b - radius); close()
+        moveTo(l, t + radius)
+        lineTo(area.center.x, t + h * .58f)
+        lineTo(r, t + radius)
+        lineTo(r, b - radius)
+        quadraticTo(r, b, r - radius, b)
+        lineTo(l + radius, b)
+        quadraticTo(l, b, l, b - radius)
+        close()
     }
     drawPath(pocket, body)
     // fold shading: light from upper left
-    drawPath(Path().apply { moveTo(l, b); lineTo(area.center.x, t + h * .58f); lineTo(r, b); close() },
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (night) .03f else .55f), Color.Transparent), t + h * .5f, b))
-    drawPath(Path().apply { moveTo(r, t + radius); lineTo(area.center.x, t + h * .58f); lineTo(r, b); close() },
-        Color(0xFF0A1440).copy(alpha = if (night) .18f else .045f))
+    drawPath(
+        Path().apply {
+            moveTo(l, b)
+            lineTo(area.center.x, t + h * .58f)
+            lineTo(r, b)
+            close()
+        },
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = if (night) .03f else .55f), Color.Transparent), t + h * .5f, b)
+    )
+    drawPath(
+        Path().apply {
+            moveTo(r, t + radius)
+            lineTo(area.center.x, t + h * .58f)
+            lineTo(r, b)
+            close()
+        },
+        Color(0xFF0A1440).copy(alpha = if (night) .18f else .045f)
+    )
     drawLine(edge, Offset(l + 2f, b - 2f), Offset(area.center.x, t + h * .58f), .75.dp.toPx())
     drawLine(edge, Offset(r - 2f, b - 2f), Offset(area.center.x, t + h * .58f), .75.dp.toPx())
     if (look.printed) {
@@ -110,7 +136,12 @@ fun DrawScope.envelope(area: Rect, look: EnvelopeLook, palette: InfosetPalette, 
     drawRoundRect(edge, Offset(l, t), Size(w, h), androidx.compose.ui.geometry.CornerRadius(radius), style = Stroke(.75.dp.toPx()))
     // flap in front (closed or opening)
     if (!flapBack) {
-        val p = Path().apply { moveTo(l, t); lineTo(area.center.x, apexY); lineTo(r, t); close() }
+        val p = Path().apply {
+            moveTo(l, t)
+            lineTo(area.center.x, apexY)
+            lineTo(r, t)
+            close()
+        }
         val lit = 1f - f * 1.6f
         drawPath(p, Brush.verticalGradient(listOf(body, if (night) Color(0xFF1B2440) else Color(0xFFEFEDE6)), t, apexY))
         drawPath(p, Color(0xFF0A1440).copy(alpha = (1f - lit).coerceIn(0f, 1f) * .12f))
@@ -131,6 +162,7 @@ fun DrawScope.waxSeal(c: Offset, r: Float, look: EnvelopeLook, palette: InfosetP
     val scale = 1f + .08f * charge
     val jitter = if (charge > 0f) sin(charge * 47f) * 4f * charge else 0f
     val crack = look.crack
+    if (look.tone == SealTone.Ready) sealCorona(c, r, charge, crack)
     val shards = if (crack <= 0f) 1 else 4
     for (k in 0 until shards) {
         val a0 = if (shards == 1) 0f else k * PI.toFloat() / 2f + .4f
@@ -153,11 +185,18 @@ fun DrawScope.waxSeal(c: Offset, r: Float, look: EnvelopeLook, palette: InfosetP
                 if (i == 0) rim.moveTo(x, y) else rim.lineTo(x, y)
             }
             rim.close()
-            val wedge = if (shards == 1) null else Path().apply {
-                moveTo(c.x, c.y)
-                val s = a0 - .02f
-                for (i in 0..12) { val a = s + i / 12f * (PI.toFloat() / 2f + .04f); lineTo(c.x + cos(a) * r * 1.3f, c.y + sin(a) * r * 1.3f) }
-                close()
+            val wedge = if (shards == 1) {
+                null
+            } else {
+                Path().apply {
+                    moveTo(c.x, c.y)
+                    val s = a0 - .02f
+                    for (i in 0..12) {
+                        val a = s + i / 12f * (PI.toFloat() / 2f + .04f)
+                        lineTo(c.x + cos(a) * r * 1.3f, c.y + sin(a) * r * 1.3f)
+                    }
+                    close()
+                }
             }
             val draw: DrawScope.() -> Unit = {
                 drawPath(rim, Brush.radialGradient(listOf(high, mid, deep), c - Offset(r * .35f, r * .4f), r * 1.6f), alpha = alpha)
@@ -165,7 +204,13 @@ fun DrawScope.waxSeal(c: Offset, r: Float, look: EnvelopeLook, palette: InfosetP
                 drawCircle(high.copy(alpha = .45f * alpha), r * .68f, c + Offset(-.6f, -.6f), style = Stroke(.6.dp.toPx()))
                 if (glyph) {
                     val g = r * .32f
-                    val diamond = Path().apply { moveTo(c.x, c.y - g); lineTo(c.x + g, c.y); lineTo(c.x, c.y + g); lineTo(c.x - g, c.y); close() }
+                    val diamond = Path().apply {
+                        moveTo(c.x, c.y - g)
+                        lineTo(c.x + g, c.y)
+                        lineTo(c.x, c.y + g)
+                        lineTo(c.x - g, c.y)
+                        close()
+                    }
                     drawPath(diamond, deep.copy(alpha = .7f * alpha), style = Stroke(1.2.dp.toPx()))
                     drawCircle(deep.copy(alpha = .7f * alpha), g * .28f, c)
                 }

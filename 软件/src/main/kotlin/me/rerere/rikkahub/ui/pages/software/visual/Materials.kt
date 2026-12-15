@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -20,8 +21,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.PointMode
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawOutline
@@ -46,7 +47,10 @@ fun grainTile(): ImageBitmap {
     val bitmap = ImageBitmap(size, size)
     val canvas = Canvas(bitmap)
     val rnd = Random(0x1F5E7)
-    val paint = Paint().apply { strokeCap = StrokeCap.Square; strokeWidth = 1f }
+    val paint = Paint().apply {
+        strokeCap = StrokeCap.Square
+        strokeWidth = 1f
+    }
     for (pass in 0 until 3) {
         val points = List(2600) { Offset(rnd.nextInt(size) + .5f, rnd.nextInt(size) + .5f) }
         paint.color = if (pass == 2) Color.White.copy(alpha = .55f) else Color.Black.copy(alpha = .38f + pass * .2f)
@@ -74,7 +78,12 @@ fun Modifier.hairlineGlass(
     tint: Float = if (palette.night) .10f else .55f,
     elevation: Dp = 10.dp,
 ): Modifier = this
-    .shadow(elevation, shape, ambientColor = Color(0xFF12225A).copy(alpha = .22f), spotColor = Color(0xFF12225A).copy(alpha = .30f))
+    .shadow(
+        elevation,
+        shape,
+        ambientColor = Color(0xFF12225A).copy(alpha = .22f),
+        spotColor = Color(0xFF12225A).copy(alpha = .30f)
+    )
     .background(
         Brush.verticalGradient(
             listOf(
@@ -95,24 +104,53 @@ fun Modifier.hairlineGlass(
         ),
         shape,
     )
-    .drawBehind {
-        // inset top highlight
-        val inset = 1.dp.toPx()
-        drawLine(
-            Brush.horizontalGradient(
-                listOf(Color.Transparent, Color.White.copy(alpha = if (palette.night) .25f else .8f), Color.Transparent),
-                startX = size.width * .08f,
-                endX = size.width * .92f,
-            ),
-            Offset(size.width * .08f, inset),
-            Offset(size.width * .92f, inset),
-            strokeWidth = .8.dp.toPx(),
+    .drawWithCache {
+        val silhouette = shape.createOutline(size, layoutDirection, this)
+        val reflection = Brush.linearGradient(
+            0f to Color(0xFFFFB98F),
+            .11f to Color.White,
+            .26f to Color(0xFF83DEFF),
+            .39f to Color.Transparent,
+            .64f to Color.Transparent,
+            .76f to Color(0xFF9C9AFF),
+            .90f to Color.White,
+            1f to Color(0xFF80ADFF),
         )
+        val glint = Stroke(2.3.dp.toPx())
+        val hair = Stroke(.64.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            // Clip to the real outline, including elliptical and non-circular surfaces.
+            drawOutline(silhouette, reflection, alpha = if (palette.night) .38f else .46f, style = glint)
+            drawOutline(silhouette, reflection, alpha = .81f, style = hair)
+        }
     }
+
+/** Opposed reflections sit just inside the rim, never over the caret or type. */
+internal fun DrawScope.lensHighlights(at: Float, intensity: Float) {
+    val width = minOf(58.dp.toPx(), size.width * .48f)
+    val height = minOf(2.6.dp.toPx(), size.height * .06f)
+    if (width <= 0f || height <= 0f) return
+    val x = at.coerceIn(size.width * .28f, size.width * .72f)
+    val inset = 1.35.dp.toPx()
+    val alpha = intensity.coerceIn(0f, 1f)
+    drawOval(Color.White, Offset(x - width * .5f, inset), Size(width, height), alpha)
+    drawOval(
+        Color.White,
+        Offset(size.width - x - width * .39f, size.height - height - inset),
+        Size(width * .78f, height),
+        alpha * .82f,
+    )
+}
 
 /** Thick sheet: must hide the text behind it. Opaque, with a hairline rim and a long soft shadow. */
 fun Modifier.thickSheet(shape: Shape, palette: InfosetPalette, elevation: Dp = 18.dp): Modifier = this
-    .shadow(elevation, shape, ambientColor = Color(0xFF12225A).copy(alpha = .18f), spotColor = Color(0xFF12225A).copy(alpha = .26f))
+    .shadow(
+        elevation,
+        shape,
+        ambientColor = Color(0xFF12225A).copy(alpha = .18f),
+        spotColor = Color(0xFF12225A).copy(alpha = .26f)
+    )
     .background(palette.sheet, shape)
     .border(.75.dp, palette.line, shape)
 
@@ -123,7 +161,10 @@ fun DrawScope.surveyCorners(rect: Rect, color: Color, arm: Float = 9.dp.toPx(), 
     val r = rect.right
     val b = rect.bottom
     for ((x, y, sx, sy) in listOf(
-        Quad(l, t, 1f, 1f), Quad(r, t, -1f, 1f), Quad(l, b, 1f, -1f), Quad(r, b, -1f, -1f),
+        Quad(l, t, 1f, 1f),
+        Quad(r, t, -1f, 1f),
+        Quad(l, b, 1f, -1f),
+        Quad(r, b, -1f, -1f),
     )) {
         drawLine(color, Offset(x, y), Offset(x + sx * arm, y), stroke)
         drawLine(color, Offset(x, y), Offset(x, y + sy * arm), stroke)
@@ -176,13 +217,17 @@ fun DrawScope.metalRule(from: Offset, to: Offset, palette: InfosetPalette, strok
 @Composable
 fun Modifier.focusRing(focused: Boolean, shape: Shape = RoundedCornerShape(12.dp)): Modifier {
     val palette = Infoset.palette
-    return if (!focused) this else this.drawWithContent {
-        drawContent()
-        val o = 2.dp.toPx()
-        val outline = shape.createOutline(Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
-        drawContext.transform.translate(-o, -o)
-        drawOutline(outline, palette.accent, style = Stroke(2.dp.toPx()))
-        drawContext.transform.translate(o, o)
+    return if (!focused) {
+        this
+    } else {
+        this.drawWithContent {
+            drawContent()
+            val o = 2.dp.toPx()
+            val outline = shape.createOutline(Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
+            drawContext.transform.translate(-o, -o)
+            drawOutline(outline, palette.accent, style = Stroke(2.dp.toPx()))
+            drawContext.transform.translate(o, o)
+        }
     }
 }
 

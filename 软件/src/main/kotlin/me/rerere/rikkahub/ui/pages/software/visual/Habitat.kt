@@ -1,32 +1,33 @@
 package me.rerere.rikkahub.ui.pages.software.visual
-
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -40,9 +41,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -50,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.sin
 
 /*
  * 栖所 · the atelier cutaway (Atlas §8.2). A two-storey house drawn as an architectural section;
@@ -61,6 +66,9 @@ import java.util.Locale
  *   保险箱 (the Private Vault, a dotted outline under the machine room, opened through the
  *           existing protected reader).
  */
+
+/** Only the shared chrome follows the floor. The workshop retains its own palette. */
+internal val LocalHabitatNight = compositionLocalOf<MutableState<Boolean>?> { null }
 
 data class TraceUi(val id: String, val title: String, val category: String, val at: Long, val running: Boolean)
 
@@ -78,6 +86,13 @@ data class HabitatObjectUi(
     val kind: String,
     val slot: Int,
     val layer: Int,
+    val description: String? = null,
+    val acquiredAt: Long = 0,
+    val aireNote: String? = null,
+    val favorite: Boolean = false,
+    val displayState: String = "DISPLAYED",
+    val containerKey: String = "DISPLAY_RACK",
+    val visible: Boolean = true,
     val sourceTitle: String? = null,
     val sourceStatus: String? = null,
     val sourceAppId: String? = null,
@@ -131,19 +146,51 @@ fun HabitatScreen(
     val depth by remember {
         derivedStateOf {
             val i = list.firstVisibleItemIndex
-            val f = list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info -> -info.offset.toFloat() / info.size.coerceAtLeast(1) } ?: 0f
+            val f =
+                list.layoutInfo.visibleItemsInfo.firstOrNull()?.let { info ->
+                    -info.offset.toFloat() /
+                        info.size.coerceAtLeast(1)
+                }
+                    ?: 0f
             clamp01((i + f - .6f) / 2.2f)
         }
     }
-    val ground = lerp(day.base, NightPalette.base, depth)
+    val chrome = LocalHabitatNight.current
+    // The restored list has no measured items for the first composition of a back transition.
+    val measured by remember(list) { derivedStateOf { list.layoutInfo.visibleItemsInfo.isNotEmpty() } }
+    // The bottom rail crosses the stairs a full viewport before the header changes floors.
+    val railOnDarkFloor by remember(list) {
+        derivedStateOf {
+            val layout = list.layoutInfo
+            val stairs = layout.visibleItemsInfo.firstOrNull { it.key == "stair2" }
+            val centre = layout.viewportEndOffset - layout.afterContentPadding / 2
+            when {
+                stairs != null -> centre >= stairs.offset + stairs.size * .42f
+                else -> layout.visibleItemsInfo.any { it.key == "machine" } || list.firstVisibleItemIndex > 4
+            }
+        }
+    }
+    val below = if (measured) railOnDarkFloor else chrome?.value == true
+    SideEffect { if (measured) chrome?.value = below }
+    val ground = if (!measured && below) NightPalette.base else lerp(day.base, NightPalette.base, depth)
     Box(Modifier.fillMaxSize().background(ground).paperGrain(.045f, depth > .5f)) {
-        LazyColumn(Modifier.fillMaxSize().testTag("software.habitat.floors"), state = list, contentPadding = PaddingValues(bottom = 40.dp + bottomInset)) {
+        FadingColumn(Modifier.fillMaxSize().testTag(
+            "software.habitat.floors"
+        ), state = list, fadeInset = statusInset, contentPadding = PaddingValues(bottom =
+            40.dp + bottomInset)) {
             item(key = "head") {
                 Column(Modifier.fillMaxWidth().padding(top = statusInset)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         if (onBack != null) RoundBack(onBack)
                         Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 IText("栖所", t.section, Modifier.semantics { heading() })
                                 IText("Atelier", t.script.copy(fontSize = t.script.fontSize * .72f))
                             }
@@ -153,14 +200,22 @@ fun HabitatScreen(
                             SurfaceSettingsButton("栖所设置", onOpenSettings)
                         }
                     }
-                    IText("向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。", t.bodySmall, Modifier.padding(horizontal = 22.dp, vertical = 6.dp))
+                    IText(
+                        "向下滑就是下楼：工作台上摊着 Aire 正在做的事，楼下是收藏和机房。",
+                        t.bodySmall,
+                        Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                    )
                 }
             }
             item(key = "atelier") { AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) }
             item(key = "stair1") { Stair(day, flip = false) }
             item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) }
             item(key = "stair2") {
-                Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base)))) { Stair(day, flip = true) }
+                Box(
+                    Modifier.fillMaxWidth().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, NightPalette.base))
+                    )
+                ) { Stair(day, flip = true) }
             }
             item(key = "machine") {
                 ObservationSurface {
@@ -196,7 +251,11 @@ fun DrawScope.hatch(area: Rect, color: Color, step: Float = 5.dp.toPx()) {
 private fun FloorLabel(no: String, name: String, en: String, modifier: Modifier = Modifier) {
     val p = Infoset.palette
     val t = Infoset.type
-    Row(modifier.padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        modifier.padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
         IText(no, t.number, color = p.accent)
         IText(name, t.title, Modifier.semantics { heading() })
         Mono(en, micro = true)
@@ -204,7 +263,7 @@ private fun FloorLabel(no: String, name: String, en: String, modifier: Modifier 
 }
 
 @Composable
-private fun AtelierFloor(
+internal fun AtelierFloor(
     traces: List<TraceUi>,
     activitySummaries: List<HabitatActivitySummaryUi>,
     onOpen: (String) -> Unit,
@@ -212,108 +271,149 @@ private fun AtelierFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val clock by rememberAmbientSeconds(0f)
-    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
-        FloorLabel("L1", "工作室", "ATELIER · 正在做的事")
-        Box(Modifier.fillMaxWidth().height(250.dp)) {
-            Ornament(Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val wall = 18.dp.toPx()
-                val slab = 14.dp.toPx()
-                // roof line and walls (cut)
-                val roof = Path().apply { moveTo(wall * .2f, 34.dp.toPx()); lineTo(w / 2, 6.dp.toPx()); lineTo(w - wall * .2f, 34.dp.toPx()) }
-                drawPath(roof, p.line2, style = Stroke(1.2.dp.toPx()))
-                hatch(Rect(10.dp.toPx(), 34.dp.toPx(), 10.dp.toPx() + wall * .6f, h - slab), p.line)
-                hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
-                hatch(Rect(0f, h - slab, w, h), p.line)
-                // window with the life-surface sky, the moon fragment outside
-                val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
-                drawRect(Brush.verticalGradient(listOf(Color(0xFFBCCBEA), Color(0xFFEAF0FB)), win.top, win.bottom), win.topLeft, win.size)
-                halftoneMoon(Offset(win.right - 18.dp.toPx(), win.top + 18.dp.toPx()), 11.dp.toPx(), p, .9f)
-                drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
-                drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
-                drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
-                // light falling from the window onto the desk
-                drawPath(Path().apply {
-                    moveTo(win.left, win.bottom); lineTo(win.right, win.bottom)
-                    lineTo(w * .74f, h - slab - 58.dp.toPx()); lineTo(w * .30f, h - slab - 58.dp.toPx()); close()
-                }, Brush.verticalGradient(listOf(Color(0xFFFFF4DC).copy(alpha = .55f), Color.Transparent), win.bottom, h - slab - 58.dp.toPx()))
-                // desk
-                val deskY = h - slab - 58.dp.toPx()
-                drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
-                drawLine(p.ink.copy(alpha = .6f), Offset(w * .2f, deskY), Offset(w * .2f, h - slab), 1.4.dp.toPx())
-                drawLine(p.ink.copy(alpha = .6f), Offset(w * .8f, deskY), Offset(w * .8f, h - slab), 1.4.dp.toPx())
-                // lamp (an Aire light: it breathes a little)
-                val lampX = w * .24f
-                drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), 1.2.dp.toPx())
-                drawLine(p.ink.copy(alpha = .6f), Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()), Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()), 1.2.dp.toPx())
-                val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
-                halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
-                drawCircle(p.gold, 2.6.dp.toPx(), bulb)
-                // a glass of water and a fold of paper (lived-in)
-                drawRect(p.line2.copy(alpha = .5f), Offset(w * .72f, deskY - 16.dp.toPx()), Size(8.dp.toPx(), 16.dp.toPx()), style = Stroke(.8.dp.toPx()))
-                drawRect(p.accent.copy(alpha = .18f), Offset(w * .72f, deskY - 8.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
-                // Aire's light point, at the desk
-                halo(Offset(w * .5f, deskY - 22.dp.toPx()), 20.dp.toPx(), p.glow, .9f)
-                fourStar(Offset(w * .5f, deskY - 22.dp.toPx()), 6.dp.toPx(), Color.White, 1f, glow = p.gold.copy(alpha = .6f))
-            }
-            // papers on the desk = latest real activities
-            Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 70.dp).fillMaxWidth(.64f), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                if (traces.isEmpty()) {
-                    IText("桌上暂时是空的", t.bodySmall.copy(color = p.ink3), Modifier.align(Alignment.CenterHorizontally))
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy((-14).dp)) {
-                        traces.take(3).forEachIndexed { i, tr -> DeskPaper(tr, i, Modifier.weight(1f)) { onOpen(tr.id) } }
+    val rich = !Infoset.env.lowGpu && !Infoset.env.thermalSevere
+    val skyTime = rememberDaylight()
+    val clock by rememberAmbientSeconds(0f, paused = !rich)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Pin paper edges to the lamp and glass drawn in the same coordinate space.
+        val lampEnd = maxWidth * .24f + 44.dp
+        val glassInset = maxWidth * .28f + 6.dp
+        val room = (maxWidth - lampEnd - glassInset + 4.dp).coerceAtLeast(0.dp)
+        val papers = if (LocalDensity.current.fontScale > 1.4f) 0 else (room / 52.dp).toInt().coerceIn(0, 3)
+        Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+            FloorLabel("L1", "工作室", "ATELIER · 正在做的事")
+            Box(Modifier.fillMaxWidth().height(250.dp)) {
+                Ornament(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val wall = 18.dp.toPx()
+                    val slab = 14.dp.toPx()
+                    // roof line and walls (cut)
+                    val roof = Path().apply {
+                        moveTo(wall * .2f, 34.dp.toPx())
+                        lineTo(w / 2, 6.dp.toPx())
+                        lineTo(w - wall * .2f, 34.dp.toPx())
                     }
+                    drawPath(roof, p.line2, style = Stroke(1.2.dp.toPx()))
+                    hatch(Rect(10.dp.toPx(), 34.dp.toPx(), 10.dp.toPx() + wall * .6f, h - slab), p.line)
+                    hatch(Rect(w - 10.dp.toPx() - wall * .6f, 34.dp.toPx(), w - 10.dp.toPx(), h - slab), p.line)
+                    hatch(Rect(0f, h - slab, w, h), p.line)
+                    // window with the life-surface sky, the moon fragment outside
+                    val win = Rect(w * .62f, 52.dp.toPx(), w * .88f, 128.dp.toPx())
+                    observatoryWindow(win, h - slab - 58.dp.toPx(), skyTime, clock, rich)
+                    drawRect(p.line2, win.topLeft, win.size, style = Stroke(1.dp.toPx()))
+                    drawLine(p.line2, Offset(win.center.x, win.top), Offset(win.center.x, win.bottom), .75.dp.toPx())
+                    drawLine(p.line2, Offset(win.left, win.center.y), Offset(win.right, win.center.y), .75.dp.toPx())
+                    // desk
+                    val deskY = h - slab - 58.dp.toPx()
+                    drawRect(p.ink.copy(alpha = .78f), Offset(w * .16f, deskY), Size(w * .68f, 3.dp.toPx()))
+                    drawLine(p.ink.copy(alpha = .6f), Offset(w * .2f, deskY), Offset(w * .2f, h - slab), 1.4.dp.toPx())
+                    drawLine(p.ink.copy(alpha = .6f), Offset(w * .8f, deskY), Offset(w * .8f, h - slab), 1.4.dp.toPx())
+                    // lamp (an Aire light: it breathes a little)
+                    val lampX = w * .24f
+                    drawLine(p.ink.copy(alpha = .6f), Offset(lampX, deskY), Offset(
+                        lampX + 10.dp.toPx(),
+                        deskY - 46.dp.toPx()
+                    ), 1.2.dp.toPx())
+                    drawLine(
+                        p.ink.copy(alpha = .6f),
+                        Offset(lampX + 10.dp.toPx(), deskY - 46.dp.toPx()),
+                        Offset(lampX + 30.dp.toPx(), deskY - 40.dp.toPx()),
+                        1.2.dp.toPx()
+                    )
+                    val bulb = Offset(lampX + 31.dp.toPx(), deskY - 36.dp.toPx())
+                    halo(bulb, 46.dp.toPx(), p.gold.copy(alpha = .30f + .05f * kotlin.math.sin(clock * TAU / 6f)))
+                    drawCircle(p.gold, 2.6.dp.toPx(), bulb)
+                    // a glass of water and a fold of paper (lived-in)
+                    drawRect(
+                        p.line2.copy(alpha = .5f),
+                        Offset(w * .72f, deskY - 16.dp.toPx()),
+                        Size(8.dp.toPx(), 16.dp.toPx()),
+                        style = Stroke(.8.dp.toPx())
+                    )
+                    drawRect(
+                        p.accent.copy(alpha = .18f),
+                        Offset(w * .72f, deskY - 8.dp.toPx()),
+                        Size(8.dp.toPx(), 8.dp.toPx())
+                    )
+                    // Aire's light point, at the desk
+                    halo(Offset(w * .5f, deskY - 22.dp.toPx()), 20.dp.toPx(), p.glow, .9f)
+                    fourStar(
+                        Offset(w * .5f, deskY - 22.dp.toPx()),
+                        6.dp.toPx(),
+                        Color.White,
+                        1f,
+                        glow = p.gold.copy(alpha = .6f)
+                    )
                 }
-            }
-        }
-        // ledger under the floor: real period summaries + the rest of today's traces
-        Column(
-            Modifier
-                .widthIn(max = 680.dp)
-                .padding(horizontal = 22.dp, vertical = 12.dp)
-                .testTag("software.habitat.activity-summary"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (activitySummaries.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
-                    Mono("ACTIVE TIME · COMPLETED", micro = true)
-                }
-                activitySummaries.forEach { summary ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Mono(summary.label, micro = true, color = p.accent)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            IText(
-                                "${summary.activityCount} 项 · ${formatActivityDuration(summary.activeDurationMs)}",
-                                t.bodySmall.copy(color = p.ink),
-                            )
-                            Mono(
-                                buildString {
-                                    summary.previousActiveDurationMs?.let {
-                                        append(activityDeltaLabel(summary.activeDurationMs, it))
-                                    }
-                                    summary.topCategory?.let {
-                                        if (isNotEmpty()) append(" · ")
-                                        append("最多：").append(it)
-                                    }
-                                },
-                                micro = true,
-                            )
+                Row(
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .absolutePadding(left = lampEnd, right = glassInset, bottom = 72.dp)
+                        .testTag("software.habitat.desk"),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (traces.isEmpty()) {
+                        IText("桌上暂时是空的", t.bodySmall.copy(color = p.ink3))
+                    } else {
+                        traces.take(papers).forEachIndexed { i, tr ->
+                            DeskPaper(tr, i, Modifier.width(48.dp)) { onOpen(tr.id) }
                         }
                     }
                 }
             }
-            traces.drop(3).take(5).forEachIndexed { i, tr ->
-                Annotation(String.format("%02d", i + 4), tr.category, tr.title, hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "", onClick = { onOpen(tr.id) })
+            // ledger under the floor: real period summaries + the rest of today's traces
+            Column(
+                Modifier
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 22.dp, vertical = 12.dp)
+                    .testTag("software.habitat.activity-summary"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (activitySummaries.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IText("活动统计", t.bodySmall.copy(color = p.ink2), Modifier.weight(1f))
+                        Mono("ACTIVE TIME · COMPLETED", micro = true)
+                    }
+                    activitySummaries.forEach { summary ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Mono(summary.label, micro = true, color = p.accent)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                IText(
+                                    "${summary.activityCount} 项 · ${formatActivityDuration(summary.activeDurationMs)}",
+                                    t.bodySmall.copy(color = p.ink),
+                                )
+                                Mono(
+                                    buildString {
+                                        summary.previousActiveDurationMs?.let {
+                                            append(activityDeltaLabel(summary.activeDurationMs, it))
+                                        }
+                                        summary.topCategory?.let {
+                                            if (isNotEmpty()) append(" · ")
+                                            append("最多：").append(it)
+                                        }
+                                    },
+                                    micro = true,
+                                )
+                            }
+                        }
+                    }
+                }
+                traces.drop(papers).take(8 - papers).forEachIndexed { i, tr ->
+                    Annotation(
+                        String.format("%02d", i + papers + 1),
+                        tr.category,
+                        tr.title,
+                        hm.format(Date(tr.at)) + if (tr.running) " · 进行中" else "",
+                        onClick = { onOpen(tr.id) }
+                    )
+                }
+                QuietAction("活动账本 · 全部痕迹", onJournal)
             }
-            QuietAction("活动账本 · 全部痕迹", onJournal)
         }
     }
 }
@@ -327,18 +427,26 @@ private fun DeskPaper(tr: TraceUi, i: Int, modifier: Modifier, onClick: () -> Un
     val tilt = listOf(-4f, 2.5f, -1.5f)[i % 3]
     Column(
         modifier
-            .heightIn(min = 74.dp)
+            .height(48.dp)
+            .testTag("software.habitat.paper.$i")
+            .semantics { contentDescription = tr.category + " · " + tr.title + " · " + hm.format(Date(tr.at)) }
             .pressSink(source)
             .focusRing(focused, RoundedCornerShape(3.dp))
             .graphicsTilt(tilt)
             .thickSheet(RoundedCornerShape(3.dp), p, elevation = 4.dp)
             .clickable(source, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.Center,
     ) {
-        Mono(tr.category, micro = true, color = if (tr.running) p.accent else p.ink3)
-        IText(tr.title, t.bodySmall.copy(color = p.ink, fontSize = t.bodySmall.fontSize * .92f), maxLines = 2)
-        Mono(hm.format(Date(tr.at)) + if (tr.running) " ●" else "", micro = true)
+        IText(
+            tr.title,
+            t.bodySmall.copy(
+                color = if (tr.running) p.accent else p.ink,
+                fontSize = t.bodySmall.fontSize * .78f,
+                lineHeight = t.bodySmall.fontSize * 1.05f,
+            ),
+            maxLines = 2,
+        )
     }
 }
 
@@ -350,9 +458,9 @@ private fun formatActivityDuration(durationMs: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return when {
-        hours == 0L -> "${minutes} 分钟"
-        minutes == 0L -> "${hours} 小时"
-        else -> "${hours} 小时 ${minutes} 分钟"
+        hours == 0L -> "$minutes 分钟"
+        minutes == 0L -> "$hours 小时"
+        else -> "$hours 小时 $minutes 分钟"
     }
 }
 
@@ -376,8 +484,18 @@ private fun Stair(p: InfosetPalette, flip: Boolean) {
         for (i in 0 until steps) {
             val y = i * size.height / steps
             val x = x0 + (if (flip) -1 else 1) * i * 10.dp.toPx()
-            drawLine(p.line2.copy(alpha = .7f), Offset(x, y), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y), .9.dp.toPx())
-            drawLine(p.line2.copy(alpha = .7f), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y), Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps), .9.dp.toPx())
+            drawLine(
+                p.line2.copy(alpha = .7f),
+                Offset(x, y),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
+                .9.dp.toPx()
+            )
+            drawLine(
+                p.line2.copy(alpha = .7f),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y),
+                Offset(x + (if (flip) -1 else 1) * 10.dp.toPx(), y + size.height / steps),
+                .9.dp.toPx()
+            )
         }
         drawLine(p.line, Offset(18.dp.toPx(), 0f), Offset(18.dp.toPx(), size.height), .75.dp.toPx())
         drawLine(p.line, Offset(w - 18.dp.toPx(), 0f), Offset(w - 18.dp.toPx(), size.height), .75.dp.toPx())
@@ -392,7 +510,17 @@ private fun CollectionFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val bySlot = remember(objects) { objects.associateBy { it.slot } }
+    val displayed = remember(objects) {
+        objects.filter {
+            it.visible && it.displayState == "DISPLAYED" &&
+                it.containerKey == "DISPLAY_RACK" && it.slot in 0 until 12
+        }
+    }
+    val bySlot = remember(displayed) { displayed.associateBy { it.slot } }
+    val recent = remember(objects) { objects.sortedByDescending { it.acquiredAt }.take(3) }
+    val tucked = remember(objects) {
+        objects.filterNot { it in displayed }.sortedByDescending { it.favorite }.take(6)
+    }
     Column(Modifier.fillMaxWidth()) {
         FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
         Box(
@@ -410,28 +538,36 @@ private fun CollectionFloor(
                 hatch(Rect(0f, h - slab, w, h), p.line)
                 val cab = Rect(w * .12f, 16.dp.toPx(), w * .88f, h - slab - 10.dp.toPx())
                 drawRect(p.paper, cab.topLeft, cab.size)
-                for (r in 1..2) drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(cab.right, cab.top + cab.height * r / 3), 1.dp.toPx())
-                for (column in 1..3) drawLine(p.line, Offset(cab.left + cab.width * column / 4, cab.top), Offset(cab.left + cab.width * column / 4, cab.bottom), .75.dp.toPx())
-                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
-                for (row in 0..2) for (column in 0..3) {
-                    val slot = row * 4 + column
-                    if (bySlot[slot] != null) continue
-                    val cx = cab.left + cab.width * (column + .5f) / 4
-                    val by = cab.top + cab.height * (row + 1) / 3 - 4.dp.toPx()
+                for (r in 1..2) {
+                    drawLine(p.line2, Offset(cab.left, cab.top + cab.height * r / 3), Offset(
+                        cab.right,
+                        cab.top + cab.height * r / 3
+                    ), 1.dp.toPx())
+                }
+                for (column in 1..3) {
                     drawLine(
-                        p.line2.copy(alpha = .5f),
-                        Offset(cx - 12.dp.toPx(), by),
-                        Offset(cx + 12.dp.toPx(), by),
-                        .8.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())),
+                        p.line,
+                        Offset(cab.left + cab.width * column / 4, cab.top),
+                        Offset(cab.left + cab.width * column / 4, cab.bottom),
+                        .75.dp.toPx()
                     )
                 }
-                drawLine(
-                    Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = .7f), Color.Transparent), cab.topLeft, cab.bottomRight),
-                    Offset(cab.left + cab.width * .1f, cab.bottom),
-                    Offset(cab.left + cab.width * .35f, cab.top),
-                    6.dp.toPx(),
-                )
+                drawRect(p.line2, cab.topLeft, cab.size, style = Stroke(1.dp.toPx()))
+                for (row in 0..2) {
+                    for (column in 0..3) {
+                        val slot = row * 4 + column
+                        if (bySlot[slot] != null) continue
+                        val cx = cab.left + cab.width * (column + .5f) / 4
+                        val by = cab.top + cab.height * (row + 1) / 3 - 4.dp.toPx()
+                        drawLine(
+                            p.line2.copy(alpha = .5f),
+                            Offset(cx - 12.dp.toPx(), by),
+                            Offset(cx + 12.dp.toPx(), by),
+                            .8.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx())),
+                        )
+                    }
+                }
             }
             Column(
                 Modifier
@@ -449,9 +585,11 @@ private fun CollectionFloor(
                                     .weight(1f)
                                     .height(50.dp)
                                     .then(
-                                        if (item?.canOpen == true) {
+                                        if (item != null) {
                                             Modifier.clickable(role = Role.Button) { onOpen(item) }
-                                        } else Modifier
+                                        } else {
+                                            Modifier
+                                        }
                                     )
                                     .padding(horizontal = 3.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center,
@@ -483,12 +621,43 @@ private fun CollectionFloor(
             if (objects.isEmpty()) {
                 "陈列格还空着。Aire 从聊天、游戏和外出带回来的东西会放在这里，由 Aire 决定摆什么。"
             } else {
-                "这里摆着 Aire 自己留下的 " + objects.size + " 件东西；来源内容始终从原 App 读取。"
+                "收藏室里有 Aire 自己留下的 " + objects.size + " 件东西；这里只保存收藏关系和稳定引用，正文始终回原 App。"
             },
             t.bodySmall,
             Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
         )
+        if (recent.isNotEmpty()) {
+            Mono("RECENT · 最近带回来", micro = true, color = p.ink3)
+            recent.forEach { item ->
+                Annotation(
+                    category = (if (item.favorite) "★ " else "") + collectionContainerLabel(item.containerKey),
+                    title = item.sourceTitle ?: item.label,
+                    sub = listOfNotNull(item.sourceStatus, item.aireNote?.take(42)).joinToString(" · ").ifBlank { null },
+                    onClick = { onOpen(item) },
+                )
+            }
+        }
+        if (tucked.isNotEmpty()) {
+            Mono("STORAGE · 收纳与归档", micro = true, color = p.ink3)
+            tucked.forEach { item ->
+                Annotation(
+                    category = collectionContainerLabel(item.containerKey),
+                    title = item.sourceTitle ?: item.label,
+                    sub = item.sourceStatus ?: item.displayState,
+                    onClick = { onOpen(item) },
+                )
+            }
+        }
     }
+}
+
+private fun collectionContainerLabel(key: String): String = when (key) {
+    "DISPLAY_RACK" -> "展示架"
+    "DRAWER" -> "抽屉"
+    "CABINET" -> "柜子"
+    "WORKBENCH" -> "工作台"
+    "ARCHIVE" -> "归档"
+    else -> key
 }
 
 @Composable
@@ -503,7 +672,8 @@ private fun MachineFloor(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val clock by rememberAmbientSeconds(0f)
+    val clock by rememberAmbientSeconds(0f, paused =
+        runtime.runningCount == 0 || Infoset.env.lowGpu || Infoset.env.thermalSevere)
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     Column(Modifier.fillMaxWidth().background(p.base).padding(top = 18.dp)) {
@@ -518,10 +688,20 @@ private fun MachineFloor(
                 hatch(Rect(0f, h - slab, w, h), p.line)
                 // blueprint grid
                 var gx = 24.dp.toPx()
-                while (gx < w - 24.dp.toPx()) { drawLine(p.lineFaint, Offset(gx, 0f), Offset(gx, h - slab), .6.dp.toPx()); gx += 16.dp.toPx() }
+                while (gx <
+                    w - 24.dp.toPx()) {
+                    drawLine(p.lineFaint, Offset(gx, 0f), Offset(gx, h - slab), .6.dp.toPx())
+                    gx +=
+                        16.dp.toPx()
+                }
                 var gy = 8.dp.toPx()
-                while (gy < h - slab) { drawLine(p.lineFaint, Offset(24.dp.toPx(), gy), Offset(w - 24.dp.toPx(), gy), .6.dp.toPx()); gy += 16.dp.toPx() }
-                // racks with blinking status lights (Runtime is alive)
+                while (gy <
+                    h - slab) {
+                    drawLine(p.lineFaint, Offset(24.dp.toPx(), gy), Offset(w - 24.dp.toPx(), gy), .6.dp.toPx())
+                    gy +=
+                        16.dp.toPx()
+                }
+                // one rack light per active task, up to the available lamps
                 for (k in 0..2) {
                     val rx = w * (.12f + k * .11f)
                     val rack = Rect(rx, 30.dp.toPx(), rx + 30.dp.toPx(), h - slab - 4.dp.toPx())
@@ -530,18 +710,52 @@ private fun MachineFloor(
                     for (j in 0 until 9) {
                         val y = rack.top + 10.dp.toPx() + j * 16.dp.toPx()
                         if (y > rack.bottom - 6.dp.toPx()) break
-                        drawLine(p.line, Offset(rack.left + 4.dp.toPx(), y), Offset(rack.right - 4.dp.toPx(), y), .7.dp.toPx())
-                        val on = kotlin.math.sin(clock * (1.3f + j * .17f) + k * 2.1f + j) > .2f
-                        drawCircle(if (on) p.accent else p.line, 1.4.dp.toPx(), Offset(rack.right - 7.dp.toPx(), y - 5.dp.toPx()))
+                        drawLine(
+                            p.line,
+                            Offset(rack.left + 4.dp.toPx(), y),
+                            Offset(rack.right - 4.dp.toPx(), y),
+                            .7.dp.toPx()
+                        )
+                        val on = j * 3 + k < runtime.runningCount
+                        drawCircle(if (on) p.accent else p.line, 1.4.dp.toPx(), Offset(
+                            rack.right - 7.dp.toPx(),
+                            y - 5.dp.toPx()
+                        ))
+                    }
+                }
+                if (runtime.runningCount > 0) {
+                    for (i in 0 until minOf(6, runtime.runningCount)) {
+                        val start = Offset(w * (.12f + i % 3 * .11f) + 23.dp.toPx(), (35f + i / 3 * 16f).dp.toPx())
+                        val end = Offset(w * .71f, h * .5f)
+                        val phase = (clock * .24f + .34f * i) % 1f
+                        val tip = mix(start.x, end.x, phase)
+                        val bend = sin(phase * TAU * .5f) * 24.dp.toPx()
+                        val ray = Offset(tip, mix(start.y, end.y, phase) - bend)
+                        halo(ray, 10.dp.toPx(), p.glow, .46f)
+                        fourStar(ray, 3.2.dp.toPx(), p.ice)
                     }
                 }
                 // the heavy door (metal, riveted), Daddy Home behind it
                 val door = Rect(w * .56f, 28.dp.toPx(), w * .86f, h - slab)
-                drawRect(Brush.horizontalGradient(listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)), door.left, door.right), door.topLeft, door.size)
+                drawRect(
+                    Brush.horizontalGradient(
+                        listOf(p.steel.copy(alpha = .55f), p.silver.copy(alpha = .35f), p.steel.copy(alpha = .6f)),
+                        door.left,
+                        door.right
+                    ),
+                    door.topLeft,
+                    door.size
+                )
                 drawRect(p.line2, door.topLeft, door.size, style = Stroke(1.2.dp.toPx()))
                 for (j in 0..5) {
-                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(door.left + 6.dp.toPx(), door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5))
-                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(door.right - 6.dp.toPx(), door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5))
+                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(
+                        door.left + 6.dp.toPx(),
+                        door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5
+                    ))
+                    drawCircle(p.silver.copy(alpha = .8f), 1.3.dp.toPx(), Offset(
+                        door.right - 6.dp.toPx(),
+                        door.top + 12.dp.toPx() + j * (door.height - 24.dp.toPx()) / 5
+                    ))
                 }
                 val wheel = Offset(door.center.x, door.center.y - 6.dp.toPx())
                 drawCircle(p.gold.copy(alpha = .85f), 14.dp.toPx(), wheel, style = Stroke(1.4.dp.toPx()))
@@ -615,19 +829,36 @@ private fun VaultOutline(label: String, onOpen: () -> Unit) {
     val t = Infoset.type
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    Column(Modifier.fillMaxWidth().background(p.base).padding(top = 10.dp, bottom = 30.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.fillMaxWidth().background(p.base).padding(top = 10.dp, bottom = 30.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Box(
             Modifier
                 .width(220.dp)
                 .height(120.dp)
                 .drawBehind {
                     val r = Rect(0f, 0f, size.width, size.height)
-                    drawRect(p.gold.copy(alpha = .55f), r.topLeft, r.size, style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))))
+                    drawRect(
+                        p.gold.copy(alpha = .55f),
+                        r.topLeft,
+                        r.size,
+                        style = Stroke(
+                            1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()))
+                        )
+                    )
                     surveyCorners(r, p.gold.copy(alpha = .8f))
                     // embossed ◈
                     val c = r.center
                     val g = 16.dp.toPx()
-                    drawPath(Path().apply { moveTo(c.x, c.y - g); lineTo(c.x + g, c.y); lineTo(c.x, c.y + g); lineTo(c.x - g, c.y); close() }, p.gold.copy(alpha = .8f), style = Stroke(1.2.dp.toPx()))
+                    drawPath(Path().apply {
+                        moveTo(c.x, c.y - g)
+                        lineTo(c.x + g, c.y)
+                        lineTo(c.x, c.y + g)
+                        lineTo(c.x - g, c.y)
+                        close()
+                    }, p.gold.copy(alpha = .8f), style = Stroke(1.2.dp.toPx()))
                     drawCircle(p.gold.copy(alpha = .8f), 3.dp.toPx(), c)
                 }
         )

@@ -9,8 +9,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +41,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Modality
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.DragDropHorizontal
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -47,6 +51,7 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.datastore.withOperationModelPool
+import me.rerere.rikkahub.data.datastore.withOrderedPool
 import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -55,6 +60,8 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -140,7 +147,7 @@ fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
                 editing = null
             },
             onSave = { selected ->
-                vm.updateSettings { it.withOperationModelPool(operation, selected) }
+                vm.updateSettings { it.withOrderedPool(operation, selected, selected) }
                 editing = null
             },
         )
@@ -159,12 +166,30 @@ internal fun ModelPoolSheet(
     val availability = koinInject<ProviderAvailabilityRepository>()
     val explicit = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
     val inherited = settings.resolveModelCandidates(operation).map { it.ref }
+    val initialOrder = explicit?.let { pool ->
+        (pool.priority.filter { it in pool.allowedCandidates } +
+            pool.allowedCandidates.filterNot { it in pool.priority }).distinct()
+    } ?: inherited
     var selected by remember(operation, settings.modelRoutingPolicy.version) {
-        mutableStateOf((explicit?.allowedCandidates ?: inherited).toSet())
+        mutableStateOf(initialOrder)
     }
     val options = settings.providers.flatMap { provider ->
         provider.models.filter { it.supportsOperation(operation) }.map { model ->
             Triple(provider, model, ModelCandidateRef(provider.id, model.id))
+        }
+    }
+    val optionByRef = options.associateBy { it.third }
+    val selectedListState = rememberLazyListState()
+    fun keyOf(ref: ModelCandidateRef) = "selected:${ref.providerId}:${ref.modelId}"
+    val reorderableState = rememberReorderableLazyListState(selectedListState) { from, to ->
+        val fromRef = selected.firstOrNull { keyOf(it) == from.key }
+        val toRef = selected.firstOrNull { keyOf(it) == to.key }
+        if (fromRef != null && toRef != null && fromRef != toRef) {
+            val next = selected.toMutableList()
+            val fromIndex = next.indexOf(fromRef)
+            val toIndex = next.indexOf(toRef)
+            next.add(toIndex, next.removeAt(fromIndex))
+            selected = next
         }
     }
 
@@ -182,39 +207,108 @@ internal fun ModelPoolSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.titleLarge,
             )
-            LazyColumn(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates")) {
+            Text(
+                "勾选决定本步骤授权候选；已选模型从上到下就是调用优先级，长按右侧拖动排序。",
+                modifier = Modifier.padding(horizontal = 24.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (selected.isNotEmpty()) {
+                Text(
+                    "调用顺序",
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                LazyColumn(
+                    state = selectedListState,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).testTag("routing.priority"),
+                ) {
+                    items(
+                        items = selected,
+                        key = { keyOf(it) },
+                    ) { ref ->
+                        val option = optionByRef[ref] ?: return@items
+                        val (provider, model, _) = option
+                        val runtimeStatus = availability.status(provider)
+                        ReorderableItem(
+                            state = reorderableState,
+                            key = keyOf(ref),
+                        ) {
+                            ListItem(
+                                modifier = Modifier.toggleable(
+                                    value = true,
+                                    role = Role.Checkbox,
+                                    onValueChange = { selected = selected.filterNot { it == ref } },
+                                ),
+                                headlineContent = {
+                                    Text(
+                                        "${selected.indexOf(ref) + 1}. " +
+                                            model.displayName.ifBlank { model.modelId }
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(buildString {
+                                        append(provider.name)
+                                        if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
+                                    })
+                                },
+                                leadingContent = { Checkbox(checked = true, onCheckedChange = null) },
+                                trailingContent = {
+                                    Icon(
+                                        imageVector = HugeIcons.DragDropHorizontal,
+                                        contentDescription = "拖动调整调用顺序",
+                                        modifier = Modifier.longPressDraggableHandle(),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                "候选模型",
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            LazyColumn(
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates"),
+            ) {
                 options.forEach { (provider, model, ref) ->
                     item("candidate:${provider.id}:${model.id}") {
-                        val checked = ref in selected
                         val runtimeStatus = availability.status(provider)
+                        val checked = ref in selected
                         ListItem(
                             modifier = Modifier.toggleable(
                                 value = checked,
-                                enabled = checked || runtimeStatus.ready,
                                 role = Role.Checkbox,
-                                onValueChange = { value -> selected = if (value) selected + ref else selected - ref },
+                                onValueChange = { value ->
+                                    selected = when {
+                                        value && ref !in selected -> selected + ref
+                                        !value && ref in selected -> selected.filterNot { it == ref }
+                                        else -> selected
+                                    }
+                                },
                             ),
                             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
                             supportingContent = {
                                 Text(buildString {
                                     append(provider.name)
-                                    append(" · ctx ")
-                                    append(model.contextLength)
+                                    if (checked) {
+                                        append(" · 已授权")
+                                    } else {
+                                        append(" · ctx ")
+                                        append(model.contextLength)
+                                    }
                                     if (Modality.IMAGE in model.inputModalities) append(" · image")
                                     if (ModelAbility.TOOL in model.abilities) append(" · tool")
                                     if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
                                     if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
                                 })
                             },
-                            leadingContent = {
-                                Checkbox(
-                                    checked = checked,
-                                    // An unavailable candidate cannot be newly authorized here, while
-                                    // an already-selected one remains removable from the frozen policy.
-                                    enabled = checked || runtimeStatus.ready,
-                                    onCheckedChange = null,
-                                )
-                            },
+                            leadingContent = { Checkbox(checked = checked, onCheckedChange = null) },
                         )
                     }
                 }
@@ -227,7 +321,7 @@ internal fun ModelPoolSheet(
                     Text(stringResource(R.string.setting_model_routing_reset))
                 }
                 Button(
-                    onClick = { onSave(selected.toList()) },
+                    onClick = { onSave(selected) },
                     modifier = Modifier.weight(1f),
                 ) {
                     Text(stringResource(R.string.setting_model_routing_save))

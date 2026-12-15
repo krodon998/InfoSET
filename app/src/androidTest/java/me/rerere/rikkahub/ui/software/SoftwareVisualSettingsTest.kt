@@ -2,12 +2,10 @@ package me.rerere.rikkahub.ui.software
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsEnabled
-import me.rerere.rikkahub.data.ai.mcp.withOfficialGitHubMcp
-import me.rerere.rikkahub.data.ai.mcp.isOfficialGitHubMcp
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -35,6 +33,8 @@ import kotlinx.coroutines.runBlocking
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.data.ai.mcp.isOfficialGitHubMcp
+import me.rerere.rikkahub.data.ai.mcp.withOfficialGitHubMcp
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.pages.setting.SettingCatalog
 import me.rerere.rikkahub.ui.pages.setting.SettingDestination
@@ -55,6 +55,7 @@ class SoftwareVisualSettingsTest {
     }
 
     @Test fun settingsOne() = walkCatalog(0)
+
     @Test fun statusBarFollowsAppearanceAndForegroundRoute() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("rikkahub.preferences", Context.MODE_PRIVATE)
@@ -103,6 +104,7 @@ class SoftwareVisualSettingsTest {
     }
 
     @Test fun settingsTwo() = walkCatalog(1)
+
     @Test fun settingsThree() = walkCatalog(2)
 
     private fun openSoftwareSetting(query: String, resultId: String) {
@@ -126,13 +128,39 @@ class SoftwareVisualSettingsTest {
         open(hasTestTag("settings.result." + resultId))
     }
 
+    @Test fun recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<RouteActivity>(intent).use { activity ->
+            openSoftwareSetting("原子记忆最低匹配分", "memory.recall.score")
+            val matched = hasTestTag("memory.recall.score")
+            waitFor(matched)
+            compose.waitForIdle()
+            compose.onNode(matched).assertIsDisplayed()
+            activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitFor(hasTestTag("memory.settings.recall"))
+            compose.onNode(hasTestTag("memory.settings.recall")).assertIsDisplayed()
+        }
+    }
+
     @Test fun hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()
         val initial = runBlocking { store.awaitLoaded() }
-        val models = (1..110).map { me.rerere.ai.provider.Model(modelId = "qa-model-$it", displayName = "QA model $it") }
-        val provider = ProviderSetting.OpenAI(name = "Vivo picker fixture", models = models,
-            enabled = true, apiKey = "local-fixture", baseUrl = "http://127.0.0.1:1/v1")
+        val models = (1..110).map {
+            me.rerere.ai.provider.Model(
+                modelId = "qa-model-$it",
+                displayName = "QA model $it"
+            )
+        }
+        val provider = ProviderSetting.OpenAI(
+            name = "Vivo picker fixture",
+            models = models,
+            enabled = true,
+            apiKey = "local-fixture",
+            baseUrl = "http://127.0.0.1:1/v1"
+        )
         val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
@@ -155,7 +183,9 @@ class SoftwareVisualSettingsTest {
                 compose.waitUntil(10_000) {
                     runBlocking { store.awaitLoaded() }.modelRoutingPolicy.pools.any { pool ->
                         pool.operation == me.rerere.rikkahub.data.datastore.ModelOperation.CHAT &&
-                            pool.allowedCandidates.any { it.providerId == provider.id && it.modelId == models.last().id }
+                            pool.allowedCandidates.any {
+                                it.providerId == provider.id && it.modelId == models.last().id
+                            }
                     }
                 }
                 open(hasText("Chat"))
@@ -165,7 +195,14 @@ class SoftwareVisualSettingsTest {
                 compose.onNode(save).assertIsDisplayed()
             }
         } finally {
-            runBlocking { store.update { it.copy(providers = initial.providers, modelRoutingPolicy = initial.modelRoutingPolicy) } }
+            runBlocking {
+                store.update {
+                    it.copy(
+                        providers = initial.providers,
+                        modelRoutingPolicy = initial.modelRoutingPolicy
+                    )
+                }
+            }
         }
     }
 
@@ -189,13 +226,19 @@ class SoftwareVisualSettingsTest {
                 val list = hasTestTag("assistants.list")
                 waitFor(list)
                 compose.onNode(list).performScrollToKey(anchor.id)
-                val previous = compose.onNode(hasTestTag("assistant." + anchor.id)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
-                val menu = hasContentDescription(context.getString(R.string.more_options)) and hasAnyAncestor(hasTestTag("assistant." + target.id))
+                val previous = compose.onNode(
+                    hasTestTag("assistant." + anchor.id)
+                ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                val menu =
+                    hasContentDescription(context.getString(R.string.more_options)) and
+                        hasAnyAncestor(hasTestTag("assistant." + target.id))
                 open(menu)
                 open(hasText(context.getString(R.string.assistant_page_delete)))
                 open(hasText(context.getString(R.string.delete)) and hasClickAction() and hasAnyAncestor(isDialog()))
                 waitFor(hasTestTag("assistant." + target.id), visible = false)
-                val current = compose.onNode(hasTestTag("assistant." + anchor.id)).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+                val current = compose.onNode(
+                    hasTestTag("assistant." + anchor.id)
+                ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
                 org.junit.Assert.assertEquals(previous, current, 2f)
                 org.junit.Assert.assertTrue(runBlocking { store.awaitLoaded() }.assistants.none { it.id == target.id })
             }
@@ -210,7 +253,10 @@ class SoftwareVisualSettingsTest {
         val previous = runBlocking { store.awaitLoaded() }
         val stored = previous.withOfficialGitHubMcp(enabled = false).mcpServers.first { it.isOfficialGitHubMcp() }
         val legacy = stored.clone(commonOptions = stored.commonOptions.copy(name = "GitHub · Daddy"))
-        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(
+            context,
+            RouteActivity::class.java
+        ).setAction(Intent.ACTION_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             runBlocking { store.update { it.copy(mcpServers = listOf(legacy)) } }
             ActivityScenario.launch<RouteActivity>(intent).use { activity ->
@@ -257,9 +303,9 @@ class SoftwareVisualSettingsTest {
             open(hasText("打开 Infoset 软件"))
             open(hasTestTag("software.axis.chat"))
             open(hasContentDescription("聊天设置"))
-            waitFor(hasText("查找聊天记录"))
+            waitFor(hasText("所有窗口"))
             captureJourneyWindow("chat-settings.png")
-            visit("查找聊天记录", "chat-settings-search")
+            visit("所有窗口", "chat-settings-search")
             visit("收藏的消息", "chat-settings-favorites")
             visit("仪表盘", "chat-settings-stats")
             open(hasText("Aire 与智能"))
@@ -298,11 +344,28 @@ class SoftwareVisualSettingsTest {
             val root = hasTestTag("settings.root")
             val field = hasSetTextAction() and hasAnyAncestor(root)
             val list = hasScrollToIndexAction() and hasAnyAncestor(root)
+            fun openSearch() {
+                click(hasContentDescription(context.getString(R.string.setting_search_placeholder)))
+                waitFor(field)
+                compose.onNode(field).assertIsDisplayed()
+            }
             waitFor(root)
             if (shard == 0) {
+                compose.onNode(list).performScrollToKey("infoOsDisplaySettings")
+                openSearch()
+                compose.onNode(hasTestTag("settings.recent")).assertIsDisplayed()
+                compose.onNode(hasText(context.getString(R.string.infoos_settings_local_profile))).assertDoesNotExist()
                 compose.onNode(field).performTextReplacement("zz-no-such-setting-zz")
                 waitFor(hasText(context.getString(R.string.setting_search_no_results)))
                 captureJourneyWindow("settings-no-results.png")
+                click(hasContentDescription(context.getString(R.string.setting_search_clear)))
+                waitFor(hasText(context.getString(R.string.setting_search_no_results)), visible = false)
+                compose.onNode(field).performTextReplacement("字体大小")
+                click(hasTestTag("settings.result.interface.font_size"))
+                waitFor(root, visible = false)
+                waitFor(hasText(context.getString(R.string.setting_display_page_font_size_title)))
+                activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitFor(root)
             }
             val targets = SettingCatalog.entries.distinctBy { it.destination }
                 .filter { it.destination != SettingDestination.ROOT }
@@ -314,8 +377,10 @@ class SoftwareVisualSettingsTest {
                         .filter { it.titleRes == entry.titleRes && it.breadcrumbRes == entry.breadcrumbRes }
                         .all { it.destination == entry.destination }
                 } ?: title
+                openSearch()
                 compose.onNode(field).performTextReplacement(query)
                 compose.onNode(list).performScrollToKey("settingSearch:" + entry.id)
+                compose.onNode(field).assertIsDisplayed()
                 val breadcrumb = entry.breadcrumbRes.joinToString(" › ") { context.getString(it) }
                 val titleNode = hasText(title)
                 val pathNode = hasText(breadcrumb)
@@ -342,10 +407,17 @@ class SoftwareVisualSettingsTest {
                 }
                 val dialogs = when (entry.destination) {
                     SettingDestination.PERSONAL_INFO -> listOf(R.string.infoos_settings_display_name)
-                    SettingDestination.LOGIN_SECURITY -> listOf(R.string.infoos_settings_set_password, R.string.infoos_settings_require_password)
+                    SettingDestination.LOGIN_SECURITY -> listOf(
+                        R.string.infoos_settings_set_password,
+                        R.string.infoos_settings_require_password
+                    )
                     SettingDestination.SOFTWARE_UPDATE -> listOf(R.string.infoos_settings_automatic_updates)
                     SettingDestination.DISPLAY_BRIGHTNESS -> listOf(R.string.infoos_settings_appearance_schedule)
-                    SettingDestination.HOME_DOCK -> listOf(R.string.infoos_settings_desktop_layout, R.string.infoos_settings_new_apps, R.string.infoos_settings_material)
+                    SettingDestination.HOME_DOCK -> listOf(
+                        R.string.infoos_settings_desktop_layout,
+                        R.string.infoos_settings_new_apps,
+                        R.string.infoos_settings_material
+                    )
                     SettingDestination.DESKTOP_FOLDERS -> listOf(R.string.infoos_settings_new_folder)
                     else -> emptyList()
                 }
@@ -359,7 +431,9 @@ class SoftwareVisualSettingsTest {
                 val settingsStore = GlobalContext.get().get<SettingsStore>()
                 val beforeSecurity = if (entry.destination == SettingDestination.LOGIN_SECURITY) {
                     runBlocking { settingsStore.awaitLoaded().infoOsSettings }
-                } else null
+                } else {
+                    null
+                }
                 for (label in dialogs) {
                     val action = hasText(context.getString(label))
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(action)
@@ -375,7 +449,9 @@ class SoftwareVisualSettingsTest {
                         compose.onNode(fieldInDialog).performTextReplacement("123456")
                         click(hasText(context.getString(R.string.confirm)) and hasAnyAncestor(isDialog()))
                     } else {
-                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(
+                            android.view.KeyEvent.KEYCODE_BACK
+                        )
                     }
                     waitFor(isDialog(), visible = false)
                 }
@@ -431,21 +507,35 @@ class SoftwareVisualSettingsTest {
                         waitFor(hasText(context.getString(R.string.setting_provider_page_basic_settings)))
                         captureJourneyWindow("provider-add-model.png")
                         val advanced = hasText(context.getString(R.string.setting_provider_page_advanced_settings))
-                        val inModelForm = hasAnyAncestor(hasAnyDescendant(hasText(context.getString(R.string.setting_provider_page_basic_settings))))
+                        val inModelForm =
+                            hasAnyAncestor(
+                                hasAnyDescendant(
+                                    hasText(context.getString(R.string.setting_provider_page_basic_settings))
+                                )
+                            )
                         click(advanced and inModelForm)
                         waitFor(hasText(context.getString(R.string.assistant_max_output_tokens)))
                         captureJourneyWindow("model-advanced.png")
                         click(hasText(context.getString(R.string.setting_page_built_in_tools)) and inModelForm)
                         waitFor(hasText(context.getString(R.string.setting_page_built_in_tools_desc)))
                         captureJourneyWindow("model-tools.png")
-                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+                        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(
+                            android.view.KeyEvent.KEYCODE_BACK
+                        )
                         click(hasText(context.getString(R.string.setting_provider_page_advanced_settings)))
                         waitFor(hasText(context.getString(R.string.assistant_page_custom_headers)))
                         captureJourneyWindow("provider-advanced.png")
                         activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                         waitFor(hasTestTag("settings.providers"))
                     } finally {
-                        runBlocking { store.update { it.copy(providers = it.providers.filterNot { row -> row.id == provider.id }) } }
+                        runBlocking {
+                            store.update {
+                                it.copy(providers = it.providers.filterNot { row ->
+                                    row.id ==
+                                        provider.id
+                                })
+                            }
+                        }
                     }
                 }
                 activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }

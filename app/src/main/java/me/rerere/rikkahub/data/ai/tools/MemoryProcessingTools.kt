@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.datastore.withOrderedPool
 import kotlin.math.sqrt
 import kotlin.uuid.Uuid
 
@@ -22,27 +23,49 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
     require(stage in memoryStages)
     val pool = requireNotNull(modelRoutingPolicy.pools.find { it.operation == stage }) { "请先为此步骤选择候选模型" }
     val byKey = pool.allowedCandidates.associateBy { "${it.providerId}/${it.modelId}" }
-    require(ordered.distinct().size == ordered.size && ordered.toSet() == byKey.keys) { "排序必须恰好包含本步骤已授权的所有候选" }
+    require(ordered.none { it !in byKey }) { "不能新增未授权候选，请先添加" }
+    require(ordered.distinct().size == ordered.size) { "候选排序不能重复" }
+    require(ordered.size == byKey.size) { "排序必须包含本步骤已授权的全部候选" }
     val priority = ordered.map(byKey::getValue)
-    if (pool.priority == priority) return this
-    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(version = modelRoutingPolicy.version + 1,
-        pools = modelRoutingPolicy.pools.map { if (it == pool) it.copy(priority = priority, version = it.version + 1) else it }))
+    return withOrderedPool(stage, pool.allowedCandidates, priority)
 }
 
 internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
     name = "memory_stage_models",
-    description = "List authorized memory stage pools, or rank all candidates in one explicitly configured stage. First is preferred; the rest are fallbacks.",
+    description = "Inspect memory-stage model pools and rank already-authorized candidates. priority only reorders the current authorized pool; add or remove candidates in memory settings or with model_routing action=set. Also reads or updates GitHub multi-device sync settings.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("sync_directory", buildJsonObject { put("type", "string"); put("description", "Sync folder relative to the authorized repository prefix. Empty restores the default.") })
+        put("sync_binding", buildJsonObject { put("type", "string"); put("description", "Existing repository binding ID. Empty restores Aire-memory.") })
+        put("sync_enabled", buildJsonObject { put("type", "boolean") })
+        for (key in listOf("sync_start_hour", "sync_end_hour")) put(key, buildJsonObject {
+            put("type", "integer"); put("minimum", 0); put("maximum", 23)
+        })
         put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
         put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
-        put("priority", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
+        put("priority", buildJsonObject {
+            put("type", "array")
+            put("description", "Reorder already-authorized candidates only. It cannot add or remove candidates.")
+            put("items", buildJsonObject { put("type", "string") })
+        })
     }, required = emptyList()) },
     execute = { args ->
         val obj = args.jsonObject
-        obj["sync_order"]?.jsonArray?.let { array ->
+        if (obj.keys.any { it.startsWith("sync_") }) {
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
-            val order = array.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
-            store.update { s -> s.updateMemorySync(library) { it.ranked(order) } }
+            val binding = obj["sync_binding"]?.jsonPrimitive?.content?.ifBlank { null }
+            if (binding != null) require(home.observeRepositoryBindings().first().any { it.id == binding })
+            store.update { s -> s.updateMemorySync(library) { current ->
+                val order = obj["sync_order"]?.jsonArray?.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
+                val next = (order?.let(current::ranked) ?: current).copy(
+                    bindingId = if ("sync_binding" in obj) binding else current.bindingId,
+                    directory = if ("sync_directory" in obj) syncDirectory(obj.getValue("sync_directory").jsonPrimitive.content) else current.directory,
+                    startHour = obj["sync_start_hour"]?.jsonPrimitive?.int ?: current.startHour,
+                    endHour = obj["sync_end_hour"]?.jsonPrimitive?.int ?: current.endHour,
+                    enabled = obj["sync_enabled"]?.jsonPrimitive?.boolean ?: current.enabled,
+                )
+                require(next.startHour in 0..23 && next.endHour in 0..23 && (!next.enabled || next.categories.isNotEmpty()))
+                next
+            } }
         }
         obj["priority"]?.jsonArray?.let { list ->
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
@@ -51,6 +74,14 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
         }
         val settings = store.awaitLoaded()
         listOf(UIMessagePart.Text(buildJsonObject {
+            val sync = settings.memorySync[library] ?: MemorySyncPolicy()
+            put("bound_repositories", buildJsonArray {
+                home.observeRepositoryBindings().first().forEach { binding -> add(buildJsonObject {
+                    put("id", binding.id); put("repository", "${binding.owner}/${binding.repository}")
+                }) }
+            })
+            put("sync_directory", sync.root(library)); put("sync_binding", sync.bindingId)
+            put("sync_enabled", sync.enabled); put("sync_start_hour", sync.startHour); put("sync_end_hour", sync.endHour)
             put("sync_order", buildJsonArray { settings.memorySync[library]?.categories.orEmpty().forEach { add(it.name) } })
             memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
                 val pool = settings.effectiveModelPool(stage)
@@ -67,7 +98,7 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
     private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
     private val vectors = android.util.LruCache<Key, List<Float>>(1024)
 
-    fun tool(assistant: Assistant) = Tool(
+    fun tool(assistant: Assistant, scopeKeys: suspend () -> Set<String>) = Tool(
         name = "memory_vector_recall",
         description = "Find semantically related memory atoms in the current library with the authorized embedding model. Returns matching atom IDs and sources.",
         parameters = { InputSchema.Obj(properties = buildJsonObject {
@@ -77,7 +108,11 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
             val query = args.jsonObject.getValue("query").jsonPrimitive.content.trim()
             require(query.isNotEmpty() && query.length <= 4096)
             val library = assistant.memoryId
-            val records = atoms.observeAtoms(library).first().filter { it.state != MemoryAtomState.TOMBSTONED }
+            val scopes = atoms.recallScopes(library)
+            val active = scopeKeys()
+            val records = atoms.observeAtoms(library).first().filter {
+                it.state != MemoryAtomState.TOMBSTONED && scopes[it.id]?.let { scope -> scope !in active } != true
+            }
             val task = "memory-vector:${Uuid.random()}"
             val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
@@ -104,8 +139,10 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                 },
             )
             listOf(UIMessagePart.Text(buildJsonArray {
+                val latestScopes = atoms.recallScopes(library)
+                val latestKeys = scopeKeys()
                 result.forEach { (atom, score) ->
-                    if (atoms.getAtom(library, atom.id) == atom) add(buildJsonObject {
+                    if (atoms.getAtom(library, atom.id) == atom && latestScopes[atom.id]?.let { it !in latestKeys } != true) add(buildJsonObject {
                         put("id", atom.id); put("statement", atom.statement); put("score", score); put("source", atom.sourceRef)
                     })
                 }

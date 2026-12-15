@@ -17,11 +17,24 @@ class BackupScopeTest {
 
     @Test
     fun oldWholeDatabaseKeepsTablesOutsideTheAppSelection() {
-        val oldSelection = BackupSelection(appIds = InfoSetBackupApp.allIds - InfoSetBackupApp.HABITAT.appId)
-        val whole = InfoSetBackupManifest(createdAt = 1, databaseSchemaVersion = 51, selection = oldSelection)
-        assertTrue(whole.restoresWholeDatabase(BackupSelection.all()))
-        assertFalse(whole.restoresWholeDatabase(BackupSelection(appIds = listOf(InfoSetBackupApp.CHAT.appId))))
-        assertFalse(whole.copy(databaseSchemaVersion = 52).restoresWholeDatabase(BackupSelection.all()))
+        val preHabitat = BackupSelection(
+            appIds = InfoSetBackupApp.allIds -
+                InfoSetBackupApp.HABITAT.appId -
+                InfoSetBackupApp.READING.appId -
+                InfoSetBackupApp.RANDOM.appId
+        )
+        val v51 = InfoSetBackupManifest(createdAt = 1, databaseSchemaVersion = 51, selection = preHabitat)
+        assertTrue(v51.restoresWholeDatabase(BackupSelection.all()))
+        assertFalse(v51.restoresWholeDatabase(BackupSelection(appIds = listOf(InfoSetBackupApp.CHAT.appId))))
+
+        val preReading = BackupSelection(
+            appIds = InfoSetBackupApp.allIds -
+                InfoSetBackupApp.READING.appId -
+                InfoSetBackupApp.RANDOM.appId
+        )
+        val v54 = InfoSetBackupManifest(createdAt = 1, databaseSchemaVersion = 54, selection = preReading)
+        assertTrue(v54.restoresWholeDatabase(BackupSelection.all()))
+        assertFalse(v54.restoresWholeDatabase(BackupSelection(appIds = listOf(InfoSetBackupApp.CHAT.appId))))
     }
 
     @Test

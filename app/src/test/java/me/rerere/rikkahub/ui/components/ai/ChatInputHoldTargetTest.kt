@@ -1,11 +1,19 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.orbitFieldGeometry
+import me.rerere.rikkahub.ui.components.message.focus
+import androidx.compose.ui.geometry.Offset
+import me.rerere.rikkahub.ui.components.message.orbitSlots
+import me.rerere.rikkahub.ui.components.message.orbitSelection
+import me.rerere.rikkahub.ui.pages.chat.timelinePosition
+import me.rerere.rikkahub.ui.pages.software.universe.archiveEdge
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ChatInputHoldTargetTest {
-    private val buttonSize = 38f
+    private val buttonSize = 48f
     private val gap = 10f
 
     @Test
@@ -28,10 +36,10 @@ class ChatInputHoldTargetTest {
 
     @Test
     fun `popup visual top uses the same local origin as hit testing`() {
-        assertEquals(-48f, holdPopupTop(buttonSize, gap), 0f)
+        assertEquals(-58f, holdPopupTop(buttonSize, gap), 0f)
 
-        val choicesHeight = 42f * 7
-        assertEquals(-304f, holdPopupTop(choicesHeight, gap), 0f)
+        val choicesHeight = 48f * 7
+        assertEquals(-346f, holdPopupTop(choicesHeight, gap), 0f)
     }
 
     @Test
@@ -57,7 +65,7 @@ class ChatInputHoldTargetTest {
     @Test
     fun `reasoning release maps top and bottom rows`() {
         val choices = 7
-        val rowHeight = 42f
+        val rowHeight = 48f
         val popupTop = holdPopupTop(rowHeight * choices, gap)
 
         assertEquals(
@@ -74,5 +82,141 @@ class ChatInputHoldTargetTest {
     fun `reasoning release outside choices does nothing`() {
         assertNull(resolveReasoningHoldIndex(140f, -31f, 116f, 42f, 7, gap))
         assertNull(resolveReasoningHoldIndex(58f, -5f, 116f, 42f, 7, gap))
+    }
+
+    @Test
+    fun `enter only sends a committed nonempty draft when enabled`() {
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = true, empty = false, composing = true))
+        assertEquals(true, shouldSendOnKeyboardAction(sendOnEnter = true, empty = false, composing = false))
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = false, empty = false, composing = false))
+        assertEquals(false, shouldSendOnKeyboardAction(sendOnEnter = true, empty = true, composing = false))
+    }
+
+    @Test
+    fun `the glass edge stays inside the same hit region during a hold`() {
+        assertEquals(SendHoldTarget.SEND, resolveSendHoldTarget(46f, 43f, buttonSize, gap, true))
+        assertEquals(SendHoldTarget.QUEUE, resolveSendHoldTarget(46f, -54f, buttonSize, gap, true))
+        assertEquals(SendHoldTarget.NONE, resolveSendHoldTarget(49f, 43f, buttonSize, gap, true))
+    }
+
+    @Test
+    fun orbitHitFollowsDistanceInEveryDirectionAndDensity() {
+        for (scale in listOf(1f, 2.75f, 3.5f)) {
+            for (count in 2..7) {
+                val orbit = ReasoningOrbit(count, 31f * scale, scale)
+                repeat(count) { index ->
+                    val r = orbit.radius(index)
+                    assertEquals(index, orbit.hit(0f, -r))
+                    assertEquals(index, orbit.hit(r, 0f))
+                    assertEquals(index, orbit.hit(.8f * r, -.6f * r))
+                }
+                assertNull(orbit.hit(0f, 0f))
+                assertNull(orbit.hit(orbit.extent, 0f))
+                assertNull(orbit.hit(-orbit.radius(0), 0f))
+                assertNull(orbit.hit(0f, orbit.radius(0)))
+                assertNull(orbit.hit(Float.NaN, 0f))
+            }
+        }
+    }
+
+    @Test
+    fun focusRetargetCannotProduceNegativeOrUnboundedPadding() {
+        for (input in listOf(-.01f, -1f, Float.NEGATIVE_INFINITY, Float.NaN, 0f, Float.POSITIVE_INFINITY)) {
+            assertEquals(0f, safeComposerInset(input), 0f)
+        }
+        assertEquals(7f, safeComposerInset(7f), 0f)
+        assertEquals(16f, safeComposerInset(17f), 0f)
+    }
+
+    @Test
+    fun copyAndDeleteAreSatellitesEvenAtWindowEdges() {
+        for (u in listOf(1f, 2.75f, 3.5f)) {
+            val w = 340f * u
+            val h = 475f * u
+            for (x in listOf(0f, w * .5f, w)) for (y in listOf(0f, h * .5f, h)) {
+                val pole = Offset(x, y)
+                val points = orbitSlots(pole, w, h, u, 10)
+                assertEquals(10, points.size)
+                assertNull(orbitSelection(pole, points, 37f * u))
+                points.forEachIndexed { i, at ->
+                    assertTrue(at.x in (35f * u)..(w - 35f * u))
+                    assertTrue(at.y in (51f * u)..(h - 51f * u))
+                    assertEquals(i, orbitSelection(at, points, 37f * u))
+                    for (j in 0 until i) assertTrue((at - points[j]).getDistance() >= 65.9f * u)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun orbitalPreviewReversesAndLetsGoInTheDeadZone() {
+        val pole = Offset(174f, 252f)
+        val slots = orbitSlots(pole, 348f, 504f, 1f, 10)
+        for (i in slots.indices + slots.indices.reversed()) {
+            assertEquals(i, orbitSelection(slots[i], slots, 37f))
+            assertNull(orbitSelection(pole, slots, 37f))
+        }
+        assertNull(orbitSelection(Offset(Float.NaN, 0f), slots, 37f))
+    }
+
+    @Test
+    fun shortViewportStillHasDistinctTargets() {
+        for (u in listOf(1f, 2.625f)) {
+            val w = 480f * u
+            val h = 214f * u
+            for (pole in listOf(Offset.Zero, Offset(w / 2f, h / 2f), Offset(w, h))) {
+                val slots = orbitSlots(pole, w, h, u, 10)
+                assertEquals(10, slots.size)
+                assertNull(orbitSelection(pole, slots, 37f * u))
+                slots.forEachIndexed { i, slot ->
+                    assertTrue(slot.x in 35f * u..w - 35f * u)
+                    assertTrue(slot.y in 35f * u..h - 35f * u)
+                    assertEquals(i, orbitSelection(slot, slots, 37f * u))
+                    for (j in 0 until i) assertTrue((slot - slots[j]).getDistance() >= 60f * u)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun resumeLocatesTheLiveTailAndFallsBackToTheFooterForRemovedRows() {
+        assertEquals(22, timelinePosition(64, 22, -1, 69))
+        assertEquals(66, timelinePosition(64, -1, 2, 69))
+        assertEquals(68, timelinePosition(64, -1, -1, 69))
+        assertEquals(0, timelinePosition(0, -1, -1, 0))
+    }
+
+    @Test
+    fun archiveEdgeKeepsTheReadingBandStillAndBothEndsSymmetric() {
+        assertEquals(0f, archiveEdge(.4f), 0f)
+        assertTrue(archiveEdge(.1f) > archiveEdge(.2f))
+        for (i in -20..120) {
+            val f = i / 100f
+            assertTrue(archiveEdge(f) in 0f..1f)
+            assertEquals(archiveEdge(f), archiveEdge(1f - f), .00001f)
+        }
+    }
+
+    @Test fun glassActionsSurroundThePressedBubbleAndAvoidItsText() {
+        for (d in listOf(1f,2.75f,3.5f)) for (width in listOf(340,395,452)) {
+            val w=width*d
+            val h=708*d
+            for (y in listOf(.20f,.51f,.86f)) for(n in 7..10) {
+                val pole=Offset(w*.44f,h*y)
+                val bubble=androidx.compose.ui.geometry.Rect(d*16,h*y-21*d,w*.77f,h*y+23*d)
+                val field=orbitFieldGeometry(pole,w,h,d,n,bubble)
+                assertEquals(n,field.slots.size)
+                assertEquals(field,orbitFieldGeometry(pole,w,h,d,n,bubble))
+                assertTrue(field.slots.any { it.y > pole.y })
+                assertTrue(field.slots.any { it.y < pole.y })
+                field.slots.forEachIndexed { index,p ->
+                    assertTrue(!bubble.inflate(d*27).contains(p))
+                    assertEquals(index,orbitSelection(p,field.slots,37*d))
+                    val caption=field.focus(index,d)
+                    assertTrue((caption-p).getDistance()>65*d)
+                    assertTrue(caption.x in 55*d .. (w-55*d))
+                }
+            }
+        }
     }
 }

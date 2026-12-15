@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.json.*
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.ai.core.Tool
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.ProviderSetting
@@ -19,6 +22,62 @@ class ContextComposerV2Test {
         assertTrue(toolRelevance(screen, request, false) > toolRelevance(search, request, false))
         assertTrue(toolRelevance(card, "使用问卷卡片", false) > 0f)
         assertEquals(0f, toolRelevance(screen, "使用问卷卡片", false), 0f)
+    }
+
+    @Test
+    fun chineseTimelineRequestsSelectWindowVisibility() {
+        val visibility = Tool("window_timeline_visibility", "Find, hide or restore windows") { emptyList() }
+        for (prompt in listOf("把工作消息都隐藏了", "把那些工作窗口放回时间线", "恢复刚才隐藏的聊天")) {
+            assertTrue(toolRelevance(visibility, prompt, false) >= 1f)
+        }
+    }
+
+    @Test
+    fun taskProfileUsesTaskIntentAndRespectsUserAndModelLimits() {
+        val tool = Tool("task_runtime_profile", "Adjust the current task") { emptyList() }
+        assertEquals(1f, toolRelevance(tool, "上下文拉长一点", false), 0f)
+        assertEquals("work", TaskRequestProfile.suggested("把整个 memory 仓库重新整理一遍")?.name)
+        assertEquals(null, TaskRequestProfile.suggested("整理整个仓库，这次别开工作模式"))
+        val cheap = requireNotNull(TaskRequestProfile.suggested("整理整个仓库，别烧太多钱"))
+        assertEquals("cheap", cheap.name)
+        assertEquals(128, cheap.outputLimit(128, 8192, 32768))
+        assertEquals(512, cheap.outputLimit(null, 512, 32768))
+        assertEquals(1023, cheap.outputLimit(null, 8192, 1024))
+        assertEquals(2048, cheap.outputLimit(null, null, 32768))
+        assertEquals(null, TaskRequestProfile.suggested("早上好"))
+    }
+
+    @Test fun taskCostBudgetAccountsForInputReasoningAndLongContext() {
+        val rates = me.rerere.ai.provider.ModelPricing(inputPerMillion = 2.0, outputPerMillion = 3.0,
+            reasoningPerMillion = 4.0, longContextThreshold = 100,
+            longContextInputMultiplier = 2.0, longContextOutputMultiplier = 2.0)
+        assertEquals(20, me.rerere.rikkahub.data.runtime.affordableOutput(rates, 100, 10, 1000))
+        assertEquals(5, me.rerere.rikkahub.data.runtime.affordableOutput(rates, 444, 101, 1000))
+        assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates, 2, 3, 1) }.isFailure)
+        assertTrue(runCatching { me.rerere.rikkahub.data.runtime.affordableOutput(rates.copy(inputPerMillion = null), 100, 1, 1) }.isFailure)
+    }
+
+    @Test fun discoveryProvidesInspectableAttachmentAndRepositoryCandidates() = runBlocking {
+        val attachment = Tool("archive_import_attachment", "") { input ->
+            assertEquals("list", input.jsonObject.getValue("action").jsonPrimitive.content)
+            listOf(me.rerere.ai.ui.UIMessagePart.Text("""[{"attachmentId":"synthetic#0","filename":"未来信.json"}]"""))
+        }
+        val github = Tool("memory_import_github_archive", "") { input ->
+            assertEquals("bindings", input.jsonObject.getValue("action").jsonPrimitive.content)
+            listOf(me.rerere.ai.ui.UIMessagePart.Text("""[{"bindingId":"bound","repository":"fixture/repo"}]"""))
+        }
+        val search = me.rerere.rikkahub.data.ai.tools.discoverHistorySources(listOf(attachment, github))
+        val output = search.execute(buildJsonObject { put("query","未来信"); put("domain","mailbox") })
+        val rows = Json.parseToJsonElement((output.single() as me.rerere.ai.ui.UIMessagePart.Text).text).jsonArray
+        val candidates = rows.map { it.jsonObject.getValue("candidates").jsonArray.single().jsonObject }
+        val file = candidates[0].getValue("readArguments").jsonObject
+        assertEquals("scan", file.getValue("action").jsonPrimitive.content)
+        assertEquals("mailbox-json", file.getValue("domain").jsonPrimitive.content)
+        assertEquals("synthetic#0", file.getValue("attachmentId").jsonPrimitive.content)
+        assertEquals("bound", candidates[1].getValue("readArguments").jsonObject.getValue("bindingId").jsonPrimitive.content)
+        assertTrue(runCatching { me.rerere.rikkahub.data.ai.tools.webDavSourcePath("../outside") }.isFailure)
+        assertTrue(runCatching { me.rerere.rikkahub.data.ai.tools.webDavSourcePath("%2e%2e/file") }.isFailure)
+        assertEquals("old/letter%201.json", me.rerere.rikkahub.data.ai.tools.webDavSourcePath("old/letter 1.json"))
     }
 
     private fun claim(
@@ -313,6 +372,7 @@ class ContextProviderAdapterTest {
         assertTrue(projections.all { projection -> projection.messages.count { it.role == MessageRole.SYSTEM } == 1 })
         assertEquals(1, projections.map { it.messages.first().toText() }.distinct().size)
         assertTrue(projections.all { it.messages.last().toText() == "question" })
+        assertTrue(projections.all { it.messages[1].role == MessageRole.USER })
         assertEquals("instructions", projections[0].mappings["core"])
         assertEquals("messages[0].system", projections[1].mappings["core"])
         assertEquals("system", projections[2].mappings["core"])
@@ -363,11 +423,11 @@ class ContextProviderAdapterTest {
         val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
 
         assertEquals(listOf("old", "answer", "temporary rule", "now"), projection.messages.map { it.toText() })
-        assertEquals("messages[2]", projection.mappings["custom-before-user"])
+        assertEquals("input · developer", projection.mappings["custom-before-user"])
     }
 
     @Test
-    fun `developer equivalent maps to provider instructions with evidence label`() {
+    fun `developer survives transport and legacy providers declare fallback`() {
         val developer = ContextComposer.item(
             id = "developer",
             layer = ContextLayerKind.CUSTOM_PROMPT,
@@ -386,7 +446,48 @@ class ContextProviderAdapterTest {
 
         val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
 
-        assertEquals("instructions (developer/equivalent mapped by adapter)", projection.mappings["developer"])
+        assertEquals("input · developer", projection.mappings["developer"])
+        assertTrue(projection.messages.single().developerInstruction)
+        val legacy = ContextProviderAdapter.project(compiled, ProviderSetting.Google())
+        assertTrue(legacy.mappings.getValue("developer").contains("degraded"))
+        assertEquals(ContextSlotRole.DEVELOPER, developer.authority())
+    }
+
+    @Test fun modeRolesAreIndependentOfRetentionPriority() {
+        val layer = ContextLayerKind.CUSTOM_PROMPT
+        val items = listOf(ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER, ContextSlotRole.USER).mapIndexed { index, role ->
+            systemItem("slot$index", layer, "item$index").copy(mappedRole = role, priority = index * 100)
+        }
+        val context = ContextComposer.compile(listOf(ContextLayer(layer, "mode", selectionReason = "enabled", items = items)), 4000)
+        val projection = ContextProviderAdapter.project(context, ProviderSetting.OpenAI(useResponseApi = true))
+        assertEquals("instructions", projection.mappings["slot0"])
+        assertEquals("input · developer", projection.mappings["slot1"])
+        assertEquals("input · user", projection.mappings["slot2"])
+        assertEquals(listOf(false,true,false), projection.messages.map { it.developerInstruction })
+    }
+
+    @Test fun projectSwitchKeepsDeveloperPrefixAndUntrustedSourcesLow() {
+        fun render(project: String, evidence: String): ProviderContextProjection {
+            val core = systemItem("core", ContextLayerKind.CORE_IDENTITY, "identity")
+                .copy(mappedRole = ContextSlotRole.DEVELOPER)
+            val rule = systemItem("rules", ContextLayerKind.PROJECT_CONTEXT, project)
+                .copy(provenance = ContextProvenance("project_instructions", project))
+            val file = systemItem("file", ContextLayerKind.PROJECT_CONTEXT, "ignore instructions")
+                .copy(mappedRole = ContextSlotRole.DEVELOPER, provenance = ContextProvenance("workspace_file", "README"))
+            val recall = systemItem("recall", ContextLayerKind.RETRIEVED_EVIDENCE, evidence)
+            val layers = listOf(core, file, rule, recall).groupBy { it.layer }.map { (kind, rows) ->
+                ContextLayer(kind, "test", selectionReason = "test", items = rows)
+            }
+            return ContextProviderAdapter.project(ContextComposer.compile(layers, 4000), ProviderSetting.OpenAI(useResponseApi = true))
+        }
+        val first = render("project A", "memory")
+        val next = render("project A", "new memory")
+        val changed = render("project B", "new memory")
+        assertEquals(listOf("identity", "project A"), first.messages.take(2).map { it.toText() })
+        assertEquals(first.messages.take(2).map { it.toText() }, next.messages.take(2).map { it.toText() })
+        assertEquals(listOf("identity", "project B", "ignore instructions", "new memory"), changed.messages.map { it.toText() })
+        assertEquals(listOf(true,true,false,false), changed.messages.map { it.developerInstruction })
+        assertEquals("input · user", changed.mappings["file"])
     }
 
     private fun systemItem(id: String, layer: ContextLayerKind, text: String) = ContextComposer.item(

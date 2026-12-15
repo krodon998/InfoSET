@@ -13,52 +13,54 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.analytics.FirebaseAnalytics
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import me.rerere.rikkahub.data.model.bindConfig
-import me.rerere.rikkahub.data.repository.ChatTimelineWindow
-import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
 import me.rerere.ai.ui.UIMessage
-import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
+import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.ChatTimelineWindow
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
-import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.SessionActivity
-import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.hooks.ChatInputState
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.utils.UiState
 import me.rerere.rikkahub.utils.UpdateChecker
 import me.rerere.rikkahub.web.ApiException
@@ -88,6 +90,10 @@ class ChatVM(
     val conversation: StateFlow<Conversation> = combine(live, sessionReady, window) { current, ready, page ->
         if (ready) current else page?.display ?: current
     }.stateIn(viewModelScope, SharingStarted.Eagerly, live.value)
+
+    val reachedStart = combine(sessionReady, window) { ready, page ->
+        ready || (page != null && page.oldestNodeId == null)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun showsLiveConversation(value: Conversation): Boolean = sessionReady.value && value == live.value
 
@@ -125,6 +131,7 @@ class ChatVM(
         }
     }
 
+    internal val readingPosition = ReadingPosition()
     var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
@@ -221,6 +228,7 @@ class ChatVM(
 
     fun clearAllErrors() = chatService.clearAllErrors()
 
+    val lateResponses = chatService.lateToolResponses
     val messageQueue = chatService.getInboxFlow(_conversationId)
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
@@ -286,6 +294,16 @@ class ChatVM(
     // 设置聊天模型
     fun setChatModel(model: Model) {
         viewModelScope.launch {
+            val settings = settingsStore.awaitLoaded()
+            val allowed = settings.resolveModelCandidates(ModelOperation.CHAT).any { it.model.id == model.id }
+            if (!allowed) {
+                chatService.addError(
+                    error = IllegalArgumentException("该模型不在 Chat 模型范围内，请先在设置 → 模型调度 → Chat 中添加。"),
+                    conversationId = _conversationId,
+                    title = "模型不可用于当前叙说",
+                )
+                return@launch
+            }
             chatService.updateChatAssistant(_conversationId) { it.copy(chatModelId = model.id) }
         }
     }
@@ -321,6 +339,13 @@ class ChatVM(
      * @param content 消息内容
      * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
      */
+    fun interruptAndSend(
+        observed: kotlinx.coroutines.Job?,
+        pendingId: Uuid?,
+        content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>,
+    ) = chatService.interruptAndSend(_conversationId, observed, pendingId, content, annotations)
+
     fun handleMessageSend(
         content: List<UIMessagePart>,
         annotations: List<UIMessageAnnotation> = emptyList(),
@@ -388,12 +413,12 @@ class ChatVM(
     suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
         chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
 
-    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
+    fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid, conversationId: Uuid = _conversationId) {
         if (parts.isEmptyInputMessage()) return
         analytics.logEvent("ai_edit_message", null)
 
         viewModelScope.launch {
-            chatService.editMessage(_conversationId, messageId, parts)
+            chatService.editMessage(conversationId, messageId, parts)
         }
     }
 
@@ -409,21 +434,33 @@ class ChatVM(
         }
     }
 
-    suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId, beforeMessage = true)
+    suspend fun forkMessage(
+        message: UIMessage,
+        throughPartId: Uuid? = null,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = true)
     }
 
-    suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+    suspend fun forkEditedMessage(
+        messageId: Uuid,
+        parts: List<UIMessagePart>,
+        conversationId: Uuid = _conversationId,
+    ): Conversation {
         return chatService.forkConversationAtEditedMessage(
-            conversationId = _conversationId,
+            conversationId = conversationId,
             messageId = messageId,
             parts = parts,
         )
     }
 
-    fun hideMessage(message: UIMessage) {
+    fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
+        viewModelScope.launch { chatService.setBubbleHidden(source, message, key, hide) }
+    }
+
+    fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.hideMessage(_conversationId, message.id)
+            chatService.hideMessage(conversationId, message.id)
         }
     }
 
@@ -433,15 +470,21 @@ class ChatVM(
         }
     }
 
-    fun permanentlyDeleteMessage(message: UIMessage) {
+    fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.deleteMessage(_conversationId, message)
+            chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
         }
     }
 
-    fun permanentlyDeleteMessages(messages: List<UIMessage>) {
+    fun permanentlyDeleteMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.deleteMessages(_conversationId, messages.map { it.id })
+            chatService.deleteMessage(conversationId, message)
+        }
+    }
+
+    fun permanentlyDeleteMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
+        viewModelScope.launch {
+            chatService.deleteMessages(conversationId, messages.map { it.id })
         }
     }
 
@@ -453,10 +496,11 @@ class ChatVM(
         actorLabel: String,
         emoji: String,
         segmentIndex: Int? = null,
+        conversationId: Uuid = _conversationId,
     ) {
         viewModelScope.launch {
             chatService.toggleMessageReaction(
-                conversationId = _conversationId,
+                conversationId = conversationId,
                 nodeId = nodeId,
                 messageId = messageId,
                 partId = partId,
@@ -476,26 +520,42 @@ class ChatVM(
         )
     }
 
-    fun regenerateAtMessage(message: UIMessage) {
+    fun regenerateAtMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         analytics.logEvent("ai_regenerate_at_message", null)
-        chatService.regenerateAtMessage(_conversationId, message.id)
+        chatService.regenerateAtMessage(conversationId, message.id)
+    }
+
+    fun dispatchQueued(id: Uuid, job: kotlinx.coroutines.Job?, pending: Uuid?) =
+        chatService.interruptAndSend(_conversationId, job, pending, emptyList(), emptyList(), id)
+
+    internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String, expected: Uuid?) {
+        if (tools.isEmpty()) return
+        chatService.handleToolApproval(_conversationId, tools.first().toolCallId, approved = true,
+            grantDuration = duration.takeIf { it == "session" || it == "always" }, batch = tools, expectedMessage = expected)
     }
 
     fun handleToolApproval(
         toolCallId: String,
         approved: Boolean,
-        reason: String = ""
+        reason: String = "", expected: Uuid? = null
     ) {
         analytics.logEvent("ai_tool_approval", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved, reason)
+        chatService.handleToolApproval(
+            _conversationId,
+            toolCallId,
+            approved,
+            if (approved) "" else reason,
+            expectedMessage = expected,
+            grantDuration = reason.takeIf { approved && it in setOf("session", "always") }
+        )
     }
 
     fun handleToolAnswer(
         toolCallId: String,
-        answer: String,
+        answer: String, expected: Uuid? = null,
     ) {
         analytics.logEvent("ai_tool_answer", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
+        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer, expectedMessage = expected)
     }
 
     fun stopGeneration() {
@@ -536,8 +596,8 @@ class ChatVM(
         }
     }
 
-    fun translateMessage(message: UIMessage, targetLanguage: Locale) {
-        chatService.translateMessage(_conversationId, message, targetLanguage)
+    fun translateMessage(message: UIMessage, targetLanguage: Locale, conversationId: Uuid = _conversationId) {
+        chatService.translateMessage(conversationId, message, targetLanguage)
     }
 
     fun generateTitle(conversation: Conversation, force: Boolean = false) {
@@ -546,16 +606,16 @@ class ChatVM(
         }
     }
 
-    fun clearTranslationField(messageId: Uuid) {
+    fun clearTranslationField(messageId: Uuid, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            chatService.clearTranslationField(_conversationId, messageId)
+            chatService.clearTranslationField(conversationId, messageId)
         }
     }
 
-    fun selectMessageNode(nodeId: Uuid, selectIndex: Int) {
+    fun selectMessageNode(nodeId: Uuid, selectIndex: Int, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             try {
-                chatService.selectMessageNode(_conversationId, nodeId, selectIndex)
+                chatService.selectMessageNode(conversationId, nodeId, selectIndex)
             } catch (e: ApiException) {
                 // 界面上的分支已经过时（比如刚被清理掉），切换不了就算了
                 Log.w(TAG, "selectMessageNode: ${e.message}")
@@ -575,25 +635,28 @@ class ChatVM(
         }
     }
 
-    fun toggleMessageFavorite(node: MessageNode) {
+    fun toggleMessageFavorite(node: MessageNode, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
-            fullConversation()
-            val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)
+            val source = if (conversationId == _conversationId) {
+                fullConversation()
+            } else {
+                conversationRepo.getConversationById(conversationId) ?: return@launch
+            }
+            val currentlyFavorited = favoriteRepository.isNodeFavorited(conversationId, node.id)
             if (currentlyFavorited) {
-                favoriteRepository.removeNodeFavorite(_conversationId, node.id)
+                favoriteRepository.removeNodeFavorite(conversationId, node.id)
             } else {
                 favoriteRepository.addNodeFavorite(
                     NodeFavoriteTarget(
-                        conversationId = _conversationId,
-                        conversationTitle = conversation.value.title,
+                        conversationId = conversationId,
+                        conversationTitle = source.title,
                         nodeId = node.id,
                         node = node
                     )
                 )
             }
 
-            chatService.setNodeFavorite(_conversationId, node.id, favorite = !currentlyFavorited)
+            chatService.setNodeFavorite(conversationId, node.id, favorite = !currentlyFavorited)
         }
     }
-
 }

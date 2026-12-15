@@ -56,9 +56,9 @@ data class ResolvedModelCandidate(
 fun Model.supportsOperation(operation: ModelOperation): Boolean = when (operation) {
     ModelOperation.MEMORY_EMBED -> type == ModelType.EMBEDDING
     ModelOperation.OCR -> type == ModelType.CHAT && Modality.IMAGE in inputModalities
-    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY,
-    ModelOperation.TOOL_REASONING,
-    -> type == ModelType.CHAT && ModelAbility.TOOL in abilities
+    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY ->
+        type == ModelType.CHAT
+    ModelOperation.TOOL_REASONING -> type == ModelType.CHAT && ModelAbility.TOOL in abilities
     else -> type == ModelType.CHAT
 }
 
@@ -108,6 +108,19 @@ fun Settings.withOperationModelPool(
                 ),
         )
     )
+}
+
+internal fun Settings.withOrderedPool(op: ModelOperation, allowed: List<ModelCandidateRef>, priority: List<ModelCandidateRef>): Settings {
+    require(priority.distinct() == priority && priority.all { it in allowed })
+    val configured = withOperationModelPool(op, allowed)
+    val pool = configured.modelRoutingPolicy.pools.first { it.operation == op }
+    if (pool.priority == priority) return configured
+    return configured.copy(modelRoutingPolicy = configured.modelRoutingPolicy.copy(
+        version = configured.modelRoutingPolicy.version + 1,
+        pools = configured.modelRoutingPolicy.pools.map {
+            if (it.operation == op) it.copy(priority = priority, version = it.version + 1) else it
+        },
+    ))
 }
 
 fun Settings.withoutOperationModelPool(operation: ModelOperation): Settings {

@@ -39,7 +39,7 @@ interface HabitatRoomDAO {
     @Transaction
     @Query(
         "SELECT * FROM habitat_room_object WHERE owner_actor_id = :actorId " +
-            "ORDER BY updated_at DESC, id"
+            "ORDER BY favorite DESC, acquired_at DESC, updated_at DESC, id"
     )
     fun observeObjects(actorId: String): Flow<List<HabitatRoomObjectBundle>>
 
@@ -51,11 +51,14 @@ interface HabitatRoomDAO {
 
     @Query(
         "SELECT * FROM habitat_room_placement WHERE layout_id = :layoutId " +
-            "AND slot_index = :slotIndex LIMIT 1"
+            "AND container_key = :containerKey AND slot_index = :slotIndex LIMIT 1"
     )
-    suspend fun findPlacement(layoutId: String, slotIndex: Int): HabitatRoomPlacementEntity?
+    suspend fun findPlacement(layoutId: String, containerKey: String, slotIndex: Int): HabitatRoomPlacementEntity?
 
-    @Query("SELECT * FROM habitat_room_placement WHERE layout_id = :layoutId ORDER BY slot_index, layer, id")
+    @Query(
+        "SELECT * FROM habitat_room_placement WHERE layout_id = :layoutId " +
+            "ORDER BY container_key, slot_index, layer, id"
+    )
     suspend fun getPlacements(layoutId: String): List<HabitatRoomPlacementEntity>
 
     @Query("SELECT * FROM habitat_room_object_link WHERE object_id = :objectId ORDER BY created_at, id")
@@ -90,7 +93,9 @@ interface HabitatRoomDAO {
         placement: HabitatRoomPlacementEntity,
         link: HabitatRoomObjectLinkEntity?,
     ) {
-        check(findPlacement(placement.layoutId, placement.slotIndex) == null) { "room slot is occupied" }
+        check(findPlacement(placement.layoutId, placement.containerKey, placement.slotIndex) == null) {
+            "room container slot is occupied"
+        }
         upsertObject(row)
         upsertPlacement(placement)
         if (link != null) upsertLink(link)
@@ -101,28 +106,68 @@ interface HabitatRoomDAO {
         objectId: String,
         actorId: String,
         layoutId: String,
+        containerKey: String,
         slotIndex: Int,
         layer: Int,
         updatedAt: Long,
     ) {
         val row = requireNotNull(getObject(objectId)) { "room object not found" }
         check(row.ownerActorId == actorId) { "room object belongs to another actor" }
-        val occupied = findPlacement(layoutId, slotIndex)
-        check(occupied == null || occupied.objectId == objectId) { "room slot is occupied" }
+        val occupied = findPlacement(layoutId, containerKey, slotIndex)
+        check(occupied == null || occupied.objectId == objectId) { "room container slot is occupied" }
         val current = requireNotNull(getPlacementForObject(objectId)) { "room object has no placement" }
-        upsertPlacement(current.copy(layoutId = layoutId, slotIndex = slotIndex, layer = layer, updatedAt = updatedAt))
+        upsertPlacement(current.copy(layoutId = layoutId, containerKey = containerKey, slotIndex = slotIndex, layer = layer, updatedAt = updatedAt))
+        upsertObject(row.copy(updatedAt = updatedAt))
     }
 
     @Transaction
-    suspend fun setVisible(
-        objectId: String,
-        actorId: String,
-        visible: Boolean,
-        updatedAt: Long,
-    ) {
+    suspend fun setVisible(objectId: String, actorId: String, visible: Boolean, updatedAt: Long) {
         val row = requireNotNull(getObject(objectId)) { "room object not found" }
         check(row.ownerActorId == actorId) { "room object belongs to another actor" }
         val current = requireNotNull(getPlacementForObject(objectId)) { "room object has no placement" }
         upsertPlacement(current.copy(visible = visible, updatedAt = updatedAt))
+        upsertObject(row.copy(updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setCollectionState(
+        objectId: String,
+        actorId: String,
+        layoutId: String,
+        containerKey: String,
+        slotIndex: Int,
+        layer: Int,
+        visible: Boolean,
+        displayState: String,
+        updatedAt: Long,
+    ) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        val occupied = findPlacement(layoutId, containerKey, slotIndex)
+        check(occupied == null || occupied.objectId == objectId) { "room container slot is occupied" }
+        val current = requireNotNull(getPlacementForObject(objectId)) { "room object has no placement" }
+        upsertPlacement(current.copy(layoutId = layoutId, containerKey = containerKey, slotIndex = slotIndex, layer = layer, visible = visible, updatedAt = updatedAt))
+        upsertObject(row.copy(displayState = displayState, updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setFavorite(objectId: String, actorId: String, favorite: Boolean, updatedAt: Long) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        upsertObject(row.copy(favorite = favorite, updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setNote(objectId: String, actorId: String, note: String?, updatedAt: Long) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        upsertObject(row.copy(aireNote = note, updatedAt = updatedAt))
+    }
+
+    @Transaction
+    suspend fun setDescription(objectId: String, actorId: String, description: String?, updatedAt: Long) {
+        val row = requireNotNull(getObject(objectId)) { "room object not found" }
+        check(row.ownerActorId == actorId) { "room object belongs to another actor" }
+        upsertObject(row.copy(description = description, updatedAt = updatedAt))
     }
 }

@@ -51,6 +51,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.floatingConversationIntent
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.model.GenerationPhase
 import me.rerere.rikkahub.data.model.generationPhase
 import me.rerere.rikkahub.data.model.pendingToolCalls
@@ -142,8 +143,12 @@ class ChatFloatingWindows(
             chatService.getReplyMessageIdFlow(id),
             settingsStore.settingsFlow,
         ) { chat, replyId, settings ->
-            val titled = if (chat.title.isNotBlank()) chat
-                else chat.copy(title = settings.getAssistantById(chat.assistantId)?.name.orEmpty())
+            val titled = chat.copy(
+                title = conversationDisplayTitle(
+                    title = chat.title,
+                    assistantName = settings.getAssistantById(chat.assistantId)?.name,
+                )
+            )
             Triple(titled, replyId, settings.displaySetting.hideThinkingProcess)
         }
         return combine(

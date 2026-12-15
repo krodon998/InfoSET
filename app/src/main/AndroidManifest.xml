@@ -115,6 +115,12 @@
         android:name="android.app.shortcuts"
         android:resource="@xml/shortcuts" />
     </activity>
+
+    <activity
+      android:name=".benchmark.MemoryUniverseBenchmarkActivity"
+      android:excludeFromRecents="true"
+      android:exported="true"
+      android:noHistory="true" />
     <activity
       android:name=".ui.activity.ShortcutHandlerActivity"
       android:exported="true"

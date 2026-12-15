@@ -27,6 +27,9 @@ internal fun projectReplyReferences(messages: List<UIMessage>): List<UIMessage> 
         } ?: reference.targetPartIndex
         val preview = when {
             target?.isPermanentlyDeleted == true -> DELETED_REPLY_PREVIEW
+            // A display index can refer to a different paragraph after a mode or limit change.
+            // Keep the actual selected excerpt. Whole and part references still resolve live.
+            reference.targetSegmentIndex != null && reference.previewSnapshot.isNotBlank() -> reference.previewSnapshot
             target != null -> target.replyPreview(targetPartIndex, reference.targetSegmentIndex)
                 .takeIf { it.isNotBlank() }
                 ?: reference.previewSnapshot
