@@ -107,6 +107,86 @@ class MonthlyLifeLettersImporterTest {
         assertNotEquals(delayed.id, life.id)
     }
 
+    @Test
+    fun githubManifestWithoutCollectionUsesRealParentAndMatchesZipBytes() = runTest {
+        val actualRoot = "档案馆/已移动/给未来一年的十二封生活信/"
+        val raw = "\uFEFF# 原题\r\n\r\n  原文🌙 \r\n"
+        val paths = mutableListOf<String>()
+        val manifest = manifestJson()
+        assertTrue(MonthlyLifeLettersArchiveParser.isMonthlyManifest(manifest))
+        val letters = MonthlyLifeLettersArchiveParser.parseManifest("${actualRoot}manifest.json", manifest) { path ->
+            paths += path
+            raw.toByteArray()
+        }
+        assertEquals(entries.map { actualRoot + it.first }, paths)
+        assertEquals(12, letters.size)
+        assertTrue(letters.all { it.body.toByteArray().contentEquals(raw.toByteArray()) })
+        val first = MonthlyLifeLettersArchiveParser.parse(
+            ByteArrayInputStream(lifeArchive(repositoryPrefix, raw))
+        ).letters.first()
+        assertEquals(first.id, letters.first().id)
+        assertEquals(first.sourceRef, letters.first().sourceRef)
+        assertEquals(first.unlockAt, letters.first().unlockAt)
+        assertEquals(first.body, letters.first().body)
+        assertEquals("原题", first.title)
+    }
+
+    @Test
+    fun githubMoveAndRenameKeepIdentityWhileByteChangeCreatesANewVersion() = runTest {
+        val before = MonthlyLifeLettersArchiveParser.parseManifest("old/manifest.json", manifestJson()) {
+            "v1".toByteArray()
+        }
+        val moved = manifestJson().replace(entries.first().first, "正文/renamed.md")
+        val after = MonthlyLifeLettersArchiveParser.parseManifest("new/manifest.json", moved) { path ->
+            (if (path.endsWith(entries.last().first)) "v2" else "v1").toByteArray()
+        }
+        assertEquals(before.dropLast(1).map { it.id }, after.dropLast(1).map { it.id })
+        assertNotEquals(before.first().sourceRef, after.first().sourceRef)
+        assertNotEquals(before.last().id, after.last().id)
+    }
+
+    @Test
+    fun invalidManifestStopsBeforeAnyBodyRead() = runTest {
+        val good = manifestJson()
+        val first = entries.first().first
+        val bad = listOf(
+            good.replace(first, entries.last().first),
+            good.replace(first, "../unsafe.md"),
+            good.replace(first, "/unsafe.md"),
+            good.replace(first, "C:/unsafe.md"),
+            good.replace("2027-01-17", "2027-02-29"),
+            good.replace("Asia/Shanghai", "UTC"),
+            good.replace("MONTHLY_LIFE_LETTER", "DATE_ENTRY"),
+            good.replaceFirst("entries", "broken"),
+            good.replaceFirst(Regex("""\{"path":[^}]+},"""), ""),
+        )
+        var reads = 0
+        bad.forEach { manifest ->
+            val failed = runCatching {
+                MonthlyLifeLettersArchiveParser.parseManifest("manifest.json", manifest) {
+                    reads++
+                    "fixture".toByteArray()
+                }
+            }
+            assertTrue(failed.isFailure)
+        }
+        assertEquals(0, reads)
+    }
+
+    @Test
+    fun missingOrBrokenLastBodyCannotExposeAPartialBatch() = runTest {
+        val stored = mutableListOf<MailboxLetterEntity>()
+        for (broken in listOf(null, byteArrayOf(0xC3.toByte()), "  ".toByteArray(), "a\u0000b".toByteArray())) {
+            val failed = runCatching {
+                stored += MonthlyLifeLettersArchiveParser.parseManifest("manifest.json", manifestJson()) { path ->
+                    if (path == entries.last().first) requireNotNull(broken) else "fixture".toByteArray()
+                }
+            }
+            assertTrue(failed.isFailure)
+            assertTrue(stored.isEmpty())
+        }
+    }
+
     private fun lifeArchive(
         prefix: String,
         januaryBody: String = "# 一月生活信\n\n一月原文。",
