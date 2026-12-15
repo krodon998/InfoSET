@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.graphics.TransformOrigin
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -111,6 +115,16 @@ fun ReadingShelfPage(
     var focusId by rememberSaveable(filter,query) { mutableStateOf<String?>(null) }
     val seriesById=remember(series){series.associateBy{it.seriesId}}
 
+    val environment=Infoset.env
+    val quiet=environment.reducedMotion || environment.lowGpu || environment.thermalSevere
+    val time=rememberAmbientSeconds(paused=quiet || allItems.isEmpty() || layout==2)
+    val lift=remember(scope, quiet) { BookLift(scope,quiet,time) }
+    val expanded=lift.id?.let { id -> allItems.firstOrNull { it.readingItemId==id } }
+    LaunchedEffect(expanded?.readingItemId,lift.id) {
+        if(expanded==null && lift.id!=null) lift.settle(false)
+    }
+    BackHandler(enabled=expanded!=null) {lift.settle(false)}
+
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)scope.launch{
             notice="正在迁入…"
@@ -129,18 +143,21 @@ fun ReadingShelfPage(
         containerColor=Infoset.palette.base,
         modifier=Modifier.testTag("reading.shelf"),
         topBar={TopAppBar(
-            navigationIcon={BackButton()},
-            title={Column{
-                Text("书架",fontWeight=FontWeight.Bold,maxLines=1)
-            }},
-            actions={
+            navigationIcon={
+                if(expanded==null) BackButton()
+                else TextButton(onClick={lift.settle(false)}){Text("‹  书架")}
+            },
+            title={Text(if(expanded==null)"书架" else "书籍详情",fontWeight=FontWeight.Bold,maxLines=1)},
+            actions={if(expanded==null) {
                 TextButton(onClick={tools=!tools}) { Text(if(tools) "收起" else "找书") }
                 TextButton(onClick={expandedImport=!expandedImport}) { Text(if(expandedImport) "关闭" else "＋ 导入") }
-            },
+            }},
         )}
     ){padding->
+        Box(Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding),
+            Modifier.fillMaxSize().then(if(expanded!=null) Modifier.clearAndSetSemantics{} else Modifier),
+            userScrollEnabled=expanded==null,
             contentPadding=PaddingValues(horizontal=16.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp),
         ){
@@ -222,7 +239,7 @@ fun ReadingShelfPage(
             } else if (layout == 0 && visible.isNotEmpty()) {
                 item("standing-books") {
                     key(filter,query) {
-                        ShelfGallery(visible,byBook,actor,repository,focusId,{ focusId=it },
+                        ShelfGallery(visible,byBook,actor,repository,lift,focusId,{ focusId=it },
                             { book -> book.seriesId?.let { seriesById[it]?.title } },onOpenBook,
                             { book -> scope.launch { repository.setFavorite(book.readingItemId,!book.favorite) } },
                             { book -> addGroupTarget=book })
@@ -236,7 +253,7 @@ fun ReadingShelfPage(
                     }.padding(bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                         pair.forEach { book ->
                             Column(Modifier.weight(1f)) {
-                                ShelfCover(book, book.seriesId?.let{seriesById[it]?.title}, { onOpenBook(book.readingItemId) })
+                                ShelfCover(book,book.seriesId?.let{seriesById[it]?.title},lift){onOpenBook(book.readingItemId)}
                                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                                     TextButton({ scope.launch { repository.setFavorite(book.readingItemId,!book.favorite) } }) { Text(if(book.favorite)"★" else "☆") }
                                     TextButton({addGroupTarget=book}) { Text("分组") }
@@ -254,6 +271,16 @@ fun ReadingShelfPage(
             if(visible.isEmpty())item{
                 Box(Modifier.fillMaxWidth().padding(vertical=48.dp),contentAlignment=Alignment.Center){Text(if(allItems.isEmpty()) "书架这里还空着。" else "这里没有匹配的书",color=MaterialTheme.colorScheme.onSurfaceVariant)}
             }
+        }
+        if(expanded!=null) key(expanded.readingItemId) {
+            JacketDetails(lift,expanded,expanded.seriesId?.let{seriesById[it]?.title},
+                byBook[expanded.readingItemId].orEmpty(),actor) {
+                val id=expanded.readingItemId
+                focusId=id
+                lift.settle(false)
+                onOpenBook(id)
+            }
+        }
         }
     }
 
@@ -647,30 +674,15 @@ private fun displayName(resolver:android.content.ContentResolver,uri:Uri):String
 }
 
 @Composable
-private fun ShelfCover(book: ReadingItemEntity, series: String?, read: () -> Unit) {
-    val hue = listOf(0xFF203C63,0xFF305D65,0xFF523C61,0xFF784651,0xFF243255)
-    val color = Color(hue[(book.seriesId ?: book.readingItemId).hashCode().ushr(1) % hue.size])
-    val gold = Color(0xFFFFD999)
-    Surface(onClick = read, color = color, contentColor = Color.White,
-        shape = RoundedCornerShape(3.dp,12.dp,12.dp,3.dp),shadowElevation = 4.dp,
-        modifier = Modifier.fillMaxWidth().testTag("reading.book."+book.readingItemId)) {
-        Column(Modifier.height(212.dp).drawBehind {
-            drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(.45f),Color.White.copy(.15f),
-                Color.Black.copy(.24f),Color.Transparent),0f,23.dp.toPx()))
-            val pole = Offset(size.width*.78f,size.height*.72f)
-            for (i in 1..6) drawCircle(gold,(i*9).dp.toPx(),pole,alpha=.28f,style=Stroke(.6.dp.toPx()))
-            fourStar(pole,9.dp.toPx(),gold)
-            if(book.favorite) drawLine(gold,Offset(16.dp.toPx(),0f),Offset(16.dp.toPx(),36.dp.toPx()),5.dp.toPx())
-        }.padding(start=24.dp,end=10.dp,top=14.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-            Text(series ?: book.sourceKind, style=MaterialTheme.typography.labelSmall,color=gold,maxLines=1)
-            Text(book.title, fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,
-                fontSize=19.sp,lineHeight=24.sp,maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            book.author?.let { Text(it,style=MaterialTheme.typography.bodySmall,maxLines=1) }
-            Spacer(Modifier.weight(1f))
-            Text((book.seriesOrder?.let { "卷 " + (it+1) + "    " } ?: "") + "v" + book.documentVersion,
-                style=MaterialTheme.typography.labelSmall,color=gold,maxLines=1)
-            Text("继续读   ›", style=MaterialTheme.typography.labelMedium)
+private fun ShelfCover(book: ReadingItemEntity, series: String?, lift: BookLift, read: () -> Unit) {
+    Column(Modifier.fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally, verticalArrangement=Arrangement.spacedBy(5.dp)) {
+        LiftSource(book,lift,Modifier.widthIn(max=216.dp).fillMaxWidth())
+        TextButton(onClick=read,modifier=Modifier.fillMaxWidth().testTag("reading.book."+book.readingItemId)) {
+            Text(book.title+"  ›",maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
+        Text(listOfNotNull(series,book.seriesOrder?.let { "卷 "+(it+1) },book.author,book.sourceKind.uppercase(Locale.ROOT),"v"+book.documentVersion)
+            .joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=Infoset.palette.ink2,
+            maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -687,7 +699,7 @@ internal fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository
     val thickness = (kotlin.math.ln(1.0 + bytes/12000.0) * 4).toInt().coerceIn(0,20)
     val quiet=Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val width by animateDpAsState((48 + thickness + if (selected) 6 else 0).coerceAtMost(70).dp,
-        animationSpec=androidx.compose.animation.core.tween(if(quiet) 0 else 260),label="Spine width")
+        animationSpec=androidx.compose.animation.core.tween(if(quiet) 0 else InfosetMotion.SHORT,easing=InfosetMotion.Std),label="Spine width")
     val title = remember(book.title) {
         val chars = book.title.filterNot { it.isWhitespace() }.codePoints().toArray()
         chars.take(if(chars.size > 8) 7 else 8).joinToString("\n") { String(Character.toChars(it)) } +

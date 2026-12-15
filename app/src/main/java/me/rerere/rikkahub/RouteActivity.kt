@@ -1,5 +1,10 @@
 package me.rerere.rikkahub
 
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.sharedBackdrop
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import me.rerere.rikkahub.ui.pages.software.pageTravel
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -22,9 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -201,7 +203,6 @@ import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
 import me.rerere.rikkahub.ui.pages.software.SoftwareRouteTheme
 import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
@@ -561,25 +562,11 @@ class RouteActivity : ComponentActivity() {
                 controller.isAppearanceLightStatusBars = useDarkIcons
             }
         }
-        val density = LocalDensity.current
-        val nearOffset = with(density) { 10.dp.roundToPx() }
-        val farOffset = with(density) { 14.dp.roundToPx() }
-        fun softwareTransition(back: Boolean): androidx.compose.animation.ContentTransform {
-            if (systemReducedMotion()) return EnterTransition.None togetherWith ExitTransition.None
-            val motion = InfosetMotion
-            // The old page clears before the new text is drawn. Keep the full transition under 240 ms.
-            val incoming = fadeIn(tween(motion.PAGE_IN, delayMillis = motion.PAGE_OUT, easing = motion.Out)) +
-                slideInVertically(tween(motion.PAGE_IN, delayMillis = motion.PAGE_OUT, easing = motion.Out)) {
-                    if (back) -nearOffset else farOffset
-                }
-            val outgoing = fadeOut(tween(motion.PAGE_OUT, easing = motion.In)) +
-                slideOutVertically(
-                    tween(motion.PAGE_OUT, easing = motion.In)
-                ) { if (back) farOffset else -nearOffset } +
-                scaleOut(tween(motion.PAGE_OUT, easing = motion.In), targetScale = .985f)
-            return incoming togetherWith outgoing
-        }
+        val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText, lowerFloor = lowerFloor) {
+            val environment = Infoset.env
+            val still = environment.lowGpu || environment.reducedMotion || environment.thermalSevere
+            fun softwareTransition(back: Boolean) = pageTravel(back, rtl, still || systemReducedMotion())
             SharedTransitionLayout {
                 CompositionLocalProvider(
                     LocalHabitatNight provides habitatNight,
@@ -885,16 +872,9 @@ class RouteActivity : ComponentActivity() {
                             // 此刻 detail: the source page stays under while the panel and photo fly
                             // (shared objects); back / predictive back reverses the same transition.
                             entry<Screen.SoftwareMoment>(
-                                metadata = NavDisplay.transitionSpec {
-                                    fadeIn(tween(if (systemReducedMotion()) 0 else 200)) togetherWith
-                                        ExitTransition.KeepUntilTransitionsFinished
-                                } + NavDisplay.popTransitionSpec {
-                                    EnterTransition.None togetherWith
-                                        fadeOut(tween(if (systemReducedMotion()) 0 else 280))
-                                } + NavDisplay.predictivePopTransitionSpec {
-                                    EnterTransition.None togetherWith
-                                        fadeOut(tween(if (systemReducedMotion()) 0 else 280))
-                                }
+                                metadata = NavDisplay.transitionSpec { sharedBackdrop(back = false, still = still || systemReducedMotion()) } +
+                                    NavDisplay.popTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) } +
+                                    NavDisplay.predictivePopTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) }
                             ) { key ->
                                 NavObjectContinuity {
                                     MomentDetailPage(
@@ -1248,9 +1228,13 @@ class RouteActivity : ComponentActivity() {
 
                             // 从会话列表展开（容器变换），页面本身只做淡入淡出，避免和平移打架
                             entry<Screen.MediaCreation>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() } +
-                                    NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() } +
-                                    NavDisplay.predictivePopTransitionSpec { fadeIn() togetherWith fadeOut() }
+                                metadata = NavDisplay.transitionSpec {
+                                    if (inSet) sharedBackdrop(back = false, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                } + NavDisplay.popTransitionSpec {
+                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                } + NavDisplay.predictivePopTransitionSpec {
+                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                }
                             ) { key ->
                                 MediaCreationPage(key.id)
                             }

@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.message.BubbleMotion
+import me.rerere.rikkahub.ui.components.message.FlightOverlay
+import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -749,6 +752,15 @@ private fun ChatPageContent(
             modifier = if (bubbleSource == null) background else background.hazeSource(bubbleSource),
         )
         val dock = LocalSoftwareDockInset.current
+        val env = Infoset.env
+        val arrivals = if (LocalSoftwareSurface.current && !env.reducedMotion && !env.lowGpu &&
+            !env.thermalSevere && env.active && !systemReducedMotion() && !hideCurrentFromTimeline) {
+            remember(conversation.id) { BubbleMotion(conversation.messageNodes.lastOrNull()?.currentMessage?.id) }
+        } else null
+        fun outgoing(queued: Boolean = false): List<UIMessagePart> {
+            val parts = inputState.getContents()
+            return if (queued || inputState.isEditing()) parts else arrivals?.tag(parts) ?: parts
+        }
         // Keep the list and wallpaper full height. Only interactive input clears the
         // floating rail. Scaffold includes that clearance in the last message's padding.
         Scaffold(
@@ -802,148 +814,152 @@ private fun ChatPageContent(
                             Text("已归档 · 查看主线")
                         }
                     } else {
-                        ChatInput(
-                            onStartVoiceMode = onStartVoiceMode,
-                            voiceState = voiceState,
-                            onStopVoiceMode = vm.voiceSession::stop,
-                            state = inputState,
-                            messageQueue = messageQueue,
-                            onRemoveQueuedMessage = vm::removeQueuedMessage,
-                            onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
-                            onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
-                            onResumeMessageQueue = vm::resumeMessageQueue,
-                            onDispatchQueued = { item ->
-                                vm.dispatchQueued(item, loadingJob, conversation.currentMessages.lastOrNull()?.takeIf { msg ->
-                                    msg.getTools().any { it.isPending }
-                                }?.id)
-                            },
-                            runningBackgroundTasks = backgroundTasks.count {
-                                it.status == BackgroundShellStatus.RUNNING
-                            },
-                            onShowBackgroundTasks = { showBackgroundTasks = true },
-                            loading = loadingJob != null,
-                            awaitingApproval = conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true,
-                            settings = setting,
-                            assistant = assistant,
-                            chatModel = currentChatModel,
-                            hazeState = hazeState,
-                            completionProviders = completionProviders,
-                            toolControls = {
-                                val late by vm.lateResponses.collectAsStateWithLifecycle()
-                                val stopped = conversation.currentMessages.lastOrNull { it.interruption != null }
-                                var dismissed by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
-                                if (stopped != null && stopped.id != dismissed) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(when {
-                                            late.containsKey(stopped.runtimeTaskId.orEmpty()) ->
-                                                late[stopped.runtimeTaskId.orEmpty()].orEmpty() + " · 已停止后续调用"
-                                            stopped.interruption == "submitted" -> "工具已提交，无法撤回"
-                                            stopped.interruption == "cancel_requested" -> "已请求取消 · 外部结果待核对"
-                                            stopped.interruption == "interrupted_before_dispatch" -> "已中断 · 未发出调用"
-                                            else -> "已中断"
-                                        }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                                        TextButton({
-                                            val original = conversation.currentMessages.takeWhile { it.id != stopped.id }
-                                                .lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isContextCheckpoint }
-                                            inputState.setMessageText("继续先前中断的任务，先核对已提交的操作，避免重复执行。" +
-                                                original?.toText().orEmpty())
-                                            dismissed = stopped.id
-                                        }, enabled = inputState.isEmpty()) { Text("恢复草稿") }
-                                        TextButton({ dismissed = stopped.id }) { Text("×") }
+                        CompositionLocalProvider(LocalBubbleMotion provides arrivals) {
+                            ChatInput(
+                                onStartVoiceMode = onStartVoiceMode,
+                                voiceState = voiceState,
+                                onStopVoiceMode = vm.voiceSession::stop,
+                                state = inputState,
+                                messageQueue = messageQueue,
+                                onRemoveQueuedMessage = vm::removeQueuedMessage,
+                                onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
+                                onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
+                                onResumeMessageQueue = vm::resumeMessageQueue,
+                                onDispatchQueued = { item ->
+                                    vm.dispatchQueued(item, loadingJob, conversation.currentMessages.lastOrNull()?.takeIf { msg ->
+                                        msg.getTools().any { it.isPending }
+                                    }?.id)
+                                },
+                                runningBackgroundTasks = backgroundTasks.count {
+                                    it.status == BackgroundShellStatus.RUNNING
+                                },
+                                onShowBackgroundTasks = { showBackgroundTasks = true },
+                                loading = loadingJob != null,
+                                awaitingApproval = conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true,
+                                settings = setting,
+                                assistant = assistant,
+                                chatModel = currentChatModel,
+                                hazeState = hazeState,
+                                completionProviders = completionProviders,
+                                toolControls = {
+                                    val late by vm.lateResponses.collectAsStateWithLifecycle()
+                                    val stopped = conversation.currentMessages.lastOrNull { it.interruption != null }
+                                    var dismissed by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
+                                    if (stopped != null && stopped.id != dismissed) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(when {
+                                                late.containsKey(stopped.runtimeTaskId.orEmpty()) ->
+                                                    late[stopped.runtimeTaskId.orEmpty()].orEmpty() + " · 已停止后续调用"
+                                                stopped.interruption == "submitted" -> "工具已提交，无法撤回"
+                                                stopped.interruption == "cancel_requested" -> "已请求取消 · 外部结果待核对"
+                                                stopped.interruption == "interrupted_before_dispatch" -> "已中断 · 未发出调用"
+                                                else -> "已中断"
+                                            }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                            TextButton({
+                                                val original = conversation.currentMessages.takeWhile { it.id != stopped.id }
+                                                    .lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isContextCheckpoint }
+                                                inputState.setMessageText("继续先前中断的任务，先核对已提交的操作，避免重复执行。" +
+                                                    original?.toText().orEmpty())
+                                                dismissed = stopped.id
+                                            }, enabled = inputState.isEmpty()) { Text("恢复草稿") }
+                                            TextButton({ dismissed = stopped.id }) { Text("×") }
+                                        }
                                     }
-                                }
-                                PendingDecisions(conversation) { tools, duration -> vm.approveSelection(tools, duration, conversation.currentMessages.lastOrNull()?.id) }
-                                JournalWriteControls(assistant.id, conversation.id, assistant.name)
-                            },
-                            onInterruptSend = {
-                                if (currentChatModel == null) {
-                                    toaster.show("请先选择模型", type = ToastType.Error)
-                                    return@ChatInput
-                                }
-                                val pending = conversation.currentMessages.lastOrNull()?.takeIf { msg ->
-                                    msg.getTools().any { it.isPending }
-                                }
-                                if (loadingJob != null || pending != null) {
-                                    vm.interruptAndSend(
-                                        loadingJob, pending?.id,
-                                        inputState.getContents(),
-                                        listOfNotNull(inputState.replyReference),
-                                    )
-                                } else {
-                                    // Approval completed between pointer down and up. Deliver without cancelling a successor.
-                                    vm.handleMessageSend(inputState.getContents(),listOfNotNull(inputState.replyReference))
-                                }
-                                inputState.clearInput()
-                                chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
-                            },
-                            onCancelClick = {
-                                vm.stopGeneration()
-                            },
-                            onSendClick = {
-                                if (inputState.isEditing()) {
-                                    vm.handleMessageEdit(
-                                        parts = inputState.getContents(),
-                                        messageId = inputState.editingMessage!!,
-                                    )
-                                } else {
+                                    PendingDecisions(conversation) { tools, duration -> vm.approveSelection(tools, duration, conversation.currentMessages.lastOrNull()?.id) }
+                                    JournalWriteControls(assistant.id, conversation.id, assistant.name)
+                                },
+                                onInterruptSend = {
                                     if (currentChatModel == null) {
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    vm.handleMessageSend(
-                                        content = inputState.getContents(),
-                                        annotations = listOfNotNull(inputState.replyReference),
-                                    )
-                                    scope.launch {
-                                        delay(100.milliseconds)
-                                        chatListState.requestScrollToItem(
-                                            (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                        )
+                                    val pending = conversation.currentMessages.lastOrNull()?.takeIf { msg ->
+                                        msg.getTools().any { it.isPending }
                                     }
-                                }
-                                inputState.clearInput()
-                            },
-                            onLongSendClick = {
-                                if (inputState.isEditing()) {
-                                    val editingMessageId = inputState.editingMessage!!
-                                    val editedParts = inputState.getContents()
-                                    inputState.clearInput()
-                                    scope.launch {
-                                        val fork = vm.forkEditedMessage(
-                                            messageId = editingMessageId,
-                                            parts = editedParts,
+                                    if (loadingJob != null || pending != null) {
+                                        vm.interruptAndSend(
+                                            loadingJob, pending?.id,
+                                            outgoing(),
+                                            listOfNotNull(inputState.replyReference),
                                         )
-                                        navigateToChatPage(navController, chatId = fork.id)
-                                    }
-                                } else {
-                                    vm.handleMessageSend(
-                                        content = inputState.getContents(),
-                                        annotations = listOfNotNull(inputState.replyReference),
-                                        answer = false,
-                                    )
-                                    scope.launch {
-                                        chatListState.requestScrollToItem(
-                                            (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
-                                        )
+                                    } else {
+                                        // Approval completed between pointer down and up. Deliver without cancelling a successor.
+                                        vm.handleMessageSend(outgoing(),listOfNotNull(inputState.replyReference))
                                     }
                                     inputState.clearInput()
-                                }
-                            },
-                            onUpdateChatModel = vm::setChatModel,
-                            onUpdateAssistant = vm::updateAssistant,
-                            onStickersClick = {
-                                showStickersSheet = true
-                            },
-                            onMoreClick = {
-                                showFilesSheet = true
-                            },
-                        )
+                                    chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
+                                },
+                                onCancelClick = {
+                                    vm.stopGeneration()
+                                },
+                                onSendClick = {
+                                    if (inputState.isEditing()) {
+                                        vm.handleMessageEdit(
+                                            parts = inputState.getContents(),
+                                            messageId = inputState.editingMessage!!,
+                                        )
+                                    } else {
+                                        if (currentChatModel == null) {
+                                            toaster.show("请先选择模型", type = ToastType.Error)
+                                            return@ChatInput
+                                        }
+                                        vm.handleMessageSend(
+                                            content = outgoing(queued = loadingJob != null ||
+                                                conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true),
+                                            annotations = listOfNotNull(inputState.replyReference),
+                                        )
+                                        scope.launch {
+                                            delay(100.milliseconds)
+                                            chatListState.requestScrollToItem(
+                                                (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
+                                            )
+                                        }
+                                    }
+                                    inputState.clearInput()
+                                },
+                                onLongSendClick = {
+                                    if (inputState.isEditing()) {
+                                        val editingMessageId = inputState.editingMessage!!
+                                        val editedParts = inputState.getContents()
+                                        inputState.clearInput()
+                                        scope.launch {
+                                            val fork = vm.forkEditedMessage(
+                                                messageId = editingMessageId,
+                                                parts = editedParts,
+                                            )
+                                            navigateToChatPage(navController, chatId = fork.id)
+                                        }
+                                    } else {
+                                        vm.handleMessageSend(
+                                            content = outgoing(),
+                                            annotations = listOfNotNull(inputState.replyReference),
+                                            answer = false,
+                                        )
+                                        scope.launch {
+                                            chatListState.requestScrollToItem(
+                                                (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
+                                            )
+                                        }
+                                        inputState.clearInput()
+                                    }
+                                },
+                                onUpdateChatModel = vm::setChatModel,
+                                onUpdateAssistant = vm::updateAssistant,
+                                onStickersClick = {
+                                    showStickersSheet = true
+                                },
+                                onMoreClick = {
+                                    showFilesSheet = true
+                                },
+                            )
+                        }
                     }
                 }
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
             CompositionLocalProvider(
+                LocalBubbleMotion provides arrivals,
                 LocalBubbleBackdrop provides bubbleSource,
                 LocalChatQuestionnaireHandler provides questionnaireHandler,
             ) {
@@ -1143,6 +1159,8 @@ private fun ChatPageContent(
                 }
             }
         }
+
+        if (arrivals != null) FlightOverlay(arrivals)
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(

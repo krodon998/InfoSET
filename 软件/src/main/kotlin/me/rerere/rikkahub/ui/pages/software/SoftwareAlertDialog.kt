@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,10 +47,12 @@ internal fun SoftwareAlertDialog(
         )
         return
     }
+    val env = Infoset.env
+    val still = env.lowGpu || env.reducedMotion || env.thermalSevere || systemReducedMotion()
     val p = if (MaterialTheme.colorScheme.surface.luminance() < .4f) NightPalette else DayPalette
     AlertDialog(
         onDismissRequest = onDismissRequest,
-        modifier = modifier,
+        modifier = modifier.promptArrival(still),
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         icon = icon,

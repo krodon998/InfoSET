@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
+import me.rerere.rikkahub.ui.components.message.captureOrigin
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -258,12 +260,7 @@ fun ChatInput(
     var fieldFocused by remember(state) { mutableStateOf(state.composerFocused) }
     val composerInset by animateDpAsState(
         if (paper && !fieldFocused && state.isEmpty()) 16.dp else 0.dp,
-        if (paper &&
-            !Infoset.env.reducedMotion) {
-            androidx.compose.animation.core.spring(1f, 500f)
-        } else {
-            androidx.compose.animation.core.snap()
-        },
+        if (paper) MaterialTheme.motionScheme.defaultSpatialSpec() else androidx.compose.animation.core.snap(),
         label = "Composer width",
     )
     val edgeColor by animateColorAsState(
@@ -272,7 +269,7 @@ fun ChatInput(
         } else {
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (paper) .8f else .5f)
         },
-        animationSpec = tween(150),
+        animationSpec = if (paper) MaterialTheme.motionScheme.defaultEffectsSpec() else tween(150),
         label = "Composer focus",
     )
     Box(
@@ -323,6 +320,7 @@ fun ChatInput(
                 modifier = Modifier
                     .padding(horizontal = safeComposerInset(composerInset.value).dp)
                     .fillMaxWidth()
+                    .captureOrigin(LocalBubbleMotion.current)
                     .composerLight(paper)
                     .clip(containerShape)
                     .then(
@@ -1239,7 +1237,8 @@ private fun TextInputRow(
                     ) {
                         quickAction?.invoke()
                         Box(
-                            Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp),
+                            Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
+                                .captureOrigin(LocalBubbleMotion.current, text = true),
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.textContent.text.isEmpty()) {

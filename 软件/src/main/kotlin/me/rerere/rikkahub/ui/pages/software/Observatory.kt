@@ -65,7 +65,7 @@ internal fun DrawScope.observatory(
     }
     for (i in 1..(if (quiet) 48 else 130)) {
         val theta = i * 2.39996f + turn * .08f
-        val distance = ((i * .41421356f + flight * 1.4f) % 1f)
+        val distance = ((i * .41421356f + flight) % 1f)
         val at = center + ray(theta) * r * (.18f + 1.4f * distance)
         val strength = sin(distance * TAU * .5f)
         val ink = if (i % 5 == 0) sun else ice
@@ -163,7 +163,21 @@ internal fun DrawScope.observatory(
         }
     }
     // The lens opens along the same rays as the approaching light.
-    val lens = 1f - f.rise(0f, .44f)
+    // Catch the index mark before braking. Its reflection reaches the top facet first.
+    val glint = sin(f.rise(0f, .32f) * TAU * .5f).coerceAtLeast(0f)
+    if (glint > 0f) {
+        val focus = center - Offset(0f, .24f * r)
+        val point = zenith + (focus - zenith) * f.rise(0f, .32f)
+        drawLine(
+            Brush.linearGradient(listOf(Color.Transparent, sun), zenith, point + Offset(0f, 1f)),
+            zenith,
+            point,
+            1.dp.toPx(),
+            alpha = .68f * glint,
+        )
+        fourStar(point, r * .083f, Color.White, glint, sun)
+    }
+    val lens = 1f - f.rise(.08f, .45f)
     if (lens > 0f) {
         val shadow = center + Offset(.08f * sin(turn + time * .4f), .37f) * r
         drawOval(
@@ -182,30 +196,38 @@ internal fun DrawScope.observatory(
             lens,
         )
     }
-    val shock = f.rise(0f, .68f)
+    val shock = f.rise(.08f, .69f)
     if (shock > 0f && shock < 1f) {
         val glow = sin(shock * TAU * .5f)
         drawCircle(ice, r * shock, alpha = glow * .78f, style = Stroke(r * .018f))
         fourStar(center, r * .79f, Color.White, glow, ice)
-        repeat(32) { i ->
-            val dir = ray(i * 2.4f + shock * .46f)
-            val p = center + dir * r * shock * (.52f + i % 9 * .084f)
+        // Three rings of fragments peel away on successive beats, reversible from any frame.
+        val shard = Path()
+        repeat(if (quiet) 0 else 32) { i ->
+            val burst = (f - (i % 3) * .051f).rise(.08f, .57f)
+            if (burst <= 0f || burst >= 1f) return@repeat
+            val dir = ray(i * 2.4f + burst * .46f)
+            val p = center + dir * r * burst * (.52f + i % 9 * .084f)
             val side = Offset(-dir.y, dir.x) * r * .018f
-            val shard =
-                Path().apply {
-                    moveTo(p.x + side.x, p.y + side.y)
-                    lineTo(p.x - side.x, p.y - side.y)
-                    lineTo(p.x + dir.x * r * .126f, p.y + dir.y * r * .126f)
-                    close()
-                }
-            drawPath(shard, if (i % 4 == 0) sun else moonlight, alpha = glow * .82f)
+            shard.apply {
+                reset()
+                moveTo(p.x + side.x, p.y + side.y)
+                lineTo(p.x - side.x, p.y - side.y)
+                lineTo(p.x + dir.x * r * .126f, p.y + dir.y * r * .126f)
+                close()
+            }
+            drawPath(
+                shard,
+                if (i % 4 == 0) sun else moonlight,
+                alpha = sin(burst * TAU * .5f) * .82f,
+            )
         }
     }
-    val light = f.rise(.12f, .59f)
+    val light = f.rise(.21f, .64f)
     if (light <= 0f) return
     when (event) {
         SkyEvent.Eclipse -> lunarShadow(r, f, light)
-        SkyEvent.Aurora -> polarLights(r, time, light, quiet)
+        SkyEvent.Aurora -> polarLights(r, time, f, quiet)
         SkyEvent.Shower -> meteors(r, time + f, light, quiet)
         SkyEvent.Pair -> conjunction(r, time, f, light)
         null -> Unit
@@ -320,10 +342,13 @@ private fun DrawScope.meteors(r: Float, t: Float, light: Float, quiet: Boolean) 
     }
 }
 
-private fun DrawScope.polarLights(r: Float, t: Float, light: Float, quiet: Boolean) {
+private fun DrawScope.polarLights(r: Float, t: Float, f: Float, quiet: Boolean) {
+    val light = f.rise(.21f, .64f)
     rotate(-13f) {
         val n = if (quiet) 40 else 100
         repeat(3) { layer ->
+            val curtain = (f - layer * .091f).rise(.21f, .64f)
+            if (curtain <= 0f) return@repeat
             val ink = listOf(Color(0xFF9772FC), ice, Color(0xFF52FFCD))[layer]
             val brush =
                 Brush.verticalGradient(
@@ -334,7 +359,7 @@ private fun DrawScope.polarLights(r: Float, t: Float, light: Float, quiet: Boole
             var last = center
             for (i in 0..n) {
                 val x = i.toFloat() / n
-                val a = sin(x * TAU * .5f).coerceAtLeast(0f) * light
+                val a = sin(x * TAU * .5f).coerceAtLeast(0f) * curtain
                 val y =
                     .1f * layer +
                         .12f * sin(x * 8f + t * .84f + layer) +

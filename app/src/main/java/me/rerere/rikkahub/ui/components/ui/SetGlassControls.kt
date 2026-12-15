@@ -2,7 +2,6 @@ package me.rerere.rikkahub.ui.components.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.indication
@@ -19,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -28,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -37,19 +38,47 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import me.rerere.rikkahub.ui.pages.software.visual.glassDrift
+import me.rerere.rikkahub.ui.pages.software.visual.lensOverhang
 import me.rerere.rikkahub.ui.pages.software.visual.switchDestination
 import me.rerere.rikkahub.ui.pages.software.visual.transitDisc
-import kotlin.math.abs
+
+@Composable
+private fun glassAtRest(): Boolean {
+    val env = Infoset.env
+    return systemReducedMotion() || env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
+}
+
+/** Only the rim bends and glints. The lunar phase stays tied to the real model value. */
+private fun DrawScope.drawThumbLight(start: Offset, bounds: Size, amount: Float, lag: Float, ink: Color) {
+    if (amount <= .001f || bounds.minDimension <= 0f) return
+    val radius = bounds.minDimension * .5f
+    val bias = lag * bounds.width * .22f
+    val upper = start + Offset(bounds.width * .44f + bias, 0f)
+    val lower = start + Offset(bounds.width * .56f - bias, bounds.height)
+    val rim = Stroke(1.45.dp.toPx())
+    val corner = CornerRadius(radius)
+    drawRoundRect(
+        Brush.radialGradient(listOf(Color.White, Color.Transparent), upper, radius),
+        start, bounds, corner, alpha = .93f * amount, style = rim,
+    )
+    drawRoundRect(
+        Brush.radialGradient(listOf(ink, Color.Transparent), lower, radius),
+        start, bounds, corner, alpha = .52f * amount, style = rim,
+    )
+}
 
 @Composable
 internal fun Modifier.setPressFeedback(interactionSource: MutableInteractionSource): Modifier =
     indication(
         interactionSource,
         GlassPress(
-            systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu,
+            glassAtRest(),
             MaterialTheme.colorScheme.primary
         ),
     )
@@ -68,21 +97,34 @@ internal fun SetGlassSwitch(
     val focused by source.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
     val night = colors.surface.luminance() < .4f
-    val still = systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val still = glassAtRest()
     val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val change by rememberUpdatedState(onCheckedChange)
     val interactive = enabled && onCheckedChange != null
     var drag by remember(checked, sign, interactive) { mutableFloatStateOf(Float.NaN) }
+    var aborted by remember(checked, sign, interactive) { mutableStateOf(false) }
     val dragging = drag.isFinite()
     val target = if (checked) 1f else 0f
+    val goal = if (dragging) drag else target
+    val active = interactive && (pressed || dragging)
+    val returning = if (aborted) InfosetMotion.cancel<Float>() else InfosetMotion.release<Float>()
     val progress by animateFloatAsState(
-        if (dragging) drag else target,
-        if (still || dragging) snap() else spring(.76f, 680f),
+        goal,
+        when {
+            still -> snap()
+            dragging -> InfosetMotion.press()
+            else -> returning
+        },
         label = "Switch lens",
     )
+    val trailing by animateFloatAsState(
+        goal,
+        if (still) snap() else InfosetMotion.settle(),
+        label = "Switch refraction",
+    )
     val touch by animateFloatAsState(
-        if (interactive && (pressed || dragging)) 1f else 0f,
-        if (still) snap() else spring(.72f, 760f),
+        if (active) 1f else 0f,
+        if (still) snap() else if (active) InfosetMotion.press() else returning,
         label = "Switch touch",
     )
     val gestures = if (onCheckedChange == null) {
@@ -106,6 +148,7 @@ internal fun SetGlassSwitch(
                     detectHorizontalDragGestures(
                         onDragStart = {
                             velocity.resetTracking()
+                            aborted = false
                             drag = target
                         },
                         onHorizontalDrag = { pointer, delta ->
@@ -117,7 +160,10 @@ internal fun SetGlassSwitch(
                             drag = Float.NaN
                             if (next != checked) change?.invoke(next)
                         },
-                        onDragCancel = { drag = Float.NaN },
+                        onDragCancel = {
+                            aborted = true
+                            drag = Float.NaN
+                        },
                     )
                 }
             })
@@ -129,6 +175,7 @@ internal fun SetGlassSwitch(
         val liquid = if (still) 0f else maxOf(pressedDepth, 1f - abs(2f * value - 1f))
         val opacity = if (enabled) 1f else .38f
         val height = minOf(32.dp.toPx(), size.height, size.width)
+        if (height <= 0f) return@Canvas
         val radius = height / 2f
         val bounds = Size(size.width, height)
         val top = Offset(0f, center.y - radius)
@@ -148,8 +195,10 @@ internal fun SetGlassSwitch(
         )
         val thumb = radius - 2.5.dp.toPx() + liquid * 2.dp.toPx()
         if (thumb <= 0f) return@Canvas
-        val x = radius + (size.width - height) * at
-        val extra = 2.5.dp.toPx() * liquid
+        val lag = glassDrift(progress, trailing, sign * 4f)
+        val extra = (2.5f * liquid + 1.35f * abs(lag)).dp.toPx().coerceAtMost((size.width * .5f - thumb).coerceAtLeast(0f))
+        val axis = radius + (size.width - height) * at
+        val x = axis + lensOverhang(axis, thumb, size.width, extra)
         val start = Offset(x - thumb - extra, center.y - thumb)
         val extent = Size((thumb + extra) * 2f, thumb * 2f)
         val shape = CornerRadius(thumb)
@@ -166,6 +215,7 @@ internal fun SetGlassSwitch(
             alpha = opacity,
         )
         drawRoundRect(Color.White, start, extent, shape, alpha = opacity, style = Stroke(1.dp.toPx()))
+        drawThumbLight(start, extent, liquid * opacity, lag, colors.primary)
         // The moon crosses the thumb in the same direction as the switch itself.
         transitDisc(Offset(x, center.y), thumb * .53f, value, colors.primary, opacity, sign)
         if (focused) {
@@ -197,15 +247,24 @@ internal fun SetGlassSlider(
     val focused by source.collectIsFocusedAsState()
     val primary = MaterialTheme.colorScheme.primary
     val surface = MaterialTheme.colorScheme.surface
-    val still = systemReducedMotion() || Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val still = glassAtRest()
+    val sign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val active = down || moving
     val lens by animateFloatAsState(
-        if (down || moving) 1f else 0f,
-        if (still) snap() else spring(.74f, 660f),
+        if (active) 1f else 0f,
+        if (still) snap() else if (active) InfosetMotion.press() else InfosetMotion.release(),
         label = "Slider lens",
     )
     // Preserve the drag session across model updates. Recreate only for a different scale.
     val sliderState = remember(steps, valueRange) { SliderState(value, steps, valueRange) }
     SideEffect { sliderState.value = value }
+    val spanValue = valueRange.endInclusive - valueRange.start
+    val level = if (spanValue > 0f) ((sliderState.value - valueRange.start) / spanValue).coerceIn(0f, 1f) else 0f
+    val trail by animateFloatAsState(
+        level,
+        if (still) snap() else InfosetMotion.press(),
+        label = "Slider refraction",
+    )
     Slider(
         state = sliderState,
         onValueChange = onValueChange,
@@ -216,8 +275,10 @@ internal fun SetGlassSlider(
             Canvas(Modifier.size(28.dp, 36.dp)) {
                 val amount = lens.coerceIn(0f, 1f)
                 val pull = if (still) 0f else amount
-                val r = (11f + 2f * pull).dp.toPx()
-                val span = r + pull * 6.dp.toPx()
+                val lag = glassDrift(level, trail, sign * 8f) * pull
+                val r = (11f + 1.4f * pull - 2.2f * abs(lag)).dp.toPx()
+                val span = minOf(size.width * .5f - .7.dp.toPx(), (11f + 2.28f * pull).dp.toPx())
+                if (span <= 0f) return@Canvas
                 val start = center - Offset(span, r)
                 val bounds = Size(span * 2f, r * 2f)
                 val shape = CornerRadius(r)
@@ -240,9 +301,8 @@ internal fun SetGlassSlider(
                     shape,
                     style = Stroke(if (focused) 2.dp.toPx() else 1.dp.toPx())
                 )
-                val spanValue = valueRange.endInclusive - valueRange.start
-                val level = if (spanValue > 0f) (sliderState.value - valueRange.start) / spanValue else 0f
-                transitDisc(center, r * .58f, level, primary, 1f, 1f)
+                drawThumbLight(start, bounds, pull, lag, primary)
+                transitDisc(center, r * .58f, level, primary, 1f, sign)
             }
         },
     )

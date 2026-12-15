@@ -13,7 +13,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /*
- * Motion grammar (Atlas §16.5). Five durations, three easings, five springs. A page picks
+ * Motion grammar (Atlas §16.5). Durations, easing, and physical responses. A page picks
  * intensity A (quiet), B (signature) or C (spectacle); C must always have a reachable end state.
  */
 object InfosetMotion {
@@ -30,11 +30,16 @@ object InfosetMotion {
     val Out: Easing = CubicBezierEasing(.05f, .7f, .1f, 1f)
     val In: Easing = CubicBezierEasing(.3f, 0f, .8f, .15f)
 
+    // Contact leads, release carries momentum, cancellation settles without a rebound.
+    fun <T> press() = spring<T>(dampingRatio = .88f, stiffness = 870f)
+    fun <T> release() = spring<T>(dampingRatio = .78f, stiffness = 480f)
+    fun <T> cancel() = spring<T>(dampingRatio = 1f, stiffness = 620f)
     fun <T> settle() = spring<T>(dampingRatio = 1f, stiffness = 200f)
     fun <T> orbit() = spring<T>(dampingRatio = .75f, stiffness = 120f)
     fun <T> snap() = spring<T>(dampingRatio = .8f, stiffness = 400f)
     fun <T> assemble() = spring<T>(dampingRatio = .92f, stiffness = 38f)
-    fun <T> share() = spring<T>(dampingRatio = 1f, stiffness = 210f)
+    fun <T> share(threshold: T? = null) =
+        spring<T>(dampingRatio = 1f, stiffness = 210f, visibilityThreshold = threshold)
 }
 
 fun clamp01(x: Float) = min(1f, max(0f, x))

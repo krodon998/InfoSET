@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
+import me.rerere.rikkahub.ui.components.message.ReplySeed
+import me.rerere.rikkahub.ui.components.message.branchBubbleFill
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.scrollBy
@@ -330,8 +335,34 @@ private fun ChatListNormal(
         modifier = Modifier
             .fillMaxSize(),
     ) {
+        // If the user interrupts follow mode, stay with the reading position until they
+        // return to the tail. A long reply can fill the viewport within a single list item.
+        val dragging by state.interactionSource.collectIsDraggedAsState()
+        var readingHistory by remember(conversation.id) { mutableStateOf(false) }
+        LaunchedEffect(state, dragging) {
+            if (dragging) readingHistory = true
+            else snapshotFlow { !state.isScrollInProgress && !state.canScrollForward }.collect {
+                if (it) readingHistory = false
+            }
+        }
+        val motion = LocalBubbleMotion.current
+        val opening = motion != null && motion.opening > 0
+        LaunchedEffect(state, opening, readingHistory, dragging, settings.displaySetting.enableAutoScroll) {
+            if (!opening || readingHistory || dragging || !settings.displaySetting.enableAutoScroll) return@LaunchedEffect
+            snapshotFlow {
+                val layout = state.layoutInfo
+                val end = layout.visibleItemsInfo.lastOrNull()
+                if (state.isScrollInProgress || !state.canScrollForward || end == null ||
+                    end.index < layout.totalItemsCount - 3) null
+                else layout.totalItemsCount to (end.offset + end.size)
+            }.collect { tail ->
+                if (tail != null && tail.first > 0 && !state.isScrollInProgress) {
+                    state.requestScrollToItem(tail.first - 1)
+                }
+            }
+        }
         // 自动滚动到底部
-        if (settings.displaySetting.enableAutoScroll) {
+        if (settings.displaySetting.enableAutoScroll && !readingHistory && !dragging && !opening) {
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
@@ -346,14 +377,21 @@ private fun ChatListNormal(
         }
 
         val lastLiveMessage = conversation.messageNodes.lastOrNull()?.currentMessage
+        val waitingForText = motion != null && loading && !compressing && processingStatus.isNullOrBlank() &&
+            lastLiveMessage?.role != MessageRole.ASSISTANT
+        val showLoadingRow = loading && (motion == null || compressing ||
+            waitingForText || !processingStatus.isNullOrBlank())
         LaunchedEffect(
             settings.displaySetting.enableAutoScroll,
             loadingState,
             state.isScrollInProgress,
             lastLiveMessage?.id,
             lastLiveMessage?.parts,
+            readingHistory,
+            opening,
+            dragging,
         ) {
-            if (!settings.displaySetting.enableAutoScroll || !loadingState ||
+            if (!settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
                 state.isScrollInProgress) {
                 return@LaunchedEffect
             }
@@ -370,7 +408,6 @@ private fun ChatListNormal(
         }
 
         // Only a fast user drag reveals the compass. Programmatic restoration stays quiet.
-        val dragging by state.interactionSource.collectIsDraggedAsState()
         LaunchedEffect(state, density, dragging) {
             if (!dragging) {
                 delay(400)
@@ -760,15 +797,22 @@ private fun ChatListNormal(
                 }
 
                 // 压缩时也用这一行，processingStatus 显示的是压缩中
-                if (loading) {
+                if (showLoadingRow) {
                     item(LoadingIndicatorKey) {
                         Row(
-                            modifier = Modifier.padding(8.dp),
+                            modifier = if (waitingForText) Modifier.fillMaxWidth().padding(start = 16.dp, top = 6.dp)
+                                else Modifier.padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (compressing && LocalSoftwareSurface.current) {
                                 ContextOrbit(null, true, Modifier.size(62.dp))
+                            } else if (waitingForText && motion != null) {
+                                ReplySeed(
+                                    motion,
+                                    branchBubbleFill(MessageRole.ASSISTANT, settings.displaySetting.bubbleOpacity),
+                                    Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
+                                )
                             } else {
                                 ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
                             }

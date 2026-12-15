@@ -38,4 +38,64 @@ class SkyMotionTest {
             (i / 100f).rise(.12f, .59f) <= ((i + 1) / 100f).rise(.12f, .59f)
         )
     }
+
+    @Test
+    fun animationTracksOverlapAndHandOffToReadableText() {
+        val braking = SkyCues.at((SkyCues.CRACK + SkyCues.STOP) / 2f)
+        assertTrue(braking.flight in .9f..1f && braking.flight < 1f)
+        assertTrue(braking.reveal > 0f)
+        val settled = SkyCues.at(SkyCues.DRAW.toFloat())
+        assertEquals(1f, settled.flight, 0f)
+        assertTrue(settled.reveal < 1f)
+        assertEquals(0f, settled.settle, 0f)
+        val handoff = SkyCues.at(SkyCues.SCAN.toFloat())
+        assertTrue(handoff.settle > 0f && handoff.reveal < 1f)
+        assertEquals(0f, handoff.scan, 0f)
+        val open = SkyCues.at(SkyCues.BODY.toFloat())
+        assertTrue(open.scan > 0f && open.settle < 1f)
+        assertEquals(0f, open.body, 0f)
+        assertEquals(SkyFrame(1f, 1f, 1f, 1f, 1f), SkyCues.at(SkyCues.END + 10f))
+    }
+
+    @Test
+    fun samplingIsMonotonicAndReversible() {
+        val forward = (0..SkyCues.END).map { SkyCues.at(it.toFloat()) }
+        val backward = (SkyCues.END downTo 0).map { SkyCues.at(it.toFloat()) }
+        assertEquals(forward, backward.reversed())
+        assertEquals(SkyFrame(0f, 0f, 0f, 0f, 0f), SkyCues.at(-1f))
+        forward.zipWithNext().forEach { (a, b) ->
+            assertTrue(
+                a.flight <= b.flight &&
+                    a.reveal <= b.reveal &&
+                    a.settle <= b.settle &&
+                    a.scan <= b.scan &&
+                    a.body <= b.body
+            )
+        }
+    }
+
+    @Test
+    fun draggingAcrossTheWriteBoundaryNeverChangesTheBusinessPhase() {
+        assertEquals(0f, SkyCues.scrub(500f, -15f, true, false), 0f)
+        assertEquals(SkyCues.DRAW.toFloat(), SkyCues.scrub(500f, 15f, true, false), 0f)
+        assertEquals(SkyCues.DRAW.toFloat(), SkyCues.scrub(500f, -15f, false, false), 0f)
+        assertEquals(SkyCues.STOP.toFloat(), SkyCues.scrub(2800f, 30f, false, true), 0f)
+        assertEquals(SkyCues.END.toFloat(), SkyCues.scrub(2800f, 30f, true, true), 0f)
+    }
+
+    @Test
+    fun onlyAFreshApproachCanEnterWriting() {
+        for (phase in SkyPhase.entries) {
+            if (phase == SkyPhase.Approach) {
+                assertEquals(SkyPhase.Reveal, phase.afterApproach(history = true))
+                assertEquals(SkyPhase.Writing, phase.afterApproach(history = false))
+            } else {
+                assertEquals(phase, phase.afterApproach(history = false))
+                assertEquals(phase, phase.afterApproach(history = true))
+            }
+        }
+        assertFalse(SkyPhase.Writing.canSeek)
+        assertTrue(SkyPhase.Writing.busy)
+        assertFalse(SkyPhase.Open.busy)
+    }
 }

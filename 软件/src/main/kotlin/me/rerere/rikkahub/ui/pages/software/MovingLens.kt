@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
@@ -30,15 +31,12 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -46,25 +44,27 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import me.rerere.rikkahub.data.datastore.GlassLab
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.InfosetPalette
+import me.rerere.rikkahub.ui.pages.software.visual.glassDrift
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.lensHighlights
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** The spring, including its velocity, survives a change of page or toolbar. */
 @Stable
 internal class LensTravel(
     val finger: MutableFloatState,
     val scrubbing: MutableState<Boolean>,
+    val aborted: MutableState<Boolean>,
     val position: State<Float>,
     val pressure: State<Float>,
     val trailing: State<Float>,
@@ -81,17 +81,16 @@ internal fun lensStretch(leading: Float, trailing: Float): Float =
 internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
     val finger = remember { mutableFloatStateOf(Float.NaN) }
     val scrubbing = remember { mutableStateOf(false) }
+    val aborted = remember { mutableStateOf(false) }
+    LaunchedEffect(index) { aborted.value = false }
+    val env = Infoset.env
+    val quiet = still || !env.active || env.reducedMotion || env.lowGpu || env.thermalSevere
     val down = finger.floatValue.isFinite()
+    val returnSpring = if (aborted.value) InfosetMotion.cancel<Float>() else InfosetMotion.release<Float>()
     val cross = remember { mutableFloatStateOf(0f) }
     val lean = animateFloatAsState(
-        if (down && !still) cross.floatValue else 0f,
-        if (still) {
-            snap()
-        } else if (down) {
-            spring(.91f, 1550f)
-        } else {
-            spring(.65f, 450f)
-        },
+        if (down && !quiet) cross.floatValue else 0f,
+        if (quiet) snap() else if (down) InfosetMotion.press() else returnSpring,
         label = "Lens cross-axis pull",
     )
     val goal = if (down) finger.floatValue else index.toFloat()
@@ -100,21 +99,26 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
     val position = animateFloatAsState(
         goal,
         when {
-            still -> snap()
+            quiet -> snap()
+            aborted.value -> InfosetMotion.cancel()
             scrubbing.value -> spring(.89f, 1450f, .0008f)
             // A tap should still cross the intervening slots after a quick finger-up.
-            else -> spring(.76f, 218f, .0008f)
+            else -> InfosetMotion.share(.0008f)
         },
         label = "Glass centre",
     )
     val trailing = animateFloatAsState(
         goal,
-        if (still) snap() else spring(.96f, if (scrubbing.value) 480f else 108f, .001f),
+        when {
+            quiet -> snap()
+            aborted.value -> InfosetMotion.cancel()
+            else -> spring(.96f, if (scrubbing.value) 480f else 108f, .001f)
+        },
         label = "Glass trailing edge",
     )
     val pressure = animateFloatAsState(
-        if (down && !still) 1f else 0f,
-        if (still) snap() else spring(.76f, 530f),
+        if (down && !quiet) 1f else 0f,
+        if (quiet) snap() else if (down) InfosetMotion.press() else returnSpring,
         label = "Glass lift",
     )
     return remember(
@@ -122,7 +126,7 @@ internal fun rememberLensTravel(index: Int, still: Boolean): LensTravel {
         position,
         pressure,
         trailing
-    ) { LensTravel(finger, scrubbing, position, pressure, trailing, cross, lean) }
+    ) { LensTravel(finger, scrubbing, aborted, position, pressure, trailing, cross, lean) }
 }
 
 /** The rail samples the page. The raised lens samples the rendered rail AND its single real
@@ -153,6 +157,7 @@ internal fun GlassTabTrack(
                 count,
                 scrubbing = travel.scrubbing,
                 crossAxis = travel.crossAxis,
+                aborted = travel.aborted,
                 onRelease = onRelease
             )
         ) {
@@ -196,10 +201,10 @@ internal fun GlassTabTrack(
                         .padding(vertical = pad)
                         .testTag(tag)
                         .graphicsLayer {
-                            val lift = (travel.pressure.value + pulse()).coerceIn(0f, 1.12f)
+                            val lift = (travel.pressure.value + pulse()).coerceIn(-.08f, 1.12f)
                             val speed = travel.stretch()
                             // Let the rear surface linger. Anchor the advancing edge as it stretches.
-                            val lag = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
+                            val lag = glassDrift(travel.position.value, travel.trailing.value)
                             translationX = -direction * lag * size.width * .13f
                             val lean = travel.lean.value
                             translationY = lean * 7.dp.toPx()
@@ -226,7 +231,7 @@ internal fun GlassTabTrack(
                                 val held = travel.pressure.value.coerceIn(0f, 1f)
                                 // The rail already supplies the backdrop. Keep the lens aperture clear.
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
-                                val sweep = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
+                                val sweep = glassDrift(travel.position.value, travel.trailing.value, direction)
                                 lensHighlights(size.width * (.5f + .18f * sweep), (.62f + .38f * held) * luminance)
                             }
                         }

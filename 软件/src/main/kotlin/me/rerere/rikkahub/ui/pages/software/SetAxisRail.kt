@@ -1,13 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -17,7 +11,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -26,44 +19,35 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.chrisbanes.haze.HazeState
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.ui.components.ai.GlassSurface
-import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
-import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.LocalHabitatNight
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
-import me.rerere.rikkahub.ui.pages.software.visual.axisLensIndex
-import me.rerere.rikkahub.ui.pages.software.visual.dockPreview
 import me.rerere.rikkahub.ui.pages.software.visual.focusRing
+import me.rerere.rikkahub.ui.pages.software.visual.glassDrift
 import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
-import me.rerere.rikkahub.ui.theme.LocalDarkMode
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** The five targets never move. Only the lens and its optical emphasis travel. */
 @Composable
 internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolean, backdrop: HazeState? = null) {
     val p = if (selected == SetAxis.CORE && LocalHabitatNight.current?.value == true) NightPalette else Infoset.palette
-    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere || !Infoset.env.active
     val count = SetAxis.entries.size
     val scope = rememberCoroutineScope()
     val pulse = remember { Animatable(0f) }
@@ -74,8 +58,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
     fun activate(tab: SetAxis) {
         if (setAxisMotion(selected, tab, still) == SetAxisMotion.RESELECT) {
             scope.launch {
-                pulse.animateTo(1f, tween(70))
-                pulse.animateTo(0f, spring(.63f, 520f))
+                pulse.animateTo(0f, InfosetMotion.release(), initialVelocity = 16f)
             }
         }
         select(tab)
@@ -114,6 +97,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 count,
                 vertical = true,
                 crossAxis = travel.crossAxis,
+                aborted = travel.aborted,
                 scrubbing = travel.scrubbing
             ) { activate(SetAxis.entries[it]) }
             .selectableGroup().hairlineGlass(shape, p, tint = if (p.night) .56f else .62f, elevation = 0.dp)
@@ -122,11 +106,12 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
             val at = position.value.coerceIn(0f, count - 1f)
             val h = size.height / count
             val surge = travel.stretch()
+            val lag = glassDrift(position.value, travel.trailing.value)
             val pad = 3.dp.toPx() - (held.value + pulse.value) * 1.75.dp.toPx()
             val insetY = pad - surge * 4.dp.toPx()
             val lens = Size(size.width - 2f * pad, h - 2f * insetY)
             if (lens.minDimension <= 0f) return@drawBehind
-            val origin = Offset(pad + travel.lean.value * 5.dp.toPx(), h * at + insetY)
+            val origin = Offset(pad + travel.lean.value * 5.dp.toPx(), h * at + insetY - lag * h * .08f)
             val w = size.width
             val corner = CornerRadius(lens.minDimension / 2f)
             val edge = origin + Offset(lens.width, lens.height)
@@ -151,10 +136,12 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 corner,
                 style = Stroke(.9.dp.toPx()),
             )
-            // Oblique, moving caustic inside the real refractive layer. Keep the
-            // silhouette legible even when the platform only draws the tinted fallback.
+            // The leading highlight follows both travel and the oblique pull of the hand.
             if (held.value > .01f) {
-                val gleam = origin + Offset(lens.width * (.32f + .28f * surge), lens.height * .18f)
+                val gleam = origin + Offset(
+                    lens.width * (.38f + .25f * travel.lean.value),
+                    lens.height * (.26f + .21f * lag),
+                )
                 drawRoundRect(
                     Brush.radialGradient(
                         listOf(Color.White.copy(.38f * held.value), Color.Transparent),
@@ -167,7 +154,7 @@ internal fun AxisRail(selected: SetAxis, select: (SetAxis) -> Unit, wide: Boolea
                 )
             }
             // The lower caustic moves in the opposite direction to the upper reflection.
-            val bend = (at - at.roundToInt()) * lens.width * .30f
+            val bend = (lag + travel.lean.value) * lens.width * .14f
             val caustic = Offset(origin.x + lens.width * .5f - bend, edge.y)
             drawRoundRect(
                 Brush.radialGradient(

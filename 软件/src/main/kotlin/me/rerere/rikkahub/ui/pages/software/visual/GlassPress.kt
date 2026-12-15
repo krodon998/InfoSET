@@ -1,7 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
@@ -40,16 +39,17 @@ private class GlassPressNode(
     private val source: InteractionSource,
     private val style: GlassPress,
 ) : Modifier.Node(), DrawModifierNode, PointerInputModifierNode {
-    private val depth = Animatable(0f)
+    private var depth = Animatable(0f)
     private var transition: Job? = null
     private var press: PressInteraction.Press? = null
     private var pointer: PointerId? = null
     private var focus by mutableStateOf(false)
     private var point by mutableStateOf(Offset.Unspecified)
     private var origin = Offset.Unspecified
+    private var collector: Job? = null
 
     override fun onAttach() {
-        coroutineScope.launch {
+        collector = coroutineScope.launch {
             source.interactions.collect { event ->
                 when (event) {
                     is FocusInteraction.Focus -> focus = true
@@ -61,25 +61,26 @@ private class GlassPressNode(
                         respond(true)
                     }
                     is PressInteraction.Release -> if (event.press === press) respond(false)
-                    is PressInteraction.Cancel -> if (event.press === press) respond(false)
+                    is PressInteraction.Cancel -> if (event.press === press) respond(false, cancelled = true)
                 }
             }
         }
     }
 
-    private fun respond(down: Boolean) {
+    private fun respond(down: Boolean, cancelled: Boolean = false) {
         if (!down) press = null
+        val spring = when {
+            down -> InfosetMotion.press<Float>()
+            cancelled -> InfosetMotion.cancel<Float>()
+            else -> InfosetMotion.release<Float>()
+        }
+        // Capture momentum before cancelling: Animatable resets its velocity at cancellation.
+        val target = if (down) 1f else 0f
+        val velocity = if (down) depth.velocity else glassReleaseVelocity(depth.value, depth.velocity, cancelled)
         transition?.cancel()
         transition = coroutineScope.launch {
-            if (style.still) {
-                depth.snapTo(if (down) 1f else 0f)
-            } else if (down) {
-                depth.animateTo(1f, spring(.78f, 730f))
-            } else {
-                // A scrollable can emit Press and Release together for a very fast tap.
-                if (depth.value < .35f) depth.snapTo(.35f)
-                depth.animateTo(0f, spring(.69f, 540f))
-            }
+            if (style.still) depth.snapTo(target)
+            else depth.animateTo(target, spring, initialVelocity = velocity)
         }
     }
 
@@ -98,28 +99,36 @@ private class GlassPressNode(
     }
 
     override fun onCancelPointerInput() {
+        if (pointer != null && press != null && isAttached) respond(false, cancelled = true)
         pointer = null
     }
 
     override fun onDetach() {
+        collector?.cancel()
+        collector = null
         transition?.cancel()
+        transition = null
+        depth = Animatable(0f)
         pointer = null
         press = null
         focus = false
         point = Offset.Unspecified
+        origin = Offset.Unspecified
     }
 
     override fun ContentDrawScope.draw() {
-        val amount = if (point.isSpecified) depth.value.coerceIn(0f, 1f) else 0f
+        val displacement = if (point.isSpecified) depth.value.coerceIn(-.11f, 1.1f) else 0f
+        // A small overshoot is useful for the silhouette, never for an opacity.
+        val amount = displacement.coerceIn(0f, 1f)
         val radiusLimit = if (size.width > 3f * size.height) 16.dp.toPx() else 32.dp.toPx()
         val round = CornerRadius(minOf(size.minDimension * .5f, radiusLimit))
-        if (amount <= .001f || size.minDimension <= 0f) {
+        if (abs(displacement) <= .001f || size.minDimension <= 0f) {
             drawContent()
             if (focus) drawRoundRect(style.tint, cornerRadius = round, style = Stroke(1.5.dp.toPx()))
             return
         }
         val light = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
-        val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else amount
+        val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else displacement
         val dx = glassPull(point.x - origin.x, 8.dp.toPx()) * lift
         val dy = glassPull(point.y - origin.y, 6.dp.toPx()) * lift
         val compact = size.maxDimension <= 64.dp.toPx()
@@ -144,8 +153,8 @@ private class GlassPressNode(
             translate(shiftX, shiftY)
             if (!row) {
                 // The side under the finger leads. Preserve volume across the short axis.
-                val pullX = abs(dx) / size.width
-                val pullY = abs(dy) / size.height
+                val pullX = (abs(dx) / size.width).coerceAtMost(.12f)
+                val pullY = (abs(dy) / size.height).coerceAtMost(.12f)
                 val pivot = center - Offset(size.width * pressX, size.height * pressY) * .27f
                 scale(
                     1f + growth / size.width + pullX - .35f * pullY,
@@ -157,12 +166,21 @@ private class GlassPressNode(
             }
         }) {
             this@draw.drawContent()
+            if (amount <= .001f || face.minDimension <= 0f) return@withTransform
             // Small controls own their silhouette. A 48dp indication must not paint
             // another button around a 32dp circle, a hexagonal glyph or a clear icon.
             if (compact) {
                 // A small glint tracks the finger over the existing silhouette.
                 val radius = size.minDimension * .32f
                 val at = center + (light - center) * .46f
+                val opposite = center - (light - center) * .36f
+                val thickness = radius * (.25f + .14f * amount)
+                drawOval(
+                    Brush.radialGradient(listOf(style.tint, Color.Transparent), opposite, radius),
+                    opposite - Offset(radius, thickness),
+                    Size(radius * 2f, thickness * 2f),
+                    alpha = .15f * amount,
+                )
                 drawCircle(
                     Brush.radialGradient(listOf(Color.White, style.tint, Color.Transparent), at, radius),
                     radius,
@@ -185,8 +203,10 @@ private class GlassPressNode(
                 alpha = amount,
             )
             if (style.lift && size.height <= 96.dp.toPx()) {
-                val travel = if (style.still) 0f else (1f - amount) * radius
-                val caustic = light - Offset(travel * .56f, 0f)
+                // A moving leading glint and a dimmer counter-reflection on the opposite rim.
+                val breathe = if (style.still) 0f else (depth.velocity / 18f).coerceIn(-1f, 1f)
+                val caustic = light + Offset(dx * 1.4f, dy) - Offset(radius * .28f * breathe, 0f)
+                val counter = center - (caustic - center) * .78f
                 val edge = Brush.radialGradient(
                     0f to Color.White,
                     .24f to Color(0xFF89DFFF),
@@ -206,8 +226,8 @@ private class GlassPressNode(
                 )
                 drawRoundRect(
                     Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = .93f), style.tint.copy(alpha = .20f)),
-                        light,
+                        listOf(Color.White.copy(alpha = .88f), style.tint.copy(alpha = .16f)),
+                        counter,
                         radius
                     ),
                     topLeft = Offset(insetX, insetY),

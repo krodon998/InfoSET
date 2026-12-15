@@ -7,7 +7,6 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -39,7 +38,7 @@ class SharedObjectContinuity(
 ) : ObjectContinuity {
 
     private val transform = BoundsTransform { _: Rect, _: Rect ->
-        if (reducedMotion) snap() else spring(dampingRatio = 1f, stiffness = 210f, visibilityThreshold = Rect.VisibilityThreshold)
+        if (reducedMotion) snap() else InfosetMotion.share(Rect.VisibilityThreshold)
     }
 
     @Composable

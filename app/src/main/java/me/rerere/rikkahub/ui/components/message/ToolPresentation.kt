@@ -1,0 +1,272 @@
+package me.rerere.rikkahub.ui.components.message
+
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.ui.ServerToolStatus
+import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.NowToolNames
+import me.rerere.rikkahub.data.ai.tools.QuestionnaireToolNames
+import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
+import me.rerere.rikkahub.utils.JsonInstant
+
+internal const val DIRECTORY = "infoset_tool_directory"
+
+internal enum class ToolPhase(val label: String) {
+    Preparing("准备中"),
+    Running("运行中"),
+    Pending("待确认"),
+    Denied("已拒绝"),
+    Cancelled("已取消"),
+    CancelRequested("已请求取消"),
+    Failed("失败"),
+    Answered("已回答"),
+    Returned("已返回"),
+    Succeeded("完成"),
+    NeedsReview("待核对"),
+    Unfinished("未完成");
+
+    val active
+        get() = this == Running || this == Preparing
+}
+
+// The compact surface never interpolates arguments, exception text or output bodies.
+internal data class ToolLine(
+    val name: String,
+    val phase: ToolPhase,
+    val status: String = phase.label,
+)
+
+private fun JsonObject?.field(key: String) = (this?.get(key) as? JsonPrimitive)?.contentOrNull
+
+internal fun UIMessagePart.Tool.resultJson(): JsonElement? {
+    val texts = output.filterIsInstance<UIMessagePart.Text>()
+    if (texts.isEmpty()) return null
+    val raw = texts.singleOrNull()?.text ?: texts.joinToString("\n") { it.text }
+    return runCatching { JsonInstant.parseToJsonElement(raw) }.getOrNull()
+}
+
+/** Project only for rendering. Approvals always use the original envelope and id. */
+internal fun UIMessagePart.Tool.forToolDisplay(): UIMessagePart.Tool {
+    if (toolName != DIRECTORY || isProtectedVaultInvocation()) return this
+    val args = inputAsJson() as? JsonObject ?: return this
+    if (args.field("action") != "execute") return this
+    val name = args.field("tool_name") ?: return this
+    if (name == DIRECTORY) return this
+    return copy(toolName = name, input = (args["arguments"] as? JsonObject)?.toString() ?: "{}")
+}
+
+private fun actionName(name: String, action: String? = null) =
+    when (name) {
+        "web_search",
+        "web_search_call",
+        "search_web" -> "搜索网页"
+        "scrape_web" -> "读取网页"
+        "workspace_shell" -> "运行命令"
+        "phone_use" -> "操作手机"
+        "text_to_speech" -> "生成语音"
+        "scrape_webpage" -> "读取网页"
+        "use_skill" -> "调用技能"
+        "get_screen_time" -> "查看屏幕时间"
+        "memory_list" -> "查看记忆目录"
+        "memory_delete" -> "删除记忆"
+        "memory_str_replace",
+        "memory_append" -> "更新记忆"
+        "memory_atom_batch" -> "批量更新记忆"
+        "memory_atom_revision" -> "查看记忆版本"
+        "memory_atom_commit" -> "提交记忆"
+        "memory_graph_projection" -> "整理记忆图谱"
+        "workspace_read_file" -> "读取文件"
+        "workspace_write_file" -> "写入文件"
+        "workspace_edit_file" -> "编辑文件"
+        "conversation_search" -> "搜索聊天"
+        "recent_chats" -> "查看近期对话"
+        "infoset_source_migration" -> "迁入资料"
+        "infoset_reading" ->
+            when (action) {
+                "list_items" -> "查看书架"
+                "search" -> "搜索书架"
+                "read_section" -> "阅读章节"
+                "list_sections" -> "查看目录"
+                "set_progress" -> "更新阅读进度"
+                "add_annotation" -> "添加批注"
+                "reply" -> "回复批注"
+                else -> "共读"
+            }
+        "memory_recall",
+        "memory_vector_recall" -> "召回记忆"
+        "memory_atom_find" -> "查找记忆"
+        "memory_atom_read",
+        "memory_read" -> "读取记忆"
+        "memory_atom_write",
+        "memory_write" -> "写入记忆"
+        "github_project_files" ->
+            when (action) {
+                "search" -> "搜索项目文件"
+                "read" -> "读取项目文件"
+                "list" -> "查看项目目录"
+                "history" -> "查看文件历史"
+                "compare" -> "比较文件版本"
+                else -> "项目文件"
+            }
+        "conversation_read" -> "读取对话"
+        "infoset_tasks" -> "管理待办"
+        "infoset_settings" -> "应用设置"
+        "calendar_query" -> "查询日程"
+        "calendar_create" -> "添加日程"
+        "clipboard_tool" -> "剪贴板"
+        "mailbox_write_letter" -> "封存信件"
+        "get_time_info" -> "查询时间"
+        NowToolNames.POST,
+        NowToolNames.INTERACT -> "此刻动态"
+        else -> name.substringAfterLast("__").take(80).ifBlank { "工具调用" }
+    }
+
+internal fun UIMessagePart.Tool.displayName(): String {
+    if (isProtectedVaultInvocation())
+        return if (toolName == DIRECTORY && !isExecuted && !isPending) "工具目录" else "私密操作"
+    if (toolName != DIRECTORY) {
+        val action =
+            if (toolName == "infoset_reading" || toolName == "github_project_files")
+                (inputAsJson() as? JsonObject).field("action")
+            else null
+        return actionName(toolName, action)
+    }
+    val args = inputAsJson() as? JsonObject
+    return when (args.field("action")) {
+        "search" -> "查找工具"
+        "describe" -> "查看工具说明"
+        "catalog" -> "浏览工具目录"
+        "execute" ->
+            actionName(
+                args.field("tool_name").orEmpty(),
+                (args?.get("arguments") as? JsonObject).field("action"),
+            )
+        else -> "工具目录"
+    }
+}
+
+internal fun UIMessagePart.ServerTool.toolLine(live: Boolean): ToolLine {
+    val phase =
+        when (status) {
+            ServerToolStatus.COMPLETED -> ToolPhase.Succeeded
+            ServerToolStatus.FAILED -> ToolPhase.Failed
+            ServerToolStatus.IN_PROGRESS -> if (live) ToolPhase.Running else ToolPhase.Unfinished
+        }
+    return ToolLine(actionName(toolName), phase)
+}
+
+private fun JsonElement?.reportsError(): Boolean =
+    when (this) {
+        null,
+        JsonNull -> false
+        is JsonPrimitive -> content.isNotBlank() && content !in setOf("false", "0", "null")
+        is JsonObject -> isNotEmpty()
+        is JsonArray -> isNotEmpty()
+    }
+
+internal fun UIMessagePart.Tool.toolLine(live: Boolean, receipt: JsonElement? = null): ToolLine {
+    val name = displayName()
+    if (isPending) return ToolLine(name, ToolPhase.Pending)
+    if (approvalState is ToolApprovalState.Denied) return ToolLine(name, ToolPhase.Denied)
+    if (approvalState is ToolApprovalState.Answered) return ToolLine(name, ToolPhase.Answered)
+    if (!isExecuted)
+        return ToolLine(
+            name,
+            when {
+                !live || finishedAt != null -> ToolPhase.Unfinished
+                startedAt != null -> ToolPhase.Running
+                else -> ToolPhase.Preparing
+            },
+        )
+    if (isProtectedVaultInvocation()) return ToolLine(name, ToolPhase.Returned)
+    val obj = (receipt ?: resultJson()) as? JsonObject
+    val status = obj.field("status")?.lowercase()
+    val error = obj.field("error") ?: obj.field("code")
+    val phase =
+        when {
+            status == "cancel_requested" -> ToolPhase.CancelRequested
+            status == "cancelled" || status == "canceled" -> ToolPhase.Cancelled
+            status == "denied" -> ToolPhase.Denied
+            status in setOf("needs_user", "review_requires_user", "stale", "conflict") ->
+                ToolPhase.NeedsReview
+            status in
+                setOf(
+                    "failed",
+                    "failure",
+                    "error",
+                    "timeout",
+                    "actor_not_allowed",
+                    "locked_by_user",
+                ) ||
+                obj?.get("error").reportsError() ||
+                obj.field("success") == "false" ||
+                obj.field("ok") == "false" ||
+                obj.field("isError") == "true" ||
+                obj.field("timedOut") == "true" ||
+                (obj.field("exitCode")?.toIntOrNull() ?: 0) != 0 -> ToolPhase.Failed
+            status in setOf("success", "ok", "completed", "done") ||
+                obj.field("ok") == "true" ||
+                obj.field("success") == "true" ||
+                obj.field("exitCode") == "0" -> ToolPhase.Succeeded
+            else -> ToolPhase.Returned
+        }
+    val caption =
+        when (phase) {
+            ToolPhase.Failed ->
+                when {
+                    error == "NO_PERMISSION" || status == "actor_not_allowed" -> "权限不足"
+                    error in setOf("INVALID_ARGUMENT", "MISSING_REQUIRED", "INVALID_RANGE") ->
+                        "参数有误"
+                    status == "timeout" || obj.field("timedOut") == "true" -> "已超时"
+                    else -> phase.label
+                }
+            ToolPhase.Returned,
+            ToolPhase.Succeeded -> {
+                val count =
+                    listOf("items", "matches", "results", "hits", "sections").firstNotNullOfOrNull {
+                        (obj?.get(it) as? JsonArray)?.size
+                    }
+                if (count == null) phase.label else "$count 条结果"
+            }
+            else -> phase.label
+        }
+    return ToolLine(name, phase, caption)
+}
+
+internal fun ThinkingStep.canFoldTool(): Boolean =
+    when (this) {
+        is ThinkingStep.ToolStep ->
+            !tool.isPending &&
+                !tool.isProtectedVaultInvocation() &&
+                tool.forToolDisplay().toolName !in
+                    setOf(
+                        ASK_USER_TOOL_NAME,
+                        QuestionnaireToolNames.PRESENT,
+                        NowToolNames.POST,
+                        NowToolNames.INTERACT,
+                    )
+        is ThinkingStep.ServerToolStep -> true
+        is ThinkingStep.ReasoningStep -> true
+        is ThinkingStep.NoticeStep -> false
+    }
+
+internal data class ToolGroup(val focus: Int, val count: Int, val failures: Int)
+
+internal fun toolGroup(lines: List<ToolLine>): ToolGroup? {
+    if (lines.size < 2 || lines.any { it.phase == ToolPhase.Pending }) return null
+    val focus =
+        listOf(
+                ToolPhase.Running,
+                ToolPhase.Preparing,
+                ToolPhase.Failed,
+                ToolPhase.NeedsReview,
+                ToolPhase.CancelRequested,
+                ToolPhase.Denied,
+                ToolPhase.Unfinished,
+            )
+            .firstNotNullOfOrNull { phase ->
+                lines.indexOfLast { it.phase == phase }.takeIf { it >= 0 }
+            } ?: lines.lastIndex
+    return ToolGroup(focus, lines.size, lines.count { it.phase == ToolPhase.Failed })
+}

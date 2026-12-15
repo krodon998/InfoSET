@@ -54,4 +54,48 @@ class GlassMotionTest {
             assertFalse(switchDestination(.49f, 1f, before))
         }
     }
+
+    @Test
+    fun cancelledScrollCarriesNoActivationImpulse() {
+        assertEquals(0f, glassReleaseVelocity(0f, 0f, cancelled = true), 0f)
+        assertEquals(0f, glassReleaseVelocity(.13f, 15f, cancelled = true), 0f)
+        assertEquals(-6f, glassReleaseVelocity(.82f, -6f, cancelled = true), 0f)
+        assertEquals(0f, glassReleaseVelocity(Float.NaN, 1f, cancelled = false), 0f)
+    }
+
+    @Test
+    fun sameFrameTapPulsesWithoutJumpingThePressedSurface() {
+        val tap = glassReleaseVelocity(0f, 0f, cancelled = false)
+        assertTrue(tap > 0f)
+        assertTrue(glassReleaseVelocity(.22f, 0f, cancelled = false) in 0f..tap)
+        assertEquals(4f, glassReleaseVelocity(.5f, 4f, cancelled = false), 0f)
+        assertEquals(0f, glassReleaseVelocity(1f, 0f, cancelled = false), 0f)
+    }
+
+    @Test
+    fun reflectionIsContinuousAcrossSlotBoundariesAndReversesWithTheHand() {
+        for (i in 0..3) {
+            val left = glassDrift(i + .4999f, i + .4f)
+            val right = glassDrift(i + .5001f, i + .4f)
+            assertEquals(left, right, .001f)
+            assertEquals(-left, glassDrift(i + .4f, i + .4999f), .0001f)
+            assertEquals(-left, glassDrift(i + .4999f, i + .4f, -1f), .0001f)
+        }
+        assertEquals(1f, glassDrift(3f, 0f), 0f)
+        assertEquals(0f, glassDrift(1f, Float.NaN), 0f)
+    }
+
+    @Test
+    fun opticalStretchStaysInsideTheSwitchAtBothEnds() {
+        for (scale in listOf(1f, 2.75f, 3.5f)) {
+            for (i in 0..20) {
+                val x = (16f + i) * scale
+                val shift = lensOverhang(x, 15f * scale, 52f * scale, 3f * scale)
+                assertTrue(x + shift in 18f * scale..34f * scale)
+                assertEquals(-shift, lensOverhang(52f * scale - x, 15f * scale, 52f * scale, 3f * scale), .0001f)
+                assertEquals(0f, lensOverhang(x, 13f * scale, 52f * scale, 0f), .0001f)
+            }
+        }
+        assertEquals(0f, lensOverhang(Float.NaN, 0f, 0f, 0f), 0f)
+    }
 }

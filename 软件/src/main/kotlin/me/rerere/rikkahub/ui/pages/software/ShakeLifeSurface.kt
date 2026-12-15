@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -31,11 +32,19 @@ import me.rerere.rikkahub.data.db.entity.LifeRandomPoolIds
 import me.rerere.rikkahub.data.repository.LifeRandomDrawResult
 import me.rerere.rikkahub.data.repository.LifeRandomRepository
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.ObservationSurface
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
+
+private data class SkyRequest(
+    val forward: Boolean,
+    val eligible: Set<String>,
+    val previous: String?,
+    val historyId: String?,
+)
 
 private enum class Tray {
     None,
@@ -70,16 +79,32 @@ internal fun ShakeLifeSurface(
     var result by remember { mutableStateOf<LifeRandomDrawResult?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var tray by remember { mutableStateOf(Tray.None) }
-    var sky by remember { mutableStateOf<SkyEvent?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var phase by remember { mutableStateOf(SkyPhase.Idle) }
+    var request by remember { mutableStateOf<SkyRequest?>(null) }
+    var destination by remember { mutableStateOf<String?>(null) }
+    var skip by remember { mutableStateOf(false) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var returnAfterWrite by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     val quiet = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val haptic = LocalHapticFeedback.current
     val hour = remember { mutableFloatStateOf(LocalTime.now().toSecondOfDay() / 3600f) }
-    val flight = remember { Animatable(0f) }
-    val reveal = remember { Animatable(0f) }
+    val elapsed = remember { mutableFloatStateOf(0f) }
+    val frame = remember { derivedStateOf { SkyCues.at(elapsed.floatValue) } }
+    var landing by remember { mutableFloatStateOf(hour.floatValue) }
+    val displayHour = remember {
+        derivedStateOf {
+            val f = frame.value.flight
+            if (f >= 1f) landing else hour.floatValue + (landing - hour.floatValue) * f
+        }
+    }
+    val sky by remember {
+        derivedStateOf {
+            if (elapsed.floatValue >= SkyCues.STOP) destination?.let(::skyFor) else null
+        }
+    }
     val scroll = rememberScrollState()
-    var resetHour by remember { mutableFloatStateOf(hour.floatValue) }
+    val busy = phase.busy
     LaunchedEffect(repository) {
         try {
             repository.ensureBuiltinPools()
@@ -90,75 +115,146 @@ internal fun ShakeLifeSurface(
         }
     }
     fun runObservation(forward: Boolean, historyId: String? = null) {
-        if (busy || saving || (historyId == null && selected.isEmpty())) return
-        val previous = result?.draw?.sourceObjectId
-        val eligible = selected
-        busy = true
+        if (phase.busy || saving || (historyId == null && selected.isEmpty())) return
+        request = SkyRequest(forward, selected, result?.draw?.sourceObjectId, historyId)
         error = null
         tray = Tray.None
-        scope.launch {
-            try {
-                // Reading a previous observation never rolls a second prize.
-                val snapshot = historyId?.let { repository.readDraw(it) }
-                val pool =
-                    if (snapshot == null) repository.chooseSkyPool(eligible, previous)
-                    else snapshot.poolIds.firstOrNull().orEmpty()
-                val target = skyFor(pool)
-                result = null
-                sky = null
-                scroll.scrollTo(0)
-                flight.snapTo(0f)
-                reveal.snapTo(0f)
-                val start = hour.floatValue
-                resetHour = start
-                val end = directedTarget(start, target.hour, forward)
-                if (snapshot == null && !quiet) {
-                    flight.animateTo(
-                        1f,
-                        tween(1670, easing = CubicBezierEasing(.27f, .06f, .14f, 1f)),
-                    ) {
-                        hour.floatValue = start + (end - start) * value
-                    }
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-                // Preserve the accumulated angle. Converting to wall time here makes the
-                // differentially geared inner rings jump as soon as the pointer stops.
-                hour.floatValue = end
-                sky = target
-                reveal.animateTo(
-                    1f,
-                    tween(
-                        if (quiet) 0 else if (snapshot == null) 1240 else 450,
-                        easing = LinearEasing,
-                    ),
-                )
-                result = snapshot ?: repository.draw(setOf(pool), previousSourceObjectId = previous)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (result == null) sky = null
-                error =
-                    when {
-                        historyId != null -> "这次观测的原文暂时无法读取"
-                        e is IllegalArgumentException -> "所选天象里还没有内容，换个池或迁入作品"
-                        else -> "观测未完成，请重试"
-                    }
-            } finally {
-                busy = false
-            }
-        }
+        skip = false
+        returnAfterWrite = false
+        // Rewind the current result first. This also gives a second back gesture a chance
+        // to cancel a redraw before it touches the repository.
+        phase = if (phase == SkyPhase.Open) SkyPhase.Return else SkyPhase.Finding
     }
     fun back() {
         when {
             tray != Tray.None -> tray = Tray.None
-            result != null && !busy && !saving -> {
-                result = null
-                sky = null
-                error = null
-                hour.floatValue = resetHour
-                scope.launch { scroll.scrollTo(0) }
+            phase == SkyPhase.Idle -> onDismiss()
+            // Room may have committed already. Let that single call finish and keep it in history.
+            phase == SkyPhase.Writing -> returnAfterWrite = true
+            phase == SkyPhase.Return -> {
+                request = null
+                skip = true
             }
-            else -> onDismiss()
+            else -> {
+                request = null
+                error = null
+                scrubbing = false
+                skip = false
+                phase = SkyPhase.Return
+            }
+        }
+    }
+
+    // Only these two transitions can access the repository. Pausing, skipping or changing
+    // accessibility settings never restarts either call.
+    LaunchedEffect(phase, request) {
+        val entry = phase
+        val order = request ?: return@LaunchedEffect
+        try {
+            when (entry) {
+                SkyPhase.Finding -> {
+                    val old = order.historyId?.let { repository.readDraw(it) }
+                    val pool =
+                        if (old == null) repository.chooseSkyPool(order.eligible, order.previous)
+                        else old.poolIds.firstOrNull().orEmpty()
+                    if (phase != entry || request !== order) return@LaunchedEffect
+                    if (
+                        old != null &&
+                            LifeRandomPoolIds.ADULT in old.poolIds &&
+                            LifeRandomPoolIds.ADULT !in order.eligible
+                    ) {
+                        error = "请先在观测池中选中私密池，再回看这条记录"
+                        phase = SkyPhase.Idle
+                        request = null
+                        return@LaunchedEffect
+                    }
+                    destination = pool
+                    result = old
+                    landing = directedTarget(hour.floatValue, skyFor(pool).hour, order.forward)
+                    phase = SkyPhase.Approach
+                }
+                SkyPhase.Writing -> {
+                    val pool = requireNotNull(destination)
+                    check(order.historyId == null && pool in order.eligible)
+                    val saved =
+                        repository.draw(setOf(pool), previousSourceObjectId = order.previous)
+                    result = saved
+                    if (returnAfterWrite) {
+                        request = null
+                        phase = SkyPhase.Return
+                    } else phase = SkyPhase.Reveal
+                }
+                else -> Unit
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (phase != entry || request !== order) return@LaunchedEffect
+            request = null
+            phase = SkyPhase.Return
+            error =
+                when {
+                    order.historyId != null -> "这次观测的原文暂时无法读取"
+                    e is IllegalArgumentException -> "所选天象里还没有内容，换个池或迁入作品"
+                    else -> "观测未完成，请重试"
+                }
+        }
+    }
+
+    LaunchedEffect(phase) {
+        if (phase == SkyPhase.Return || phase == SkyPhase.Finding) scroll.scrollTo(0)
+    }
+
+    LaunchedEffect(phase, skip, quiet, scrubbing) {
+        if (scrubbing) return@LaunchedEffect
+        val step = phase
+        val target =
+            when (step) {
+                SkyPhase.Approach -> SkyCues.DRAW.toFloat()
+                SkyPhase.Reveal -> SkyCues.END.toFloat()
+                SkyPhase.Return -> 0f
+                else -> return@LaunchedEffect
+            }
+        val rate =
+            when {
+                step == SkyPhase.Return -> 3.6f
+                request?.historyId != null -> 2.6f
+                else -> 1f
+            }
+        val duration = (abs(target - elapsed.floatValue) / rate).roundToInt()
+        if (!quiet && !skip && duration > 0) {
+            animate(
+                elapsed.floatValue,
+                target,
+                animationSpec = tween(duration, easing = LinearEasing),
+            ) { value, _ ->
+                if (phase == step && !scrubbing) {
+                    if (
+                        step == SkyPhase.Approach &&
+                            elapsed.floatValue < SkyCues.STOP &&
+                            value >= SkyCues.STOP
+                    )
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    elapsed.floatValue = value
+                }
+            }
+        }
+        if (step != phase || scrubbing) return@LaunchedEffect
+        elapsed.floatValue = target
+        when (step) {
+            SkyPhase.Approach -> phase = step.afterApproach(request?.historyId != null)
+            SkyPhase.Reveal -> {
+                phase = SkyPhase.Open
+                skip = false
+                request = null
+            }
+            SkyPhase.Return -> {
+                result = null
+                destination = null
+                phase = if (request != null) SkyPhase.Finding else SkyPhase.Idle
+                skip = false
+            }
+            else -> Unit
         }
     }
     Dialog(
@@ -168,15 +264,12 @@ internal fun ShakeLifeSurface(
         ObservationSurface {
             val palette = Infoset.palette
             val enabled = !busy && !saving
-            val reward = result
-            val ended = reward != null
-            val duration = if (quiet) 0 else 520
-            val settle =
-                animateFloatAsState(
-                    if (ended) 1f else 0f,
-                    tween(duration),
-                    label = "Observation handoff",
-                )
+            val reward =
+                result?.takeIf {
+                    phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
+                }
+            val ended = phase == SkyPhase.Open
+            val settle = remember { derivedStateOf { frame.value.settle } }
             val sheet =
                 Modifier.hairlineGlass(
                     CutCornerShape(topEnd = 23.dp, bottomStart = 9.dp),
@@ -192,19 +285,35 @@ internal fun ShakeLifeSurface(
                     ) {
                         TextButton(onClick = ::back) {
                             Text(
-                                if (ended || tray != Tray.None) "‹  返回" else "‹  万象",
+                                if (phase != SkyPhase.Idle || tray != Tray.None) "‹  返回"
+                                else "‹  万象",
                                 color = moonlight,
                             )
                         }
                         Text("天象台", letterSpacing = 3.sp, fontFamily = FontFamily.Serif)
-                        TextButton(
-                            onClick = {
-                                tray = if (tray == Tray.History) Tray.None else Tray.History
-                            },
-                            enabled = enabled,
-                        ) {
-                            Text("历史", color = if (enabled) moonlight else moonlight.copy(.46f))
-                        }
+                        if (phase.canSkip && !quiet)
+                            TextButton(
+                                modifier = Modifier.testTag("sky.skip"),
+                                enabled = !skip && !returnAfterWrite,
+                                onClick = {
+                                    if (phase.canSkip) {
+                                        skip = true
+                                        scrubbing = false
+                                    }
+                                },
+                            ) {
+                                Text(if (skip || returnAfterWrite) "读取中" else "跳过", color = sun)
+                            }
+                        else
+                            TextButton(
+                                onClick = {
+                                    if (!phase.busy)
+                                        tray = if (tray == Tray.History) Tray.None else Tray.History
+                                },
+                                enabled = enabled,
+                            ) {
+                                Text("历史", color = if (enabled) moonlight else moonlight.copy(.46f))
+                            }
                     }
                     BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                         val wide = maxWidth >= 580.dp && maxWidth > maxHeight
@@ -230,11 +339,16 @@ internal fun ShakeLifeSurface(
                             ) {
                                 TimeWheel(
                                     hour,
-                                    sky,
-                                    flight,
-                                    reveal,
-                                    quiet || tray != Tray.None,
+                                    displayHour,
+                                    destination?.let(::skyFor),
+                                    frame,
+                                    elapsed,
+                                    quiet,
                                     enabled && !ended && selected.isNotEmpty(),
+                                    phase,
+                                    request?.forward ?: true,
+                                    scrubbing,
+                                    onScrub = { scrubbing = it },
                                 ) {
                                     runObservation(it)
                                 }
@@ -246,11 +360,13 @@ internal fun ShakeLifeSurface(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                ClockLabel(hour)
+                                ClockLabel(displayHour)
                                 Text(
-                                    sky?.title
-                                        ?: if (busy) "寻找天象"
-                                        else if (selected.isEmpty()) "选择观测池" else "转动星盘，松手观测",
+                                    if (scrubbing) "松手继续"
+                                    else
+                                        sky?.title
+                                            ?: if (busy) "寻找天象"
+                                            else if (selected.isEmpty()) "选择观测池" else "转动星盘，松手观测",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontFamily = FontFamily.Serif,
                                 )
@@ -259,16 +375,34 @@ internal fun ShakeLifeSurface(
                                         var source by remember { mutableStateOf(false) }
                                         Column(
                                             Modifier.fillMaxWidth()
+                                                .then(
+                                                    if (enabled) Modifier
+                                                    else Modifier.clearAndSetSemantics {}
+                                                )
+                                                .clipToBounds()
+                                                .layout { measurable, constraints ->
+                                                    val panel = measurable.measure(constraints)
+                                                    layout(
+                                                        panel.width,
+                                                        (panel.height * settle.value).roundToInt(),
+                                                    ) {
+                                                        panel.place(0, 0)
+                                                    }
+                                                }
                                                 .graphicsLayer {
                                                     alpha = settle.value
                                                     translationY =
                                                         (1f - settle.value) * 38.dp.toPx()
-                                                    rotationX = (1f - settle.value) * -17f
+                                                    rotationX =
+                                                        (1f -
+                                                            InfosetMotion.Std.transform(
+                                                                settle.value
+                                                            )) * -17f
                                                 }
                                                 .then(sheet)
                                                 .drawWithContent {
                                                     drawContent()
-                                                    val t = settle.value
+                                                    val t = frame.value.scan
                                                     if (t < 1f) {
                                                         val y = size.height * t
                                                         drawRect(
@@ -312,7 +446,15 @@ internal fun ShakeLifeSurface(
                                                 fontFamily = FontFamily.Serif,
                                             )
                                             androidx.compose.foundation.text.selection
-                                                .SelectionContainer {
+                                                .SelectionContainer(
+                                                    modifier =
+                                                        Modifier.graphicsLayer {
+                                                            val progress = frame.value.body
+                                                            alpha = progress
+                                                            translationY =
+                                                                (1f - progress) * 12.dp.toPx()
+                                                        }
+                                                ) {
                                                     Text(
                                                         reward.text,
                                                         style = MaterialTheme.typography.bodyLarge,
@@ -323,7 +465,10 @@ internal fun ShakeLifeSurface(
                                                 Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                TextButton(onClick = { source = !source }) {
+                                                TextButton(
+                                                    enabled = enabled,
+                                                    onClick = { source = !source },
+                                                ) {
                                                     Text(
                                                         if (source) "收起来源" else "来源",
                                                         color = moonlight,
@@ -376,7 +521,14 @@ internal fun ShakeLifeSurface(
                                         }
                                     }
                                 }
-                                if (error != null) {
+                                if (phase.canSeek && !quiet && !skip && !scrubbing) {
+                                    Text(
+                                        "转动星盘可回拨",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = moonlight,
+                                    )
+                                }
+                                if (error != null && !busy) {
                                     Text(
                                         error.orEmpty(),
                                         color = sun,
@@ -410,7 +562,7 @@ internal fun ShakeLifeSurface(
                                         )
                                     }
                                 }
-                                if (error != null)
+                                if (error != null && !busy)
                                     TextButton(onClick = { error = null }) {
                                         Text("返回", color = moonlight)
                                     }
@@ -465,6 +617,20 @@ internal fun ShakeLifeSurface(
                                                     choices =
                                                         if (active) selected - pool.poolId
                                                         else selected + pool.poolId
+                                                    if (
+                                                        active &&
+                                                            pool.adultOnly &&
+                                                            result
+                                                                ?.poolIds
+                                                                ?.contains(pool.poolId) == true
+                                                    ) {
+                                                        // Removing consent must also clear anything
+                                                        // behind the tray.
+                                                        result = null
+                                                        destination = null
+                                                        elapsed.floatValue = 0f
+                                                        phase = SkyPhase.Idle
+                                                    }
                                                     error = null
                                                 }
                                                 .semantics {
@@ -536,56 +702,90 @@ private fun ClockLabel(hour: State<Float>) {
 @Composable
 private fun TimeWheel(
     hour: MutableFloatState,
+    displayHour: State<Float>,
     sky: SkyEvent?,
-    flight: Animatable<Float, AnimationVector1D>,
-    reveal: Animatable<Float, AnimationVector1D>,
+    frame: State<SkyFrame>,
+    elapsed: MutableFloatState,
     quiet: Boolean,
     enabled: Boolean,
+    phase: SkyPhase,
+    forward: Boolean,
+    scrubbing: Boolean,
+    onScrub: (Boolean) -> Unit,
     observe: (Boolean) -> Unit,
 ) {
-    val clock = rememberAmbientSeconds(paused = quiet)
+    val clock = rememberAmbientSeconds(paused = quiet || scrubbing)
     val haptic = LocalHapticFeedback.current
     val onRoll by rememberUpdatedState(observe)
+    val seek = !quiet && phase.canSeek
     val turn =
-        Modifier.pointerInput(enabled) {
-            if (!enabled) return@pointerInput
+        Modifier.pointerInput(enabled, phase, seek) {
+            if (!enabled && !seek) return@pointerInput
             var start = 0f
             var travel = 0f
             var direction = 0f
-            detectDragGestures(
-                onDragStart = {
-                    start = hour.floatValue
-                    travel = 0f
-                    direction = 0f
-                },
-                onDragCancel = { hour.floatValue = start },
-                onDragEnd = {
-                    if (abs(travel) >= 1.5f) onRoll(direction >= 0f) else hour.floatValue = start
-                },
-            ) { change, _ ->
-                val c = Offset(size.width * .5f, size.height * .5f)
-                val before = change.previousPosition - c
-                val after = change.position - c
-                val minRadius = minOf(size.width, size.height) * .11f
-                if (minOf(before.getDistance(), after.getDistance()) >= minRadius) {
-                    val delta = dialStep(atan2(before.y, before.x), atan2(after.y, after.x))
-                    val old = hour.floatValue
-                    travel += delta
-                    if (abs(delta) > .005f) direction = delta
-                    hour.floatValue = start + travel
-                    if (!quiet && floor(old) != floor(hour.floatValue))
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            var seeking = false
+            try {
+                detectDragGestures(
+                    onDragStart = {
+                        start = if (seek) elapsed.floatValue else hour.floatValue
+                        travel = 0f
+                        direction = 0f
+                        if (seek) {
+                            seeking = true
+                            onScrub(true)
+                        }
+                    },
+                    onDragCancel = {
+                        if (seek) {
+                            elapsed.floatValue = start
+                            seeking = false
+                            onScrub(false)
+                        } else hour.floatValue = start
+                    },
+                    onDragEnd = {
+                        if (seek) {
+                            seeking = false
+                            onScrub(false)
+                        } else if (abs(travel) >= 1.5f) onRoll(direction >= 0f)
+                        else hour.floatValue = start
+                    },
+                ) { change, _ ->
+                    val c = Offset(size.width * .5f, size.height * .5f)
+                    val before = change.previousPosition - c
+                    val after = change.position - c
+                    val minRadius = minOf(size.width, size.height) * .11f
+                    if (minOf(before.getDistance(), after.getDistance()) >= minRadius) {
+                        val delta = dialStep(atan2(before.y, before.x), atan2(after.y, after.x))
+                        travel += delta
+                        if (abs(delta) > .005f) direction = delta
+                        if (seek) {
+                            elapsed.floatValue =
+                                SkyCues.scrub(start, travel, forward, phase == SkyPhase.Reveal)
+                        } else {
+                            val old = hour.floatValue
+                            hour.floatValue = start + travel
+                            if (!quiet && floor(old) != floor(hour.floatValue))
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        }
+                    }
+                    change.consume()
                 }
-                change.consume()
+            } finally {
+                if (seeking) onScrub(false)
             }
         }
     Canvas(
         Modifier.fillMaxSize()
             .testTag("sky.dial")
             .then(turn)
-            .clickable(enabled = enabled, onClickLabel = "观测天象") { onRoll(true) }
-            .semantics { contentDescription = sky?.title ?: "时间星盘" }
+            .then(
+                if (enabled) Modifier.clickable(onClickLabel = "观测天象") { onRoll(true) }
+                else Modifier
+            )
+            .semantics { contentDescription = if (seek) "转动星盘可回拨，松手继续" else sky?.title ?: "时间星盘" }
     ) {
-        observatory(hour.floatValue, sky, clock.value, flight.value, reveal.value, quiet)
+        val moment = frame.value
+        observatory(displayHour.value, sky, clock.value, moment.flight, moment.reveal, quiet)
     }
 }

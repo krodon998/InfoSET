@@ -36,3 +36,30 @@ internal fun crossPull(delta: Float, breadth: Float): Float {
     if (!delta.isFinite() || !breadth.isFinite() || breadth <= 0f) return 0f
     return delta / (abs(delta) + breadth * .28f)
 }
+
+/**
+ * A tap may be delivered entirely between two frames. Give the release spring a small impulse
+ * instead of jumping the surface to an arbitrary depth. A cancelled scroll must never flash.
+ */
+internal fun glassReleaseVelocity(depth: Float, velocity: Float, cancelled: Boolean): Float {
+    if (!depth.isFinite() || !velocity.isFinite()) return 0f
+    val bounded = velocity.coerceIn(-18f, 18f)
+    if (cancelled) return bounded.coerceAtMost(0f)
+    if (depth >= .35f) return bounded
+    return maxOf(bounded, 16f * (1f - depth / .35f).coerceIn(0f, 1f))
+}
+
+/** Opposed highlights follow displacement in physical space. Crossing a slot is continuous. */
+internal fun glassDrift(leading: Float, trailing: Float, sign: Float = 1f): Float {
+    if (!leading.isFinite() || !trailing.isFinite() || !sign.isFinite()) return 0f
+    return ((leading - trailing) * sign).coerceIn(-1f, 1f)
+}
+
+/** Softly bind the lens to its track. This offset is visual only and never used to select. */
+internal fun lensOverhang(center: Float, radius: Float, length: Float, stretch: Float): Float {
+    if (!center.isFinite() || !radius.isFinite() || !length.isFinite() || !stretch.isFinite()) return 0f
+    if (radius <= 0f || length <= 0f) return 0f
+    val expansion = stretch.coerceAtLeast(0f)
+    val half = (radius + expansion).coerceAtMost(length * .5f)
+    return center.coerceIn(half, length - half) - center
+}

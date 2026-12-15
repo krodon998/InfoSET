@@ -1,9 +1,13 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import me.rerere.rikkahub.ui.pages.software.visual.LocalInfosetType
+import me.rerere.rikkahub.ui.pages.software.visual.LocalInfosetFonts
+import me.rerere.rikkahub.ui.pages.software.visual.LocalInfosetEnv
+import me.rerere.rikkahub.ui.pages.software.visual.LocalInfosetPalette
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -116,15 +120,38 @@ internal fun SoftwareRouteTheme(
             labelLargeEmphasized = t.action, labelMediumEmphasized = t.label, labelSmallEmphasized = t.mono,
         ).let { if (bold) it.boldened() else it }
     }
-    CompositionLocalProvider(LocalSoftwareSurface provides enabled, LocalDarkMode provides night) {
+    // Include routes that do not install their own SoftwareVisualHost (reading, settings, chat).
+    val fonts = LocalInfosetFonts.current
+    val textStyles = remember(fonts, palette) {
+        InfosetType(fonts, palette.ink, palette.ink2, palette.ink3, palette.accent)
+    }
+    val parentEnv = LocalInfosetEnv.current
+    val reduced = enabled && (systemReducedMotion() || parentEnv.reducedMotion)
+    val limited = enabled && (dockPowerLimited() || parentEnv.lowGpu || parentEnv.thermalSevere)
+    val env = if (enabled) parentEnv.copy(
+        reducedMotion = reduced,
+        active = parentEnv.active && !limited,
+        lowGpu = limited,
+        fontScale = LocalDensity.current.fontScale,
+    ) else parentEnv
+    CompositionLocalProvider(
+        LocalSoftwareSurface provides enabled, LocalDarkMode provides night,
+        LocalInfosetEnv provides env,
+        LocalInfosetType provides if (enabled) textStyles else LocalInfosetType.current,
+        LocalInfosetPalette provides if (enabled) palette else LocalInfosetPalette.current,
+    ) {
         MaterialTheme(
             colorScheme = if (enabled) colors else MaterialTheme.colorScheme,
             typography = if (enabled) type else parentType,
             shapes = if (enabled) paperShapes else MaterialTheme.shapes,
-            motionScheme = if (enabled) MotionScheme.standard() else MaterialTheme.motionScheme,
+            motionScheme = when {
+                !enabled -> MaterialTheme.motionScheme
+                reduced || limited -> SoftwareMotion.Still
+                else -> SoftwareMotion.Live
+            },
         ) {
             val indication = if (enabled) {
-                GlassPress(systemReducedMotion() || dockPowerLimited(), palette.accent)
+                GlassPress(reduced || limited, palette.accent)
             } else {
                 LocalIndication.current
             }

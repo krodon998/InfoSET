@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
@@ -638,22 +640,26 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ThinkingBlock -> {
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
-                    // 等待审批的工具不能折叠起来，否则用户看不到审批按钮，这一轮会一直卡在等待审批
-                    val firstPendingIndex = block.steps.indexOfFirst {
-                        it is ThinkingStep.ToolStep && it.tool.isPending
-                    }
-                    val collapsedVisibleCount = if (firstPendingIndex == -1) {
-                        COLLAPSED_VISIBLE_STEPS
-                    } else {
-                        maxOf(COLLAPSED_VISIBLE_STEPS, block.steps.size - firstPendingIndex)
+                    // Interactive cards and approvals remain mounted outside any group fold.
+                    val foldable = remember(block.steps) { block.steps.all { it.canFoldTool() } }
+                    val calls = remember(block.steps) { block.steps.filter {
+                        it is ThinkingStep.ToolStep || it is ThinkingStep.ServerToolStep
+                    } }
+                    val grouped = foldable && calls.size > 1
+                    val collapsedVisibleCount = when {
+                        grouped -> 0
+                        !foldable || calls.isNotEmpty() -> block.steps.size
+                        else -> COLLAPSED_VISIBLE_STEPS
                     }
                     ChainOfThought(
                         modifier = Modifier
                             .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
-                            .testTag("chat.toolBlock")
-                            .animateContentSize(),
+                            .testTag("chat.toolBlock"),
                         steps = block.steps,
                         collapsedVisibleCount = collapsedVisibleCount,
+                        foldedSummary = if (grouped) {
+                            { ToolGroupHeader(calls, loading) }
+                        } else null,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
                         cardColors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
@@ -674,7 +680,7 @@ private fun MessagePartsBlock(
                             }
 
                             is ThinkingStep.ToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                                key(message.id, step.tool.toolCallId, step.tool.partId) {
                                     ChatMessageToolStep(
                                         tool = step.tool,
                                         sourceMessageId = message.id.toString(),
@@ -685,7 +691,7 @@ private fun MessagePartsBlock(
                                                 onBubbleLongPress?.invoke(MessageBubbleTarget(partIndex))
                                             }
                                         },
-                                        loading = loading && !step.tool.isExecuted,
+                                        loading = loading,
                                         assistant = assistant,
                                         onToolApproval = onToolApproval,
                                         onToolAnswer = onToolAnswer,
@@ -697,8 +703,8 @@ private fun MessagePartsBlock(
                             }
 
                             is ThinkingStep.ServerToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
-                                    ChatMessageServerToolStep(tool = step.tool)
+                                key(message.id, step.tool.toolCallId, step.tool.partId) {
+                                    ChatMessageServerToolStep(tool = step.tool, live = loading)
                                 }
                             }
 
@@ -731,9 +737,10 @@ private fun MessagePartsBlock(
                                     onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
                                     onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
                                     onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
+                                    sourcePartId = part.partId,
                                     modifier = Modifier
                                         .padding(start = if (LocalSoftwareSurface.current) 0.dp else 24.dp)
-                                        .animateContentSize(),
+                                        .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
                                 ) {
                                     ChatBubbleText(
                                         content = part.text.replaceRegexes(
@@ -799,8 +806,9 @@ private fun MessagePartsBlock(
                                                             )
                                                         }
                                                     },
-                                                    // Measure the live tail once per update. Retargeting a size spring
-                                                    // on every token clipped the last line and moved the scroll anchor.
+                                                    arrivalMessage = message.id,
+                                                    arrivalSegment = segment.index,
+                                                    liveReply = loading,
                                                     modifier = Modifier.semantics {
                                                         collectionItemInfo = CollectionItemInfo(
                                                             rowIndex = segment.index,
@@ -926,6 +934,16 @@ private fun MessagePartsBlock(
                 }
             }
         }
+    }
+
+    val arrivals = LocalBubbleMotion.current
+    if (arrivals != null && loading && role == MessageRole.ASSISTANT &&
+        messageSegments.isEmpty() && parts.all { it is UIMessagePart.Text || it is UIMessagePart.Reasoning }) {
+        ReplySeed(
+            arrivals,
+            branchBubbleFill(role, settings.displaySetting.bubbleOpacity),
+            Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
+        )
     }
 
     // Annotations (always rendered at the end)
@@ -1143,6 +1161,10 @@ internal fun ChatMessageBubble(
     onDoubleClick: (() -> Unit)? = null,
     onSwipeReply: (() -> Unit)? = null,
     highlighted: Boolean = LocalBubbleHighlight.current,
+    sourcePartId: kotlin.uuid.Uuid? = null,
+    arrivalMessage: kotlin.uuid.Uuid? = null,
+    arrivalSegment: Int = 0,
+    liveReply: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1180,6 +1202,11 @@ internal fun ChatMessageBubble(
             )
         )
     }
+    val arrivals = if (paper && showBubble) LocalBubbleMotion.current else null
+    val departing = rememberDeparture(arrivals, sourcePartId, fill, outline)
+    val incoming = if (arrivalMessage != null) {
+        Modifier.arrivingReply(arrivals, arrivalMessage, arrivalSegment, liveReply, fill)
+    } else Modifier
     val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
@@ -1187,7 +1214,7 @@ internal fun ChatMessageBubble(
     )
     val scope = rememberCoroutineScope()
     var returnJob by remember { mutableStateOf<Job?>(null) }
-    fun settleSwipe() {
+    fun settleSwipe(cancelled: Boolean = false) {
         thresholdHapticSent = false
         val from = horizontalDrag.coerceIn(-replyThresholdPx, 0f)
         if (from == 0f || settleImmediately) {
@@ -1195,7 +1222,12 @@ internal fun ChatMessageBubble(
             return
         }
         returnJob = scope.launch {
-            animate(from, 0f, animationSpec = spring(dampingRatio = .88f, stiffness = 650f)) { value, _ ->
+            val spec = when {
+                !paper -> spring<Float>(dampingRatio = .88f, stiffness = 650f)
+                cancelled -> InfosetMotion.cancel()
+                else -> InfosetMotion.release()
+            }
+            animate(from, 0f, animationSpec = spec) { value, _ ->
                 horizontalDrag = value
             }
         }
@@ -1238,7 +1270,7 @@ internal fun ChatMessageBubble(
                                 if (-horizontalDrag >= replyThresholdPx) reply?.invoke()
                                 settleSwipe()
                             },
-                            onDragCancel = { settleSwipe() },
+                            onDragCancel = { settleSwipe(cancelled = true) },
                         )
                     }
                 } else {
@@ -1247,9 +1279,12 @@ internal fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
+            .then(incoming)
+            .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
             .clipDrawing(shape)
             .then(
                 when {
+                    departing != null -> Modifier
                     glass -> Modifier.liquidBubble(bubbleShape, fill, outgoing)
                     paper && showBubble -> Modifier.background(fill).border(.75.dp, edge, shape)
                     else -> Modifier.background(fill)

@@ -192,7 +192,8 @@ fun SoftwareVisualHost(content: @Composable () -> Unit) {
 fun NavObjectContinuity(content: @Composable () -> Unit) {
     val shared = LocalSharedTransitionScope.current
     val visibility = LocalNavAnimatedContentScope.current
-    val reduced = systemReducedMotion()
+    val env = Infoset.env
+    val reduced = env.reducedMotion || env.lowGpu || env.thermalSevere || systemReducedMotion()
     val continuity =
         remember(shared, visibility, reduced) {
             SharedObjectContinuity(shared, visibility, reduced)

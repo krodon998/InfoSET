@@ -1,23 +1,22 @@
 package me.rerere.rikkahub.ui.pages.reading
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -25,6 +24,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.zIndex
 import kotlin.math.*
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
@@ -39,6 +39,7 @@ internal fun ShelfGallery(
     marks: Map<String, List<ReadingProgressEntity>>,
     actor: String,
     repository: ReadingRepository,
+    lift: BookLift,
     focus: String?,
     select: (String) -> Unit,
     seriesTitle: (ReadingItemEntity) -> String?,
@@ -62,7 +63,9 @@ internal fun ShelfGallery(
     val featured = books[index]
     val fontScale = LocalDensity.current.fontScale
     val band = (72f * fontScale.coerceIn(1f, 1.45f)).dp
-    val clock = rememberAmbientSeconds(paused = quiet)
+    var rail by remember { mutableStateOf(Rect.Zero) }
+    var seat by remember { mutableStateOf(Rect.Zero) }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     LaunchedEffect(pager.settledPage, books) {
         val settled = books.getOrNull(pager.settledPage) ?: return@LaunchedEffect
         if (focus != null && focus != settled.readingItemId && !quiet)
@@ -104,7 +107,11 @@ internal fun ShelfGallery(
             val padding = ((maxWidth - band) / 2).coerceAtLeast(0.dp)
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxWidth().height(268.dp).testTag("reading.rail"),
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .height(268.dp)
+                        .onGloballyPositioned { rail = it.jacketBounds() }
+                        .testTag("reading.rail"),
                 pageSize = PageSize.Fixed(band),
                 contentPadding =
                     PaddingValues(start = padding, end = padding, top = 12.dp, bottom = 16.dp),
@@ -144,7 +151,12 @@ internal fun ShelfGallery(
                         if (i == index && !pager.isScrollInProgress) read(book.readingItemId)
                         else
                             scope.launch {
-                                if (quiet) pager.scrollToPage(i) else pager.animateScrollToPage(i)
+                                if (quiet) pager.scrollToPage(i)
+                                else
+                                    pager.animateScrollToPage(
+                                        i,
+                                        animationSpec = InfosetMotion.settle(),
+                                    )
                             }
                     }
                 }
@@ -155,16 +167,8 @@ internal fun ShelfGallery(
         }
     }
     val details: @Composable () -> Unit = {
-        AnimatedContent(
-            targetState = featured,
-            contentKey = { it.readingItemId },
-            transitionSpec = {
-                (fadeIn(tween(if (quiet) 0 else 240)) +
-                        slideInVertically(tween(if (quiet) 0 else 260)) { it / 9 })
-                    .togetherWith(fadeOut(tween(if (quiet) 0 else 115)))
-            },
-            label = "Selected volume",
-        ) { book ->
+        val book = featured
+        Box {
             val rows = marks[book.readingItemId].orEmpty()
             val mine = rows.find { it.actorId == INFOSET_USER_ACTOR_ID }
             val theirs = rows.find { it.actorId == actor }
@@ -176,67 +180,60 @@ internal fun ShelfGallery(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    // The jacket moves out of the rail itself. A single landing slot is shared
+                    // by the incoming and outgoing books, including during a reversed swipe.
                     Box(
                         Modifier.width(77.dp)
-                            .height(106.dp)
-                            .graphicsLayer {
-                                rotationY = if (quiet) 0f else -13f
-                                cameraDistance = 12f * density
-                                shadowElevation = 6.dp.toPx()
-                                shape = RoundedCornerShape(2.dp, 7.dp, 7.dp, 2.dp)
-                                clip = true
-                            }
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF102348), Color(0xFF294C7D), Color(0xFF0C162F))
-                                )
+                            .aspectRatio(77f / 106f)
+                            .onGloballyPositioned { seat = it.jacketBounds() }
+                            .zIndex(2f)
+                    ) {
+                        val nearest =
+                            if (quiet) index..index
+                            else max(0, index - 1)..min(books.lastIndex, index + 1)
+                        for (i in nearest) key(books[i].readingItemId) {
+                            val face = books[i]
+                            val location =
+                                Modifier.width(77.dp)
+                                    .zIndex(if (i == index) 1f else 0f)
+                                    .graphicsLayer {
+                                        if (quiet || seat.width <= 0f || rail.width <= 0f) {
+                                            alpha = if (i == index) 1f else 0f
+                                        } else {
+                                            val offset =
+                                                i -
+                                                    pager.currentPage -
+                                                    pager.currentPageOffsetFraction
+                                            val unfolded = smooth(1f - abs(offset))
+                                            val side = if (rtl) -1f else 1f
+                                            val start =
+                                                rail.center +
+                                                    Offset(
+                                                        side * offset * band.toPx(),
+                                                        -6.dp.toPx(),
+                                                    )
+                                            val travel = start - seat.center
+                                            translationX = travel.x * (1f - unfolded)
+                                            translationY =
+                                                travel.y * (1f - unfolded) -
+                                                    sin(unfolded * PI.toFloat()) * 24.dp.toPx()
+                                            cameraDistance = 12f * density
+                                            rotationY = side * (1f - unfolded) * -89f
+                                            scaleX = 1f + .21f * (1f - unfolded)
+                                            scaleY = 1f + .46f * (1f - unfolded)
+                                            alpha = window(unfolded, 0f, .24f)
+                                        }
+                                    }
+                            val active = i == index
+                            LiftSource(
+                                face,
+                                lift,
+                                if (active) location else location.clearAndSetSemantics {},
+                                enabled = active && !pager.isScrollInProgress,
+                                pullToExpand = active,
                             )
-                            .clickable(onClickLabel = "打开" + book.title) {
-                                read(book.readingItemId)
-                            }
-                            .drawBehind {
-                                val gold = Color(0xFFF5D8A2)
-                                val a = book.readingItemId.hashCode().ushr(12) % 100 * .063f
-                                val t = clock.value * .28f + a
-                                drawRect(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color.Black.copy(.42f),
-                                            Color.White.copy(.25f),
-                                            Color.Transparent,
-                                        ),
-                                        0f,
-                                        11.dp.toPx(),
-                                    )
-                                )
-                                val inset = 7.dp.toPx()
-                                drawRect(
-                                    gold,
-                                    Offset(inset, inset),
-                                    Size(size.width - inset * 2, size.height - inset * 2),
-                                    alpha = .6f,
-                                    style = Stroke(.72.dp.toPx()),
-                                )
-                                for (j in 0..45) {
-                                    val pos =
-                                        center +
-                                            Offset(cos(j * 2.4f + a), sin(j * 2.4f + a) * 1.46f) *
-                                                sqrt(j / 46f) *
-                                                size.width *
-                                                .39f
-                                    drawCircle(gold, .72.dp.toPx(), pos, alpha = .67f)
-                                }
-                                ringedWorld(
-                                    center,
-                                    size.width * .183f,
-                                    t,
-                                    Color(0xFF7DB6FF),
-                                    gold,
-                                    1f,
-                                )
-                                fourStar(Offset(center.x, inset), 5.dp.toPx(), gold)
-                            }
-                    )
+                        }
+                    }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             seriesTitle(book) ?: book.author ?: book.sourceKind.uppercase(),
@@ -317,7 +314,7 @@ internal fun ShelfGallery(
                         Text(if (book.favorite) "★ 已收藏" else "☆ 收藏", color = p.ink)
                     }
                     TextButton(onClick = { group(book) }) { Text("分组", color = p.ink2) }
-                    var show by remember { mutableStateOf(false) }
+                    var show by remember(book.readingItemId) { mutableStateOf(false) }
                     Box {
                         TextButton(onClick = { show = true }) { Text("来源", color = p.ink2) }
                         DropdownMenu(expanded = show, onDismissRequest = { show = false }) {
@@ -341,7 +338,7 @@ internal fun ShelfGallery(
                 horizontalArrangement = Arrangement.spacedBy(22.dp),
             ) {
                 Box(Modifier.weight(1f)) { shelf() }
-                Box(Modifier.weight(1f)) { details() }
+                Box(Modifier.weight(1f).zIndex(2f)) { details() }
             }
         else
             Column {

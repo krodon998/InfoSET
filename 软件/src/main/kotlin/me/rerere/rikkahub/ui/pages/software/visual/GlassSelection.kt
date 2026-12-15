@@ -26,6 +26,7 @@ internal fun Modifier.glassSelection(
     vertical: Boolean = false,
     scrubbing: MutableState<Boolean>? = null,
     crossAxis: MutableFloatState? = null,
+    aborted: MutableState<Boolean>? = null,
     onRelease: (Int) -> Unit,
 ): Modifier {
     val feedback = LocalHapticFeedback.current
@@ -43,6 +44,8 @@ internal fun Modifier.glassSelection(
             val origin = if (vertical) down.position.x else down.position.y
             var owned = false
             var cancelled = false
+            var released = false
+            aborted?.value = false
             preview.floatValue = first.toFloat()
             try {
                 while (true) {
@@ -61,6 +64,7 @@ internal fun Modifier.glassSelection(
                     }
                     if (!cancelled && stop.roundToInt() != first) owned = true
                     if (owned || cancelled) change.consume()
+                    if (cancelled) aborted?.value = true
                     if (owned && !cancelled && stop.roundToInt() != previous) {
                         previous = stop.roundToInt()
                         feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
@@ -73,11 +77,13 @@ internal fun Modifier.glassSelection(
                         else -> first.toFloat()
                     }
                     if (!change.pressed) {
-                        if (owned && !cancelled) latest(stop.roundToInt())
+                        released = !cancelled
+                        if (owned && released) latest(stop.roundToInt())
                         break
                     }
                 }
             } finally {
+                if (!released) aborted?.value = true
                 crossAxis?.floatValue = 0f
                 scrubbing?.value = false
                 preview.floatValue = Float.NaN
