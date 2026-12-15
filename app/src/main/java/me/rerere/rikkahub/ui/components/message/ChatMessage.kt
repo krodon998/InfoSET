@@ -197,6 +197,7 @@ fun ChatMessage(
         .normalizeChatGptDisplayArtifacts()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
+            readOnly = readOnly,
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,

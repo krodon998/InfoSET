@@ -303,6 +303,8 @@ internal fun DrawScope.formStar(
     pitch: Float,
     reserve: Float,
     touch: Float,
+    landing: Offset? = null,
+    docking: Float = 0f,
 ) {
     val pulse = 1f + .011f * sin(angle * 1.6f) + .04f * touch
     val radius = p.diameterScale() * r * pulse
@@ -310,16 +312,30 @@ internal fun DrawScope.formStar(
     accretion(at, radius, angle, p.mass, 1f, tint, longitude, pitch, reserve)
     eject(at, r, p, tint)
     if (p.emerge > .01f) {
-        val seed = r * p.emerge * (.49f - .14f * p.lift)
+        val travel = if (landing == null) 0f else docking
+        val seed = mix(r * p.emerge * (.49f - .14f * p.lift), CheckpointRadius.toPx(), travel)
+        val birth = orbitPoint(at, landing ?: at, travel)
         val remnant = 1f - p.lift
-        halo(at, r * (.70f + .54f * remnant), silver, .58f * remnant)
-        accretion(at, seed, angle * .55f, .04f, 1f, tint, longitude, pitch * .25f, 0f, remnant)
+        halo(birth, r * (.70f + .54f * remnant), silver, .58f * remnant)
+        accretion(
+            birth,
+            seed,
+            angle * .55f * (1f - travel),
+            .04f * (1f - travel),
+            1f,
+            tint,
+            longitude * (1f - travel),
+            pitch * .25f * (1f - travel),
+            0f,
+            remnant,
+            small = travel > .93f,
+        )
         // The white flare belongs to the ring. It clears to reveal a small dark centre.
         if (seed > 1f) {
             val rad = seed * (1.18f + .11f * remnant)
-            drawCircle(porcelain, rad, at, .84f * remnant, style = Stroke(.051f * rad))
-            val point = at + Offset(-.75f, -.75f) * seed
-            halo(point, seed * .53f, porcelain, .79f)
+            drawCircle(porcelain, rad, birth, .84f * remnant, style = Stroke(.051f * rad))
+            val point = birth + Offset(-.75f, -.75f) * seed
+            halo(point, seed * .53f, porcelain, .79f * (1f - travel))
             fourStar(point, seed * (.17f + .35f * remnant), Color.White, .98f)
         }
     }

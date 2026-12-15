@@ -1949,7 +1949,7 @@ class ChatService(
                     session = session,
                     additionalPrompt = additionalPrompt,
                     keepRecentMessages = keepRecentMessages,
-                    clearSuggestions = true,
+                    automatic = false,
                 ) { result ->
                     // 停止生成取消的不算失败，addError 会忽略
                     result.onFailure { e ->
@@ -1997,7 +1997,7 @@ class ChatService(
                 additionalPrompt = "",
                 keepRecentMessages = 0,
                 // 建议是这一轮刚生成的，自动压缩不清掉
-                clearSuggestions = false,
+                automatic = true,
             ) { result ->
                 result.onFailure { e ->
                     if (e is RuntimeExecutionWaitingException &&
@@ -2034,7 +2034,7 @@ class ChatService(
         session: ConversationSession,
         additionalPrompt: String,
         keepRecentMessages: Int,
-        clearSuggestions: Boolean,
+        automatic: Boolean,
         onResult: (Result<Unit>) -> Unit,
     ): Job {
         // 成功回调之后、任务结束之前被取消的话完成回调还会再报一次取消，只认第一次
@@ -2043,7 +2043,7 @@ class ChatService(
         val job = launchGenerationJob(conversationId = session.id, activity = SessionActivity.Compressing) {
             session.processingStatus.value = context.getString(R.string.chat_page_compressing)
             try {
-                insertCompressionCheckpoint(session, additionalPrompt, keepRecentMessages, clearSuggestions)
+                insertCompressionCheckpoint(session, additionalPrompt, keepRecentMessages, automatic)
                 deliver(Result.success(Unit))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -2096,7 +2096,7 @@ class ChatService(
                 session = session,
                 additionalPrompt = "",
                 keepRecentMessages = 0,
-                clearSuggestions = false,
+                automatic = true,
                 midTurn = true,
             )
             true
@@ -2133,7 +2133,7 @@ class ChatService(
         session: ConversationSession,
         additionalPrompt: String,
         keepRecentMessages: Int,
-        clearSuggestions: Boolean,
+        automatic: Boolean,
         midTurn: Boolean = false,
     ) {
         val conversation = session.state.value
@@ -2164,13 +2164,13 @@ class ChatService(
             .withoutPermanentlyDeleted()
             .mapNotNull { it.forGeneration(false, null, null, conversation.id) }
         val sources = messages.mapNotNullTo(hashSetOf()) { if (it.isContextCheckpoint) null else it.id.toString() }
-        session.compressionSignal.track(sources) {
+        session.compressionSignal.track(sources, automatic) {
             // 必须和对话用同一套请求组装；Runtime 会把当前聊天模型当作压缩池里的优先候选。
             val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
             val boundaryNodeId = nodes[endIndex - 1].id
             val runtimeCheckpointRef =
                 "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}"
-            var written = false
+            var checkpointId: String? = null
             requestFactory.generateCompressionSummary(
                 turn = turn,
                 messages = messages,
@@ -2184,7 +2184,7 @@ class ChatService(
                     // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
                     // Runtime 才会提交这一步。
                     val committed = session.tryUpdate { latest ->
-                        if ((midTurn || !clearSuggestions) &&
+                        if (automatic &&
                             latest.config?.contextMode == ConversationContextMode.UNLIMITED) {
                             return@tryUpdate null
                         }
@@ -2197,16 +2197,20 @@ class ChatService(
                         ) ?: throw IllegalStateException(
                             context.getString(R.string.chat_page_compress_conversation_changed)
                         )
-                        if (clearSuggestions) updated.copy(chatSuggestions = emptyList()) else updated
+                        if (!automatic) updated.copy(chatSuggestions = emptyList()) else updated
                     }
                     val persisted = session.flush()
                     val checkpoint = committed?.messageNodes?.getOrNull(endIndex)
-                    written = checkpoint?.currentMessage?.isContextCheckpoint == true &&
-                        persisted.messageNodes.getOrNull(endIndex)?.id == checkpoint.id
-                    queueAtoms(session.state.value, true)
+                    val saved = persisted.messageNodes.getOrNull(endIndex)
+                    if (checkpoint != null && saved != null && saved.id == checkpoint.id &&
+                        saved.currentMessage.id == checkpoint.currentMessage.id && saved.currentMessage.isContextCheckpoint
+                    ) {
+                        checkpointId = saved.currentMessage.id.toString()
+                        queueAtoms(session.state.value, true)
+                    }
                 },
             )
-            written
+            checkpointId
         }
     }
 

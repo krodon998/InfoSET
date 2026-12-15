@@ -1318,7 +1318,6 @@ private fun ChatPageContent(
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(
-                onOpenCompression = { setCompression(true) },
                 inputState = inputState,
                 setting = setting,
                 conversation = conversation,
@@ -1383,7 +1382,6 @@ private fun compressionRange(conversation: Conversation): CompressionWindow {
 
 @Composable
 private fun ChatFilesPickerSheet(
-    onOpenCompression: () -> Unit,
     inputState: ChatInputState,
     setting: Settings,
     conversation: Conversation,
@@ -1413,7 +1411,6 @@ private fun ChatFilesPickerSheet(
             assistant = assistant,
             chatModel = chatModel,
             mcpManager = vm.mcpManager,
-            onOpenCompression = onOpenCompression,
             onUpdateAssistant = vm::updateAssistant,
             onUpdateWorkspaceCwd = vm::updateWorkspaceCwd,
             onUpdateSearchMode = { mode ->
