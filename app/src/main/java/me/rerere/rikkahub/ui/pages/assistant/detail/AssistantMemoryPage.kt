@@ -728,7 +728,7 @@ private fun MemorySettingsTab(
                 trailingContent = {
                     TextButton(onClick = {
                         onRecallEdit { policy ->
-                            val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000)
+                            val options = listOf(null, 500, 1000, 1500, 2000, 4000, 8000, 10000, 12000, 14000)
                             val next = options[(options.indexOf(policy.current.tokenBudget) + 1) % options.size]
                             policy.change(policy.revision, policy.current.copy(tokenBudget = next))
                         }
@@ -756,8 +756,8 @@ private fun MemorySettingsTab(
                         val value = (it / 500).roundToInt() * 500
                         onUpdateAssistant(assistant.copy(contextRecallTokenBudget = value))
                     },
-                    valueRange = 1_000f..8_000f,
-                    steps = 13,
+                    valueRange = 1_000f..14_000f,
+                    steps = 25,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

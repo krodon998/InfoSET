@@ -226,3 +226,27 @@ fun UIMessage.protectVaultToolProtocol(): UIMessage {
         )
     })
 }
+
+/** Streaming fragments never become callable history or enter the private routing protocol. */
+fun UIMessage.discardUnfinishedTools(streamingFrom: Int = Int.MAX_VALUE): UIMessage {
+    var changed = false
+    val safe = parts.mapIndexed { index, part ->
+        if (part !is UIMessagePart.Tool || part.isExecuted || part.startedAt != null) return@mapIndexed part
+        val obj = part.directoryInput()
+        val valid = when {
+            index >= streamingFrom || part.toolCallId.isBlank() || part.toolName.isBlank() || obj == null -> false
+            part.toolName != TOOL_DIRECTORY -> true
+            else -> when ((obj["action"] as? JsonPrimitive)?.content) {
+                "execute" -> (obj["tool_name"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true &&
+                    ("arguments" !in obj || obj["arguments"] is JsonObject)
+                "catalog", "search", "describe" -> true
+                else -> false
+            }
+        }
+        if (valid) part else {
+            changed = true
+            UIMessagePart.Text("interrupted_before_dispatch")
+        }
+    }
+    return if (changed) copy(parts = safe, translation = null) else this
+}

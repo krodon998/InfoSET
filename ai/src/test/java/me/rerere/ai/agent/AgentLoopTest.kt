@@ -163,6 +163,20 @@ class AgentLoopTest {
     }
 
     @Test
+    fun truncatedDirectoryNeverReachesApprovalOrDispatch() = runTest {
+        var calls = 0
+        val directory = tool("infoset_tool_directory") { calls++; emptyList() }
+        provider.stream {
+            toolCall("broken", "infoset_tool_directory", """{"action":"execute","tool_name":"historical_import","arguments":""")
+            finish()
+        }
+        val result = runToEnd(request(tools = listOf(directory))).finished().message
+        assertEquals(0, calls)
+        assertTrue(result.getTools().isEmpty())
+        assertTrue("interrupted_before_dispatch" in result.texts())
+    }
+
+    @Test
     fun `tool results go back to the model inside the same assistant message`() = runTest {
         val received = mutableListOf<JsonElement>()
         val search = tool("search") { args ->

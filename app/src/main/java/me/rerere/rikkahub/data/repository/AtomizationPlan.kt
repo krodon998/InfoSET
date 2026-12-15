@@ -15,7 +15,11 @@ internal data class AtomCandidate(
     val version: Long? = null,
     val confidence: Double = .0,
     val conflict: Boolean = false,
-)
+    val speaker: String? = null,
+    val tags: List<String> = emptyList(),
+) {
+    val fact: String get() = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+}
 
 internal fun atomDigest(value: String) = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -32,6 +36,10 @@ private val evidence =
         """^(?:请记住|记住|以后请|我(?:的|叫|是|在|爱吃|不爱吃|居住在|目前住在|现在住在|偏爱|住在|来自|喜欢|不喜欢|讨厌|偏好|想要|决定|计划|希望|打算|习惯|最爱|更喜欢)|我们(?:决定|约定|以后|计划)|I (?:prefer|live in|like|love|hate|am|decided)|my \w+ is )""",
         RegexOption.IGNORE_CASE
     )
+private val shared = Regex("咱们|我们|约定|答应|说好|一起|纪念日|最喜欢|以后都|习惯|决定|偏好|记得|打算|希望|喜欢|不爱|讨厌|坚持|偏爱|Aire", RegexOption.IGNORE_CASE)
+internal fun extractableMemory(text: String) = !secret.containsMatchIn(text) &&
+    findForbiddenMemoryContent(text) == null
+
 private val secret =
     Regex("""密码|令牌|密钥|验证码|不要记|别记|不准记|password|api[ _-]?key|token[=:]|sk-|https?://""", RegexOption.IGNORE_CASE)
 private fun meaning(s: String) = s.lowercase().replace(spaces, "").removePrefix("请记住").removePrefix("记住")
@@ -46,10 +54,10 @@ private fun polarity(s: String) = s.replace("不喜欢", "喜欢").replace("ihat
 
 internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
     fun family(key: String) = exclusive.firstOrNull { key.startsWith(it) } ?: polarity(key)
-    val conflicts = rows.filter { it.action != "skip" }.groupBy { family(meaning(it.statement)) }
-        .filterValues { group -> group.map { meaning(it.statement) }.distinct().size > 1 }.keys
+    val conflicts = rows.filter { it.action != "skip" }.groupBy { family(meaning(it.fact)) }
+        .filterValues { group -> group.map { meaning(it.fact) }.distinct().size > 1 }.keys
     return rows.map {
-        if (family(meaning(it.statement)) in conflicts) it.copy(conflict = true, confidence = .35) else it
+        if (family(meaning(it.fact)) in conflicts) it.copy(conflict = true, confidence = .35) else it
     }
 }
 
@@ -77,27 +85,35 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
         return best?.let(indexed::get)
     }
 
-    fun candidates(source: String, text: String): List<AtomCandidate> {
+    fun candidates(source: String, text: String, speaker: String? = null, selected: Boolean = false): List<AtomCandidate> {
+        val tags = buildList {
+            if (speaker != null) add("助手")
+            if (Regex("约定|答应|说好|以后").containsMatchIn(text)) add("约定")
+            if (Regex("偏好|习惯|爱吃|讨厌|喜欢|偏爱").containsMatchIn(text)) add("偏好")
+            if (Regex("咱们|我们|一起|纪念").containsMatchIn(text)) add("共同经历")
+            if (Regex("打算|计划|决定").containsMatchIn(text)) add("计划")
+            if (isEmpty()) add("日常")
+        }
         if (secret.containsMatchIn(text)) return emptyList()
         return text.split('。', '\n', '！', '；').mapNotNull { raw ->
             val value = raw.trim()
-            if (value.length !in 4..240 || !evidence.containsMatchIn(value) || '?' in value || '？' in value ||
+            if (value.length !in 4..240 || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
                 findForbiddenMemoryContent(value) != null) {
                 return@mapNotNull null
             }
-            val key = meaning(value)
+            val key = meaning(if (speaker == null) value else "$speaker 说「$value」")
             if (key.isBlank()) return@mapNotNull null
             if (key.length < 3 || !seen.add(key)) return@mapNotNull AtomCandidate("skip", value, source)
             val slot = exclusive.firstOrNull { key.startsWith(it) }
-            val match = indexed.firstOrNull { it.first == key } ?: indexed.firstOrNull {
+            val match = (if (speaker == null) indexed else indexed.filter { it.second.statement.startsWith("$speaker 说「") }).firstOrNull { it.first == key } ?: indexed.firstOrNull {
                 polarity(it.first) == polarity(key) || (slot != null && it.first.startsWith(slot))
             } ?: indexed.firstOrNull {
                 it.first.length >= 6 && (it.first.startsWith(key) || key.startsWith(it.first)) && key.length >= 6
             }
-                ?: closestPhrase(key)
+                ?: closestPhrase(key)?.takeIf { (speaker != null) == it.second.statement.contains(" 说「") }
             if (match == null) {
                 val direct = value.startsWith("记住") || value.startsWith("请记住") || slot != null
-                return@mapNotNull AtomCandidate("create", value, source, confidence = if (direct) .96 else .78)
+                return@mapNotNull AtomCandidate("create", value, source, confidence = if (direct && speaker == null && !selected) .96 else .78, speaker = speaker, tags = tags)
             }
             val (existing, atom) = match
             val action = when {
@@ -114,7 +130,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 atom.id.takeUnless { action == "create" },
                 atom.updatedAt.takeUnless { action == "create" },
                 if (conflict) .45 else .93,
-                conflict
+                conflict, speaker, tags
             )
         }
     }

@@ -744,7 +744,7 @@ private fun ChatListNormal(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (compressing && LocalSoftwareSurface.current) {
-                                ContextOrbit(null, true, Modifier.size(32.dp))
+                                ContextOrbit(null, true, Modifier.size(62.dp))
                             } else {
                                 ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
                             }
@@ -830,7 +830,8 @@ private fun ChatListNormal(
                 settings.displaySetting.showMessageJumper && !captureProgress
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(showJump, onLeft, state, innerPadding)
+                TimelineCompass(settings.displaySetting.showMessageJumper && !captureProgress &&
+                    (state.canScrollBackward || state.canScrollForward), onLeft, state)
             } else {
                 MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
             }

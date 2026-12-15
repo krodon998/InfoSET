@@ -288,7 +288,10 @@ class ResponseAPI(
                     if (capabilities.supportsReasoningSummary) {
                         put("summary", "auto")
                     }
-                    capabilities.reasoningEffort(params.reasoningLevel, params.model.modelId)?.let { put("effort", it) }
+                    capabilities.reasoningEffort(params.reasoningLevel, params.model.modelId)?.let {
+                        val floor = it == "none" && params.model.modelId.contains("gpt-6.3-astra", ignoreCase = true)
+                        put("effort", if (floor) "low" else it)
+                    }
                 }
                 if (reasoning.isNotEmpty()) put("reasoning", reasoning)
             }

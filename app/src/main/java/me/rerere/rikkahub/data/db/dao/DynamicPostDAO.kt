@@ -239,6 +239,10 @@ interface DynamicPostDAO {
     @Query("SELECT * FROM dynamic_post_interaction WHERE id = :id LIMIT 1")
     suspend fun getInteraction(id: String): DynamicPostInteractionEntity?
 
+    @Query("DELETE FROM dynamic_post_interaction WHERE id = :id AND source = 'historical_comment' " +
+        "AND NOT EXISTS (SELECT 1 FROM dynamic_post_interaction WHERE parent_interaction_id = :id)")
+    suspend fun removeHistoricalComment(id: String): Int
+
     @Query(
         "SELECT * FROM dynamic_post_interaction WHERE post_id = :postId AND actor_id = :actorId " +
             "AND type = 'REACTION' LIMIT 1"

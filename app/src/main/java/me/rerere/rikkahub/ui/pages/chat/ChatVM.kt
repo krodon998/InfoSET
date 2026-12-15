@@ -519,6 +519,12 @@ class ChatVM(
         chatService.regenerateAtMessage(conversationId, message.id)
     }
 
+    internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String) {
+        if (tools.isEmpty()) return
+        chatService.handleToolApproval(_conversationId, tools.first().toolCallId, approved = true,
+            grantDuration = duration.takeIf { it == "session" || it == "always" }, batch = tools)
+    }
+
     fun handleToolApproval(
         toolCallId: String,
         approved: Boolean,

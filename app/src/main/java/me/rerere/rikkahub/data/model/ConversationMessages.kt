@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.model
 
 import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.VaultWriteError
+import me.rerere.ai.core.discardUnfinishedTools
 import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.ToolApprovalState
@@ -331,7 +332,7 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
  */
 internal fun Conversation.cancelInterruptedTools(): Conversation? {
     val lastNode = messageNodes.lastOrNull() ?: return null
-    val updatedMessage = lastNode.currentMessage.finishPendingTools(::cancelToolByUser)
+    val updatedMessage = lastNode.currentMessage.discardUnfinishedTools().finishPendingTools(::cancelToolByUser)
     if (updatedMessage === lastNode.currentMessage) return null
     return upsertMessage(lastNode.id, updatedMessage)
 }

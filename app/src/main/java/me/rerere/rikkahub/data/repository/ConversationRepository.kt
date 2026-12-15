@@ -354,6 +354,9 @@ class ConversationRepository(
         }
     }
 
+    internal suspend fun atomizationWindows(assistantId: Uuid, offset: Int) =
+        loadConversationPage(conversationDAO.atomizationWindows(assistantId.toString()), offset, 10)
+
     suspend fun getConversationsOfAssistantPage(
         assistantId: Uuid,
         offset: Int,

@@ -814,6 +814,7 @@ private fun ChatPageContent(
                             hazeState = hazeState,
                             completionProviders = completionProviders,
                             toolControls = {
+                                PendingDecisions(conversation, vm::approveSelection)
                                 JournalWriteControls(assistant.id, conversation.id, assistant.name)
                             },
                             onInterruptSend = {
@@ -1369,4 +1370,46 @@ private fun MessageRemovalDialog(onDismiss: () -> Unit, onDelete: () -> Unit, on
             }
         }
     }
+}
+
+@Composable
+private fun PendingDecisions(chat: Conversation, approve: (List<UIMessagePart.Tool>, String) -> Unit) {
+    val pending = chat.currentMessages.lastOrNull()?.getTools().orEmpty().filter { it.isPending }
+    if (pending.isEmpty()) return
+    val targets = pending.mapNotNull { part ->
+        me.rerere.rikkahub.data.ai.tools.grantTarget(part.toolName, part.inputAsJson())?.let { part to it }
+    }
+    var open by remember(chat.id, pending) { mutableStateOf(true) }
+    var selected by remember(chat.id, pending) { mutableStateOf(emptySet<String>()) }
+    val chosen = targets.map { it.first }.filter { it.toolCallId in selected }
+    TextButton({ open = true }) { Text("✦  等你确认 · " + pending.size + " 项") }
+    if (open) SoftwareAlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("工具请求") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                targets.forEach { (part, target) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        androidx.compose.material3.Checkbox(part.toolCallId in selected, { check ->
+                            selected = if (check) selected + part.toolCallId else selected - part.toolCallId
+                        })
+                        Text(target.tool + " · " + target.action + "\n" + target.scope)
+                    }
+                }
+                if (pending.size > targets.size) {
+                    Text("还有 " + (pending.size - targets.size) + " 项需要在原消息里单独确认或回答。")
+                }
+                if (targets.isNotEmpty()) {
+                    Text("授权仅适用于所选操作和范围，可在记忆设置中撤销。")
+                    listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach { (label, duration) ->
+                        TextButton({
+                            open = false
+                            approve(chosen, duration)
+                        }, enabled = chosen.isNotEmpty()) { Text(label + " · " + chosen.size + " 项") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ open = false }) { Text("回到消息") } },
+    )
 }

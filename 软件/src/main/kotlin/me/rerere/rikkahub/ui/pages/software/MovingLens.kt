@@ -140,12 +140,10 @@ internal fun GlassTabTrack(
     draft: GlassLab? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val ink = rememberHazeState()
     val shape = RoundedCornerShape(50)
     val live = backdrop != null
     val lab = draft ?: if (live) LocalSettings.current.displaySetting.glassLab else null
     val optics = lab?.resolve(GlassSurface.Lens)
-    val down = travel.finger.floatValue.isFinite()
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val pad = 3.dp
     CompositionLocalProvider(LocalDarkMode provides palette.night) {
@@ -160,7 +158,6 @@ internal fun GlassTabTrack(
         ) {
             Box(
                 Modifier.fillMaxWidth()
-                    .then(if (live) Modifier.hazeSource(ink) else Modifier)
                     .hairlineGlass(
                         shape,
                         palette,
@@ -184,36 +181,12 @@ internal fun GlassTabTrack(
                     ))
                 }
                 Row(
-                    Modifier.fillMaxWidth().drawWithCache {
-                        val radius = size.height.coerceAtLeast(1f) * 1.72f
-                        val pool = Brush.radialGradient(
-                            listOf(palette.glow, palette.accent.copy(alpha = .18f), Color.Transparent),
-                            Offset.Zero,
-                            radius,
-                        )
-                        onDrawBehind {
-                            val power = travel.pressure.value.coerceIn(0f, 1f)
-                            if (power > .001f) {
-                                val fraction = (travel.position.value + .5f) / count
-                                val x = size.width * (if (direction < 0f) 1f - fraction else fraction)
-                                translate(x, center.y + travel.lean.value * 12.dp.toPx()) {
-                                    drawCircle(pool, radius, Offset.Zero, alpha = power * .39f)
-                                }
-                            }
-                        }
-                    }.padding(horizontal = pad),
+                    Modifier.fillMaxWidth().padding(horizontal = pad),
                     content = content,
                 )
             }
             BoxWithConstraints(Modifier.matchParentSize().padding(horizontal = pad)) {
                 val stride = constraints.maxWidth.toFloat() / count
-                val lens = if (live) {
-                    val recipe = checkNotNull(optics)
-                    Modifier.clearLensCentre(recipe.rim)
-                        .chatSurfaceGlass(ink, palette.sheet, shape, GlassSurface.Lens, recipe, lensPressed = down)
-                } else {
-                    Modifier
-                }
                 Box(
                     Modifier.fillMaxWidth(1f / count).fillMaxHeight()
                         .offset {
@@ -245,12 +218,6 @@ internal fun GlassTabTrack(
                                 .78f to palette.accent.copy(alpha = .25f),
                                 1f to Color.White.copy(alpha = .95f),
                             )
-                            val gleamRadius = (size.width * .32f).coerceAtLeast(1f)
-                            val caustic = Brush.radialGradient(
-                                listOf(palette.glow, Color.Transparent),
-                                center = Offset.Zero,
-                                radius = gleamRadius
-                            )
                             val luminance = optics?.light ?: .78f
                             val edge = Stroke(1.9.dp.toPx())
                             val r = androidx.compose.ui.geometry.CornerRadius(size.minDimension * .5f)
@@ -260,15 +227,9 @@ internal fun GlassTabTrack(
                                 // The rail already supplies the backdrop. Keep the lens aperture clear.
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
                                 val sweep = (travel.position.value - travel.trailing.value).coerceIn(-1f, 1f)
-                                val x = size.width * (.36f + .23f * sweep)
-                                val flare = (.48f * held + .26f * abs(sweep)) * luminance
-                                translate(size.width - x, size.height) {
-                                    drawCircle(caustic, radius = gleamRadius, center = Offset.Zero, alpha = flare)
-                                }
                                 lensHighlights(size.width * (.5f + .18f * sweep), (.62f + .38f * held) * luminance)
                             }
                         }
-                        .then(lens)
                 )
             }
         }

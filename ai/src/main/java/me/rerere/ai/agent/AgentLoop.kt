@@ -15,6 +15,7 @@ import me.rerere.ai.core.VaultWriteError
 import me.rerere.ai.core.checkedReceipt
 import me.rerere.ai.core.checkedWriteError
 import me.rerere.ai.core.hasValidAppendArguments
+import me.rerere.ai.core.discardUnfinishedTools
 import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.core.isVaultAppend
 import me.rerere.ai.core.protectVaultToolProtocol
@@ -64,7 +65,7 @@ internal class AgentLoop(
     private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
 
     init {
-        val messages = request.messages.map { it.protectVaultToolProtocol() }
+        val messages = request.messages.map { it.discardUnfinishedTools().protectVaultToolProtocol() }
         val last = messages.lastOrNull()
         if (last?.role == MessageRole.ASSISTANT) {
             history = messages.dropLast(1)
@@ -198,7 +199,7 @@ internal class AgentLoop(
             transientVaultResults.clear()
             update(
                 hooks.finishStep(
-                    generated.protectVaultToolProtocol(),
+                    generated.discardUnfinishedTools().protectVaultToolProtocol(),
                     newPartsFrom = base.parts.size,
                 ).copy(finishedAt = now())
             )
@@ -253,7 +254,8 @@ internal class AgentLoop(
                         throw StreamChunkHandlingException(e)
                     }
                 }
-                attempt
+                currentCoroutineContext().ensureActive()
+                attempt.discardUnfinishedTools(if (finish == null) base.parts.size else Int.MAX_VALUE)
                     .withModelCallEvidence(
                         params = params,
                         providerSetting = providerSetting,
@@ -350,7 +352,10 @@ internal class AgentLoop(
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
-                awaitToolResult { execute(tool) }
+                awaitToolResult {
+                    currentCoroutineContext().ensureActive()
+                    execute(tool)
+                }
             } catch (e: ToolUnavailableException) {
                 if (!e.autoRetryAllowed) {
                     updateTool(tool.toolCallId) {
@@ -447,7 +452,7 @@ internal class AgentLoop(
 
     // 生成中途的内容只发给调用方，这一步结束前循环内部一直基于原始内容合并
     private suspend fun preview(generating: UIMessage, newPartsFrom: Int) {
-        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating.protectVaultToolProtocol(), newPartsFrom)))
+        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating.discardUnfinishedTools(newPartsFrom).protectVaultToolProtocol(), newPartsFrom)))
     }
 
     private suspend fun finish(reason: AgentFinishReason) {

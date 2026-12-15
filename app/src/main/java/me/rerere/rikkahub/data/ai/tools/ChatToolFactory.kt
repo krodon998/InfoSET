@@ -300,7 +300,7 @@ class ChatToolFactory internal constructor(
                 conversationRepository, daddyHome, historicalImports, recoverySchedulerRepository,
                 chatGptMigrator, mailboxDraftService,
             ))
-            add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository))
+            add(historicalPostTool(assistant, historicalImports, daddyHome, recoverySchedulerRepository, settings.displaySetting.userNickname))
             add(
                 githubHistoricalImportTool(assistant, github, daddyHome, historicalImports, recoverySchedulerRepository)
             )

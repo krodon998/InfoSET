@@ -15,19 +15,23 @@ object EpubParser {
             .ifEmpty { "No readable content found in EPUB file" }
     } catch (e: Exception) { "Error parsing EPUB file: ${e.message}" }
 
-    fun parseChapters(file: File): List<EpubChapter> {
+    fun parseChapters(file: File): List<EpubChapter> = parseChapters(file) { namespaces ->
+        XmlPullParserFactory.newInstance().apply { isNamespaceAware = namespaces }.newPullParser()
+    }
+
+    internal fun parseChapters(file: File, create: (Boolean) -> XmlPullParser): List<EpubChapter> {
         ZipFile(file).use { zip ->
-            val opfPath = findOpfPath(zip) ?: error("Unable to find OPF file in EPUB")
+            val opfPath = findOpfPath(zip, create(true)) ?: error("Unable to find OPF file in EPUB")
             val opfDir = opfPath.substringBeforeLast('/', "")
             val opfEntry = zip.getEntry(opfPath) ?: error("Unable to read OPF file in EPUB")
-            val (manifest, spine) = zip.getInputStream(opfEntry).use { parseOpf(it) }
+            val (manifest, spine) = zip.getInputStream(opfEntry).use { parseOpf(it, create(true)) }
             return buildList {
                 for (itemId in spine) {
                     val item = manifest[itemId] ?: continue
                     if (!item.mediaType.contains("html")) continue
                     val itemPath = if (opfDir.isEmpty()) item.href else "$opfDir/${item.href}"
                     val entry = zip.getEntry(itemPath) ?: continue
-                    val content = zip.getInputStream(entry).use { parseXhtml(it) }
+                    val content = zip.getInputStream(entry).use { parseXhtml(it, create(false)) }
                     if (content.isBlank()) continue
                     val title = content.lineSequence().map(String::trim)
                         .firstOrNull { it.startsWith("# ") }?.removePrefix("# ")?.trim()
@@ -38,10 +42,9 @@ object EpubParser {
         }
     }
 
-    private fun findOpfPath(zip: ZipFile): String? {
+    private fun findOpfPath(zip: ZipFile, parser: XmlPullParser): String? {
         val containerEntry = zip.getEntry("META-INF/container.xml") ?: return null
         return zip.getInputStream(containerEntry).use { stream ->
-            val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
             parser.setInput(stream, "UTF-8")
             while (parser.eventType != XmlPullParser.END_DOCUMENT) {
                 if (parser.eventType == XmlPullParser.START_TAG && parser.name == "rootfile") {
@@ -53,8 +56,7 @@ object EpubParser {
         }
     }
 
-    private fun parseOpf(inputStream: InputStream): Pair<Map<String, ManifestItem>, List<String>> {
-        val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }.newPullParser()
+    private fun parseOpf(inputStream: InputStream, parser: XmlPullParser): Pair<Map<String, ManifestItem>, List<String>> {
         parser.setInput(inputStream, "UTF-8")
         val manifest = mutableMapOf<String, ManifestItem>()
         val spine = mutableListOf<String>()
@@ -78,10 +80,11 @@ object EpubParser {
         return manifest to spine
     }
 
-    private fun parseXhtml(inputStream: InputStream): String {
+    private fun parseXhtml(inputStream: InputStream, parser: XmlPullParser): String {
         return try {
-            val parser = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser()
-            parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            if (parser.getFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL)) {
+                parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+            }
             parser.setInput(inputStream, "UTF-8")
             val result = StringBuilder()
             val tagStack = ArrayDeque<String>()

@@ -38,7 +38,11 @@ class EpubChapterTest {
                 add("OEBPS/two.xhtml", "<html><body><h1>第二章</h1><p>two</p></body></html>")
             }
 
-            val chapters = EpubParser.parseChapters(file)
+            val chapters = EpubParser.parseChapters(file) { namespaces ->
+                org.kxml2.io.KXmlParser().apply {
+                    setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES, namespaces)
+                }
+            }
 
             assertEquals(listOf("c2", "c1"), chapters.map { it.id })
             assertEquals(listOf("第二章", "第一章"), chapters.map { it.title })

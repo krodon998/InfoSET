@@ -47,6 +47,28 @@ internal fun ContextOrbit(fraction: Float?, compressing: Boolean, modifier: Modi
                 drawCircle(p.accent, (.42f + .64f * (1f - distance)).dp.toPx(), at, alpha = 1f - .68f * distance)
             }
         }
+        if (compressing) {
+            val phase = if (quiet) .34f else (elapsed * .21f) % 1f
+            val fall = (phase / .76f).coerceIn(0f, 1f)
+            val flare = ((phase - .76f) / .24f).coerceIn(0f, 1f)
+            for (side in listOf(-1f,1f)) {
+                val color = if (side < 0f) p.gold else p.accent
+                for (i in 0..(if (quiet) 10 else 46)) {
+                    val t = (fall - i * .008f).coerceAtLeast(0f)
+                    val a = TAU * (t + 1.25f*t*t)
+                    val point = center + Offset(cos(a), .62f*sin(a)) * (side*r*.82f*(1f-t*t))
+                    if (i == 0) {
+                        halo(point,r*.37f,color,.82f)
+                        drawCircle(color,r*.105f,point)
+                        fourStar(point,r*.14f,Color.White)
+                    } else drawCircle(color,r*.035f,point,alpha=(1f-i/47f)*(1f-flare))
+                }
+            }
+            if (flare > 0f) {
+                drawCircle(p.gold, r*flare, alpha=1f-flare, style=Stroke(1.5.dp.toPx()))
+                fourStar(center,r*(1f-flare)*.78f,p.gold,1f-flare)
+            }
+        }
         drawCircle(p.abyss, r * .235f)
         fourStar(center, r * (.19f + .042f * sin(elapsed * 6f)), Color.White)
     }

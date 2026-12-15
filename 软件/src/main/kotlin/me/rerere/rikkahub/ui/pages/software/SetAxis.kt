@@ -308,9 +308,8 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                                         )
                                     }
                                 }
-                            }, open, switch)
+                            }, open, switch) { shakeOpen = true }
                         }
-                        LifeShortcuts(destinations)
                     }
                 }
             }
@@ -430,7 +429,6 @@ private fun armillaryDestinations(
     ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
-    ArmillaryDestination("migration", "迁入", listOf("生活内容迁入", "来源", "迁入桥", "导入", "import")) { open(Screen.SourceMigration) },
     ArmillaryDestination("reading", "书架", listOf("共读", "阅读", "作品", "reading")) { open(Screen.Reading) },
     ArmillaryDestination("shake", "摇一摇", listOf("纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
     ArmillaryDestination("nudge", "自主活动 / 街机", listOf("后台", "唤醒", "nudge")) { open(Screen.AutonomousActivity) },
@@ -442,40 +440,12 @@ private fun armillaryDestinations(
 // These shortcuts share the search routes. Reserve their height so they cannot
 // intercept taps on the orbit labels, including while the rings are separating.
 @Composable
-private fun LifeShortcuts(destinations: List<ArmillaryDestination>) {
-    val palette = Infoset.palette
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .hairlineGlass(androidx.compose.foundation.shape.RoundedCornerShape(50), palette, elevation = 0.dp)
-            .clip(CircleShape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        destinations.filter { it.key == "migration" || it.key == "reading" || it.key == "shake" }.forEachIndexed { index, entry ->
-            if (index > 0) {
-                Canvas(Modifier.size(8.dp)) {
-                    fourStar(center, size.minDimension / 2f, palette.accent, .8f, palette.glow)
-                }
-            }
-            val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp)
-                    .testTag("software.armillary." + entry.key)
-                    .pressSink(source)
-                    .clickable(source, indication = null, role = Role.Button, onClick = entry.activate),
-                contentAlignment = Alignment.Center,
-            ) {
-                IText(entry.name, Infoset.type.body, color = palette.ink)
-            }
-        }
-    }
-}
-
-@Composable
 private fun ArmillaryInstrument(
     expanded: Boolean,
     setExpanded: (Boolean) -> Unit,
     open: (Screen) -> Unit,
     switch: (SetAxis) -> Unit,
+    shake: () -> Unit,
 ) {
     val ink = Infoset.palette.line2
     val reduced = Infoset.env.reducedMotion || Infoset.env.thermalSevere || Infoset.env.lowGpu
@@ -559,6 +529,8 @@ private fun ArmillaryInstrument(
             OrbitNode("此刻", 2, -28) { open(Screen.SetMoments) },
             OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
             OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
+            OrbitNode("书架", 3, -48) { open(Screen.Reading) },
+            OrbitNode("摇一摇", 3, 40) { shake() },
             OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
             OrbitNode("万象", 3, 175) { setExpanded(!expanded) },
         )
@@ -828,7 +800,11 @@ private fun ArmillaryInstrument(
                             (cx + radius(ring) * cos(a) - 20.dp).roundToPx(),
                             (centerY(ring) + radiusY(ring) * sin(a) - 20.dp).roundToPx()
                         )
-                    }.size(40.dp).clickable(role = Role.Button, onClick = node.activate)
+                    }.size(40.dp).then(when (node.name) {
+                        "书架" -> Modifier.testTag("software.armillary.reading")
+                        "摇一摇" -> Modifier.testTag("software.armillary.shake")
+                        else -> Modifier
+                    }).clickable(role = Role.Button, onClick = node.activate)
                         .semantics { contentDescription = node.name + "节点" }
                 )
                 Box(

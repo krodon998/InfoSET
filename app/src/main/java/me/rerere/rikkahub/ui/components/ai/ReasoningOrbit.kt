@@ -87,6 +87,7 @@ internal fun OrbitPicker(
     hover: Int?,
     holding: Boolean,
     finger: () -> Offset,
+    anchor: Offset,
 ) {
     val p = Infoset.palette
     val env = Infoset.env
@@ -98,21 +99,18 @@ internal fun OrbitPicker(
     )
     if (!holding && reveal.value < .005f) return
     val time = rememberAmbientSeconds(paused = still)
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
-    val rim = 64f * orbit.unit
-    val span = (orbit.extent + rim + 18f * orbit.unit).roundToInt()
-    val side = with(density) { span.toDp() }
     val choice = (hover ?: selected).coerceIn(labels.indices)
     val focus = animateFloatAsState(
         orbit.radius(choice),
         if (still) snap() else spring(.8f, 730f),
         label = "Orbit highlight"
     )
-    val anchor = Offset(rim, span - rim)
     val ink = orbitColors[choice.coerceAtMost(orbitColors.lastIndex)]
     Popup(
         alignment = androidx.compose.ui.AbsoluteAlignment.TopLeft,
-        offset = IntOffset((24f * orbit.unit - rim).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
+        offset = IntOffset((24f * orbit.unit - anchor.x).roundToInt(), (24f * orbit.unit - anchor.y).roundToInt()),
         properties = PopupProperties(
             focusable = false,
             dismissOnBackPress = false,
@@ -120,13 +118,8 @@ internal fun OrbitPicker(
             clippingEnabled = false,
         ),
     ) {
-        Box(Modifier.size(side).testTag("chat.reasoning.orbits")) {
-            // Fade just the sky. The orbits, labels and the moving star have their own clear margin.
-            Canvas(Modifier.matchParentSize().graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-            }.drawWithCache {
-                val left = Brush.horizontalGradient(listOf(Color.Transparent, Color.White), 0f, rim)
-                val bottom = Brush.verticalGradient(listOf(Color.White, Color.Transparent), anchor.y, size.height)
+        Box(Modifier.size(with(density) { window.width.toDp() }, with(density) { window.height.toDp() }).testTag("chat.reasoning.orbits")) {
+            Canvas(Modifier.matchParentSize().drawWithCache {
                 val veil = Brush.radialGradient(
                     0f to Color(0xF008194A),
                     .8f to Color(0xDF101B43),
@@ -142,8 +135,6 @@ internal fun OrbitPicker(
                 onDrawBehind {
                     val progress = reveal.value.coerceIn(0f, 1f)
                     drawRect(veil, alpha = progress)
-                    drawRect(left, blendMode = BlendMode.DstIn)
-                    drawRect(bottom, blendMode = BlendMode.DstIn)
                     drawCircle(bloom, 42.dp.toPx(), anchor, alpha = .72f * progress)
                 }
             }) {}
@@ -153,7 +144,7 @@ internal fun OrbitPicker(
                 val touch = finger()
                 val tilt = if (still) 0f else (touch.x / orbit.extent).coerceIn(-1f, 1f)
                 val pitch = if (still) 0f else (-touch.y / orbit.extent).coerceIn(0f, 1f)
-                val sweep = 96f * progress
+                val sweep = 360f
                 for (i in labels.indices) {
                     val radius = orbit.radius(i)
                     val color = orbitColors[i.coerceAtMost(orbitColors.lastIndex)]
@@ -181,14 +172,14 @@ internal fun OrbitPicker(
                         style = Stroke(.75.dp.toPx())
                     )
                     val phase = clock * (.27f + i * .043f) + i * 2.37f + .4f * tilt
-                    val angle = -.79f + .67f * sin(phase)
+                    val angle = -.79f + .91f * sin(phase)
                     val bead = anchor + Offset(cos(angle), sin(angle)) * radius
                     val shine = .65f + .35f * sin(clock * 2.8f + i)
                     val depth = .5f + .5f * cos(phase)
                     val width = (2.6f + 3f * shine + 1.8f * depth).dp.toPx()
                     val strength = (.46f + .54f * depth) * appear
                     for (k in 1..12) {
-                        val back = -.79f + .67f * sin(phase - k * .022f)
+                        val back = -.79f + .91f * sin(phase - k * .022f)
                         val at = anchor + Offset(cos(back), sin(back)) * radius
                         drawCircle(color, width * .24f, at, alpha = strength * (1f - k / 13f))
                     }
@@ -295,7 +286,7 @@ internal fun OrbitPicker(
                     labels[i],
                     Infoset.type.label,
                     Modifier.offset {
-                        IntOffset((rim + .27f * r).roundToInt(), (anchor.y - .963f * r - 10.dp.toPx()).roundToInt())
+                        IntOffset((anchor.x + .27f * r).roundToInt(), (anchor.y - .963f * r - 10.dp.toPx()).roundToInt())
                     }.graphicsLayer {
                         alpha = ((reveal.value * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
                     }.background(if (active) ink else Color(0xE5122044), CircleShape)
@@ -361,7 +352,9 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
         }
     }.drawWithCache {
         val path = Path().apply {
-            addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f))))
+            val inset = minOf(7.dp.toPx(), size.minDimension * .15f)
+            addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset),
+                CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f) - inset)))
         }
         val rim = PathMeasure().apply { setPath(path, true) }
         onDrawWithContent {
@@ -373,8 +366,8 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                 val force = if (still) 0f else amount
                 // Transform the clipped body and its optical border together. All pointer hit boxes stay still.
                 withTransform({
-                    translate(0f, pull.value * .13f)
-                    scale(1f + force * .008f, 1f + force * .032f, glow)
+                    translate(0f, pull.value * .055f)
+                    scale(1f - force * .006f, 1f - force * .014f, glow)
                 }) {
                     this@onDrawWithContent.drawContent()
                     val progress = time.value * .32f + glow.x / size.width * .38f + glow.y / size.height * .12f
@@ -383,7 +376,7 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                             val phase = (progress + side * .5f) % 1f
                             val at = rim.getPosition(phase * rim.length)
                             val ink = if (side == 0) p.glow else p.gold
-                            halo(at, 20.dp.toPx(), ink, .6f * amount)
+                            halo(at, 7.dp.toPx(), ink, .6f * amount)
                             for (i in 1..9) {
                                 val tail = rim.getPosition(((phase + 1f - i * .003f) % 1f) * rim.length)
                                 drawCircle(ink, (1.6f - i * .13f).dp.toPx(), tail, alpha = amount * (10 - i) / 12f)

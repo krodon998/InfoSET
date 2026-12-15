@@ -44,7 +44,7 @@ internal fun RestoreChatViewport(
     explicitJump: Boolean,
     initialKey: Int?,
     pageOf: suspend (Uuid, Uuid) -> Int?,
-    loadPage: (Int) -> Unit,
+    loadPage: (Int?) -> Unit,
     initialized: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -71,6 +71,10 @@ internal fun RestoreChatViewport(
             val skipRestore = followJump
             followJump = false
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
+            if (!skipRestore && id == null && initialKey != null) {
+                loadPage(null)
+                return@repeatOnLifecycle
+            }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
             val page = archive?.itemSnapshotList?.items.orEmpty()
             val tail = if (archive == null) nodes else unifiedTail(page, nodes)
@@ -91,8 +95,18 @@ internal fun RestoreChatViewport(
                 state.scrollToItem(index, if (found) offset else 0)
             }
             initialized()
+            var intentional = found || skipRestore
+            var lastCount = state.layoutInfo.totalItemsCount
             snapshotFlow<Triple<String?, String?, Int>?> {
-                if (state.isScrollInProgress || archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
+                if (state.isScrollInProgress) {
+                    intentional = true
+                    return@snapshotFlow null
+                }
+                if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
+                if (!intentional && state.canScrollForward) {
+                    if (lastCount != state.layoutInfo.totalItemsCount) return@snapshotFlow Triple(null, null, -1)
+                    return@snapshotFlow null
+                }
                 val view = state.layoutInfo
                 val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
                 if (!state.canScrollForward) {
@@ -113,6 +127,14 @@ internal fun RestoreChatViewport(
                 Triple(row.currentMessage.id.toString(), (row.sourceConversationId ?: chatId).toString(), -visible.offset)
             }.collect { position ->
                 if (position == null) return@collect
+                lastCount = state.layoutInfo.totalItemsCount
+                if (position.first == null) {
+                    intentional = false
+                    if (position.third == -1 && !state.isScrollInProgress) {
+                        state.scrollToItem((lastCount - 1).coerceAtLeast(0))
+                        return@collect
+                    }
+                }
                 message = position.first
                 origin = position.second
                 offset = position.third

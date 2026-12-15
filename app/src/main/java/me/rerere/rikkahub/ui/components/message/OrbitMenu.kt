@@ -67,7 +67,7 @@ internal fun Modifier.observeOrbit(contact: OrbitContact): Modifier = onGlobally
         try {
             awaitEachGesture {
                 val first = awaitFirstDown(false, PointerEventPass.Initial)
-                fun project(point: Offset) = contact.layout?.takeIf { it.isAttached }?.localToWindow(point)
+                fun project(point: Offset) = contact.layout?.takeIf { it.isAttached }?.localToScreen(point)
                 contact.finger = project(first.position)
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -212,7 +212,14 @@ internal fun OrbitMenu(
     val haptic = LocalHapticFeedback.current
     val pending by rememberUpdatedState(items)
     val close by rememberUpdatedState(dismiss)
-    LaunchedEffect(still) { if (!still) opening.animateTo(1f, tween(310)) }
+    var closing by remember { mutableStateOf(false) }
+    var screenOrigin by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(still, closing) {
+        if (closing) {
+            if (!still) opening.animateTo(0f, tween(220))
+            close()
+        } else if (!still) opening.animateTo(1f, tween(310))
+    }
     LaunchedEffect(chosen) {
         val index = chosen ?: return@LaunchedEffect
         val action = pending.getOrNull(index) ?: return@LaunchedEffect close()
@@ -221,26 +228,28 @@ internal fun OrbitMenu(
         close()
         action.run()
     }
-    BackHandler { close() }
+    BackHandler { if (chosen == null) closing = true }
     Popup(
         popupPositionProvider = WindowOrigin,
-        onDismissRequest = dismiss,
+        onDismissRequest = { if (chosen == null) closing = true },
         properties = PopupProperties(focusable = false)
     ) {
         BoxWithConstraints(
-            Modifier.fillMaxSize().background(p.base.copy(alpha = .76f))
-                .clickable(remember { MutableInteractionSource() }, null) { if (chosen == null) close() },
+            Modifier.fillMaxSize().onGloballyPositioned { screenOrigin = it.localToScreen(Offset.Zero) }
+                .graphicsLayer { alpha = opening.value.coerceIn(0f, 1f) }
+                .background(p.base.copy(alpha = .72f))
+                .clickable(remember { MutableInteractionSource() }, null) { if (chosen == null) closing = true },
         ) {
             val density = LocalDensity.current
             val w = constraints.maxWidth.toFloat()
             val h = constraints.maxHeight.toFloat()
-            val pole = contact?.origin ?: Offset(w * .5f, h * .5f)
+            val pole = contact?.origin?.minus(screenOrigin) ?: Offset(w * .5f, h * .5f)
             val points = remember(pole, count, w, h, density.density) {
                 orbitSlots(pole, w, h, density.density, count)
             }
             val hover = if (contact?.moved == true) {
                 contact.finger?.let {
-                    orbitSelection(it, points, with(density) { 37.dp.toPx() })
+                    orbitSelection(it - screenOrigin, points, with(density) { 37.dp.toPx() })
                 }
             } else {
                 null
@@ -250,7 +259,7 @@ internal fun OrbitMenu(
             }
             LaunchedEffect(contact?.released) {
                 if (contact?.released == true && contact.moved && chosen == null) {
-                    if (hover == null) close() else chosen = hover
+                    if (hover == null) closing = true else if (!closing) chosen = hover
                 }
             }
             Canvas(Modifier.fillMaxSize()) {
@@ -299,7 +308,12 @@ internal fun OrbitMenu(
                         label = "Orbit node"
                     )
                 val at = points[index]
-                val diameter = 60.dp
+                val diameter = when (action.effect) {
+                    OrbitEffect.Translate -> 49.dp
+                    OrbitEffect.Copy, OrbitEffect.Quote -> 64.dp
+                    OrbitEffect.Remove -> 62.dp
+                    else -> 57.dp
+                }
                 val ink = if (index == count - 1) p.signal else p.accent
                 Column(
                     Modifier.absoluteOffset {
@@ -319,8 +333,40 @@ internal fun OrbitMenu(
                             radius = size.width,
                         )
                         onDrawWithContent {
+                            val radius = size.minDimension * .5f
+                            val phase = clock.value * 1.75f + index
+                            if (action.effect == OrbitEffect.Remove) {
+                                drawCircle(Brush.radialGradient(listOf(Color.Black, Color.Transparent), center, radius),
+                                    alpha = if (focus) 1f else .55f)
+                                drawCircle(Color.Black, radius * if (focus) .94f else .57f, alpha = if (focus) 1f else .38f)
+                            }
                             drawContent()
                             drawCircle(rim)
+                            drawArc(Color.White, 204f, 74f, false, alpha = .79f, style = Stroke(1.4.dp.toPx()))
+                            val orbit = center + Offset(cos(phase),sin(phase)) * radius
+                            when (action.effect) {
+                                OrbitEffect.Remove -> repeat(14) { k ->
+                                    val d = 1f - ((clock.value * (if (focus) 1.25f else .22f) + k / 14f) % 1f)
+                                    val angle = k * 2.4f + 5f * d
+                                    val dot = center + Offset(cos(angle), sin(angle)) * (radius * (.68f + .55f * d))
+                                    drawCircle(p.gold, 1.45.dp.toPx(), dot, alpha = 1f - d)
+                                }
+                                OrbitEffect.React -> { halo(orbit, 11.dp.toPx(), p.gold, .7f); drawCircle(p.gold, 4.dp.toPx(), orbit) }
+                                OrbitEffect.Copy -> for (sign in listOf(-1f,1f)) {
+                                    drawCircle(ink, 4.dp.toPx(), center + Offset(sign * radius * .86f, -radius * .42f))
+                                }
+                                OrbitEffect.Fork -> for (side in listOf(-1f,1f)) {
+                                    drawArc(ink, if (side < 0f) 135f else -45f, 90f, false,
+                                        center - Offset(radius, radius) + Offset(side * 3.dp.toPx(),0f),
+                                        size, alpha = .7f, style = Stroke(1.dp.toPx()))
+                                }
+                                OrbitEffect.Quote -> rotate(-28f,center) {
+                                    val ring = Offset(radius * 1.24f,radius * .38f)
+                                    drawOval(p.gold,center-ring,Size(ring.x*2,ring.y*2),alpha=.72f,style=Stroke(1.dp.toPx()))
+                                }
+                                OrbitEffect.Translate -> drawArc(p.gold,phase*60f,125f,false,style=Stroke(2.dp.toPx()))
+                                else -> Unit
+                            }
                             val a = index * 2.4f + clock.value * .35f
                             val moon = center + Offset(cos(a), sin(a)) * (size.width * .5f)
                             drawCircle(p.sheet, 4.dp.toPx(), moon)
@@ -328,7 +374,7 @@ internal fun OrbitMenu(
                             drawArc(ink, index * 137f, 83f, false, alpha = .63f, style = Stroke(1.3.dp.toPx()))
                         }
                     }.hairlineGlass(CircleShape, p, if (focus) .91f else .82f, if (focus) 9.dp else 4.dp)
-                        .clickable(role = Role.Button) { if (chosen == null) chosen = index },
+                        .clickable(role = Role.Button) { if (!closing && chosen == null) chosen = index },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                 ) {
@@ -338,7 +384,7 @@ internal fun OrbitMenu(
                         "移除"
                     } else {
                         action.label
-                    }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = p.ink, maxLines = 1)
+                    }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = if (focus && action.effect == OrbitEffect.Remove) Color.White else p.ink, maxLines = 1)
                 }
             }
         }

@@ -275,7 +275,7 @@ internal class AtomMergeService(
                 rows.count { it.action == "update" }
         )
         val created = rows.filter { it.action == "create" }
-        require(created.distinctBy { it.statement.trim() }.size == created.size)
+        require(created.distinctBy { it.fact }.size == created.size)
         recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
             val now = System.currentTimeMillis()
             val result = existing.toMutableSet()
@@ -286,7 +286,8 @@ internal class AtomMergeService(
                     val atom = me.rerere.rikkahub.data.model.MemoryAtom(
                         id = id,
                         memoryId = library,
-                        statement = row.statement.trim(),
+                        statement = row.fact,
+                        tags = row.tags,
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
                         createdAt = now,
@@ -298,7 +299,7 @@ internal class AtomMergeService(
                     val current = atoms.revision(library, row.target)
                     val edited = if (row.action ==
                         "update") {
-                        current.atom.copy(statement = row.statement.trim())
+                        current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct())
                     } else {
                         current.atom
                     }

@@ -37,6 +37,11 @@ interface ConversationDAO {
     suspend fun getTitlesOfAssistant(assistantId: String): List<String>
 
     @Query(
+        "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY EXISTS(SELECT 1 FROM message_node n WHERE n.conversation_id = conversationentity.id) DESC, update_at DESC, id DESC"
+    )
+    fun atomizationWindows(assistantId: String): PagingSource<Int, LightConversationEntity>
+
+    @Query(
         "SELECT id, assistant_id as assistantId, title, is_pinned as isPinned, create_at as createAt, update_at as updateAt, folder_id as folderId FROM conversationentity WHERE assistant_id = :assistantId AND " + ACTIVE_BRANCH + " ORDER BY is_pinned DESC, update_at DESC"
     )
     fun getConversationsOfAssistantPaging(assistantId: String): PagingSource<Int, LightConversationEntity>

@@ -5,6 +5,12 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -103,6 +109,7 @@ fun ReadingShelfPage(
     }
 
     Scaffold(
+        containerColor=Infoset.palette.base,
         modifier=Modifier.testTag("reading.shelf"),
         topBar={TopAppBar(
             navigationIcon={BackButton()},
@@ -119,10 +126,10 @@ fun ReadingShelfPage(
             verticalArrangement=Arrangement.spacedBy(12.dp),
         ){
             item{
-                Surface(shape=RoundedCornerShape(28.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.62f),tonalElevation=2.dp){
+                Surface(shape=CutCornerShape(topEnd=22.dp,bottomStart=8.dp),color=Infoset.palette.sheet){
                     Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text("把旧生活搬进来",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                        Text("Markdown / TXT / EPUB / PDF 直接落进本地事实源；两个旧系列按来源路径自动归入永久连载。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("✦   藏书入册",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                        Text("导入 Markdown、TXT、EPUB 或 PDF。旧作品会按系列排好。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={picker.launch(arrayOf("text/*","application/pdf","application/epub+zip","application/octet-stream"))}){Text("导入文件")}
                             OutlinedButton(onClick={
@@ -213,11 +220,26 @@ fun ReadingShelfPage(
 
 @Composable
 private fun bookCard(item:ReadingItemEntity,seriesTitle:String?,onOpen:()->Unit,onFavorite:()->Unit,onAddGroup:()->Unit){
-    Surface(onClick=onOpen,shape=RoundedCornerShape(24.dp),color=MaterialTheme.colorScheme.surfaceVariant.copy(alpha=.52f),tonalElevation=1.dp,modifier=Modifier.fillMaxWidth().testTag("reading.book."+item.readingItemId)){
-        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    val p = Infoset.palette
+    val cover = if (item.favorite) p.gold else p.accent
+    Surface(onClick=onOpen, shape=CutCornerShape(topEnd=18.dp,bottomEnd=5.dp), color=p.sheet,
+        contentColor=p.ink, modifier=Modifier.fillMaxWidth().testTag("reading.book."+item.readingItemId)) {
+        Column(Modifier.drawBehind {
+            val spine = 14.dp.toPx()
+            drawRect(cover.copy(alpha=.18f), size=androidx.compose.ui.geometry.Size(spine,size.height))
+            for (x in listOf(spine,spine+3.dp.toPx())) {
+                drawLine(cover.copy(alpha=.6f),Offset(x,0f),Offset(x,size.height),.65.dp.toPx())
+            }
+            val axis = Offset(size.width-29.dp.toPx(),size.height*.46f)
+            for (r in listOf(30.dp,42.dp,65.dp)) {
+                drawCircle(cover,r.toPx(),axis,alpha=.12f,style=Stroke(.7.dp.toPx()))
+            }
+            fourStar(axis,6.dp.toPx(),p.gold)
+            if (item.favorite) drawLine(p.gold,Offset(spine*.5f,0f),Offset(spine*.5f,32.dp.toPx()),6.dp.toPx())
+        }.padding(start=32.dp, end=16.dp, top=18.dp, bottom=8.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
             Row(verticalAlignment=Alignment.Top){
                 Column(Modifier.weight(1f)){
-                    Text(item.title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                    Text(item.title,fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
                     item.author?.let{Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 }
                 Text(item.sourceKind.uppercase(Locale.ROOT),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)

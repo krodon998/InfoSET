@@ -136,6 +136,18 @@ fun MomentDetailPage(
             )
         }
         MomentDetailScreen(
+            historicalTimes = remember(lines) {
+                lines.mapNotNull { line ->
+                    val row = line.row
+                    if (row.source != "historical_comment") return@mapNotNull null
+                    val meta = runCatching {
+                        kotlinx.serialization.json.Json.parseToJsonElement(row.sourceRef.orEmpty()) as kotlinx.serialization.json.JsonObject
+                    }.getOrNull() ?: return@mapNotNull null
+                    val date = meta["createdAt"] as? kotlinx.serialization.json.JsonPrimitive ?: return@mapNotNull null
+                    val precision = (meta["timePrecision"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    if (date.isString) row.id to "${date.content}／$precision" else null
+                }.toMap()
+            },
             postId = postId,
             moment = moment,
             loading = state == MomentState.Loading,

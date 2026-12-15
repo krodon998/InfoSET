@@ -39,6 +39,9 @@ data class Assistant(
     val enableMemory: Boolean = false,
     val atomizationEnabled: Boolean = false,
     val atomizationInterval: Int = 12,
+    val atomizationModelEnabled: Boolean = false,
+    val atomizationTrigger: String = "interval",
+    val atomizationWindow: String? = null,
     val autoCommitAtoms: Boolean = false,
     val useGlobalMemory: Boolean = false, // 使用全局共享记忆而非助手隔离记忆
     val autoConsolidateMemory: Boolean = true, // 对话停下来后在后台自动整理记忆; 关闭后只能手动整理

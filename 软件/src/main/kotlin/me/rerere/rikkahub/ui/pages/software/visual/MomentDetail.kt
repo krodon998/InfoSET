@@ -106,6 +106,7 @@ fun MomentDetailScreen(
     ownerActions: @Composable () -> Unit = {},
     editorModifier: Modifier = Modifier,
     postId: String? = moment?.id,
+    historicalTimes: Map<String, String> = emptyMap(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -214,6 +215,7 @@ fun MomentDetailScreen(
                     CommentRow(
                         c,
                         arrived = c.id == arrivedId,
+                        historicalTime = historicalTimes[c.id],
                         onReply = { onReply(c) },
                         onDelete = if (!c.aire && !c.deleted &&
                             onDeleteComment != null) {
@@ -349,6 +351,7 @@ private fun ActionRow(
 @Composable
 private fun CommentRow(
     c: CommentUi,
+    historicalTime: String?,
     arrived: Boolean,
     onReply: () -> Unit,
     onDelete: (() -> Unit)?,
@@ -405,7 +408,7 @@ private fun CommentRow(
                 c.parentAuthor?.let { c.author + " 回复 " + it } ?: c.author,
                 t.title.copy(color = if (c.aire) p.ink else p.accent)
             )
-            Mono(stampFmt.format(Date(c.createdAt)), color = p.ink2)
+            Mono(historicalTime ?: stampFmt.format(Date(c.createdAt)), color = p.ink2)
             IText(
                 if (c.deleted) "这条评论已删除" else c.text.orEmpty(),
                 if (c.deleted) t.bodySmall.copy(color = p.ink3) else t.body

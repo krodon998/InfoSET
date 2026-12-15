@@ -26,6 +26,7 @@ internal data class HistoricalAdditions(
     val mailboxDraftDuplicates: Int = 0,
     val mailboxDraftConflicts: Int = 0,
     val mailboxDraftFailed: Int = 0,
+    val comments: List<DynamicPostInteractionEntity> = emptyList(),
 )
 
 @Serializable
@@ -37,6 +38,8 @@ internal data class HistoricalImportResult(
     val inserted: Int,
     val duplicates: Int,
     val sourceRelocated: Int = 0,
+    val commentsInserted: Int = 0,
+    val commentsExisting: Int = 0,
 )
 
 internal data class MailboxDraftPersistenceResult(
@@ -281,11 +284,50 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         }
     }
 
+    // Preflight and commit use the same graph checks. Parents can appear after their children.
+    private suspend fun planComments(
+        posts: List<DynamicPostEntity>, comments: List<DynamicPostInteractionEntity>
+    ): List<DynamicPostInteractionEntity> {
+        val dao = db.dynamicPostDao()
+        val incoming = posts.associateBy { it.id }
+        val left = comments.associateBy { it.id }.toMutableMap()
+        require(left.size == comments.size) { "DUPLICATE_COMMENT_ID" }
+        val added = mutableListOf<DynamicPostInteractionEntity>()
+        val resolved = mutableMapOf<String, DynamicPostInteractionEntity>()
+        while (left.isNotEmpty()) {
+            val next = left.values.firstOrNull { it.parentInteractionId?.let(left::containsKey) != true }
+                ?: error("COMMENT_PARENT_CYCLE")
+            val post = dao.getPost(next.postId) ?: incoming[next.postId]
+            require(post != null && post.status == DynamicPostStatuses.PUBLISHED && post.deletedAt == null) {
+                "POST_NOT_AVAILABLE"
+            }
+            next.parentInteractionId?.let { id ->
+                val parent = resolved[id] ?: dao.getInteraction(id)
+                require(parent != null && parent.deletedAt == null && parent.postId == next.postId &&
+                    parent.type in setOf(DynamicPostInteractionTypes.COMMENT, DynamicPostInteractionTypes.REPLY)) {
+                    "COMMENT_PARENT_NOT_AVAILABLE"
+                }
+            }
+            val prior = dao.getInteraction(next.id)
+            if (prior == null) added += next else {
+                check(prior.copy(actorLabel = next.actorLabel) == next) { "COMMENT_ID_CONFLICT" }
+            }
+            resolved[next.id] = next
+            left.remove(next.id)
+        }
+        return added
+    }
+
+    suspend fun scanComments(posts: List<DynamicPostEntity>, comments: List<DynamicPostInteractionEntity>) =
+        db.withTransaction { planComments(posts, comments).size }
+
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
-                      objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap()): HistoricalImportResult {
+                      objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap(),
+                      comments: List<DynamicPostInteractionEntity> = emptyList()): HistoricalImportResult {
         require(objects.keys.all { key -> posts.any { it.id == key } })
         val operation = UUID.randomUUID()
         return db.withTransaction {
+            val additions = planComments(posts, comments)
             val newPosts = mutableListOf<DynamicPostEntity>()
             val newLetters = mutableListOf<MailboxLetterEntity>()
             val addedObjects = mutableMapOf<String, List<DynamicPostObjectEntity>>()
@@ -318,6 +360,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                     }
                 }
             }
+            for (comment in additions) db.dynamicPostDao().insertPublishedComment(comment)
             for (letter in letters) {
                 require(letter.openedAt == null && letter.source != "user_sent")
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
@@ -335,6 +378,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             val snapshot = HistoricalAdditions(
                 actor = actor,
                 posts = newPosts,
+                comments = additions,
                 letters = newLetters,
                 objects = addedObjects,
                 postSourceUpdatesBefore = sourceUpdatesBefore,
@@ -345,8 +389,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             val count = newPosts.size + newLetters.size
             val duplicates = posts.size + letters.size - count
             record(operation.toString(), actor, "historical_import", null,
-                "inserted=$count existing=$duplicates sourceRelocated=" + sourceUpdatesAfter.size)
-            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size)
+                "inserted=$count existing=$duplicates commentsInserted=${additions.size} commentsExisting=${comments.size - additions.size} commentsFailed=0 sourceRelocated=" + sourceUpdatesAfter.size)
+            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size, additions.size, comments.size - additions.size)
         }
     }
 
@@ -369,6 +413,10 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 else -> error("动态来源在导入后已有修改，已保留现状")
             }
         }
+        for (row in snapshot.comments.asReversed()) {
+            check(db.dynamicPostDao().getInteraction(row.id) == row &&
+                db.dynamicPostDao().removeHistoricalComment(row.id) == 1) { "评论已变化或有后续回复，已保留整批" }
+        }
         for (post in snapshot.posts) {
             check(db.dynamicPostDao().getObjects(post.id) == snapshot.objects[post.id].orEmpty()) { "动态对象引用已变化" }
             if (!snapshot.objects[post.id].isNullOrEmpty()) db.dynamicPostDao().deleteObjects(post.id)
@@ -382,7 +430,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,
                 letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
         }
-        val removed = snapshot.posts.size + snapshot.letters.size
+        val removed = snapshot.posts.size + snapshot.letters.size + snapshot.comments.size
         record(undo, actor, "historical_rollback", operation,
             "removed=$removed sourceRestored=" + sourceRestored)
         removed

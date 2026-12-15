@@ -44,6 +44,41 @@ class DynamicPostDAOTest {
     fun tearDown() = database.close()
 
     @Test
+    fun commentOnlyImportPreservesActorPrecisionAndParentAcrossRetryAndUndo() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = java.io.File(context.noBackupFilesDir, "comment-test-" + java.util.UUID.randomUUID())
+        val service = HistoricalImportService(database, dir)
+        val assistant = Assistant(name = "合成作者")
+        val actor = assistant.id.toString()
+        val post = HistoricalPostInput(externalId = "p1", sourceRef = "fixture", author = "合成作者",
+            body = "原动态", publishedAt = 1234, originalCreatedAt = 1234).toPost("example", assistant)
+        val postOp = service.apply(actor, listOf(post), emptyList())
+        val json = """{"collection":"example","comments":[{"externalId":"c1","postExternalId":"p1",
+            "authorRef":"user:self","body":"独立回应","createdAt":"2026-12-09 夜","timePrecision":"PART_OF_DAY",
+            "sourceRef":"fixture#reply","sourceType":"file","sourceUri":"fixture.md","contentHash":"h"}]}"""
+        fun parse(text: String) = me.rerere.rikkahub.data.ai.tools.parseHistoricalJson(text, assistant, "读者")
+        assertEquals("AUTHOR_MAPPING_REQUIRED", runCatching { parse(json.replace("user:self", "unknown")) }.exceptionOrNull()?.message)
+        val rows = parse(json).comments
+        assertEquals(1, service.scanComments(emptyList(), rows))
+        assertTrue(dao.getInteractions(post.id).isEmpty())
+        val op = service.apply(actor, emptyList(), emptyList(), comments = rows)
+        assertEquals(1, op.commentsInserted)
+        assertEquals(1, service.apply(actor, emptyList(), emptyList(), comments = rows).commentsExisting)
+        val row = dao.getInteractions(post.id).single()
+        assertEquals("user:self", row.actorId)
+        assertEquals("读者", row.actorLabel)
+        assertTrue(row.sourceRef.orEmpty().contains("2026-12-09 夜"))
+        assertTrue(row.sourceRef.orEmpty().contains("PART_OF_DAY"))
+        assertEquals("独立回应", row.value)
+        assertEquals("原动态", dao.getPost(post.id)?.body)
+        assertEquals(1, service.rollback(actor, op.operationId))
+        assertTrue(dao.getInteractions(post.id).isEmpty())
+        assertEquals(1, service.rollback(actor, postOp.operationId))
+        dir.deleteRecursively()
+        Unit
+    }
+
+    @Test
     fun historicalImportKeepsClocksAndRollsBackOnlyUnchangedNewObjects() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = java.io.File(context.noBackupFilesDir, "test-import-" + java.util.UUID.randomUUID())

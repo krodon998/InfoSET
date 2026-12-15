@@ -285,7 +285,10 @@ class MemoryConsolidator(
                 override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                     val prepared = routedPrepared ?: prepareRoutedStep().also { routedPrepared = it }
                     val requestModel = prepared.model.copy(tools = emptySet())
-                    val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, reasoningLevel)
+                    val level = if (reasoningLevel == ReasoningLevel.OFF &&
+                        requestModel.modelId.contains("gpt-6.3-astra", ignoreCase = true)
+                    ) ReasoningLevel.LOW else reasoningLevel
+                    val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, level)
                     runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
                     val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
                         .filter { it.isNotBlank() }

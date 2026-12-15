@@ -404,7 +404,13 @@ class ChatService(
 
     private fun queueAtoms(chat: Conversation, flush: Boolean) {
         val actor = settingsStore.settingsFlow.value.getAssistantById(chat.assistantId) ?: return
-        if (actor.enableMemory && actor.atomizationEnabled) AtomQueue.enqueue(context, chat.id, flush)
+        if (!actor.enableMemory || !actor.atomizationEnabled ||
+            (actor.atomizationWindow != null && actor.atomizationWindow != chat.id.toString())) return
+        when (actor.atomizationTrigger) {
+            "interval" -> AtomQueue.enqueue(context, chat.id, flush, "interval")
+            "close" -> if (flush) AtomQueue.enqueue(context, chat.id, true, "close")
+            "daily" -> AtomQueue.enqueue(context, chat.id, true, "daily")
+        }
     }
 
     fun removeConversationReference(conversationId: Uuid) {
@@ -974,13 +980,15 @@ class ChatService(
         reason: String = "",
         answer: String? = null,
         grantDuration: String? = null,
+        batch: List<UIMessagePart.Tool> = emptyList(),
     ) {
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
             val previousJob = session.getJob()
 
+            val ids = if (batch.isEmpty()) setOf(toolCallId) else batch.map { it.toolCallId }.toSet()
             val hasOtherPendingTools = session.state.value.currentMessages.any { message ->
-                message.getTools().any { it.isPending && it.toolCallId != toolCallId }
+                message.getTools().any { it.isPending && it.toolCallId !in ids }
             }
 
             val job = launchGenerationJob(
@@ -997,30 +1005,39 @@ class ChatService(
                         }
 
                         val chat = session.state.value
-                        val pending = chat.currentMessages.flatMap { it.getTools() }.singleOrNull {
-                            it.isPending &&
-                                it.toolCallId == toolCallId
-                        }
-                        val grant = pending?.let { grantTarget(it.toolName, it.inputAsJson()) }
-                        if (grant != null) {
-                            val actor = requireNotNull(settingsStore.awaitLoaded().getAssistantById(chat.assistantId))
-                            val scope =
-                                GrantKey(
-                                    actor.id.toString(),
-                                    chat.config?.projectContext?.projectId,
-                                    actor.memoryId,
-                                    grant,
-                                    if (grantDuration == "session") conversationId.toString() else null
-                                )
-                            val event = when {
-                                !approved -> "拒绝"
-                                grantDuration == "session" || grantDuration == "always" -> "批准"
-                                else -> "仅本次"
+                        val decisions = chat.currentMessages.flatMap { it.getTools() }
+                            .filter { it.isPending && it.toolCallId in ids }
+                        if (decisions.size != ids.size || decisions.map { it.toolCallId }.toSet() != ids)
+                            return@afterPreviousGeneration
+                        if (batch.isNotEmpty() && (!approved || answer != null || decisions.any {
+                                it !in batch || grantTarget(it.toolName, it.inputAsJson()) == null
+                            })) return@afterPreviousGeneration
+                        for (pending in decisions) {
+                            val grant = pending.let { grantTarget(it.toolName, it.inputAsJson()) }
+                            if (grant != null) {
+                                val actor = requireNotNull(settingsStore.awaitLoaded().getAssistantById(chat.assistantId))
+                                val scope =
+                                    GrantKey(
+                                        actor.id.toString(),
+                                        chat.config?.projectContext?.projectId,
+                                        actor.memoryId,
+                                        grant,
+                                        if (grantDuration == "session") conversationId.toString() else null
+                                    )
+                                val event = when {
+                                    !approved -> "拒绝"
+                                    grantDuration == "session" || grantDuration == "always" -> "批准"
+                                    else -> "仅本次"
+                                }
+                                ToolGrants.record(context, scope, event)
                             }
-                            ToolGrants.record(context, scope, event)
                         }
-                        val updated = session.tryUpdate { it.withToolApproval(toolCallId, newApprovalState) }
-                            ?: return@afterPreviousGeneration
+                        val updated = session.tryUpdate { current ->
+                            if (current.currentMessages != chat.currentMessages) null else
+                                ids.fold(current as me.rerere.rikkahub.data.model.Conversation?) { state, id ->
+                                    state?.withToolApproval(id, newApprovalState)
+                                }
+                        } ?: return@afterPreviousGeneration
                         session.flush()
 
                         // Only continue generation when all pending tools are handled

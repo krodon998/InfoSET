@@ -289,19 +289,8 @@ fun ChatInput(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             toolControls()
-            if (loading && onInterruptSend != null && !state.isEditing() &&
-                (!state.isEmpty() || messageQueue.messages.isNotEmpty())) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    androidx.compose.material3.FilledTonalButton(onClick = onInterruptSend) { Text("立即打断") }
-                    if (!state.isEmpty()) {
-                        androidx.compose.material3.TextButton(onClick = { sendMessage() }) { Text("排队发送") }
-                    }
-                }
-            }
+            val interrupt = loading && onInterruptSend != null && !state.isEditing() &&
+                (!state.isEmpty() || messageQueue.messages.isNotEmpty())
             MessageQueuePanel(
                 state = messageQueue,
                 onRemove = onRemoveQueuedMessage,
@@ -382,7 +371,7 @@ fun ChatInput(
                     }
 
                     // Keep the editor in one composition slot through IME and draft changes.
-                    val stacked = paper && (state.textContent.text.length >= 16 ||
+                    val stacked = interrupt || paper && (state.textContent.text.length >= 16 ||
                         '\n' in state.textContent.text)
                     Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                         TextInputRow(
@@ -420,6 +409,20 @@ fun ChatInput(
                             } else {
                                 ActionIconButton(onClick = onStickersClick) {
                                     Icon(HugeIcons.Smile, contentDescription = "表情包")
+                                }
+                            }
+                            if (interrupt && onInterruptSend != null) {
+                                val accent = Infoset.palette.accent
+                                ActionIconButton(onClick = onInterruptSend, modifier = Modifier.size(42.dp)) {
+                                    Canvas(Modifier.size(32.dp).semantics { contentDescription = "立即打断并发送" }) {
+                                        drawCircle(accent, alpha = .13f)
+                                        val tip = center + Offset(9.dp.toPx(), -9.dp.toPx())
+                                        val a = center + Offset(-10.dp.toPx(), -1.dp.toPx())
+                                        val b = center + Offset(1.dp.toPx(), 10.dp.toPx())
+                                        val joint = center + Offset(-2.dp.toPx(), 2.dp.toPx())
+                                        for (point in listOf(a,b,joint)) drawLine(accent,point,tip,1.6.dp.toPx())
+                                        for (point in listOf(a,b)) drawLine(accent,point,joint,1.6.dp.toPx())
+                                    }
                                 }
                             }
                             SendButton(
@@ -674,6 +677,7 @@ private fun ModelHoldPickerButton(
                 highlightedIndex,
                 holding,
                 { finger },
+                anchor,
             )
         } else if (holding) {
             Popup(

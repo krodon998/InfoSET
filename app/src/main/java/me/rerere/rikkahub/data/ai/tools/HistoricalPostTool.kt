@@ -33,8 +33,7 @@ internal data class HistoricalPostInput(
         require(listOf(collection, externalId, sourceRef, author).all(String::isNotBlank))
         require(body.isNotBlank() || objects.isNotEmpty())
         require(objects.all { it.kind.isNotBlank() && it.ref.isNotBlank() })
-        val key = listOf("historical-post", collection, externalId).joinToString("") { "${it.length}:$it" }
-        val id = UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8)).toString()
+        val id = historicalKey("historical-post", collection, externalId)
         return DynamicPostEntity(id = id, authorId = authorId ?: assistant.id.toString(), authorLabel = author,
             body = body, status = DynamicPostStatuses.PUBLISHED, publishedAt = publishedAt,
             sourceKind = collection, sourceRef = buildJsonObject {
@@ -59,10 +58,10 @@ internal data class HistoricalPostInput(
 
 internal fun historicalPostTool(
     assistant: Assistant, history: HistoricalImportService, home: DaddyHomeRepository,
-    scheduler: RecoverySchedulerRepository,
+    scheduler: RecoverySchedulerRepository, userLabel: String = "我",
 ) = Tool(
     name = "historical_import",
-    description = "导入旧动态、旧信，按导入回执 list_letters 取得信件 ID，以 edit_letter 修正历史元数据，或用 undo_letter_edit 撤销。Scan or import historical posts from authorized sources into Now. collection + externalId is stable identity; sourceRef is only the observed location. Optional sourceType/sourceUri/repository/branch/contentHash/metadata form source-agnostic provenance and may change without creating a new post. Timestamps are original epoch milliseconds. rollback accepts an operationId and restores source relocation too.",
+    description = "导入旧动态与历史评论。scan/import 可只传 comments，沿用目标动态的 collection。authorRef 仅接受 user:self 或当前助手 UUID，无法确认时停止。createdAt 用原始毫秒或 2026-12-09 夜 配 PART_OF_DAY。按导入回执 list_letters 取得信件 ID，以 edit_letter 修正历史元数据，或用 undo_letter_edit 撤销。Scan or import historical posts from authorized sources into Now. collection + externalId is stable identity; sourceRef is only the observed location. Optional sourceType/sourceUri/repository/branch/contentHash/metadata form source-agnostic provenance and may change without creating a new post. Timestamps are original epoch milliseconds. rollback accepts an operationId and restores source relocation too.",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback", "edit_letter", "undo_letter_edit") },
     parameters = {
         fun type(value: String) = buildJsonObject { put("type", value) }
@@ -72,6 +71,19 @@ internal fun historicalPostTool(
             for (key in listOf("letterId", "title", "location", "author")) put(key, type("string"))
             for (key in listOf("writtenAt", "unlockAt")) put(key, type("integer"))
             put("collection", type("string"))
+            put("comments", buildJsonObject {
+                put("type", "array")
+                put("items", buildJsonObject {
+                    val keys = listOf("externalId", "postExternalId", "authorRef", "body", "timePrecision",
+                        "sourceRef", "sourceType", "sourceUri", "contentHash")
+                    put("type", "object")
+                    put("properties", buildJsonObject {
+                        for (key in keys + "parentCommentExternalId") put(key, type("string"))
+                        put("createdAt", buildJsonObject { put("anyOf", JsonArray(listOf(type("integer"), type("string")))) })
+                    })
+                    put("required", JsonArray((keys + "createdAt").map(::JsonPrimitive)))
+                })
+            })
             put("posts", buildJsonObject {
                 put("type", "array")
                 put("items", buildJsonObject {
@@ -126,14 +138,29 @@ internal fun historicalPostTool(
                     scheduler.reconcile(RecoveryReconcileReason.APP_START)
                 }
                 "scan", "import" -> {
-                    val batch = parseHistoricalJson(JsonObject(obj.filterKeys { it in setOf("collection", "posts") }).toString(), assistant)
-                    val posts = batch.posts
-                    put("posts", posts.size)
-                    put("firstPublishedAt", posts.minOf { requireNotNull(it.publishedAt) })
-                    put("lastPublishedAt", posts.maxOf { requireNotNull(it.publishedAt) })
-                    if (action == "import") {
-                        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-                        batch.apply(assistant, history, scheduler).forEach { (key, value) -> put(key, value) }
+                    val count = (obj["comments"] as? JsonArray)?.size ?: 0
+                    try {
+                        require("letters" !in obj)
+                        val batch = parseHistoricalJson(obj.toString(), assistant, userLabel)
+                        put("posts", batch.posts.size)
+                        batch.posts.mapNotNull { it.publishedAt }.takeIf { it.isNotEmpty() }?.let {
+                            put("firstPublishedAt", it.min())
+                            put("lastPublishedAt", it.max())
+                        }
+                        if (action == "import") {
+                            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                            batch.apply(assistant, history, scheduler).forEach { (key, value) -> put(key, value) }
+                        } else {
+                            val fresh = history.scanComments(batch.posts, batch.comments)
+                            put("wouldInsertComments", fresh)
+                            put("comments", commentCounts(0, count - fresh, 0))
+                        }
+                    } catch (cancel: kotlinx.coroutines.CancellationException) {
+                        throw cancel
+                    } catch (e: Exception) {
+                        if (count == 0) throw e
+                        put("error", e.message?.takeIf { it.matches(Regex("[A-Z_]+")) } ?: "COMMENT_BATCH_FAILED")
+                        put("comments", commentCounts(0, 0, count))
                     }
                 }
                 else -> error("Unknown historical import action")
