@@ -73,6 +73,18 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    fun plainTextKeepsSectionAnchorsAndOriginalBytes() = runBlocking {
+        val raw = "第一段\n仍在同一段\n\n\n第二段\n\n\n"
+        import("txt-work", "书架/短篇.txt", raw)
+        val item = reading.materializeSourceObject("txt-work")
+        val sections = reading.openDocument(item.readingItemId).sections
+
+        assertEquals(listOf("text:0", "text:1"), sections.map { it.id })
+        assertEquals(listOf("第一段\n仍在同一段", "第二段"), sections.map { it.text })
+        assertArrayEquals(raw.toByteArray(), db.sourceMigrationDao().getVersion("txt-work", 1)?.bytes)
+    }
+
+    @Test
     fun renameKeepsReadingIdentityAndSourceRef() = runBlocking {
         val raw = "# 第一章\n同一份正文"
         import("stable-book", "旧目录/书.md", raw)

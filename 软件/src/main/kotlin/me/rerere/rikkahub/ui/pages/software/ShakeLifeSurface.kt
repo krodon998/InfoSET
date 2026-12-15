@@ -35,6 +35,8 @@ import org.koin.compose.koinInject
  */
 @Composable
 internal fun ShakeLifeSurface(
+    onDismiss: () -> Unit,
+    onImport: () -> Unit,
     repository: LifeRandomRepository = koinInject(),
 ) {
     val scope = rememberCoroutineScope()
@@ -43,7 +45,6 @@ internal fun ShakeLifeSurface(
     var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     var initialized by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<LifeRandomDrawResult?>(null) }
-    var panel by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) { repository.ensureBuiltinPools() }
@@ -54,17 +55,8 @@ internal fun ShakeLifeSurface(
         }
     }
 
-    Annotation(
-        category = "轻量生活 · WONDER",
-        title = "摇一摇",
-        sub = result?.let { "刚摇到 · " + it.title } ?: "纸条、罐罐、小奖励，也可以主动把私密池混进来",
-        onClick = { panel = true },
-    )
-
-    if (!panel) return
-
     SoftwareAlertDialog(
-        onDismissRequest = { panel = false },
+        onDismissRequest = onDismiss,
         title = { Text("摇一摇") },
         text = {
             Column(
@@ -86,7 +78,7 @@ internal fun ShakeLifeSurface(
                     )
                 }
 
-                QuietAction(if (result == null) "摇一下" else "再摇一次") {
+                QuietAction(if (result == null) "摇一下" else "再摇一次", onClick = {
                     scope.launch {
                         runCatching {
                             repository.draw(
@@ -100,7 +92,7 @@ internal fun ShakeLifeSurface(
                             message = it.message ?: "这个组合里还没有可抽的内容"
                         }
                     }
-                }
+                })
 
                 result?.let { current ->
                     Annotation(
@@ -123,12 +115,12 @@ internal fun ShakeLifeSurface(
                         Infoset.type.bodySmall,
                         color = Infoset.palette.ink2,
                     )
-                    QuietAction(if (current.draw.favorite) "已收藏这次结果" else "收藏这次结果") {
+                    QuietAction(if (current.draw.favorite) "已收藏这次结果" else "收藏这次结果", onClick = {
                         scope.launch {
                             val updated = repository.setFavorite(current.draw.drawId, !current.draw.favorite)
                             result = current.copy(draw = updated)
                         }
-                    }
+                    })
                 }
 
                 message?.let { IText(it, Infoset.type.bodySmall, color = Infoset.palette.ink2) }
@@ -155,8 +147,11 @@ internal fun ShakeLifeSurface(
                 }
             }
         },
+        dismissButton = {
+            TextButton(onClick = onImport) { Text("去迁入") }
+        },
         confirmButton = {
-            TextButton(onClick = { panel = false }) { Text("收好") }
+            TextButton(onClick = onDismiss) { Text("收好") }
         },
     )
 }

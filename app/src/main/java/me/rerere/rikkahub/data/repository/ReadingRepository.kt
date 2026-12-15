@@ -357,4 +357,10 @@ private fun markdownSections(text:String):List<ReadingSection>{
     if(b.toString().isNotBlank())flush()
     return out.ifEmpty{listOf(ReadingSection("md:section:0",null,body,0))}
 }
-private fun textSections(text:String):List<ReadingSection>=text.split(Regex("\\n{3,}")).map(String::trim).filter(String::isNotEmpty).mapIndexed{i,p->ReadingSection("text:"+i,null,p,i)}.ifEmpty{listOf(ReadingSection("text:0",null,text,0))}
+
+private fun textSections(text: String): List<ReadingSection> =
+    text.split(Regex("\\n{3,}"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapIndexed { index, paragraph -> ReadingSection("text:$index", null, paragraph, index) }
+        .ifEmpty { listOf(ReadingSection("text:0", null, text, 0)) }

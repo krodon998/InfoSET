@@ -89,6 +89,24 @@ jobs:
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorTest \
             --tests me.rerere.rikkahub.data.memory.universe.events.EventProjectorP6Test
 
+      - name: Verify move-in repositories, tools, backup scopes and nudge policy
+        if: github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'
+        run: |
+          ./gradlew :app:testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.ai.tools.ReadingToolDirectoryTest \
+            --tests me.rerere.rikkahub.data.ai.tools.SourceMigrationToolDirectoryTest \
+            --tests me.rerere.rikkahub.data.repository.LifeRandomPolicyTest \
+            --tests me.rerere.rikkahub.data.repository.ReadingCoreTest \
+            --tests me.rerere.rikkahub.data.repository.SourceMigrationCoreTest \
+            --tests me.rerere.rikkahub.data.sync.HabitatCollectionBackupScopeTest \
+            --tests me.rerere.rikkahub.data.sync.LifeRandomBackupScopeTest \
+            --tests me.rerere.rikkahub.data.sync.ReadingBackupScopeTest \
+            --tests me.rerere.rikkahub.data.sync.SourceMigrationBackupScopeTest \
+            --tests me.rerere.rikkahub.service.AireNudgeRuntimeTest
+          ./gradlew :document:testDebugUnitTest \
+            --tests me.rerere.document.EpubChapterTest \
+            --tests me.rerere.document.pdf.PdfParserTest
+
       - name: Verify P7/P8 renderer JVM acceptance
         if: ${{ github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor' }}
         run: |
@@ -771,18 +789,42 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # v54–56 were intermediate databases in this PR. Re-export missing fixtures
+      # from their pinned sources in isolated directories, never from hand-written SQL.
+      - name: Recover intermediate Room exports for upgrade tests
+        if: "!cancelled() && github.event_name == 'pull_request' && github.head_ref == 'feature/memory-sync-and-bubble-editor'"
+        run: |
+          set -euo pipefail
+          schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
+          while read -r version revision; do
+            if [[ -s "$schemas/$version.json" ]]; then continue; fi
+            git fetch --no-tags --depth=1 origin "$revision"
+            snapshot="$RUNNER_TEMP/room-$version"
+            mkdir -p "$snapshot"
+            git archive "$revision" | tar -x -C "$snapshot"
+            # Only Room symbol processing is needed for a historical export.
+            (cd "$snapshot" && bash gradlew :app:kspGithubDebugKotlin -x :web:buildWebUi --build-cache)
+            jq -e --argjson expected "$version" '.database.version == $expected' "$snapshot/$schemas/$version.json"
+            cp "$snapshot/$schemas/$version.json" "$schemas/"
+          done <<'REVISIONS'
+          54 feb016a05fe3e6f5d74f2f5f6f1c64127f3063ea
+          55 550ee5f11d267efe1772a26ff4e6088e88a7b412
+          56 942945d6faa0cd8b5db354875c91028589511ad6
+          REVISIONS
+
       - name: Upload generated Room schema
+        if: "!cancelled()"
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v53
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[123].json
+          name: room-schema-v57
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/5[1-7].json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
           schemas=app/schemas/me.rerere.rikkahub.data.db.AppDatabase
-          git ls-files --error-unmatch "$schemas/51.json" "$schemas/52.json" "$schemas/53.json"
+          git ls-files --error-unmatch "$schemas"/{51..57}.json
           test -z "$(git status --porcelain -- "$schemas")"
 
 

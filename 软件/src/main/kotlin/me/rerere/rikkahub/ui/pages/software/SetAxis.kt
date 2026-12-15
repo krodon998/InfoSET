@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
@@ -268,9 +269,19 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         }
                     }
                 }
+                var shakeOpen by remember { mutableStateOf(false) }
+                val destinations = armillaryDestinations(open, switch, ::closeSearch) { shakeOpen = true }
+                if (shakeOpen) {
+                    ShakeLifeSurface(
+                        onDismiss = { shakeOpen = false },
+                        onImport = {
+                            shakeOpen = false
+                            open(Screen.SourceMigration)
+                        },
+                    )
+                }
                 if (searching) {
                     val projection = rememberArmillaryProjection()
-                    val destinations = armillaryDestinations(open, switch, ::closeSearch)
                     val matches = destinations.filter { query.isBlank() || it.matches(query) }
                     // Keep the scrolling viewport under the floating dock. Only the final
                     // item needs enough trailing space to clear both the dock and IME.
@@ -285,25 +296,21 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
                         }
                     }
                 } else {
-                    Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(clearance).padding(bottom = 24.dp)) {
-                        ArmillaryInstrument(expanded, { next ->
-                            chosen = true
-                            expanded = next
-                            writes.launch {
-                                store.update {
-                                    it.copy(
-                                        infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)
-                                    )
+                    Column(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(clearance).padding(bottom = 12.dp)) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            ArmillaryInstrument(expanded, { next ->
+                                chosen = true
+                                expanded = next
+                                writes.launch {
+                                    store.update {
+                                        it.copy(
+                                            infoOsSettings = it.infoOsSettings.copy(armillaryExpanded = next)
+                                        )
+                                    }
                                 }
-                            }
-                        }, open, switch)
-                        Box(
-                            Modifier.align(Alignment.BottomStart)
-                                .widthIn(max = 280.dp)
-                                .padding(12.dp)
-                        ) {
-                            ShakeLifeSurface()
+                            }, open, switch)
                         }
+                        LifeShortcuts(destinations)
                     }
                 }
             }
@@ -411,6 +418,7 @@ private fun armillaryDestinations(
     open: (Screen) -> Unit,
     switch: (SetAxis) -> Unit,
     current: () -> Unit,
+    shake: () -> Unit,
 ): List<ArmillaryDestination> = listOf(
     ArmillaryDestination("chat", "叙说", listOf("聊天", "chat")) { switch(SetAxis.CHAT) },
     ArmillaryDestination("memory", "记忆之宇 / 忆脉", listOf("记忆", "忆脉", "memory")) { switch(SetAxis.MEMORY) },
@@ -422,10 +430,45 @@ private fun armillaryDestinations(
     ArmillaryDestination("home", "此间", listOf("首页", "home")) { switch(SetAxis.HOME) },
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
-    ArmillaryDestination("habitat", "栖所", listOf("房间", "activity", "habitat")) { switch(SetAxis.CORE) },
+    ArmillaryDestination("migration", "迁入", listOf("生活内容迁入", "来源", "迁入桥", "导入", "import")) { open(Screen.SourceMigration) },
+    ArmillaryDestination("reading", "书架", listOf("共读", "阅读", "作品", "reading")) { open(Screen.Reading) },
+    ArmillaryDestination("shake", "摇一摇", listOf("纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
+    ArmillaryDestination("nudge", "自主活动 / 街机", listOf("后台", "唤醒", "nudge")) { open(Screen.AutonomousActivity) },
+    ArmillaryDestination("habitat", "栖所", listOf("房间", "收藏室", "栖所收藏", "activity", "habitat")) { switch(SetAxis.CORE) },
     ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
     ArmillaryDestination("armillary", "万象", listOf("总导航", "directory", "万象")) { current() },
 )
+
+// These shortcuts share the search routes. Reserve their height so they cannot
+// intercept taps on the orbit labels, including while the rings are separating.
+@Composable
+private fun LifeShortcuts(destinations: List<ArmillaryDestination>) {
+    val palette = Infoset.palette
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .hairlineGlass(androidx.compose.foundation.shape.RoundedCornerShape(50), palette, elevation = 0.dp)
+            .clip(CircleShape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        destinations.filter { it.key == "migration" || it.key == "reading" || it.key == "shake" }.forEachIndexed { index, entry ->
+            if (index > 0) {
+                Canvas(Modifier.size(8.dp)) {
+                    fourStar(center, size.minDimension / 2f, palette.accent, .8f, palette.glow)
+                }
+            }
+            val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .testTag("software.armillary." + entry.key)
+                    .pressSink(source)
+                    .clickable(source, indication = null, role = Role.Button, onClick = entry.activate),
+                contentAlignment = Alignment.Center,
+            ) {
+                IText(entry.name, Infoset.type.body, color = palette.ink)
+            }
+        }
+    }
+}
 
 @Composable
 private fun ArmillaryInstrument(

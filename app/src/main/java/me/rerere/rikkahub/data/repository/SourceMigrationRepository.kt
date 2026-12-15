@@ -1073,10 +1073,11 @@ class SourceMigrationRepository(
     private suspend fun discoverFrontmatterIdentities(
         bindingId: String,
         revision: String,
-        tree: Map<String, String> = github.listSyncFiles(bindingId, "", revision),
+        tree: Map<String, String>? = null,
     ): List<DiscoveredSourceIdentity> {
         val result = mutableListOf<DiscoveredSourceIdentity>()
-        tree.entries
+        val pinnedTree = tree ?: github.listSyncFiles(bindingId, "", revision)
+        pinnedTree.entries
             .filter { mayContainFrontmatter(it.key) }
             .sortedBy { it.key }
             .forEach { (path, blobSha) ->

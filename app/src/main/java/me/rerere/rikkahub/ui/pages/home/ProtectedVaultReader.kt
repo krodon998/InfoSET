@@ -314,15 +314,15 @@ fun HabitatPage(
                             minLines = 2,
                             maxLines = 4,
                         )
-                        QuietAction("保存这句话") { scope.launch { room.setNote(item.id, noteDraft) } }
-                        QuietAction(if (item.favorite) "取消置顶收藏" else "置顶收藏") {
+                        QuietAction("保存这句话", onClick = { scope.launch { room.setNote(item.id, noteDraft) } })
+                        QuietAction(if (item.favorite) "取消置顶收藏" else "置顶收藏", onClick = {
                             scope.launch { room.setFavorite(item.id, !item.favorite) }
-                        }
+                        })
                         if (item.containerKey != me.rerere.rikkahub.data.repository.HabitatContainers.DISPLAY_RACK ||
                             item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.DISPLAYED ||
                             !item.visible
                         ) {
-                            QuietAction("摆到展示架") {
+                            QuietAction("摆到展示架", onClick = {
                                 scope.launch {
                                     room.setCollectionState(
                                         item.id,
@@ -331,9 +331,9 @@ fun HabitatPage(
                                         true,
                                     )
                                 }
-                            }
+                            })
                         }
-                        QuietAction("收进抽屉") {
+                        QuietAction("收进抽屉", onClick = {
                             scope.launch {
                                 room.setCollectionState(
                                     item.id,
@@ -342,8 +342,8 @@ fun HabitatPage(
                                     false,
                                 )
                             }
-                        }
-                        QuietAction("收进柜子") {
+                        })
+                        QuietAction("收进柜子", onClick = {
                             scope.launch {
                                 room.setCollectionState(
                                     item.id,
@@ -352,8 +352,8 @@ fun HabitatPage(
                                     false,
                                 )
                             }
-                        }
-                        QuietAction("放到工作台") {
+                        })
+                        QuietAction("放到工作台", onClick = {
                             scope.launch {
                                 room.setCollectionState(
                                     item.id,
@@ -362,9 +362,9 @@ fun HabitatPage(
                                     true,
                                 )
                             }
-                        }
+                        })
                         if (item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.ARCHIVED) {
-                            QuietAction("归档这件收藏") {
+                            QuietAction("归档这件收藏", onClick = {
                                 scope.launch {
                                     room.setCollectionState(
                                         item.id,
@@ -373,20 +373,20 @@ fun HabitatPage(
                                         false,
                                     )
                                 }
-                            }
+                            })
                         }
                         if (item.canOpen) {
-                            QuietAction("回到原对象") {
+                            QuietAction("回到原对象", onClick = {
                                 selectedObjectId = null
                                 openRoomSource(item)
-                            }
+                            })
                         }
-                        QuietAction("移出收藏室") {
+                        QuietAction("移出收藏室", onClick = {
                             scope.launch {
                                 room.removeObject(item.id)
                                 selectedObjectId = null
                             }
-                        }
+                        })
                     }
                 },
                 confirmButton = { TextButton(onClick = { selectedObjectId = null }) { Text("收好") } },

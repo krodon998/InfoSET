@@ -102,7 +102,7 @@ fun AutonomousActivitySettingsPage(
 
             item("nudge-state") {
                 CardGroup(title = { Text("街机状态") }) {
-                    formItem(
+                    item(
                         headlineContent = { Text("当前状态") },
                         supportingContent = {
                             Text(runtimeSnapshot?.detail ?: if (policy.enabled) "等待系统调度" else "街机已关闭")
@@ -112,13 +112,13 @@ fun AutonomousActivitySettingsPage(
                         },
                     )
                     if (recent.isEmpty()) {
-                        formItem(
+                        item(
                             headlineContent = { Text("最近活动") },
                             supportingContent = { Text("还没有后台轻拍记录。") },
                         )
                     } else {
                         recent.take(4).forEach { row ->
-                            formItem(
+                            item(
                                 headlineContent = { Text(nudgeTimeLabel(row.startedAt)) },
                                 supportingContent = { Text(row.summary ?: row.title) },
                                 trailingContent = { CardGroupValue(row.result.resultLabel()) },

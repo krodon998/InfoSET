@@ -24,7 +24,10 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
     },
     execute={raw->withContext(Dispatchers.IO){
         home.requireCapability(DaddyCapability.TOOL_EXECUTE);val a=raw.jsonObject;val action=a.getValue("action").jsonPrimitive.content
-        fun t(k:String)=a[k]?.jsonPrimitive?.content;fun req(k:String)=requireNotNull(t(k)){k+" is required"};fun int(k:String)=a[k]?.jsonPrimitive?.intOrNull
+        fun t(k: String) = a[k]?.jsonPrimitive?.content
+        fun req(k: String) = requireNotNull(t(k)) { "$k is required" }
+        fun int(k: String) = a[k]?.jsonPrimitive?.intOrNull
+
         val result=when(action){
             "list_items"->buildJsonObject{put("items",buildJsonArray{repository.allItems().forEach{i->add(buildJsonObject{put("item_id",i.readingItemId);put("source_ref",i.sourceRef);put("document_version",i.documentVersion);put("title",i.title);i.author?.let{put("author",it)};i.seriesId?.let{put("series_id",it)};put("favorite",i.favorite)})}})}
             "sync_imported_sources"->{val s=repository.syncImportedSources();buildJsonObject{put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped)}}
