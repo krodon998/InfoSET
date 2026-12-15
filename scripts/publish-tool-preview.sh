@@ -14,8 +14,8 @@ notes=$root-checklist.md
 input=candidate/app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
 test -s "$input"
 cp candidate/release-verification.txt "$record"
-for field in verification_state=passed "source_head=$GITHUB_SHA" "workflow_run_id=$GITHUB_RUN_ID" \
-    "upgrade_from=$upgrade" "version_name=$version" "version_code=$(( $(git show -s --format=%ct) / 2 ))"; do
+for field in verification_state=signature_and_package_only "source_head=$GITHUB_SHA" "workflow_run_id=$GITHUB_RUN_ID" \
+    "certificate_baseline=$upgrade" "version_name=$version" "version_code=$(( $(git show -s --format=%ct) / 2 ))"; do
     grep -Fxq "$field" "$record"
 done
 grep -Eq '^signing_certificate_sha256=[[:xdigit:]]{64}$' "$record"
@@ -34,14 +34,14 @@ repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
 body = f"""# InfoSET {e['version']} · 软件 71
 
-com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [测试、签名与覆盖升级]({repo}/actions/runs/{run})
+com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [打包与签名]({repo}/actions/runs/{run})
 
-沿用 {e['upgrade']} 的签名。已核对发布包的证书与版本，在 Android 15 x86_64 模拟器完成覆盖安装。基线类型为 {fields['emulator_upgrade_baseline']}。ARM64 真机体验待验。
+沿用 {e['upgrade']} 的签名。已核对发布包的签名、包名、版本和架构。本次直接发行试玩包，未跑回归与覆盖升级测试。上次模拟器复现的叙说恢复位置崩溃已修改，修复效果待验。
 
 {rows}
 ## 待验与暂缓
 
-- 模拟器使用测试库。真实 GitHub 网络、模型延迟、vivo 键盘与通知、长聊耗时及累计 63 项仍需设备复测。
+- 真实 GitHub 网络、模型延迟、vivo 键盘与通知、长聊耗时及累计 63 项仍需设备复测。
 - 书架、天象沿用已确认版本，保留各页英文艺术字。封存信件仅核对批次与解锁时间。
 - [第 32 份反馈的核对记录]({repo}/blob/{sha}/docs/maintenance/software-71-32-audit.md)
 """

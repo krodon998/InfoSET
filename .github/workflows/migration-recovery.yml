@@ -1,4 +1,4 @@
-name: Verify mailbox migration and chat recovery
+name: InfoSET ARM64 preview and migration checks
 on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
@@ -11,28 +11,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: >-
-      (github.head_ref == 'fix/monthly-letters-and-tool-recovery' && github.base_ref == 'feature/memory-sync-and-bubble-editor') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/fix/tool-efficiency-reliability')
+    if: github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery'
     runs-on: ubuntu-latest
     timeout-minutes: 65
-    outputs:
-      candidate: ${{ steps.scope.outputs.candidate }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: scope
-        name: Limit this preview to the inspected application source
-        if: github.event_name == 'push' && github.repository == 'krodon998/InfoSET'
-        run: |
-          set -eu
-          source=612efa8f00171d218d27ab761835158d4cb8d222
-          if [[ "$(git rev-parse HEAD^)" == "$source" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
-            git diff --exit-code "$source" HEAD -- . ':!.github/workflows/migration-recovery.yml' ':!.github/workflows/release.yml' ':!docs/maintenance/*.md' ':!scripts/check-migration-recovery.sh' ':!scripts/verify-tool-recovery.sh' ':!scripts/publish-tool-preview.sh'
-            echo "candidate=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -86,32 +69,128 @@ jobs:
           disable-animations: true
           script: bash scripts/check-migration-recovery.sh
 
+
   sign:
-    needs: check
+    name: Build signed ARM64 preview 1203
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      needs.check.outputs.candidate == github.sha
-    # The existing reusable release workflow declares a write job for stable tags.
-    # Its signing and upgrade jobs stay read-only. This RC cannot run its stable publisher.
+      github.event.before == '5d58422684e6935ad131672c31b506c7ec879baf'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
     permissions:
-      contents: write
-    uses: ./.github/workflows/release.yml
-    with:
-      tag: v0.1.0-preview.1203-rc.1
-      upgrade_from: v0.1.0-preview.1202-rc.1
-    secrets:
-      INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
-      INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
-      INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
-      INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+      contents: read
+    env:
+      INFOSET_VERSION_NAME: 0.1.0-preview.1203-rc.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check preview scope
+        run: |
+          test "$(git rev-parse HEAD^)" = 5d58422684e6935ad131672c31b506c7ec879baf
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml' ':!scripts/publish-tool-preview.sh' ':!app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatViewport.kt'
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        env:
+          INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$INFOSET_KEYSTORE_BASE64"
+          printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+          chmod 600 "$RUNNER_TEMP/infoset-release.p12"
+          echo "INFOSET_KEYSTORE_PATH=$RUNNER_TEMP/infoset-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        env:
+          INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+          INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+          INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            bash scripts/verify-tool-recovery.sh assembleGithubRelease
+          else
+            ./gradlew assembleGithubRelease
+          fi
+
+      - name: Check ARM64 signature, package and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          cert() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | sort -u
+          }
+          signing=$(cert "$apk")
+          [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
+          old=v0.1.0-preview.1202-rc.1
+          gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
+          for prior in baseline/*.apk; do
+            [[ "$(cert "$prior")" == "$signing" ]]
+          done
+          badge=$("$tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE' versionName='$INFOSET_VERSION_NAME'" <<< "$badge"
+          grep -Fx "native-code: 'arm64-v8a'" <<< "$badge"
+          cat > release-verification.txt <<EOF
+          verification_state=signature_and_package_only
+          source_head=$GITHUB_SHA
+          workflow_run_id=$GITHUB_RUN_ID
+          version_name=$INFOSET_VERSION_NAME
+          version_code=$INFOSET_VERSION_CODE
+          arm64_sha256=$(sha256sum "$apk" | cut -d' ' -f1)
+          signing_certificate_sha256=$signing
+          certificate_baseline=$old
+          regression_tests=not_run
+          emulator_upgrade=not_run
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: |
+            app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+            release-verification.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
 
   preview:
-    needs: [check, sign]
+    needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      needs.check.outputs.candidate == github.sha
+      needs.sign.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

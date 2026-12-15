@@ -109,7 +109,7 @@ internal fun RestoreChatViewport(
             }
             if (!skipRestore && !state.isScrollInProgress) {
                 val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                if (!intentionalDrag) state.scrollToItem(index, if (found) offset else 0)
+                if (!intentionalDrag) state.requestScrollToItem(index, if (found) offset else 0)
             }
             initialized()
             var intentional = found || skipRestore
