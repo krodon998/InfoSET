@@ -29,6 +29,7 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? = runCatc
     val action = field("action")
     if (danger(name, raw)) return null
     val op = when (name) {
+        "infoset_source_migration" -> action?.takeIf { it in setOf("register_object", "import_document") }
         "memory_atom_write" -> action?.takeIf { it in setOf("create", "update") }
         "memory_atom_provenance" -> action?.takeIf { it in setOf("read", "edit") }
         "memory_atom_batch" -> if (args.keys == setOf("patches")) "update" else null
@@ -55,6 +56,16 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? = runCatc
         else -> null
     } ?: return null
     val scope = when (name) {
+        "infoset_source_migration" -> {
+            fun safe(key: String): String? = (args[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?.takeIf { it.isNotBlank() && it.none { c -> c.isISOControl() } }
+            val binding = safe("binding_id") ?: return null
+            val path = safe("path") ?: return null
+            if (path.startsWith("/") || path.split('/').any { it == ".." || it == "." || it.isEmpty() }) return null
+            // Bind grants to the precise source and destination. No inherited move, rollback or replacement.
+            if ("object_id" in args || "target_kind" in args && safe("target_kind") != "document") return null
+            "source:" + JsonArray(listOf(binding, path, safe("revision").orEmpty()).map(::JsonPrimitive))
+        }
         "conversation_read" -> "conversation:" + (field("conversation_id")?.takeIf { it.isNotBlank() } ?: return null)
         "conversation_search", "recent_chats" -> "own_archive"
         "github_project_files" -> "binding:" + (field("bindingId") ?: return null)

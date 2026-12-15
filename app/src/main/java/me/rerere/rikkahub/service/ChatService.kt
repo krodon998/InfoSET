@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.service
 
+import kotlinx.coroutines.ensureActive
+import me.rerere.ai.agent.TurnControl
+import me.rerere.ai.agent.TurnPhase
 import android.app.Application
 import android.util.Log
 import androidx.annotation.StringRes
@@ -146,6 +149,8 @@ class ChatService(
     private val atomicMemoryRepository: AtomicMemoryRepository? = null,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
+    internal val lateToolResponses = MutableStateFlow<Map<String, String>>(emptyMap())
+
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
         /** 接着已有的助手消息写时是它的 id，新开回复时为空 */
         val continuedMessageId: Uuid? get() = history.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }?.id
@@ -381,6 +386,10 @@ class ChatService(
             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
         appScope.launch {
+            if (session.inbox.state.value.messages.firstOrNull()?.immediate == true) {
+                dispatchInbox(session.id)
+                return@launch
+            }
             val runtimeIsWaiting = runtimeModelExecutor.state.value.tasks.any { task ->
                 task.operation == ModelOperation.CHAT &&
                     task.conversationId == session.id &&
@@ -642,17 +651,36 @@ class ChatService(
     // Bind the interrupt to the job the user saw. A stale tap must not cancel its successor.
     fun interruptAndSend(
         conversationId: Uuid,
-        observed: Job,
+        observed: Job?,
+        pendingId: Uuid?,
         content: List<UIMessagePart>,
         annotations: List<UIMessageAnnotation>,
+        queueId: Uuid? = null,
     ) {
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
+            if (!session.isInitialized && pendingId != null) {
+                sessionManager.launchWithSession(conversationId) { held ->
+                    ensureInitialized(held)
+                    if (held === session) interruptAndSend(conversationId, observed, pendingId, content, annotations, queueId)
+                }
+                return
+            }
+            if (queueId != null && !session.inbox.promote(queueId)) return
             if (!content.isEmptyInputMessage()) session.inbox.enqueue(content, annotations, first = true)
             session.inbox.resume()
-            if (session.getJob() === observed) {
+            if (session.getJob() === observed && (observed != null ||
+                    pendingId != null && session.state.value.currentMessages.lastOrNull()?.id == pendingId)) {
+                val control = session.turnControl
+                val reason = control?.interrupt() ?: if (pendingId != null) "interrupted_before_dispatch" else null
+                session.approvalContext = null
+                val oldId = control?.turnId ?: session.state.value.currentMessages.lastOrNull()?.runtimeTaskId
+                if (reason == "cancel_requested") session.processingStatus.value = "取消中…"
                 session.cancelJobs(UserStoppedGeneration())
-                if (session.isInitialized) session.tryUpdate { it.cancelInterruptedTools() }
+                if (session.isInitialized && (pendingId != null || session.replyMessageId.value != null)) {
+                    session.tryUpdate { it.cancelInterruptedTools(reason) }
+                }
+                if (observed == null && oldId != null) appScope.launch { runtimeModelExecutor.endChatTask(oldId, cancelled = true) }
             }
             dispatchInbox(conversationId)
         }
@@ -981,11 +1009,14 @@ class ChatService(
         answer: String? = null,
         grantDuration: String? = null,
         batch: List<UIMessagePart.Tool> = emptyList(),
+        expectedMessage: Uuid? = null,
     ) {
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
             val previousJob = session.getJob()
-
+            val approving = session.state.value.currentMessages.lastOrNull() ?: return
+            if (expectedMessage != null && approving.id != expectedMessage) return
+            if (approving.getTools().none { it.toolCallId == toolCallId && it.isPending }) return
             val ids = if (batch.isEmpty()) setOf(toolCallId) else batch.map { it.toolCallId }.toSet()
             val hasOtherPendingTools = session.state.value.currentMessages.any { message ->
                 message.getTools().any { it.isPending && it.toolCallId !in ids }
@@ -1005,13 +1036,15 @@ class ChatService(
                         }
 
                         val chat = session.state.value
-                        val decisions = chat.currentMessages.flatMap { it.getTools() }
+                        if (chat.currentMessages.lastOrNull()?.id != approving.id) return@afterPreviousGeneration
+                        val decisions = chat.currentMessages.last().getTools()
                             .filter { it.isPending && it.toolCallId in ids }
                         if (decisions.size != ids.size || decisions.map { it.toolCallId }.toSet() != ids)
                             return@afterPreviousGeneration
                         if (batch.isNotEmpty() && (!approved || answer != null || decisions.any {
                                 it !in batch || grantTarget(it.toolName, it.inputAsJson()) == null
                             })) return@afterPreviousGeneration
+                        val grants = mutableListOf<Pair<GrantKey, String>>()
                         for (pending in decisions) {
                             val grant = pending.let { grantTarget(it.toolName, it.inputAsJson()) }
                             if (grant != null) {
@@ -1029,9 +1062,10 @@ class ChatService(
                                     grantDuration == "session" || grantDuration == "always" -> "批准"
                                     else -> "仅本次"
                                 }
-                                ToolGrants.record(context, scope, event)
+                                grants.add(scope to event)
                             }
                         }
+                        currentCoroutineContext().ensureActive()
                         val updated = session.tryUpdate { current ->
                             if (current.currentMessages != chat.currentMessages) null else
                                 ids.fold(current as me.rerere.rikkahub.data.model.Conversation?) { state, id ->
@@ -1040,9 +1074,14 @@ class ChatService(
                         } ?: return@afterPreviousGeneration
                         session.flush()
 
+                        currentCoroutineContext().ensureActive()
+                        if (grants.isNotEmpty()) withContext(Dispatchers.IO) {
+                            if (session.state.value.currentMessages.lastOrNull()?.id == approving.id)
+                                ToolGrants.recordAll(context, grants)
+                        }
                         // Only continue generation when all pending tools are handled
                         if (!updated.isAwaitingToolApproval) {
-                            runTurn(session)
+                            runTurn(session, approvedMessage = approving.id)
                         }
 
                         _generationDoneFlow.emit(conversationId)
@@ -1087,6 +1126,7 @@ class ChatService(
         session: ConversationSession,
         regenerateNodeId: Uuid? = null,
         runtimeTaskIdOverride: String? = null,
+        approvedMessage: Uuid? = null,
     ): TurnResult {
         val conversationId = session.id
         // 先清理上一轮状态；确定历史后，仅为真正的续写恢复消息 ID。
@@ -1118,7 +1158,25 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation, runtimeTaskId)
+            val control = TurnControl(runtimeTaskId) { generation, status ->
+                lateToolResponses.update { old -> old.entries.toList().takeLast(63).associate { it.toPair() } + (runtimeTaskId to status) }
+                appScope.launch(Dispatchers.IO) {
+                    ToolGrants.auditLate(context, conversation.assistantId.toString(), generation, status)
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            session.turnControl = control
+            val retained = session.approvalContext
+            session.approvalContext = null
+            val continuing = target.history.lastOrNull()?.let { reply ->
+                reply.role == MessageRole.ASSISTANT && reply.getTools().any { !it.isExecuted }
+            } == true
+            if (continuing) runtimeModelExecutor.ensureChatTask(runtimeTaskId, conversationId, runtimeCheckpointRef)
+            val turn = retained?.takeIf {
+                approvedMessage != null && approvedMessage == target.continuedMessageId &&
+                    it.assistant.id == conversation.assistantId && it.projectContext == conversation.config?.projectContext &&
+                    it.settings == settings
+            } ?: requestFactory.createContext(settings, conversation, runtimeTaskId)
             session.activeRequestModel.value = ActiveChatRequestModel(
                 modelId = turn.model.id.toString(),
                 modelDisplayName = turn.model.displayName,
@@ -1146,7 +1204,7 @@ class ChatService(
                         processingStatus = session.processingStatus,
                         takePendingParts = session.inbox::takeNotices,
                         pauseAfterTools = pause@{ message ->
-                            if (!canCompress || compressionUseless ||
+                            if (!canCompress || continuing || afterCompression || compressionUseless ||
                                 session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
                                 return@pause false
                             }
@@ -1155,7 +1213,8 @@ class ChatService(
                             if (!reachesAutoCompressThreshold(
                                     model = turn.model,
                                     contextTokens = message.contextTokens(),
-                                    rawMessages = target.history + message,
+                                    cache = session.historyPressure,
+                                    rawMessages = target.history.filterNot { it.id == message.id } + message,
                                 )) {
                                 return@pause false
                             }
@@ -1193,12 +1252,18 @@ class ChatService(
                         },
                     )
                     finishReason = null
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
+                    runAgent(request.copy(control = control), hooks).flowOn(Dispatchers.IO).collect { event ->
+                        currentCoroutineContext().ensureActive()
+                        if (session.turnControl !== control || control.phase == TurnPhase.INTERRUPTED)
+                            throw UserStoppedGeneration()
                         when (event) {
                             is AgentEvent.MessageUpdated -> {
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功
                                 session.processingStatus.value = null
-                                session.update { it.upsertMessage(replyNodeId, event.message) }
+                                session.tryUpdate {
+                                    if (session.turnControl !== control || control.phase == TurnPhase.INTERRUPTED) null
+                                    else it.upsertMessage(replyNodeId, event.message)
+                                } ?: throw UserStoppedGeneration()
                                 session.replyMessageId.value = event.message.id
                                 // 通知等边缘副作用由 ChatNotificationManager 消费；
                                 // tryEmit 不挂起，事件丢失只影响单次通知更新，不能反压生成链
@@ -1243,6 +1308,8 @@ class ChatService(
             }
 
             val reason = checkNotNull(finishReason)
+            if (reason is AgentFinishReason.AwaitingApproval && control.phase == TurnPhase.AWAITING_APPROVAL)
+                session.approvalContext = turn
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 runtimeModelExecutor.completeTask(runtimeTaskId)
             }
@@ -1260,6 +1327,11 @@ class ChatService(
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 if (e is UserStoppedGeneration) {
+                    session.turnControl?.takeIf { it.turnId == activeRuntimeTaskId }?.let { active ->
+                        val status = active.interrupt()
+                        if (session.replyMessageId.value != null) session.tryUpdate { it.cancelInterruptedTools(status) }
+                        session.flush()
+                    }
                     activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it, cancelled = true) }
                 }
                 cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
@@ -1518,7 +1590,8 @@ class ChatService(
                 session.state.value.config?.contextMode == ConversationContextMode.UNLIMITED) {
                 return null
             }
-            if (!session.canStartNextTurn || session.inbox.state.value.paused) return null
+            if (!session.canStartNextTurn || session.inbox.state.value.paused ||
+                session.inbox.state.value.messages.isNotEmpty()) return null
             val conversation = session.state.value
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (reply.id == session.autoCompressedReplyId) return null
@@ -1527,6 +1600,7 @@ class ChatService(
             if (!reachesAutoCompressThreshold(
                     model = model,
                     contextTokens = conversation.lastContextTokens(),
+                    cache = session.historyPressure,
                     rawMessages = conversation.currentMessages,
                 )) {
                 return null
@@ -1603,6 +1677,7 @@ class ChatService(
         model: Model,
         contextTokens: Int?,
         rawMessages: List<UIMessage>,
+        cache: HistoryPressureCache,
     ): Boolean {
         val settings = settingsStore.settingsFlow.value
         if (!settings.enableAutoCompress) return false
@@ -1610,9 +1685,12 @@ class ChatService(
             .takeIf { it > 0 }
             ?.let { (it * settings.autoCompressThreshold).toInt() }
         val economicThreshold = settings.autoCompressTokenThreshold.takeIf { it > 0 }
-        val threshold = listOfNotNull(windowThreshold, economicThreshold).minOrNull() ?: return false
-        return (contextTokens ?: 0) >= threshold ||
-            ContextComposer.estimateTokens(rawMessages.withoutPermanentlyDeleted()) >= threshold
+        val cursor = rawMessages.indexOfLast { it.isContextCheckpoint } + 1
+        val fresh = rawMessages.subList(cursor, rawMessages.size)
+            .withoutPermanentlyDeleted()
+        if (fresh.isEmpty()) return false
+        val hot = cache.estimate(fresh)
+        return shouldCompressHistory(hot, contextTokens, windowThreshold, economicThreshold)
     }
 
     /**
@@ -1703,7 +1781,7 @@ class ChatService(
             "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}"
         requestFactory.generateCompressionSummary(
             turn = turn,
-            messages = conversation.currentMessages.take(endIndex).withoutPermanentlyDeleted(),
+            messages = conversation.currentMessages.subList(checkpointIndex.coerceAtLeast(0), endIndex).withoutPermanentlyDeleted(),
             compressPrompt = buildCompressPrompt(
                 additionalPrompt = additionalPrompt,
                 locale = Locale.getDefault().displayName,
@@ -2371,6 +2449,23 @@ class ChatService(
             session.update { latest ->
                 check(latest.assistantId == assistantId)
                 latest.setArchiveBatchHidden(batchId, hidden, scope)
+            }
+            session.flush()
+        }
+    }
+
+    suspend fun setBubbleHidden(conversationId: Uuid, messageId: Uuid, key: String, hide: Boolean) {
+        withLoadedSession(conversationId, createIfMissing = false) { session ->
+            session.tryUpdate { chat ->
+                val node = chat.getMessageNodeByMessageId(messageId) ?: return@tryUpdate null
+                val message = node.currentMessage
+                if (message.id != messageId || message.isPermanentlyDeleted || session.isGenerating) return@tryUpdate null
+                val next = when {
+                    hide -> message.hiddenSegments + key
+                    key.isBlank() -> emptySet()
+                    else -> message.hiddenSegments - key
+                }
+                chat.upsertMessage(node.id, message.copy(hiddenSegments = next))
             }
             session.flush()
         }

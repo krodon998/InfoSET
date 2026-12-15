@@ -43,6 +43,15 @@ import org.junit.Test
  */
 class ResponseApiRequestMessageTest {
 
+    @Test fun developerAndEvidenceHaveDistinctWireRoles() {
+        val body = api.buildMessages(listOf(
+            UIMessage.user("rule").copy(isSynthetic = true, developerInstruction = true),
+            UIMessage.user("source").copy(isSynthetic = true), UIMessage.user("ask")))
+        assertEquals(listOf("developer", "user", "user"), body.map { it.jsonObject["role"]!!.jsonPrimitive.content })
+        val custom = buildJsonObject { put("reasoning", buildJsonObject { put("effort", "none") }) }
+        assertEquals("low", custom.normalizeEffort("gpt-6.3-astra").getValue("reasoning").jsonObject.getValue("effort").jsonPrimitive.content)
+    }
+
     private lateinit var api: ResponseAPI
 
     @Before

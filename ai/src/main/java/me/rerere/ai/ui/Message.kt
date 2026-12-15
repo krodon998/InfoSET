@@ -58,6 +58,10 @@ data class UIMessage(
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
+    // Request-only authority. Archive/imported messages can never set this bit.
+    @Transient val developerInstruction: Boolean = false,
+    val interruption: String? = null,
+    val hiddenSegments: Set<String> = emptySet(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -364,6 +368,7 @@ data class ContextItemSnapshot(
     val slotId: String? = null,
     val insertionPoint: String? = null,
     val mappedRole: String? = null,
+    val scope: String? = null,
     val depth: Int = 0,
     val cachePolicy: String = "FOLLOW_PROVIDER",
     val trimmedFromTokens: Int? = null,

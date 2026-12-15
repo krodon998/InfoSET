@@ -163,6 +163,7 @@ fun ChatMessage(
     onCorrectText: (suspend (kotlin.uuid.Uuid, Int, UIMessagePart.Text, String) -> Boolean)? = null,
     onShare: (() -> Unit)?,
     onDelete: () -> Unit,
+    onBubbleVisibility: ((String, Boolean) -> Unit)? = null,
     onReply: (partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onUpdate: (MessageNode) -> Unit,
@@ -219,6 +220,18 @@ fun ChatMessage(
     var showTranslateDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val contact = remember(message.id) { OrbitContact() }
+    var removing by remember(message.id) { mutableStateOf<String?>(null) }
+    removing?.let { key ->
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("选中的气泡") },
+            text = { Text("隐藏后可在原位置恢复。删除整条回复需要另行确认。") },
+            confirmButton = {
+                androidx.compose.material3.TextButton({ onBubbleVisibility?.invoke(key, true); removing = null }) { Text("隐藏此气泡") }
+            }, dismissButton = {
+                androidx.compose.material3.TextButton({ removing = null; onDelete() }) { Text("管理整条回复") }
+            })
+    }
     val actionMenu: @Composable () -> Unit = {
         actionTarget?.let { target ->
             ChatMessageContextMenu(
@@ -247,7 +260,12 @@ fun ChatMessage(
                         onEdit()
                     }
                 },
-                onDelete = onDelete,
+                onDelete = {
+                    val segment = message.segmentForBubbleTarget(target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments)
+                    if (segment != null && onBubbleVisibility != null && !loading)
+                        removing = segment.visibilityKey(message)
+                    else onDelete()
+                },
                 onFork = { onFork(target.partIndex?.let(message::partIdAt)) },
                 readOnly = readOnly,
                 onDismissRequest = {
@@ -274,6 +292,11 @@ fun ChatMessage(
             message.annotations.filterIsInstance<UIMessageAnnotation.ReplyReference>().firstOrNull()?.let { reference ->
                 ChatReplyReferenceBlock(reference = reference, onClick = { onOpenReplyReference(reference) })
             }
+            if (message.hiddenSegments.isNotEmpty() && !readOnly) {
+                androidx.compose.material3.TextButton({ onBubbleVisibility?.invoke("", false) }) {
+                    Text("恢复隐藏气泡 · " + message.hiddenSegments.size)
+                }
+            }
             MessagePartsBlock(
                 message = message,
                 assistant = assistant,
@@ -286,6 +309,7 @@ fun ChatMessage(
                 onToolAnswer = onToolAnswer,
                 menuTarget = actionTarget,
                 menuContent = actionMenu,
+                restore = { onBubbleVisibility?.invoke(it, false) },
                 onBubbleLongPress = { target ->
                     contact.open()
                     actionTarget = target
@@ -525,6 +549,7 @@ private fun MessagePartsBlock(
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     menuTarget: MessageBubbleTarget?,
     menuContent: @Composable () -> Unit,
+    restore: (String) -> Unit,
     onBubbleLongPress: ((MessageBubbleTarget) -> Unit)?,
     onBubbleDoubleClick: ((MessageBubbleTarget) -> Unit)?,
     onBubbleSwipeReply: ((MessageBubbleTarget) -> Unit)?,
@@ -731,6 +756,11 @@ private fun MessagePartsBlock(
                                     },
                                 ) {
                                     segments.fastForEach { segment ->
+                                        val keyId = segment.visibilityKey(message)
+                                        if (keyId in message.hiddenSegments) {
+                                            androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
+                                            return@fastForEach
+                                        }
                                         key(segment.id) {
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
@@ -1314,3 +1344,7 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation.UrlCitati
         }
     }
 }
+
+private fun me.rerere.ai.ui.DerivedMessageSegment.visibilityKey(message: UIMessage): String =
+    listOf(message.id, message.parts.getOrNull(sourcePartIndex)?.partId ?: sourcePartIndex,
+        sourceRange.first, sourceRange.last, text.hashCode()).joinToString("/")

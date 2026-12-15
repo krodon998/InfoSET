@@ -606,7 +606,12 @@ class ChatRequestFactory(
                 insertionOrder = slot.order,
                 tokenBudget = slot.maxTokens ?: slot.tokenBudget ?: tokenBudget,
                 enabled = enabled && slot.enabled,
-                items = items.map { item -> item.copy(priority = slot.dropPriority, slotId = slot.id) },
+                items = items.map { item -> item.copy(
+                    priority = slot.dropPriority, slotId = item.slotId ?: slot.id,
+                    mappedRole = item.mappedRole ?: slot.role,
+                    cachePolicy = if (item.slotId != null) item.cachePolicy else slot.cachePolicy,
+                    scope = item.scope ?: slot.scope.toString()
+                ) },
             )
         }
         val history = ContextComposer.historyLayers(
@@ -786,7 +791,7 @@ class ChatRequestFactory(
                     ContextComposer.item(
                         id = "project:${activeProjectContext.projectId}",
                         layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RULE,
+                        contentKind = ContextContentKind.RAW,
                         source = "conversation.projectContext",
                         selectionReason = "active conversation project scope",
                         provenance = ContextProvenance(
@@ -806,6 +811,8 @@ class ChatRequestFactory(
                         layer = ContextLayerKind.PROJECT_CONTEXT,
                         contentKind = ContextContentKind.RULE,
                         source = "conversation.projectContext.instructions",
+                        scope = "project:" + activeProjectContext.projectId,
+                        mappedRole = ContextSlotRole.DEVELOPER,
                         selectionReason = "active project instructions",
                         provenance = ContextProvenance(
                             "project_instructions",
@@ -853,7 +860,8 @@ class ChatRequestFactory(
                             insertionOrder = storedSlot?.order ?: size,
                             slotId = storedSlot?.id,
                             insertionPoint = storedSlot?.insertionPoint,
-                            mappedRole = storedSlot?.role,
+                            mappedRole = storedSlot?.role ?: ContextSlotRole.DEVELOPER,
+                            scope = storedSlot?.scope?.toString(),
                             depth = storedSlot?.depth ?: injection.injectDepth,
                             cachePolicy = storedSlot?.cachePolicy ?: ContextCachePolicy.FOLLOW_PROVIDER,
                         )
@@ -865,7 +873,7 @@ class ChatRequestFactory(
                     ContextComposer.item(
                         id = "project-workspace:${assistant.workspaceId}",
                         layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RULE,
+                        contentKind = ContextContentKind.RAW,
                         source = "workspace_runtime",
                         selectionReason = "active workspace contract and scoped AGENTS.md",
                         provenance = ContextProvenance(
@@ -912,6 +920,7 @@ class ChatRequestFactory(
                     slotId = slot.id,
                     insertionPoint = slot.insertionPoint,
                     mappedRole = slot.role,
+                    scope = slot.scope.toString(),
                     depth = slot.depth,
                     cachePolicy = slot.cachePolicy,
                     trimmedFromTokens = originalTokens.takeIf {
@@ -1600,7 +1609,10 @@ internal fun backgroundTextGenerationParams(
     reasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
 ): TextGenerationParams = TextGenerationParams(
     model = model,
-    reasoningLevel = model.coerceReasoningLevel(reasoningLevel),
+    reasoningLevel = model.coerceReasoningLevel(reasoningLevel).let { effective ->
+        if (effective == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true))
+            ReasoningLevel.LOW else effective
+    },
     customHeaders = model.customHeaders,
     customBody = model.customBodies,
     sessionId = sessionId.toString(),

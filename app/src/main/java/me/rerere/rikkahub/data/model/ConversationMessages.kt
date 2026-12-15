@@ -315,7 +315,7 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
         messageNodes = messageNodes.map { node ->
             node.copy(messages = node.messages.map { message ->
                 message.copy(parts = message.parts.map { part ->
-                    if (part is UIMessagePart.Tool && part.toolCallId == toolCallId) {
+                    if (message.id == currentMessages.lastOrNull()?.id && part is UIMessagePart.Tool && part.isPending && part.toolCallId == toolCallId) {
                         part.copy(approvalState = approvalState)
                     } else {
                         part
@@ -330,9 +330,12 @@ internal fun Conversation.withToolApproval(toolCallId: String, approvalState: To
  * 生成被停止时，最后一条消息里还没执行的工具补上取消的结果，否则这条消息之后没法继续发给模型。
  * 没有需要补的工具时返回 null。
  */
-internal fun Conversation.cancelInterruptedTools(): Conversation? {
+internal fun Conversation.cancelInterruptedTools(status: String? = null): Conversation? {
     val lastNode = messageNodes.lastOrNull() ?: return null
     val updatedMessage = lastNode.currentMessage.discardUnfinishedTools().finishPendingTools(::cancelToolByUser)
+    if (status != null && updatedMessage.role == me.rerere.ai.core.MessageRole.ASSISTANT)
+        return upsertMessage(lastNode.id, updatedMessage.copy(interruption = status,
+            parts = updatedMessage.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) }))
     if (updatedMessage === lastNode.currentMessage) return null
     return upsertMessage(lastNode.id, updatedMessage)
 }

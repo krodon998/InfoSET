@@ -34,6 +34,12 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_group_membership WHERE group_id = :groupId ORDER BY sort_index") suspend fun groupMembers(groupId: String): List<ReadingGroupMembershipEntity>
     @Query("SELECT * FROM reading_group_membership WHERE reading_item_id = :itemId") suspend fun membershipsForItem(itemId: String): List<ReadingGroupMembershipEntity>
 
+    @Query("SELECT p.* FROM reading_progress p JOIN reading_item i ON p.reading_item_id=i.reading_item_id AND p.document_version=i.document_version WHERE p.actor_id=:owner OR p.actor_id=:partner")
+    fun shelfMarks(owner: String, partner: String): Flow<List<ReadingProgressEntity>>
+
+    @Query("SELECT byte_count FROM source_document_version WHERE object_id=:source AND document_version=:version LIMIT 1")
+    suspend fun volumeBytes(source: String, version: Int): Long?
+
     @Upsert suspend fun upsertProgress(progress: ReadingProgressEntity)
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId AND document_version = :version") suspend fun getProgress(actorId: String, itemId: String, version: Int): ReadingProgressEntity?
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId ORDER BY document_version DESC") suspend fun progressHistory(actorId: String, itemId: String): List<ReadingProgressEntity>

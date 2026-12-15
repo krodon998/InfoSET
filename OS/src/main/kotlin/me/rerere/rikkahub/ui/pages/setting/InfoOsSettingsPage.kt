@@ -551,6 +551,12 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
                         item(
+                            onClick = { navController.navigate(Screen.AssistantMemory(settings.assistantId.toString(), management = true)) },
+                            headlineContent = { Text("记忆设置") },
+                            supportingContent = { Text("窗口提取 · 召回 · 整理与打标 · 授权") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.SettingProvider) },
                             headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },

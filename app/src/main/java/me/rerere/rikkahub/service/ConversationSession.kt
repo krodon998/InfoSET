@@ -245,6 +245,9 @@ class ConversationSession(
     private val refCount = AtomicInteger(0)
 
     // 处理状态（如 OCR 识别中）
+    internal val historyPressure = HistoryPressureCache()
+    @Volatile internal var turnControl: me.rerere.ai.agent.TurnControl? = null
+    @Volatile internal var approvalContext: me.rerere.rikkahub.data.ai.ChatTurnContext? = null
     val processingStatus = MutableStateFlow<String?>(null)
 
     // 当前任务真正解析并交给 Provider 的模型；只在该请求存活期间存在。
@@ -385,5 +388,21 @@ internal suspend fun afterPreviousGeneration(previous: Job?, block: suspend () -
         previous?.cancel()
         withContext(NonCancellable) { previous?.join() }
         throw e
+    }
+}
+
+/** Immutable message instances are reused while streaming. Never key a token count by id alone. */
+internal class HistoryPressureCache {
+    private data class Count(val message: java.lang.ref.WeakReference<me.rerere.ai.ui.UIMessage>, val tokens: Int)
+    private val counts = mutableMapOf<Uuid, Count>()
+    @Synchronized fun estimate(messages: List<me.rerere.ai.ui.UIMessage>): Int {
+        val keep = messages.mapTo(hashSetOf()) { it.id }
+        counts.keys.retainAll(keep)
+        return messages.sumOf { message ->
+            counts[message.id]?.takeIf { it.message.get() === message }?.tokens
+                ?: me.rerere.rikkahub.data.ai.ContextComposer.estimateTokens(message).also {
+                    counts[message.id] = Count(java.lang.ref.WeakReference(message), it)
+                }
+        }
     }
 }

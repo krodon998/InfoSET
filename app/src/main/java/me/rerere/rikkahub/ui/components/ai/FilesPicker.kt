@@ -378,7 +378,7 @@ internal fun FilesPicker(
                                     } else {
                                         null
                                     }
-                                    ContextOrbit(fraction, false, Modifier.size(34.dp))
+                                    ContextOrbit(fraction, false, Modifier.size(48.dp))
                                 } else {
                                     Icon(imageVector = HugeIcons.Package01, contentDescription = null)
                                 }
@@ -439,6 +439,9 @@ internal fun FilesPicker(
     // Compress Context Dialog
     if (showCompressDialog) {
         CompressContextDialog(
+            fraction = chatModel?.contextLength?.takeIf { it > 0 }?.let { limit ->
+                conversation.lastContextTokens()?.toFloat()?.div(limit)
+            },
             onDismiss = { onShowCompressDialogChange(false) },
             onConfirm = { prompt, keep ->
                 onCompressContext(prompt, keep)

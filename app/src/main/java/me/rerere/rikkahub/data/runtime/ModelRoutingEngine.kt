@@ -426,7 +426,7 @@ class ModelRoutingEngine(
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->
             current.copy(tasks = current.tasks.map { task ->
-                if (task.taskId != taskId) task else task.copy(
+                if (task.taskId != taskId || task.status in TERMINAL_STATUSES) task else task.copy(
                     status = RuntimeExecutionStatus.RUNNING,
                     activeToolKey = toolKey,
                     activeToolName = toolName,
@@ -438,7 +438,8 @@ class ModelRoutingEngine(
                 )
             })
         }
-        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+        return state.tasks.firstOrNull { it.taskId == taskId && it.status == RuntimeExecutionStatus.RUNNING &&
+            it.activeToolKey == toolKey } ?: throw kotlinx.coroutines.CancellationException("Tool turn expired")
     }
 
     suspend fun markToolFinished(taskId: String, toolKey: String): RuntimeTaskExecution {

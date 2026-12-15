@@ -27,6 +27,7 @@ data class AgentRequest(
     val runtimeTaskId: String? = null,
     /** Parser telemetry is only relevant for a turn that requested authored markers. */
     val authoredMessageBreakLimit: Int? = null,
+    val control: TurnControl? = null,
 )
 
 /** 调用方在循环各个节点上的介入点 */

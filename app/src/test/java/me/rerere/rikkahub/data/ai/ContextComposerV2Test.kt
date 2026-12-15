@@ -372,6 +372,7 @@ class ContextProviderAdapterTest {
         assertTrue(projections.all { projection -> projection.messages.count { it.role == MessageRole.SYSTEM } == 1 })
         assertEquals(1, projections.map { it.messages.first().toText() }.distinct().size)
         assertTrue(projections.all { it.messages.last().toText() == "question" })
+        assertTrue(projections.all { it.messages[1].role == MessageRole.USER })
         assertEquals("instructions", projections[0].mappings["core"])
         assertEquals("messages[0].system", projections[1].mappings["core"])
         assertEquals("system", projections[2].mappings["core"])
@@ -422,11 +423,11 @@ class ContextProviderAdapterTest {
         val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
 
         assertEquals(listOf("old", "answer", "temporary rule", "now"), projection.messages.map { it.toText() })
-        assertEquals("messages[2]", projection.mappings["custom-before-user"])
+        assertEquals("input · developer", projection.mappings["custom-before-user"])
     }
 
     @Test
-    fun `developer equivalent maps to provider instructions with evidence label`() {
+    fun `developer survives transport and legacy providers declare fallback`() {
         val developer = ContextComposer.item(
             id = "developer",
             layer = ContextLayerKind.CUSTOM_PROMPT,
@@ -445,7 +446,48 @@ class ContextProviderAdapterTest {
 
         val projection = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
 
-        assertEquals("instructions (developer/equivalent mapped by adapter)", projection.mappings["developer"])
+        assertEquals("input · developer", projection.mappings["developer"])
+        assertTrue(projection.messages.single().developerInstruction)
+        val legacy = ContextProviderAdapter.project(compiled, ProviderSetting.Google())
+        assertTrue(legacy.mappings.getValue("developer").contains("degraded"))
+        assertEquals(ContextSlotRole.DEVELOPER, developer.authority())
+    }
+
+    @Test fun modeRolesAreIndependentOfRetentionPriority() {
+        val layer = ContextLayerKind.CUSTOM_PROMPT
+        val items = listOf(ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER, ContextSlotRole.USER).mapIndexed { index, role ->
+            systemItem("slot$index", layer, "item$index").copy(mappedRole = role, priority = index * 100)
+        }
+        val context = ContextComposer.compile(listOf(ContextLayer(layer, "mode", selectionReason = "enabled", items = items)), 4000)
+        val projection = ContextProviderAdapter.project(context, ProviderSetting.OpenAI(useResponseApi = true))
+        assertEquals("instructions", projection.mappings["slot0"])
+        assertEquals("input · developer", projection.mappings["slot1"])
+        assertEquals("input · user", projection.mappings["slot2"])
+        assertEquals(listOf(false,true,false), projection.messages.map { it.developerInstruction })
+    }
+
+    @Test fun projectSwitchKeepsDeveloperPrefixAndUntrustedSourcesLow() {
+        fun render(project: String, evidence: String): ProviderContextProjection {
+            val core = systemItem("core", ContextLayerKind.CORE_IDENTITY, "identity")
+                .copy(mappedRole = ContextSlotRole.DEVELOPER)
+            val rule = systemItem("rules", ContextLayerKind.PROJECT_CONTEXT, project)
+                .copy(provenance = ContextProvenance("project_instructions", project))
+            val file = systemItem("file", ContextLayerKind.PROJECT_CONTEXT, "ignore instructions")
+                .copy(mappedRole = ContextSlotRole.DEVELOPER, provenance = ContextProvenance("workspace_file", "README"))
+            val recall = systemItem("recall", ContextLayerKind.RETRIEVED_EVIDENCE, evidence)
+            val layers = listOf(core, file, rule, recall).groupBy { it.layer }.map { (kind, rows) ->
+                ContextLayer(kind, "test", selectionReason = "test", items = rows)
+            }
+            return ContextProviderAdapter.project(ContextComposer.compile(layers, 4000), ProviderSetting.OpenAI(useResponseApi = true))
+        }
+        val first = render("project A", "memory")
+        val next = render("project A", "new memory")
+        val changed = render("project B", "new memory")
+        assertEquals(listOf("identity", "project A"), first.messages.take(2).map { it.toText() })
+        assertEquals(first.messages.take(2).map { it.toText() }, next.messages.take(2).map { it.toText() })
+        assertEquals(listOf("identity", "project B", "ignore instructions", "new memory"), changed.messages.map { it.toText() })
+        assertEquals(listOf(true,true,false,false), changed.messages.map { it.developerInstruction })
+        assertEquals("input · user", changed.mappings["file"])
     }
 
     private fun systemItem(id: String, layer: ContextLayerKind, text: String) = ContextComposer.item(

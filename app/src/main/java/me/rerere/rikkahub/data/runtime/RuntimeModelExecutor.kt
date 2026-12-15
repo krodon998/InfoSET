@@ -252,6 +252,10 @@ class RuntimeModelExecutor(
         )
     }
 
+    suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String) {
+        routingEngine.startTask(taskId, ModelOperation.CHAT, "model:0", checkpoint, conversationId = conversationId)
+    }
+
     suspend fun markToolStarted(
         taskId: String,
         toolName: String,

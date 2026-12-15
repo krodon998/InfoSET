@@ -350,7 +350,7 @@ class ResponseAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
     }
 
     internal fun buildMessages(
@@ -370,7 +370,12 @@ class ResponseAPI(
                 if (message.role == MessageRole.ASSISTANT) {
                     addAssistantItems(message, capabilities)
                 } else {
-                    addUserItems(message)
+                    if (message.isSynthetic && message.developerInstruction) {
+                        add(buildJsonObject {
+                            put("role", "developer")
+                            put("content", message.toText())
+                        })
+                    } else addUserItems(message)
                 }
             }
     }
@@ -844,4 +849,16 @@ internal fun resolveResponseProviderCapabilities(host: String): ResponseProvider
 
         else -> ResponseProviderCapabilities()
     }
+}
+
+internal fun JsonObject.normalizeEffort(model: String): JsonObject {
+    if (!model.contains("gpt-6.3-astra", true)) return this
+    val fields = toMutableMap()
+    val none = JsonPrimitive("none")
+    val low = JsonPrimitive("low")
+    if (fields["reasoning_effort"] == none) fields["reasoning_effort"] = low
+    val reasoning = fields["reasoning"] as? JsonObject
+    if (reasoning != null && reasoning["effort"] == none)
+        fields["reasoning"] = JsonObject(reasoning + ("effort" to low))
+    return JsonObject(fields)
 }

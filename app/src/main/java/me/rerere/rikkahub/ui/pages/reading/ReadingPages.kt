@@ -1,5 +1,14 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.clickable
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -92,6 +101,12 @@ fun ReadingShelfPage(
             else->allItems
         }
     }
+    var expandedImport by rememberSaveable { mutableStateOf(false) }
+    var layout by rememberSaveable { mutableStateOf(0) }
+    val actor = LocalSettings.current.getCurrentAssistant().id.toString()
+    val marks by remember(actor, repository) { repository.shelfMarks(actor) }.collectAsState(initial=emptyList())
+    val byBook = remember(marks) { marks.groupBy { it.readingItemId } }
+    var focusId by rememberSaveable(filter,query) { mutableStateOf<String?>(null) }
     val seriesById=remember(series){series.associateBy{it.seriesId}}
 
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -117,7 +132,10 @@ fun ReadingShelfPage(
                 Text("共读",fontWeight=FontWeight.Bold)
                 Text("我们的书架",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }},
-            actions={TextButton(onClick=onOpenSettings){Text("阅读设置")}},
+            actions={
+                TextButton(onClick={layout=(layout+1)%3}){Text(listOf("封面","列表","书脊")[layout])}
+                TextButton(onClick=onOpenSettings){Text("阅读设置")}
+            },
         )}
     ){padding->
         LazyColumn(
@@ -128,7 +146,12 @@ fun ReadingShelfPage(
             item{
                 Surface(shape=CutCornerShape(topEnd=22.dp,bottomStart=8.dp),color=Infoset.palette.sheet){
                     Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                        Text("✦   藏书入册",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth().clickable { expandedImport = !expandedImport },
+                            horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("藏书  ·  " + allItems.size, color = Infoset.palette.ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif)
+                            Text(if (expandedImport || allItems.isEmpty()) "藏书入册" else "＋  导入",color = Infoset.palette.accent)
+                        }
+                        if (expandedImport || allItems.isEmpty()) {
                         Text("导入 Markdown、TXT、EPUB 或 PDF。旧作品会按系列排好。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             Button(onClick={picker.launch(arrayOf("text/*","application/pdf","application/epub+zip","application/octet-stream"))}){Text("导入文件")}
@@ -142,6 +165,7 @@ fun ReadingShelfPage(
                                     )
                                 }
                             }){Text("迁入旧作品")}
+                        }
                         }
                         notice?.let{Text(it,style=MaterialTheme.typography.labelMedium)}
                     }
@@ -174,6 +198,59 @@ fun ReadingShelfPage(
                     }
                     items(books.sortedBy{it.seriesOrder?:Int.MAX_VALUE},key={it.readingItemId}){book->
                         bookCard(book,meta?.title,{onOpenBook(book.readingItemId)},{scope.launch{repository.setFavorite(book.readingItemId,!book.favorite)}},{addGroupTarget=book})
+                    }
+                }
+            } else if (layout == 0 && visible.isNotEmpty()) {
+                val featured = visible.firstOrNull { it.readingItemId == focusId } ?: visible.first()
+                item("standing-books") {
+                    val palette = Infoset.palette
+                    Column(Modifier.fillMaxWidth().drawBehind {
+                        val edge = size.height - 7.dp.toPx()
+                        drawRect(Brush.verticalGradient(listOf(palette.line,Color.Transparent),edge,size.height),
+                            Offset(0f,edge),androidx.compose.ui.geometry.Size(size.width,size.height-edge))
+                        drawLine(palette.gold,Offset(0f,edge),Offset(size.width,edge),.8.dp.toPx())
+                    }) {
+                        LazyRow(Modifier.fillMaxWidth().height(242.dp),contentPadding=PaddingValues(horizontal=5.dp,vertical=8.dp),
+                            verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            items(visible,key={it.readingItemId}) { book ->
+                                val rows = byBook[book.readingItemId].orEmpty()
+                                val selected = featured.readingItemId == book.readingItemId
+                                StandingBook(book, repository, selected,
+                                    rows.find { it.actorId == INFOSET_USER_ACTOR_ID }?.progress ?: 0f,
+                                    rows.find { it.actorId == actor }?.progress ?: 0f) {
+                                    if (selected) onOpenBook(book.readingItemId) else focusId = book.readingItemId
+                                }
+                            }
+                        }
+                    }
+                }
+                item("current-volume") {
+                    val rows = byBook[featured.readingItemId].orEmpty()
+                    val mine = rows.find { it.actorId == INFOSET_USER_ACTOR_ID }?.progress ?: 0f
+                    val theirs = rows.find { it.actorId == actor }?.progress ?: 0f
+                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                        Text("我  ·  " + (mine*100).toInt()+"%",color=Infoset.palette.accent)
+                        Text("Aire  ·  " + (theirs*100).toInt()+"%",color=Infoset.palette.gold)
+                    }
+                    bookCard(featured,featured.seriesId?.let{seriesById[it]?.title},{onOpenBook(featured.readingItemId)},
+                        {scope.launch{repository.setFavorite(featured.readingItemId,!featured.favorite)}},{addGroupTarget=featured})
+                }
+            }else if (layout == 1) {
+                items(visible.chunked(2),key={ "shelf-" + it.first().readingItemId }) { pair ->
+                    val palette = Infoset.palette
+                    Row(Modifier.fillMaxWidth().drawBehind {
+                        drawLine(palette.line, Offset(0f,size.height),Offset(size.width,size.height), 2.dp.toPx())
+                    }.padding(bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                        pair.forEach { book ->
+                            Column(Modifier.weight(1f)) {
+                                ShelfCover(book, book.seriesId?.let{seriesById[it]?.title}, { onOpenBook(book.readingItemId) })
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                                    TextButton({ scope.launch { repository.setFavorite(book.readingItemId,!book.favorite) } }) { Text(if(book.favorite)"★" else "☆") }
+                                    TextButton({addGroupTarget=book}) { Text("分组") }
+                                }
+                            }
+                        }
+                        if(pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }else{
@@ -304,7 +381,15 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
     var search by rememberSaveable{mutableStateOf("")}
     var jumpTo by remember{mutableStateOf<String?>(null)}
     var chapterMenu by remember{mutableStateOf(false)}
-    LaunchedEffect(document.item.readingItemId,document.documentVersion){saved=repository.progress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion)}
+    val partner = LocalSettings.current.getCurrentAssistant().id.toString()
+    var other by remember(document, partner) { mutableStateOf<me.rerere.rikkahub.data.db.entity.ReadingProgressEntity?>(null) }
+    var ready by remember(document, partner) { mutableStateOf(false) }
+    LaunchedEffect(document, partner) {
+        saved=repository.progress(INFOSET_USER_ACTOR_ID,document.item.readingItemId,document.documentVersion)
+        other=repository.progress(partner,document.item.readingItemId,document.documentVersion)
+        ready = true
+    }
+    if (!ready) return
     val annotations by repository.observeAnnotations(document.item.readingItemId,document.documentVersion).collectAsState(initial=emptyList())
     val matches=remember(document.sections,search){if(search.isBlank())emptyList()else document.sections.filter{it.title?.contains(search,true)==true||it.text.contains(search,true)}}
 
@@ -315,6 +400,16 @@ private fun readingLoaded(document:ReadingDocument,prefs:ReadingPreferenceEntity
                 TextButton(onClick={chapterMenu=true}){Text("章节")}
                 DropdownMenu(chapterMenu,{chapterMenu=false}){
                     document.sections.forEach{s->DropdownMenuItem(text={Text(s.title?:s.id)},onClick={jumpTo=s.id;chapterMenu=false})}
+                }
+            }
+        }
+        if (saved != null || other != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            listOf("我" to saved,"Aire" to other).forEach { (name, marker) ->
+                if (marker != null && document.sections.any { it.id == marker.sectionId }) {
+                    TextButton({ jumpTo = marker.sectionId }) {
+                        Text(name + "  ▾  " + (marker.progress * 100).toInt() + "%",
+                            color = if (name == "我") Infoset.palette.accent else Infoset.palette.gold)
+                    }
                 }
             }
         }
@@ -507,4 +602,78 @@ private fun toggleSetting(title:String,checked:Boolean,onChecked:(Boolean)->Unit
 private fun displayName(resolver:android.content.ContentResolver,uri:Uri):String{
     resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{c->if(c.moveToFirst())return c.getString(0)}
     return uri.lastPathSegment?.substringAfterLast('/')?:"document.txt"
+}
+
+@Composable
+private fun ShelfCover(book: ReadingItemEntity, series: String?, read: () -> Unit) {
+    val hue = listOf(0xFF203C63,0xFF305D65,0xFF523C61,0xFF784651,0xFF243255)
+    val color = Color(hue[(book.seriesId ?: book.readingItemId).hashCode().ushr(1) % hue.size])
+    val gold = Color(0xFFFFD999)
+    Surface(onClick = read, color = color, contentColor = Color.White,
+        shape = RoundedCornerShape(3.dp,12.dp,12.dp,3.dp),shadowElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth().testTag("reading.book."+book.readingItemId)) {
+        Column(Modifier.height(212.dp).drawBehind {
+            drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(.45f),Color.White.copy(.15f),
+                Color.Black.copy(.24f),Color.Transparent),0f,23.dp.toPx()))
+            val pole = Offset(size.width*.78f,size.height*.72f)
+            for (i in 1..6) drawCircle(gold,(i*9).dp.toPx(),pole,alpha=.28f,style=Stroke(.6.dp.toPx()))
+            fourStar(pole,9.dp.toPx(),gold)
+            if(book.favorite) drawLine(gold,Offset(16.dp.toPx(),0f),Offset(16.dp.toPx(),36.dp.toPx()),5.dp.toPx())
+        }.padding(start=24.dp,end=10.dp,top=14.dp,bottom=10.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+            Text(series ?: book.sourceKind, style=MaterialTheme.typography.labelSmall,color=gold,maxLines=1)
+            Text(book.title, fontFamily=androidx.compose.ui.text.font.FontFamily.Serif,
+                fontSize=19.sp,lineHeight=24.sp,maxLines=3,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            book.author?.let { Text(it,style=MaterialTheme.typography.bodySmall,maxLines=1) }
+            Spacer(Modifier.weight(1f))
+            Text((book.seriesOrder?.let { "卷 " + (it+1) + "    " } ?: "") + "v" + book.documentVersion,
+                style=MaterialTheme.typography.labelSmall,color=gold,maxLines=1)
+            Text("继续读   ›", style=MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun StandingBook(book: ReadingItemEntity, repository: ReadingRepository, selected: Boolean,
+    mine: Float, theirs: Float, select: () -> Unit) {
+    val bytes by produceState(0L, book.sourceObjectId, book.documentVersion) {
+        value = repository.volumeBytes(book) ?: 0L
+    }
+    val hue = listOf(0xFF163560,0xFF426675,0xFF44345D,0xFF314568,0xFF623C41)
+    val leather = Color(hue[(book.seriesId ?: book.readingItemId).hashCode().ushr(1) % hue.size])
+    val gold = Color(0xFFFFD490)
+    val blue = Color(0xFF77CBFF)
+    val thickness = (kotlin.math.ln(1.0 + bytes/12000.0) * 4).toInt().coerceIn(0,20)
+    val lift by animateDpAsState(if (selected) 16.dp else 0.dp, label="Pull book")
+    val width by animateDpAsState((48 + thickness + if (selected) 9 else 0).dp,label="Spine width")
+    val title = remember(book.title) {
+        val chars = book.title.filterNot { it.isWhitespace() }.codePoints().toArray()
+        chars.take(if(chars.size > 8) 7 else 8).joinToString("\n") { String(Character.toChars(it)) } +
+            if (chars.size > 8) "\n…" else ""
+    }
+    Box(Modifier.width(width).height((185 + thickness).dp).graphicsLayer {
+        translationY = -lift.toPx()
+        rotationZ = -lift.toPx()/density * .12f
+    }.semantics { contentDescription = book.title }.clickable(onClickLabel = if(selected) "开始阅读" else "抽出这本书", onClick = select)
+        .drawBehind {
+            val w = size.width
+            val h = size.height
+            drawRoundRect(Brush.horizontalGradient(listOf(Color(0xFF101725), leather,
+                androidx.compose.ui.graphics.lerp(leather,Color.White,.18f),leather,Color(0xFF101725))),
+                cornerRadius=androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+            for (y in listOf(.06f,.085f,.90f,.925f)) {
+                drawLine(gold.copy(alpha=.7f),Offset(.09f*w,y*h),Offset(.91f*w,y*h),.65.dp.toPx())
+            }
+            for (i in 1..3) drawLine(Color.White.copy(.24f),Offset(w-i*1.3.dp.toPx(),4f),Offset(w-i*1.3.dp.toPx(),h-4f),.4.dp.toPx())
+            listOf(mine to blue,theirs to gold).forEachIndexed { i,(fraction,ink) ->
+                val x = w*(if(i==0) .125f else .875f)
+                drawLine(ink.copy(.14f), Offset(x,h*.88f),Offset(x,h*.11f),2.dp.toPx())
+                drawLine(ink, Offset(x,h*.88f),Offset(x,h*(.88f-.77f*fraction.coerceIn(0f,1f))),2.dp.toPx())
+            }
+            if (mine >= 1f && theirs >= 1f) drawLine(gold,Offset(w*.125f,h*.11f),Offset(w*.875f,h*.11f),2.dp.toPx())
+            if(book.favorite) fourStar(Offset(w*.5f,h*.048f),5.dp.toPx(),gold)
+        }, contentAlignment=Alignment.Center) {
+        Text(title, color=Color(0xFFFFF1CB), fontSize=15.sp, lineHeight=17.sp,
+            textAlign=androidx.compose.ui.text.style.TextAlign.Center,
+            fontFamily=androidx.compose.ui.text.font.FontFamily.Serif, maxLines=8)
+    }
 }

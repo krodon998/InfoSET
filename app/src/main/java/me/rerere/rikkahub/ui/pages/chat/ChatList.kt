@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +114,7 @@ fun ChatList(
     onHideSelected: (List<UIMessage>) -> Unit = {},
     onDeleteSelected: (List<UIMessage>) -> Unit = {},
     onRestoreHidden: (UIMessage) -> Unit = {},
+    onBubbleVisibility: (Uuid, Uuid, String, Boolean) -> Unit = { _, _, _, _ -> },
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit = { _, _, _ -> },
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit = {},
     onUpdateMessage: (MessageNode) -> Unit = {},
@@ -158,6 +160,7 @@ fun ChatList(
         onHideSelected = onHideSelected,
         onDeleteSelected = onDeleteSelected,
         onRestoreHidden = onRestoreHidden,
+        onBubbleVisibility = onBubbleVisibility,
         onReply = onReply,
         onOpenReplyReference = onOpenReplyReference,
         onUpdateMessage = onUpdateMessage,
@@ -227,6 +230,7 @@ private fun ChatListNormal(
     onHideSelected: (List<UIMessage>) -> Unit,
     onDeleteSelected: (List<UIMessage>) -> Unit,
     onRestoreHidden: (UIMessage) -> Unit,
+    onBubbleVisibility: (Uuid, Uuid, String, Boolean) -> Unit,
     onReply: (UIMessage, partIndex: Int?, segmentIndex: Int?) -> Unit,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
     onUpdateMessage: (MessageNode) -> Unit,
@@ -365,15 +369,31 @@ private fun ChatListNormal(
             }
         }
 
-        // 判断最近是否滚动
-        LaunchedEffect(state.isScrollInProgress) {
-            if (state.isScrollInProgress) {
-                isRecentScroll = true
-                delay(1500)
+        // Only a fast user drag reveals the compass. Programmatic restoration stays quiet.
+        val dragging by state.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(state, density, dragging) {
+            if (!dragging) {
+                delay(400)
                 isRecentScroll = false
-            } else {
-                delay(1500)
-                isRecentScroll = false
+                return@LaunchedEffect
+            }
+            var previous = state.firstVisibleItemScrollOffset
+            var index = state.firstVisibleItemIndex
+            var sample = 0L
+            var until = 0L
+            while (true) {
+                kotlinx.coroutines.delay(48)
+                val now = android.os.SystemClock.uptimeMillis()
+                val current = state.firstVisibleItemScrollOffset
+                val next = state.firstVisibleItemIndex
+                val dy = kotlin.math.abs(current - previous)
+                val limit = density.density * (now - sample).coerceIn(1L, 120L) * 1.15f
+                if (state.isScrollInProgress && sample != 0L && (dy > limit || kotlin.math.abs(next - index) > 1))
+                    until = now + 480
+                isRecentScroll = now < until
+                previous = current
+                index = next
+                sample = now
             }
         }
 
@@ -473,6 +493,7 @@ private fun ChatListNormal(
                                         },
                                         onCorrectText = onCorrectText.takeIf { currentSource },
                                         onShare = { selectionState.start(listOf(node.id)) },
+                                        onBubbleVisibility = { key, hide -> sourceWindow?.let { onBubbleVisibility(it, current.id, key, hide) } },
                                         onDelete = {
                                             sourceWindow?.let { onTimelineDelete(it, current) }
                                         },
@@ -593,7 +614,8 @@ private fun ChatListNormal(
                                                     onEdit = { onEdit(current.forOrdinaryChat()) },
                                                     onCorrectText = onCorrectText,
                                                     onFork = { partId -> onForkMessage(current, partId) },
-                                                    onDelete = { onDelete(current) },
+                                                    onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
+                                    onDelete = { onDelete(current) },
                                                     onReply = { partIndex, segmentIndex ->
                                                         onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                                     },
@@ -625,7 +647,8 @@ private fun ChatListNormal(
                                             onEdit = { onEdit(current.forOrdinaryChat()) },
                                             onCorrectText = onCorrectText,
                                             onFork = { partId -> onForkMessage(current, partId) },
-                                            onDelete = { onDelete(current) },
+                                            onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
+                                    onDelete = { onDelete(current) },
                                             onReply = { partIndex, segmentIndex ->
                                                 onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
                                             },
@@ -694,6 +717,7 @@ private fun ChatListNormal(
                                     onEdit = { onEdit(current.forOrdinaryChat()) },
                                     onCorrectText = onCorrectText,
                                     onFork = { partId -> onForkMessage(current, partId) },
+                                    onBubbleVisibility = { key, hide -> onBubbleVisibility(conversation.id, current.id, key, hide) },
                                     onDelete = { onDelete(current) },
                                     onReply = { partIndex, segmentIndex ->
                                         onReply(current.forOrdinaryChat(), partIndex, segmentIndex)
@@ -830,7 +854,7 @@ private fun ChatListNormal(
                 settings.displaySetting.showMessageJumper && !captureProgress
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(settings.displaySetting.showMessageJumper && !captureProgress &&
+                TimelineCompass(isRecentScroll && settings.displaySetting.showMessageJumper && !captureProgress &&
                     (state.canScrollBackward || state.canScrollForward), onLeft, state)
             } else {
                 MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)

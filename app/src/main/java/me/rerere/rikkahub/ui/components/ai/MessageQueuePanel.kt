@@ -1,5 +1,9 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.material3.IconButton
+import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.ArrowUp02
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,6 +56,7 @@ internal fun MessageQueuePanel(
     onBeginEdit: (Uuid) -> QueuedMessage?,
     onFinishEdit: (Uuid, List<UIMessagePart>?) -> Unit,
     onResume: () -> Unit,
+    onDispatch: ((Uuid) -> Unit)? = null,
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
     val paper = me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface.current
@@ -167,24 +172,15 @@ internal fun MessageQueuePanel(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            TextButton(
-                                enabled = !message.isEditing,
-                                onClick = { editing = onBeginEdit(message.id) },
-                            ) {
-                                Text(
-                                    if (message.isEditing) {
-                                        stringResource(
-                                            R.string.chat_page_queue_editing
-                                        )
-                                    } else {
-                                        stringResource(R.string.edit)
-                                    }
-                                )
+                            IconButton(onClick = { editing = onBeginEdit(message.id) }, enabled = !message.isEditing) {
+                                Icon(HugeIcons.Edit01, "编辑待发送消息")
                             }
-                            TextButton(
-                                enabled = !message.isEditing,
-                                onClick = { onRemove(message.id) },
-                            ) { Text(stringResource(R.string.chat_page_queue_remove)) }
+                            IconButton(onClick = { onRemove(message.id) }, enabled = !message.isEditing) {
+                                Icon(HugeIcons.Delete01, "移出队列")
+                            }
+                            if (onDispatch != null) IconButton(onClick = { onDispatch(message.id) }, enabled = !message.isEditing) {
+                                Icon(HugeIcons.ArrowUp02, "立即插话发送")
+                            }
                         }
                     }
                 }

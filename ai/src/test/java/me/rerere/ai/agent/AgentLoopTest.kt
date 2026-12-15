@@ -35,6 +35,83 @@ import java.io.IOException
 class AgentLoopTest {
     private val model = Model(modelId = "test-model")
     private val provider = FakeProvider()
+    @Test fun interruptedDirectoryInputNeverDispatches() = runTest {
+        var calls = 0
+        val directory = tool("infoset_tool_directory") { calls++; ok() }
+        provider.stream {
+            text("partial")
+            toolCall("a", directory.name, "null")
+            toolCall("b", directory.name, """{"action":"execute","tool_name":""")
+            finish()
+        }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertEquals(0, calls)
+        assertTrue(events.finished().message.getTools().isEmpty())
+        assertFalse(events.toString().contains("受保护的私密操作"))
+    }
+
+    @Test fun interruptedTextKeepsOnlyPublishedPrefix() = runTest {
+        val control = TurnControl("text")
+        val seen = mutableListOf<String>()
+        provider.stream {
+            text("prefix")
+            control.interrupt()
+            text("forbidden tail")
+            finish()
+        }
+        val failure = runCatching {
+            runAgent(request().copy(control = control), hooks).collect { event ->
+                if (event is AgentEvent.MessageUpdated) seen += event.message.toText()
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertTrue(seen.any { it.contains("prefix") })
+        assertFalse(seen.any { it.contains("forbidden tail") })
+    }
+
+    @Test fun partialToolCannotReachApprovalAfterInterrupt() = runTest {
+        val control = TurnControl("partial")
+        var calls = 0
+        val directory = tool("infoset_tool_directory") { calls++; ok() }
+        provider.stream {
+            emit(StreamChunk.ToolCallStart("one", directory.name))
+            emit(StreamChunk.ToolCallDelta("one", inputDelta = """{"action":"""))
+            control.interrupt()
+            emit(StreamChunk.ToolCallEnd("one"))
+            finish()
+        }
+        runCatching { runToEnd(request(tools = listOf(directory)).copy(control = control)) }
+        assertEquals("interrupted_before_dispatch", control.interruption)
+        assertEquals(0, calls)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test fun lateToolReturnHasNoFollowupCall() = runTest {
+        val audit = mutableListOf<String>()
+        val control = TurnControl("flight") { _, status -> audit += status }
+        val tools = listOf(tool("first") { control.interrupt(); ok() }, tool("second") { error("must not run") })
+        provider.stream { toolCall("one", "first"); toolCall("two", "second"); finish() }
+        val failure = runCatching { runToEnd(request(tools = tools).copy(control = control)) }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertEquals("cancel_requested", control.interruption)
+        assertEquals(1, audit.size)
+        assertEquals(1, provider.requests.size)
+    }
+
+    @Test fun oldApprovalCannotReopenClosedGeneration() = runTest {
+        val control = TurnControl("approval")
+        var calls = 0
+        val tools = listOf(tool("confirm", needsApproval = true) { calls++; ok() })
+        provider.stream { toolCall("one", "confirm"); finish() }
+        val waiting = runToEnd(request(tools = tools).copy(control = control)).finished().message
+        assertEquals(TurnPhase.AWAITING_APPROVAL, control.phase)
+        control.interrupt()
+        val resumed = waiting.withApproval("one", ToolApprovalState.Approved)
+        val failure = runCatching { runToEnd(request(listOf(resumed), tools).copy(control = control)) }.exceptionOrNull()
+        assertTrue(failure is kotlinx.coroutines.CancellationException)
+        assertEquals(0, calls)
+    }
+
     private val hooks = RecordingHooks(model)
 
     private fun request(

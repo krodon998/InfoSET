@@ -169,7 +169,9 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         val destination = entry.destination
         closeSearch()
         if (destination != SettingDestination.ROOT) {
-            navController.navigate(destination.screen(owner))
+            navController.navigate(if (destination == SettingDestination.MEMORY)
+                Screen.AssistantMemory(owner, management = true, section = entry.memorySection)
+                else destination.screen(owner))
         }
     }
 

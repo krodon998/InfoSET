@@ -48,6 +48,14 @@ class SettingCatalogTest {
         }
     }
 
+    @Test fun recallSearchOpensAireMemoryGroup() {
+        for (q in listOf("召回", "召回条数", "最低匹配分", "召回检查器")) {
+            val hit = SettingCatalog.search(q) { "" }.first()
+            assertEquals("recall", hit.memorySection)
+            assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
+        }
+    }
+
     @Test
     fun everyEntryHasUniqueStableIdentityAndDestination() {
         val entries = SettingCatalog.entries

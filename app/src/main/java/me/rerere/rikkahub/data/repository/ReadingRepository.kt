@@ -52,6 +52,9 @@ class ReadingRepository(
     private val dao = db.readingDao()
     private val sourceDao = db.sourceMigrationDao()
 
+    fun shelfMarks(partner: String) = dao.shelfMarks(INFOSET_USER_ACTOR_ID, partner)
+    suspend fun volumeBytes(item: ReadingItemEntity) = dao.volumeBytes(item.sourceObjectId, item.documentVersion)
+
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
     fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()

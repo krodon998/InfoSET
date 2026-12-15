@@ -1114,6 +1114,7 @@ class RouteActivity : ComponentActivity() {
                                         key.id,
                                         selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY },
                                         management = key.management,
+                                        initialSection = key.section,
                                         isAxisRoot = axis == SetAxis.MEMORY && !key.management && backStack.size == 2,
                                     )
                                 } else {
@@ -1674,7 +1675,7 @@ sealed interface Screen : NavKey {
     data class AssistantPrompt(val id: String) : Screen
 
     @Serializable
-    data class AssistantMemory(val id: String, val management: Boolean = false) : Screen
+    data class AssistantMemory(val id: String, val management: Boolean = false, val section: String? = null) : Screen
 
     /** 记忆库 [memoryId] 里的一个文件，[path] 为 null 时新建 */
     @Serializable

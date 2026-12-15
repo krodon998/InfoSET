@@ -101,8 +101,6 @@ fun isLivingMigrationCandidate(target: String, path: String): Boolean {
     }
 }
 
-data class RandomPoolCandidate(val poolId: String, val sourceObjectId: String)
-
 internal fun filterRandomCandidates(
     members: Collection<RandomPoolCandidate>,
     selectedPoolIds: Set<String>,
@@ -427,6 +425,18 @@ class LifeRandomRepository(
         )
         if (prior == null) dynamicDao.insertPost(row) else check(dynamicDao.updatePost(row) == 1)
         return ObjectRef(InfoSetObjectTypes.NOW_APP, InfoSetObjectTypes.NOW_POST, id).stableKey
+    }
+
+    suspend fun chooseSkyPool(
+        selected: Set<String>, previous: String?, random: Random = Random.Default
+    ): String {
+        val candidates = dao.allMembers().filter { it.enabled && it.poolId in selected }
+        val available = candidates.map { it.sourceObjectId }.distinct().filter { id ->
+            sourceDao.getObject(id)?.let { it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT } == true
+        }.toSet()
+        return skyPool(candidates.filter { it.sourceObjectId in available }.map {
+            RandomPoolCandidate(it.poolId, it.sourceObjectId)
+        }, selected, previous, random)
     }
 
     suspend fun draw(

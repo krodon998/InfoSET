@@ -183,12 +183,14 @@ fun ChatInput(
     onBeginEditQueuedMessage: (Uuid) -> QueuedMessage? = { null },
     onFinishEditQueuedMessage: (Uuid, List<UIMessagePart>?) -> Unit = { _, _ -> },
     onResumeMessageQueue: () -> Unit = {},
+    onDispatchQueued: ((kotlin.uuid.Uuid) -> Unit)? = null,
     runningBackgroundTasks: Int = 0,
     onShowBackgroundTasks: () -> Unit = {},
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
     onInterruptSend: (() -> Unit)? = null,
+    awaitingApproval: Boolean = false,
     toolControls: @Composable () -> Unit = {},
 ) {
     val paper = LocalSoftwareSurface.current
@@ -221,12 +223,19 @@ fun ChatInput(
         allowedCandidates = chatCandidates,
     )
     val reasoningChoices = chatModel?.supportedReasoningLevels() ?: listOf(ReasoningLevel.OFF)
+    var queueNext by remember(state, loading, awaitingApproval) { mutableStateOf(false) }
+    val interrupt = (loading || awaitingApproval) && onInterruptSend != null && !state.isEditing()
     fun sendMessage() {
         if (!paper) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
-        if (loading && state.isEmpty()) onCancelClick() else onSendClick()
+        when {
+            loading && state.isEmpty() -> onCancelClick()
+            interrupt && !queueNext -> onInterruptSend?.invoke()
+            else -> onSendClick()
+        }
+        queueNext = false
     }
 
     fun sendMessageWithoutAnswer() {
@@ -234,7 +243,7 @@ fun ChatInput(
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
-        if (loading && state.isEmpty()) onCancelClick() else onLongSendClick()
+        if (loading && state.isEmpty()) onCancelClick() else if (interrupt) onSendClick() else onLongSendClick()
     }
 
     // 底部渐变遮罩：从输入区顶部一直过渡到屏幕底部（键盘弹出时到键盘上沿），避免消息透到系统导航栏
@@ -265,8 +274,7 @@ fun ChatInput(
         animationSpec = tween(150),
         label = "Composer focus",
     )
-    Surface(
-        color = Color.Transparent,
+    Box(
         modifier = Modifier.drawWithCache {
             val brush = Brush.verticalGradient(
                 colors = if (floating) {
@@ -289,14 +297,22 @@ fun ChatInput(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             toolControls()
-            val interrupt = loading && onInterruptSend != null && !state.isEditing() &&
-                (!state.isEmpty() || messageQueue.messages.isNotEmpty())
+            if (interrupt && !state.isEmpty()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    listOf("立即插话", "排队发送").forEachIndexed { index, label ->
+                        androidx.compose.material3.TextButton({ queueNext = index == 1 }) {
+                            Text(if ((index == 1) == queueNext) "●  $label" else label)
+                        }
+                    }
+                }
+            }
             MessageQueuePanel(
                 state = messageQueue,
                 onRemove = onRemoveQueuedMessage,
                 onBeginEdit = onBeginEditQueuedMessage,
                 onFinishEdit = onFinishEditQueuedMessage,
                 onResume = onResumeMessageQueue,
+                onDispatch = onDispatchQueued,
             )
             Surface(
                 modifier = Modifier
@@ -371,7 +387,7 @@ fun ChatInput(
                     }
 
                     // Keep the editor in one composition slot through IME and draft changes.
-                    val stacked = interrupt || paper && (state.textContent.text.length >= 16 ||
+                    val stacked = paper && (state.textContent.text.length >= 16 ||
                         '\n' in state.textContent.text)
                     Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                         TextInputRow(
@@ -411,25 +427,12 @@ fun ChatInput(
                                     Icon(HugeIcons.Smile, contentDescription = "表情包")
                                 }
                             }
-                            if (interrupt && onInterruptSend != null) {
-                                val accent = Infoset.palette.accent
-                                ActionIconButton(onClick = onInterruptSend, modifier = Modifier.size(42.dp)) {
-                                    Canvas(Modifier.size(32.dp).semantics { contentDescription = "立即打断并发送" }) {
-                                        drawCircle(accent, alpha = .13f)
-                                        val tip = center + Offset(9.dp.toPx(), -9.dp.toPx())
-                                        val a = center + Offset(-10.dp.toPx(), -1.dp.toPx())
-                                        val b = center + Offset(1.dp.toPx(), 10.dp.toPx())
-                                        val joint = center + Offset(-2.dp.toPx(), 2.dp.toPx())
-                                        for (point in listOf(a,b,joint)) drawLine(accent,point,tip,1.6.dp.toPx())
-                                        for (point in listOf(a,b)) drawLine(accent,point,joint,1.6.dp.toPx())
-                                    }
-                                }
-                            }
                             SendButton(
                                 loading = loading,
+                                queueMode = interrupt,
                                 empty = state.isEmpty(),
                                 onClick = { sendMessage() },
-                                onQueue = { sendMessageWithoutAnswer() },
+                                onQueue = { if (interrupt) onSendClick() else sendMessageWithoutAnswer() },
                             )
                             if (loading) {
                                 KeepScreenOn()
@@ -750,6 +753,7 @@ private fun reasoningHoldLabel(level: ReasoningLevel): String = when (level) {
 @Composable
 private fun SendButton(
     loading: Boolean,
+    queueMode: Boolean,
     empty: Boolean,
     onClick: () -> Unit,
     onQueue: () -> Unit,
@@ -800,7 +804,7 @@ private fun SendButton(
                         true
                     }
                     if (!showStop) {
-                        semanticsLongClick(label = "暂存气泡，暂不请求模型") {
+                        semanticsLongClick(label = if (queueMode) "排队发送" else "暂存气泡，暂不请求模型") {
                             onQueue()
                             true
                         }
@@ -1055,14 +1059,7 @@ private fun TextInputRow(
         }
 
         val focusRequester = remember { FocusRequester() }
-        val keyboard = LocalSoftwareKeyboardController.current
-        LaunchedEffect(state) {
-            if (state.resumeTypingOnAttach) {
-                state.resumeTypingOnAttach = false
-                focusRequester.requestFocus()
-                keyboard?.show()
-            }
-        }
+        LaunchedEffect(state) { state.resumeTypingOnAttach = false }
         var isFocused by remember { mutableStateOf(false) }
         var isFullScreen by rememberSaveable(state) { mutableStateOf(false) }
         var completionList by remember(state) { mutableStateOf<ChatCompletionList?>(null) }

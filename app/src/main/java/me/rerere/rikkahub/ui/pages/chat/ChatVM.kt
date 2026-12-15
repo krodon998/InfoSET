@@ -228,6 +228,7 @@ class ChatVM(
 
     fun clearAllErrors() = chatService.clearAllErrors()
 
+    val lateResponses = chatService.lateToolResponses
     val messageQueue = chatService.getInboxFlow(_conversationId)
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeInboxItem(_conversationId, id)
@@ -339,10 +340,11 @@ class ChatVM(
      * @param answer 是否触发消息生成，如果为false，则仅添加消息到消息列表中
      */
     fun interruptAndSend(
-        observed: kotlinx.coroutines.Job,
+        observed: kotlinx.coroutines.Job?,
+        pendingId: Uuid?,
         content: List<UIMessagePart>,
         annotations: List<UIMessageAnnotation>,
-    ) = chatService.interruptAndSend(_conversationId, observed, content, annotations)
+    ) = chatService.interruptAndSend(_conversationId, observed, pendingId, content, annotations)
 
     fun handleMessageSend(
         content: List<UIMessagePart>,
@@ -452,6 +454,10 @@ class ChatVM(
         )
     }
 
+    fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
+        viewModelScope.launch { chatService.setBubbleHidden(source, message, key, hide) }
+    }
+
     fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.hideMessage(conversationId, message.id)
@@ -519,16 +525,19 @@ class ChatVM(
         chatService.regenerateAtMessage(conversationId, message.id)
     }
 
-    internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String) {
+    fun dispatchQueued(id: Uuid, job: kotlinx.coroutines.Job?, pending: Uuid?) =
+        chatService.interruptAndSend(_conversationId, job, pending, emptyList(), emptyList(), id)
+
+    internal fun approveSelection(tools: List<me.rerere.ai.ui.UIMessagePart.Tool>, duration: String, expected: Uuid?) {
         if (tools.isEmpty()) return
         chatService.handleToolApproval(_conversationId, tools.first().toolCallId, approved = true,
-            grantDuration = duration.takeIf { it == "session" || it == "always" }, batch = tools)
+            grantDuration = duration.takeIf { it == "session" || it == "always" }, batch = tools, expectedMessage = expected)
     }
 
     fun handleToolApproval(
         toolCallId: String,
         approved: Boolean,
-        reason: String = ""
+        reason: String = "", expected: Uuid? = null
     ) {
         analytics.logEvent("ai_tool_approval", null)
         chatService.handleToolApproval(
@@ -536,16 +545,17 @@ class ChatVM(
             toolCallId,
             approved,
             if (approved) "" else reason,
+            expectedMessage = expected,
             grantDuration = reason.takeIf { approved && it in setOf("session", "always") }
         )
     }
 
     fun handleToolAnswer(
         toolCallId: String,
-        answer: String,
+        answer: String, expected: Uuid? = null,
     ) {
         analytics.logEvent("ai_tool_answer", null)
-        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer)
+        chatService.handleToolApproval(_conversationId, toolCallId, approved = true, answer = answer, expectedMessage = expected)
     }
 
     fun stopGeneration() {

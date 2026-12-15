@@ -355,12 +355,9 @@ internal fun ChatMessageCopySheet(
                         )
                         MessageDetailRow("为什么", item.selectionReason)
                         item.slotId?.let { MessageDetailRow("Slot", it) }
-                        item.insertionPoint?.let { point ->
-                            MessageDetailRow(
-                                "映射",
-                                listOfNotNull(item.mappedRole, point, item.providerTarget).joinToString(" · "),
-                            )
-                        }
+                        MessageDetailRow("映射", listOfNotNull(item.mappedRole,
+                            item.insertionPoint ?: block.kind, item.providerTarget).joinToString(" · "))
+                        item.scope?.let { MessageDetailRow("作用域", it) }
                         MessageDetailRow("缓存策略", item.cachePolicy)
                         item.trimmedFromTokens?.let { original ->
                             MessageDetailRow("预算裁剪", "$original → ${item.estimatedTokens} token")

@@ -65,7 +65,7 @@ internal class AgentLoop(
     private val transientVaultResults = mutableMapOf<String, List<UIMessagePart>>()
 
     init {
-        val messages = request.messages.map { it.discardUnfinishedTools().protectVaultToolProtocol() }
+        val messages = request.messages.map { it.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools() }
         val last = messages.lastOrNull()
         if (last?.role == MessageRole.ASSISTANT) {
             history = messages.dropLast(1)
@@ -82,6 +82,7 @@ internal class AgentLoop(
         var steps = 0
         while (true) {
             currentCoroutineContext().ensureActive()
+            request.control?.requireOpen()
             val current = message
             var toolsExecuted = false
             if (current != null && current.getTools().any { !it.isExecuted }) {
@@ -97,6 +98,7 @@ internal class AgentLoop(
             // 只在刚执行完工具时问：接着一条已经执行完的消息继续时不问，否则暂停之后再运行又会立刻暂停
             if (toolsExecuted && hooks.shouldPause(checkNotNull(message))) return finish(AgentFinishReason.Paused)
             currentCoroutineContext().ensureActive()
+            request.control?.enter(TurnPhase.STREAMING_TEXT)
             generateStep()
             steps++
         }
@@ -243,6 +245,8 @@ internal class AgentLoop(
                         if (chunk is StreamChunk.Finish) finish = chunk
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
+                        if (attempt.parts.drop(base.parts.size).any { it is UIMessagePart.Tool })
+                            request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
                         preview(
                             attempt.withStepStats(base, mark.elapsedNow(), params.model.effectivePricing()),
                             newPartsFrom = base.parts.size,
@@ -325,6 +329,7 @@ internal class AgentLoop(
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         for (pending in tools) {
             currentCoroutineContext().ensureActive()
+            request.control?.requireOpen()
             val tool = pending.withWriteId(checkNotNull(message).id.toString())
             val prior = if (tool.isVaultAppend()) {
                 checkNotNull(message).getTools().firstOrNull {
@@ -348,13 +353,39 @@ internal class AgentLoop(
             val toolKey = policy?.runtimeKey ?: tool.toolName
             val autoRetryAllowed = policy?.autoRetryAllowed == true
             if (runs) {
+                request.control?.enter(TurnPhase.BUILDING_TOOL_CALL)
                 hooks.onToolExecutionStarted(tool.toolName, toolKey, autoRetryAllowed)
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
                 awaitToolResult {
                     currentCoroutineContext().ensureActive()
-                    execute(tool)
+                    if (runs) request.control?.enter(TurnPhase.TOOL_IN_FLIGHT)
+                    currentCoroutineContext().ensureActive()
+                    val result = execute(tool)
+                    if (runs) {
+                        val control = request.control
+                        if (control != null) {
+                            try {
+                                control.enter(TurnPhase.APPLYING_RESULT)
+                            } catch (closed: CancellationException) {
+                                val raw = (result.singleOrNull() as? UIMessagePart.Text)?.text
+                                val response = runCatching { json.parseToJsonElement(raw.orEmpty()) }.getOrNull()
+                                    as? kotlinx.serialization.json.JsonObject
+                                val status = when {
+                                    tool.isVaultAppend() && checkedReceipt(raw) != null -> "已提交"
+                                    tool.isProtectedVaultInvocation() -> "私密工具已返回，请核对"
+                                    response?.get("committed")?.toString() == "true" -> "已提交"
+                                    response?.get("ok")?.toString() == "false" -> "工具报告失败"
+                                    response?.get("ok")?.toString() == "true" -> "工具报告成功"
+                                    else -> "结果已返回，请核对"
+                                }
+                                control.onLate(control.generationId, status)
+                                throw closed
+                            }
+                        }
+                    }
+                    result
                 }
             } catch (e: ToolUnavailableException) {
                 if (!e.autoRetryAllowed) {
@@ -382,6 +413,7 @@ internal class AgentLoop(
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
+            request.control?.requireOpen()
             if (runs) hooks.onToolExecutionCommitted(checkNotNull(message), tool.toolName, toolKey)
         }
     }
@@ -420,6 +452,7 @@ internal class AgentLoop(
         val definition = findTool(tool.toolName) ?: error("Tool ${tool.toolName} not found")
         val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }
             .getOrElse { error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}") }
+        require(args is kotlinx.serialization.json.JsonObject) { "Invalid tool arguments" }
         definition.execute(args).ifEmpty { listOf(UIMessagePart.Text(EMPTY_TOOL_OUTPUT)) }
     } catch (e: CancellationException) {
         throw e
@@ -445,17 +478,28 @@ internal class AgentLoop(
     private fun findTool(name: String) = request.tools.find { it.name == name }
 
     private suspend fun update(updated: UIMessage) {
-        val safe = updated.protectVaultToolProtocol()
+        currentCoroutineContext().ensureActive()
+        request.control?.requireOpen()
+        val safe = updated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools()
         message = safe
         events.emit(AgentEvent.MessageUpdated(safe))
     }
 
     // 生成中途的内容只发给调用方，这一步结束前循环内部一直基于原始内容合并
     private suspend fun preview(generating: UIMessage, newPartsFrom: Int) {
-        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(generating.discardUnfinishedTools(newPartsFrom).protectVaultToolProtocol(), newPartsFrom)))
+        request.control?.requireOpen()
+        val safe = generating.copy(parts = generating.parts.filterIndexed { index, part ->
+            index < newPartsFrom || part !is UIMessagePart.Tool
+        })
+        events.emit(AgentEvent.MessageUpdated(hooks.previewStep(safe.protectVaultToolProtocol(), newPartsFrom)))
     }
 
     private suspend fun finish(reason: AgentFinishReason) {
+        when (reason) {
+            is AgentFinishReason.AwaitingApproval -> request.control?.enter(TurnPhase.AWAITING_APPROVAL)
+            AgentFinishReason.Paused -> Unit
+            else -> request.control?.enter(TurnPhase.COMPLETED)
+        }
         events.emit(AgentEvent.Finished(checkNotNull(message), reason))
     }
 }

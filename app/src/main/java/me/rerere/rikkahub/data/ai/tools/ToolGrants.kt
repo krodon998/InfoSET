@@ -27,22 +27,35 @@ internal object ToolGrants {
         return book.copy(keys = book.keys + sessions)
     }
 
+    fun record(context: Context, key: GrantKey, event: String) = recordAll(context, listOf(key to event))
+
     @Synchronized
-    fun record(context: Context, key: GrantKey, event: String) {
+    fun recordAll(context: Context, changes: List<Pair<GrantKey, String>>) {
         val current = read(context)
-        val keys = when (event) {
-            "批准" -> current.keys + key
-            "撤销" -> current.keys - key
-            else -> current.keys
+        val keys = current.keys.toMutableSet()
+        val stamp = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
+        val entries = changes.map { (key, event) ->
+            when (event) {
+                "批准" -> keys.add(key)
+                "撤销" -> keys.remove(key)
+            }
+            "${key.actor}|$stamp · ${key.project ?: "无项目"} · $event · ${key.target.tool} / ${key.target.action} · ${key.target.scope}"
         }
-        val entry = "${key.actor}|${java.text.DateFormat.getDateTimeInstance().format(
-            java.util.Date()
-        )} · ${key.project ?: "无项目"} · $event · ${key.target.tool} / ${key.target.action} · ${key.target.scope}"
-        val next =
-            GrantBook(keys.filterTo(mutableSetOf()) { it.session == null }, (listOf(entry) + current.audit).take(100))
+        val next = GrantBook(keys.filterTo(mutableSetOf()) { it.session == null },
+            (entries.asReversed() + current.audit).take(100))
         store(context).write(fileId, next)
         sessions.clear()
         sessions.addAll(keys.filter { it.session != null })
+        saved = next
+    }
+
+    @Synchronized
+    fun auditLate(context: Context, actor: String, generation: String, status: String) {
+        val book = read(context)
+        val stamp = java.text.DateFormat.getDateTimeInstance().format(java.util.Date())
+        val entry = "$actor|$stamp · 中断后的回执 · ${generation.take(8)} · $status"
+        val next = GrantBook(book.keys.filterTo(mutableSetOf()) { it.session == null }, (listOf(entry) + book.audit).take(100))
+        store(context).write(fileId, next)
         saved = next
     }
 

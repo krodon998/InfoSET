@@ -366,23 +366,26 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                 val force = if (still) 0f else amount
                 // Transform the clipped body and its optical border together. All pointer hit boxes stay still.
                 withTransform({
-                    translate(0f, pull.value * .055f)
+                    translate(0f, pull.value * .085f)
                     scale(1f - force * .006f, 1f - force * .014f, glow)
                 }) {
                     this@onDrawWithContent.drawContent()
-                    val progress = time.value * .32f + glow.x / size.width * .38f + glow.y / size.height * .12f
+                    val progress = time.value * .23f
+                    halo(glow, 42.dp.toPx(), p.glow, .24f * amount)
                     if (rim.length > 0f) {
-                        for (side in 0..1) {
-                            val phase = (progress + side * .5f) % 1f
+                        for (side in 0..4) {
+                            val phase = (progress + side * .2f) % 1f
                             val at = rim.getPosition(phase * rim.length)
-                            val ink = if (side == 0) p.glow else p.gold
+                            val ink = if (side % 2 == 0) p.glow else p.gold
                             halo(at, 7.dp.toPx(), ink, .6f * amount)
                             for (i in 1..9) {
                                 val tail = rim.getPosition(((phase + 1f - i * .003f) % 1f) * rim.length)
                                 drawCircle(ink, (1.6f - i * .13f).dp.toPx(), tail, alpha = amount * (10 - i) / 12f)
                             }
                             drawCircle(Color.White, 2.dp.toPx(), at, alpha = amount)
-                            fourStar(at, 5.dp.toPx(), Color.White, amount, ink)
+                            fourStar(at, (if (side == 0) 9.dp else 6.dp).toPx(), Color.White, amount, ink)
+                            val satellite = at + Offset(cos(time.value * 4f + side), sin(time.value * 4f + side)) * 9.dp.toPx()
+                            fourStar(satellite, 2.8.dp.toPx(), ink, .88f * amount)
                         }
                     }
                 }

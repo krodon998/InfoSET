@@ -649,9 +649,22 @@ object SettingCatalog {
             R.string.memory_universe_title,
             SettingDestination.MEMORY,
             aire,
-            R.string.setting_page_assistant,
             aliases = setOf("记忆设置", "记忆之宇", "忆脉", "记忆整理", "记忆提取", "memory")
         ),
+        entry("memory.base", R.string.memory_group_base, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("基础与共享", "记忆开关", "全局记忆", "共享记忆", "引用最近聊天", "自动做梦", "近期聊天")),
+        entry("memory.atoms", R.string.memory_group_atoms, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("窗口提取与审阅", "记忆提取", "窗口记忆", "原子化", "触发时机", "暂停", "冲突", "置信度", "批次", "回滚", "记忆模型辅助提取")),
+        entry("memory.grants", R.string.memory_group_grants, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("工具授权与记录", "永久批准", "永久授权", "始终允许", "批量授权", "撤销授权", "工具权限")),
+        entry("memory.recall", R.string.memory_group_recall, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("召回与上下文预算", "召回", "召回原子记忆", "召回聊天原文", "召回条数", "默认预算", "预算上限", "事件时间", "最低匹配分", "最近轮次", "请求上下文总预算", "召回检查器", "撤销上次召回设置", "recall")),
+        entry("memory.organize", R.string.memory_group_organize, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("整理与打标", "整理", "打标", "标签", "星系", "归属", "提案", "变更", "冲突", "做梦", "重试")),
+        entry("memory.sync", R.string.memory_group_sync, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("记忆模型与同步", "忆脉处理", "同步时刻", "记忆模型", "提取模型", "整理模型", "记忆同步", "GitHub同步")),
+        entry("memory.clock", R.string.memory_group_clock, SettingDestination.MEMORY, aire,
+            R.string.memory_universe_title, aliases = setOf("时间提醒", "时间提醒", "时间间隔", "提醒间隔")),
         entry(
             "general.auto_compress",
             R.string.memory_setting_compression,
@@ -1517,3 +1530,10 @@ object SettingCatalog {
         .replace(separators, " ")
         .trim()
 }
+
+internal val SettingSearchEntry.memorySection: String?
+    get() = when (id) {
+        "general.auto_compress", "general.compress_threshold", "memory.token_threshold" -> "compression"
+        "memory.page" -> null
+        else -> id.removePrefix("memory.").takeIf { destination == SettingDestination.MEMORY }
+    }

@@ -28,6 +28,25 @@ class ConversationInboxTest {
         assertNull(inbox.nextMessage())
     }
 
+    @Test fun consecutiveInterruptsStayFifoBeforeQueuedMessages() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("later"))
+        inbox.enqueue(text("one"), first = true)
+        inbox.enqueue(text("two"), first = true)
+        assertEquals(listOf("one", "two", "later").map(::text), List(3) { inbox.nextMessage()?.parts })
+    }
+
+    @Test fun promotePreservesReplyAndOnlySendsOnce() {
+        val inbox = ConversationInbox()
+        inbox.enqueue(text("first"))
+        inbox.enqueue(text("next"))
+        val target = inbox.state.value.messages.last()
+        assertTrue(inbox.promote(target.id))
+        assertEquals(target.id, inbox.nextMessage()?.id)
+        assertFalse(inbox.promote(target.id))
+        assertEquals(text("first"), inbox.nextMessage()?.parts)
+    }
+
     private fun text(value: String) = listOf(UIMessagePart.Text(value))
 
     private fun notice(name: String) = UIMessagePart.Notice(title = name, text = "<notice>$name</notice>")

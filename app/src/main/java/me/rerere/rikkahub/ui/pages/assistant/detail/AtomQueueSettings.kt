@@ -1,9 +1,14 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.hugeicons.stroke.Pause
+import me.rerere.hugeicons.stroke.Play
+import me.rerere.hugeicons.stroke.Clock01
+import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CutCornerShape
-import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,15 +28,16 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
+internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -> Unit, update: (Assistant) -> Unit) {
     val context = LocalContext.current.applicationContext
     val archive = koinInject<ConversationRepository>()
     val service = koinInject<AtomMergeService>()
     val scope = rememberCoroutineScope()
-    var tab by remember(actor.id, actor.memoryId) { mutableStateOf("") }
+    val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
+    var history by remember { mutableStateOf(false) }
+    val listScroll = rememberScrollState()
     var page by remember { mutableIntStateOf(0) }
     var selected by remember(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
-    val palette = Infoset.palette
     var note by remember(tab, selected) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val revision by AtomQueue.revision.collectAsState()
@@ -50,7 +56,7 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (section.isEmpty()) Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("从窗口提取记忆", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Switch(
@@ -93,22 +99,32 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
             }
             Text("按内容标记偏好、约定和共同经历。助手原话与冲突项需审阅。", style = MaterialTheme.typography.bodySmall)
         }
-        Row {
-            TextButton({ tab = "窗口与审阅" }) { Text("窗口与审阅") }
-            TextButton({ tab = "工具授权与记录" }) { Text("工具授权与记录") }
+        FilledTonalButton(navigate, Modifier.align(Alignment.CenterHorizontally)) { Text("窗口与审阅  ›") }
+    }
+    if (section.isEmpty()) return
+    fun back() {
+        when {
+            history -> history = false
+            selected != null -> selected = null
+            else -> navigate()
         }
     }
-    if (tab.isBlank()) return
-    SoftwareAlertDialog(
-        onDismissRequest = { if (selected != null) selected = null else tab = "" },
-        title = { Text(if (selected != null) "窗口记忆" else if (tab == "窗口与审阅") "最近窗口" else tab) },
-        dismissButton = { if (selected != null) TextButton({ selected = null }) { Text("返回窗口") } },
-        confirmButton = { TextButton({ tab = "" }) { Text("关闭") } },
-        text = {
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+    androidx.activity.compose.BackHandler { back() }
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
+                Text(when {
+                    history -> "提交记录"
+                    selected != null -> "窗口记忆"
+                    section == "windows" -> "最近窗口"
+                    else -> tab
+                }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                if (selected != null && !history) IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
+            }
+            val scroll = if (selected == null) listScroll else key(selected, history) { rememberScrollState() }
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
                 if (tab == "工具授权与记录") {
                     val book by produceState(GrantBook(), busy, tab) {
@@ -165,14 +181,14 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                                 val shape = CutCornerShape(topEnd = 14.dp, bottomStart = 7.dp)
                                 Surface(
                                     onClick = { selected = id },
-                                    color = palette.sheet, shape = shape,
+                                    color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(Modifier.hairlineGlass(shape, palette, .75f, 3.dp).padding(14.dp)) {
+                                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         Text("✦  " + (page + number + 1).toString().padStart(2, '0') + "    " + window.title.ifBlank { "未命名窗口" },
-                                            color = palette.ink, style = MaterialTheme.typography.titleSmall)
+                                            color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
                                         Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${cursor.position} 条",
-                                            color = palette.accent, style = MaterialTheme.typography.bodySmall)
+                                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
@@ -200,19 +216,23 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                             Text(
                                 "${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped} · 待审 ${cursor.pending.size}"
                             )
+                            if (!history) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically) {
                             if (actor.atomizationTrigger != "manual") TextButton({
                                 update(actor.copy(atomizationWindow = if (actor.atomizationWindow == id) null else id))
-                            }) { Text(if (actor.atomizationWindow == id) "已限定此窗口 · 恢复全部" else "仅自动整理此窗口") }
-                            TextButton({
+                            }) { Text(if (actor.atomizationWindow == id) "自动 · 本窗" else "自动 · 全部") }
+                            IconButton({
                                 change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
-                            }, enabled = !busy) { Text(if (cursor.paused) "恢复此窗口" else "暂停此窗口") }
-                            cursor.failures.lastOrNull()?.let { Text(it) }
-                            TextButton({
+                            }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
+                            IconButton({
                                 runAction {
                                     AtomQueue.enqueue(context, window.id, true)
                                     "已排队"
                                 }
-                            }, enabled = enabled && !cursor.paused) { Text(if (cursor.status.contains("失败") || cursor.status.contains("重试")) "重试" else "提取此窗口的新消息") }
+                            }, enabled = enabled && !cursor.paused) { Icon(HugeIcons.Refresh01, "提取新消息") }
+                            }
+                            cursor.failures.lastOrNull()?.let { Text(it) }
                             if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
                                 TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
                                     enabled = !busy) { Text("从头重读此窗口 · 保留已有记忆") }
@@ -224,7 +244,7 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                                 var checked by remember(id, choices) { mutableStateOf(emptySet<AtomCandidate>()) }
                                 val batch = choices.filter { it in checked }
                                 TextButton({ checked = if (checked.isEmpty()) choices.filterNot { it.conflict }.toSet() else emptySet() }) {
-                                    Text(if (checked.isEmpty()) "勾选无冲突项" else "取消勾选")
+                                    Text(if (checked.isEmpty()) "全选无冲突项" else "取消全选")
                                 }
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
                                 val unique = updates.size == updates.distinct().size
@@ -242,19 +262,26 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                                         }, enabled = !busy)
                                         Text((if (item.conflict) "冲突 · " else "") + action + " · " + item.fact,
                                             modifier = Modifier.weight(1f))
+                                        IconButton({
+                                            change { it.copy(pending = it.pending - item, skipped = it.skipped + 1) }
+                                        }, enabled = !busy) { Icon(HugeIcons.Cancel01, "跳过这条") }
                                     }
-                                    Text(item.tags.joinToString("   ") { "#$it" }, color = palette.accent,
-                                        style = MaterialTheme.typography.labelSmall)
-                                    item.target?.let { target ->
-                                        Text(
-                                            "对应记忆 · $target",
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
+                                    var editing by remember(item) { mutableStateOf(false) }
+                                    TextButton({ editing = true }, enabled = !busy) {
+                                        Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
                                     }
-                                    TextButton(
-                                        { change { it.copy(pending = it.pending - item, skipped = it.skipped + 1) } },
-                                        enabled = !busy
-                                    ) { Text("跳过这条") }
+                                    if (editing) {
+                                        var tags by remember { mutableStateOf(item.tags.joinToString("，")) }
+                                        SoftwareAlertDialog(onDismissRequest = { editing = false },
+                                            title = { Text("审阅标签") },
+                                            text = { TextField(tags, { tags = it }, label = { Text("用逗号分隔") }) },
+                                            confirmButton = { TextButton({
+                                                val updated = item.copy(tags = tags.split(',', '，').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }.distinct())
+                                                change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
+                                                editing = false
+                                            }) { Text("保存") } })
+                                    }
+                                    item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
                                 }
                                 TextButton({
                                     change {
@@ -269,6 +296,8 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                                     }
                                 }, enabled = enabled && unique && batch.isNotEmpty()) { Text("批准这 ${batch.size} 条并一起提交") }
                             }
+                            } else {
+                            if (cursor.receipts.isEmpty()) Text("还没有提交记录")
                             cursor.receipts.asReversed().forEach { receipt ->
                                 TextButton({
                                     change {
@@ -277,11 +306,12 @@ internal fun AtomQueueSettings(actor: Assistant, update: (Assistant) -> Unit) {
                                     }
                                 }, enabled = !busy) { Text("回滚批次 · ${receipt.take(8)}") }
                             }
+                            }
                         }
                     }
                     }
                 }
             }
         }
-    )
+    }
 }

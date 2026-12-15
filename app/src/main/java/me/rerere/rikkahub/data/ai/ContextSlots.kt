@@ -331,8 +331,8 @@ fun ContextSlotRole.toMessageRole(): MessageRole = when (this) {
 }
 
 fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
-    systemSlot("core_identity", "Core Identity / 仿官提示词", ContextSlotSourceType.CORE_IDENTITY, 0, editable = true, now = now),
-    systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now),
+    systemSlot("core_identity", "Core Identity / 仿官提示词", ContextSlotSourceType.CORE_IDENTITY, 0, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
+    systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),

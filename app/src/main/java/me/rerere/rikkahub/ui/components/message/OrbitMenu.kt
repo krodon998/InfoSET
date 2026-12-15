@@ -216,7 +216,7 @@ internal fun OrbitMenu(
     var screenOrigin by remember { mutableStateOf(Offset.Zero) }
     LaunchedEffect(still, closing) {
         if (closing) {
-            if (!still) opening.animateTo(0f, tween(220))
+            if (!still) opening.animateTo(0f, tween(460))
             close()
         } else if (!still) opening.animateTo(1f, tween(310))
     }
@@ -224,7 +224,7 @@ internal fun OrbitMenu(
         val index = chosen ?: return@LaunchedEffect
         val action = pending.getOrNull(index) ?: return@LaunchedEffect close()
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (!still) burst.animateTo(1f, tween(275, easing = LinearEasing))
+        if (!still) burst.animateTo(1f, tween(680, easing = LinearEasing))
         close()
         action.run()
     }
@@ -274,7 +274,7 @@ internal fun OrbitMenu(
                     for (i in 0 until (if (still) 90 else 250)) {
                         val f = (i * 73 % 251) / 251f
                         val angle = f * 5.8f + i % 2 * 3.14159f + t * .085f
-                        val distance = r * (.2f + 2.15f * f)
+                        val distance = r * (.2f + 2.15f * f) * (if (closing) 2.6f - 1.6f * u else 1f)
                         val scatter = r * (.03f + f * .17f) * sin(i * 47f)
                         val at = pole + Offset(cos(angle) * distance, sin(angle) * distance * .54f + scatter)
                         val color = if (i % 6 == 0) p.gold else ink
@@ -309,7 +309,8 @@ internal fun OrbitMenu(
                     )
                 val at = points[index]
                 val diameter = when (action.effect) {
-                    OrbitEffect.Translate -> 49.dp
+                    OrbitEffect.Fork -> 63.dp
+                    OrbitEffect.Translate -> 50.dp
                     OrbitEffect.Copy, OrbitEffect.Quote -> 64.dp
                     OrbitEffect.Remove -> 62.dp
                     else -> 57.dp
@@ -324,7 +325,8 @@ internal fun OrbitMenu(
                         alpha = show * (1f - burst.value * if (focus) 1f else 1.9f).coerceAtLeast(0f)
                         scaleX = scale.value * (.65f + .35f * show)
                         scaleY = scaleX
-                        translationX = (pole.x - at.x) * (1f - show)
+                        rotationZ = if (closing) (1f - show) * 42f else 0f
+                        translationX = (pole.x - at.x) * (1f - show) + if (closing) sin(show * 3.14159f) * (at.y - pole.y) * .35f else 0f
                         translationY = (pole.y - at.y) * (1f - show)
                     }.drawWithCache {
                         val rim = Brush.radialGradient(
@@ -342,6 +344,17 @@ internal fun OrbitMenu(
                             }
                             drawContent()
                             drawCircle(rim)
+                            drawCircle(Brush.linearGradient(listOf(Color.White.copy(alpha = .88f),
+                                ink.copy(alpha = .06f), p.glow.copy(alpha = .68f))),
+                                radius - 1.dp.toPx(), style = Stroke(1.6.dp.toPx()))
+                            drawArc(p.glow, 25f, 100f, false, alpha = .45f, style = Stroke(2.2.dp.toPx()))
+                            if (focus) {
+                                repeat(24) { j ->
+                                    val theta = phase * 1.7f + j * .2617994f
+                                    val pos = center + Offset(cos(theta), sin(theta)) * (radius + (4 + j % 4).dp.toPx())
+                                    drawCircle(if (j % 3 == 0) p.gold else ink, 1.2.dp.toPx(), pos)
+                                }
+                            }
                             drawArc(Color.White, 204f, 74f, false, alpha = .79f, style = Stroke(1.4.dp.toPx()))
                             val orbit = center + Offset(cos(phase),sin(phase)) * radius
                             when (action.effect) {
@@ -353,9 +366,14 @@ internal fun OrbitMenu(
                                 }
                                 OrbitEffect.React -> { halo(orbit, 11.dp.toPx(), p.gold, .7f); drawCircle(p.gold, 4.dp.toPx(), orbit) }
                                 OrbitEffect.Copy -> for (sign in listOf(-1f,1f)) {
-                                    drawCircle(ink, 4.dp.toPx(), center + Offset(sign * radius * .86f, -radius * .42f))
+                                    val planet = center + Offset(sign * radius * (.78f + .23f * sin(phase)), -radius * .42f)
+                                    halo(planet, 13.dp.toPx(), ink, .74f)
+                                    drawCircle(ink, 6.dp.toPx(), planet)
+                                    drawCircle(Color.White, 2.dp.toPx(), planet - Offset(2.dp.toPx(), 2.dp.toPx()))
                                 }
                                 OrbitEffect.Fork -> for (side in listOf(-1f,1f)) {
+                                    val mirror = center + Offset(side * radius * .82f, sin(phase) * radius * .53f)
+                                    drawCircle(if (side > 0f) p.gold else ink, 5.dp.toPx(), mirror)
                                     drawArc(ink, if (side < 0f) 135f else -45f, 90f, false,
                                         center - Offset(radius, radius) + Offset(side * 3.dp.toPx(),0f),
                                         size, alpha = .7f, style = Stroke(1.dp.toPx()))
@@ -383,7 +401,7 @@ internal fun OrbitMenu(
                         count - 1) {
                         "移除"
                     } else {
-                        action.label
+                        if (action.effect == OrbitEffect.Fork) "分支" else action.label
                     }, style = Infoset.type.label.copy(fontSize = 11.sp, letterSpacing = 0.sp), color = if (focus && action.effect == OrbitEffect.Remove) Color.White else p.ink, maxLines = 1)
                 }
             }

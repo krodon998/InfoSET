@@ -477,7 +477,7 @@ class ChatCompletionsAPI(
                     }
                 }
             }
-        }.mergeCustomBody(params.customBody)
+        }.mergeCustomBody(params.customBody).normalizeEffort(params.model.modelId)
     }
 
     private fun isModelAllowTemperature(model: Model): Boolean {
@@ -687,7 +687,7 @@ class ChatCompletionsAPI(
 
     private fun JsonArrayBuilder.addNonAssistantMessage(message: UIMessage) {
         add(buildJsonObject {
-            put("role", JsonPrimitive(message.role.name.lowercase()))
+            put("role", JsonPrimitive(if (message.isSynthetic && message.developerInstruction) "developer" else message.role.name.lowercase()))
 
             if (message.parts.isOnlyTextPart()) {
                 put("content", message.parts.filterIsInstance<UIMessagePart.Text>().first().text)

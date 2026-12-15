@@ -37,6 +37,7 @@ import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 
 @Composable
 fun CompressContextDialog(
+    fraction: Float? = null,
     onDismiss: () -> Unit,
     onConfirm: (additionalPrompt: String, keepRecentMessages: Int) -> Unit
 ) {
@@ -55,7 +56,11 @@ fun CompressContextDialog(
             Column(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                ContextOrbit(null, true, Modifier.size(94.dp).align(Alignment.CenterHorizontally))
+                ContextOrbit(fraction, false, Modifier.size(158.dp).align(Alignment.CenterHorizontally))
+                fraction?.let { used ->
+                    Text("当前上下文  ·  " + (used * 100).toInt() + "%", Modifier.align(Alignment.CenterHorizontally),
+                        style = MaterialTheme.typography.labelMedium)
+                }
                 Text(stringResource(R.string.chat_page_compress_context_desc))
 
                 // Additional context input

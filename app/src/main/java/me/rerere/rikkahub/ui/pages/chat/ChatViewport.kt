@@ -60,6 +60,10 @@ internal fun RestoreChatViewport(
             return@LaunchedEffect
         }
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val intentionalDrag = state.isScrollInProgress
+            if (!followJump && message == null && !state.isScrollInProgress) {
+                state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
+            }
             // The footer exists even before the first DB page. Never use it as proof of readiness.
             snapshotFlow {
                 val rows = archive?.itemCount ?: nodes.size
@@ -67,7 +71,6 @@ internal fun RestoreChatViewport(
                 ready && (rows > 0 || nodes.isNotEmpty()) &&
                     state.layoutInfo.totalItemsCount > rows && state.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
-            withFrameNanos { }
             val skipRestore = followJump
             followJump = false
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
@@ -92,7 +95,7 @@ internal fun RestoreChatViewport(
             }
             if (!skipRestore && !state.isScrollInProgress) {
                 val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                state.scrollToItem(index, if (found) offset else 0)
+                if (!intentionalDrag) state.scrollToItem(index, if (found) offset else 0)
             }
             initialized()
             var intentional = found || skipRestore

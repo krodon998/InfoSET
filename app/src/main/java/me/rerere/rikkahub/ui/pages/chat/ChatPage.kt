@@ -234,7 +234,18 @@ fun ChatPage(
         }
     }
 
-    val chatListState = rememberLazyListState()
+    val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
+    val chatListState = remember(id) {
+        androidx.compose.foundation.lazy.LazyListState(
+            firstVisibleItemIndex = if (!jumpRequested && vm.readingPosition.message == null) Int.MAX_VALUE / 2 else 0
+        )
+    }
+    val composerFocus = LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        composerFocus.clearFocus(force = true)
+        keyboard?.hide()
+    }
     val repository: ConversationRepository = koinInject()
     val routes by remember(conversation.assistantId) {
         repository.observeBranchMetadata(conversation.assistantId)
@@ -307,15 +318,13 @@ fun ChatPage(
                         val offset =
                             chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
                         slide.animateTo(1f, tween(180))
-                        val resumeTyping = inputState.composerFocused &&
-                            ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
                             id = next.conversationId.toString(),
                             nodeId = next.nodeId.takeUnless { it == next.conversationId }?.toString(),
                             branchOffset = offset,
                             unifiedTimeline = pagedTimeline,
                         ))
-                        if (switched) branchDrafts.leave(id, inputState, next.conversationId.takeIf { resumeTyping })
+                        if (switched) branchDrafts.leave(id, inputState, null)
                     }
                 } finally {
                     if (!switched) {
@@ -803,24 +812,56 @@ private fun ChatPageContent(
                             onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
                             onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
                             onResumeMessageQueue = vm::resumeMessageQueue,
+                            onDispatchQueued = { item ->
+                                vm.dispatchQueued(item, loadingJob, conversation.currentMessages.lastOrNull()?.takeIf { msg ->
+                                    msg.getTools().any { it.isPending }
+                                }?.id)
+                            },
                             runningBackgroundTasks = backgroundTasks.count {
                                 it.status == BackgroundShellStatus.RUNNING
                             },
                             onShowBackgroundTasks = { showBackgroundTasks = true },
                             loading = loadingJob != null,
+                            awaitingApproval = conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending } == true,
                             settings = setting,
                             assistant = assistant,
                             chatModel = currentChatModel,
                             hazeState = hazeState,
                             completionProviders = completionProviders,
                             toolControls = {
-                                PendingDecisions(conversation, vm::approveSelection)
+                                val late by vm.lateResponses.collectAsStateWithLifecycle()
+                                val stopped = conversation.currentMessages.lastOrNull { it.interruption != null }
+                                var dismissed by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
+                                if (stopped != null && stopped.id != dismissed) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(when {
+                                            late.containsKey(stopped.runtimeTaskId.orEmpty()) ->
+                                                late[stopped.runtimeTaskId.orEmpty()].orEmpty() + " · 已停止后续调用"
+                                            stopped.interruption == "submitted" -> "工具已提交，无法撤回"
+                                            stopped.interruption == "cancel_requested" -> "已请求取消 · 外部结果待核对"
+                                            stopped.interruption == "interrupted_before_dispatch" -> "已中断 · 未发出调用"
+                                            else -> "已中断"
+                                        }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                        TextButton({
+                                            val original = conversation.currentMessages.takeWhile { it.id != stopped.id }
+                                                .lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isContextCheckpoint }
+                                            inputState.setMessageText("继续先前中断的任务，先核对已提交的操作，避免重复执行。" +
+                                                original?.toText().orEmpty())
+                                            dismissed = stopped.id
+                                        }, enabled = inputState.isEmpty()) { Text("恢复草稿") }
+                                        TextButton({ dismissed = stopped.id }) { Text("×") }
+                                    }
+                                }
+                                PendingDecisions(conversation) { tools, duration -> vm.approveSelection(tools, duration, conversation.currentMessages.lastOrNull()?.id) }
                                 JournalWriteControls(assistant.id, conversation.id, assistant.name)
                             },
                             onInterruptSend = {
-                                if (loadingJob != null) {
+                                val pending = conversation.currentMessages.lastOrNull()?.takeIf { msg ->
+                                    msg.getTools().any { it.isPending }
+                                }
+                                if (loadingJob != null || pending != null) {
                                     vm.interruptAndSend(
-                                        loadingJob,
+                                        loadingJob, pending?.id,
                                         inputState.getContents(),
                                         listOfNotNull(inputState.replyReference),
                                     )
@@ -954,6 +995,7 @@ private fun ChatPageContent(
                         }
                     },
                     onRestoreHidden = vm::restoreHiddenMessage,
+                    onBubbleVisibility = vm::setBubbleHidden,
                     onReply = { message, partIndex, segmentIndex ->
                         val speaker = when (message.role) {
                             me.rerere.ai.core.MessageRole.USER -> setting.displaySetting.userNickname.ifBlank { "自己" }
@@ -1015,10 +1057,10 @@ private fun ChatPageContent(
                         )
                     },
                     onToolApproval = { toolCallId, approved, reason ->
-                        vm.handleToolApproval(toolCallId, approved, reason)
+                        vm.handleToolApproval(toolCallId, approved, reason, conversation.currentMessages.lastOrNull()?.id)
                     },
                     onToolAnswer = { toolCallId, answer ->
-                        vm.handleToolAnswer(toolCallId, answer)
+                        vm.handleToolAnswer(toolCallId, answer, conversation.currentMessages.lastOrNull()?.id)
                     },
                     onToggleFavorite = { node ->
                         vm.toggleMessageFavorite(node)
@@ -1379,15 +1421,20 @@ private fun PendingDecisions(chat: Conversation, approve: (List<UIMessagePart.To
     val targets = pending.mapNotNull { part ->
         me.rerere.rikkahub.data.ai.tools.grantTarget(part.toolName, part.inputAsJson())?.let { part to it }
     }
-    var open by remember(chat.id, pending) { mutableStateOf(true) }
-    var selected by remember(chat.id, pending) { mutableStateOf(emptySet<String>()) }
+    var open by remember(chat.id, pending) { mutableStateOf(false) }
+    var selected by remember(chat.id, pending) {
+        mutableStateOf(targets.singleOrNull()?.let { setOf(it.first.toolCallId) }.orEmpty())
+    }
     val chosen = targets.map { it.first }.filter { it.toolCallId in selected }
-    TextButton({ open = true }) { Text("✦  等你确认 · " + pending.size + " 项") }
+    TextButton({ open = true }) { Text("✦  工具请求 · " + pending.size + " 项   ›") }
     if (open) SoftwareAlertDialog(
         onDismissRequest = { open = false },
         title = { Text("工具请求") },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (targets.size > 1) TextButton({
+                    selected = if (selected.size == targets.size) emptySet() else targets.map { it.first.toolCallId }.toSet()
+                }) { Text(if (selected.size == targets.size) "取消全选" else "全选可授权项") }
                 targets.forEach { (part, target) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Checkbox(part.toolCallId in selected, { check ->
@@ -1396,16 +1443,21 @@ private fun PendingDecisions(chat: Conversation, approve: (List<UIMessagePart.To
                         Text(target.tool + " · " + target.action + "\n" + target.scope)
                     }
                 }
+                pending.filter { item -> targets.none { it.first == item } }.forEach {
+                    Text(it.toolName + " · 仅本次确认", style = MaterialTheme.typography.labelMedium)
+                }
                 if (pending.size > targets.size) {
                     Text("还有 " + (pending.size - targets.size) + " 项需要在原消息里单独确认或回答。")
                 }
                 if (targets.isNotEmpty()) {
                     Text("授权仅适用于所选操作和范围，可在记忆设置中撤销。")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach { (label, duration) ->
                         TextButton({
                             open = false
                             approve(chosen, duration)
-                        }, enabled = chosen.isNotEmpty()) { Text(label + " · " + chosen.size + " 项") }
+                        }, enabled = chosen.isNotEmpty()) { Text(label) }
+                    }
                     }
                 }
             }
