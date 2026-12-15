@@ -63,6 +63,12 @@ interface MailboxLetterDAO {
         AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash)""")
     suspend fun hasMonthlyVersion(unlockAt: Long, hash: String): Boolean
 
+    /** Fail closed if a historical locator survived a corrupt restore with different body bytes. */
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters
+        WHERE source = 'monthly_life_letters' AND unlock_at = :unlockAt AND body = :body
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash)""")
+    suspend fun matchesMonthlyBody(unlockAt: Long, hash: String, body: String): Boolean
+
     /** Compatibility entry for callers of MonthlyLifeLettersImporter(dao). The app and
      * GitHub tool use HistoricalImportService for their encrypted rollback receipts. */
     @Transaction

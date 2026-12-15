@@ -2,6 +2,9 @@ package me.rerere.rikkahub.ui.hooks
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.ui.text.TextRange
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import me.rerere.ai.ui.UIMessagePart
@@ -12,6 +15,53 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ChatInputStateTest {
+    @Test
+    fun rapidSendsCoalesceOnlyTheSameUnsavedDraft() = runBlocking {
+        val state = ChatInputState()
+        val pending = mutableListOf<CompletableDeferred<Boolean>>()
+        fun send() = state.submitInput(this) { CompletableDeferred<Boolean>().also { pending.add(it) } }
+        state.setMessageText("first")
+        send()
+        send()
+        state.setMessageText("second")
+        send()
+        assertEquals(2, pending.size)
+        pending[0].complete(true)
+        yield()
+        assertEquals("second", state.textContent.text.toString())
+        pending[1].complete(false)
+        yield()
+        assertEquals("second", state.textContent.text.toString())
+        send()
+        assertEquals(3, pending.size)
+        pending[2].complete(true)
+        yield()
+        assertEquals("", state.textContent.text.toString())
+    }
+
+    @Test
+    fun anOldSendNeverClearsANewReferenceOrAnotherWindowsInput() = runBlocking {
+        val first = ChatInputState()
+        val second = ChatInputState()
+        first.setMessageText("same")
+        second.setMessageText("same")
+        val saving = CompletableDeferred<Boolean>()
+        first.submitInput(this) { saving }
+        first.attachMoment("later")
+        saving.complete(true)
+        yield()
+        assertEquals(listOf("later"), first.momentIds)
+        assertEquals("same", first.textContent.text.toString())
+        assertEquals("same", second.textContent.text.toString())
+        val interrupted = CompletableDeferred<Boolean>()
+        first.submitInput(this) { interrupted }
+        interrupted.cancel()
+        yield()
+        first.submitInput(this) { CompletableDeferred(true) }
+        assertEquals("", first.textContent.text.toString())
+        assertEquals("same", second.textContent.text.toString())
+    }
+
     private fun editing(parts: List<UIMessagePart>) = ChatInputState().apply {
         editingMessage = Uuid.random()
         setContents(parts)

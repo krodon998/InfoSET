@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -254,16 +256,18 @@ class ChatRequestFactory(
             atomicMemoryActive = atoms.isNotEmpty(),
             passiveSurface = passiveSurface,
             archiveRecall = archiveRecall + joinReferences,
-            toolRegistry = chatToolFactory.createTools(
-                settings = settings,
-                assistant = assistant,
-                model = model,
-                conversationId = conversation.id,
-                runtimeTaskId = runtimeTaskId,
-                projectId = projectContext?.projectId,
-                hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
-                workspaceCwd = conversation.workspaceCwd,
-            ),
+            toolRegistry = timedToolStage(ToolTiming.Stage.DISCOVERY) {
+                chatToolFactory.createTools(
+                    settings = settings,
+                    assistant = assistant,
+                    model = model,
+                    conversationId = conversation.id,
+                    runtimeTaskId = runtimeTaskId,
+                    projectId = projectContext?.projectId,
+                    hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
+                    workspaceCwd = conversation.workspaceCwd,
+                )
+            },
             currentSharedState = listOf(configuredSharedState, sharedState)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n"),
@@ -364,6 +368,7 @@ class ChatRequestFactory(
                         turn.continuation.retain(key, messages, projected, params)
                     }
                 } else {
+                    kotlinx.coroutines.currentCoroutineContext()[ToolTiming]?.reusedProjection()
                     val (projected, params) = restored
                     StepRequest(transformProjection(projected, activeTurn, processingStatus), params, toolSelectionApplied = true)
                 }
@@ -604,7 +609,7 @@ class ChatRequestFactory(
             minOf(hardBudget, profile?.contextTokens ?: hardBudget)
         }
         val modelHistory = messages
-            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope() }
+            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults() }
             .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
@@ -1193,24 +1198,26 @@ class ChatRequestFactory(
         val recentRaw = history.recentRaw.configured("recent_raw")
         val currentUserMessage = history.currentUserMessage.configured("current_user_message")
 
-        val compiled = ContextComposer.compile(
-            layers = listOf(
-                coreIdentity,
-                coreBond,
-                userProfile,
-                styleProfile,
-                customPrompts,
-                projectContext,
-                longTermSummary,
-                retrievedEvidence,
-                checkpoint,
-                recentRaw,
-                toolContract,
-                runtimeState,
-                currentUserMessage,
-            ),
-            totalTokenBudget = totalBudget,
-        )
+        val compiled = timedToolStage(ToolTiming.Stage.COMPILE) {
+            ContextComposer.compile(
+                layers = listOf(
+                    coreIdentity,
+                    coreBond,
+                    userProfile,
+                    styleProfile,
+                    customPrompts,
+                    projectContext,
+                    longTermSummary,
+                    retrievedEvidence,
+                    checkpoint,
+                    recentRaw,
+                    toolContract,
+                    runtimeState,
+                    currentUserMessage,
+                ),
+                totalTokenBudget = totalBudget,
+            )
+        }
         val selectedToolNames = compiled.selectedItems
             .filter { it.layer == ContextLayerKind.TOOL_CONTRACT }
             .mapTo(linkedSetOf()) { it.provenance.sourceId }

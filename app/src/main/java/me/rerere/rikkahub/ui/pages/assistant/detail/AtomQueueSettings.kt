@@ -138,20 +138,35 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
                 if (tab == "工具授权与记录") {
-                    val book by produceState(GrantBook(), busy, tab) {
-                        value =
-                            withContext(Dispatchers.IO) { ToolGrants.read(context) }
+                    val ledger = remember(context) { ToolGrants.ledger(context) }
+                    val changes by ledger.revision.collectAsState()
+                    var readFailed by remember(ledger, changes, retry) { mutableStateOf(false) }
+                    val book by produceState<GrantBook?>(null, changes, retry) {
+                        value = try {
+                            withContext(Dispatchers.IO) { ledger.read() }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            readFailed = true
+                            null
+                        }
                     }
-                    val grants = book.keys.filter { it.actor == actor.id.toString() }
-                    if (grants.isEmpty()) Text("这个助手还没有可撤销的工具授权。")
+                    val grants = book?.keys.orEmpty().filter { it.actor == actor.id.toString() }
+                    when {
+                        readFailed -> TextButton(onClick = { retry++ }) { Text("授权记录暂不可用，点此重试") }
+                        book == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        grants.isEmpty() -> Text("这个助手还没有可撤销的工具授权。")
+                    }
                     grants.forEach { grant ->
                         val target = grant.target
                         Text(
-                            "${target.tool} · ${target.action}\n${target.scope} · ${grant.project ?: "无项目"}\n${grant.library}"
+                            "${target.tool} · ${target.action}\n${target.label}\n" +
+                                "项目 · ${grant.project ?: "无项目"}\n记忆库 · ${grant.library}" +
+                                (grant.session?.let { "\n会话 · $it" } ?: "")
                         )
                         TextButton({
                             runAction {
-                                ToolGrants.record(context, grant, "撤销")
+                                ledger.recordAll(listOf(grant to "撤销"))
                                 "已撤销"
                             }
                         }, enabled = !busy) {
@@ -160,7 +175,7 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                     }
                     HorizontalDivider()
                     Text("最近的授权与使用", style = MaterialTheme.typography.titleSmall)
-                    book.audit.filter {
+                    book?.audit.orEmpty().filter {
                         it.startsWith(
                             "${actor.id}|"
                         )

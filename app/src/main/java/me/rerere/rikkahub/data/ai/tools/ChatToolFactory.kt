@@ -554,7 +554,16 @@ class ChatToolFactory internal constructor(
             ).mapTo(linkedSetOf()) { it.name }
         val directTools = authorizedTools.filter { it.name in directNames }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }
-        val directory = toolDirectoryTool(hiddenTools, model)
+        val schemas = DirectorySchemas.session(
+            conversation = conversationId.toString(),
+            actor = assistant.id.toString(),
+            project = projectId,
+            library = assistant.memoryId,
+            workspace = assistant.workspaceId?.toString(),
+            model = model.id.toString(),
+            names = hiddenTools.mapTo(hashSetOf()) { it.name },
+        )
+        val directory = toolDirectoryTool(hiddenTools, model, schemas)
         return ChatToolRegistry(
             tools = listOf(directory) + directTools,
             alwaysAvailable = directNames + directory.name,

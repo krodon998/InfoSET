@@ -54,6 +54,16 @@ interface SourceMigrationDAO {
     )
     suspend fun versions(objectId: String): List<SourceDocumentVersionEntity>
 
+    @Query("SELECT content_sha256 FROM source_document_version WHERE object_id = :objectId AND document_version = :version")
+    suspend fun versionHash(objectId: String, version: Int): String?
+
+    // Compare inside SQLite. Avoid materializing a second large document in a CursorWindow.
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM source_document_version WHERE object_id = :objectId " +
+            "AND document_version = :version AND content_sha256 = :hash COLLATE NOCASE AND bytes = :expected)"
+    )
+    suspend fun matchesSnapshot(objectId: String, version: Int, hash: String, expected: ByteArray): Boolean
+
     @Query("SELECT COUNT(*) FROM source_document_version WHERE object_id = :objectId")
     suspend fun versionCount(objectId: String): Int
 

@@ -2,19 +2,26 @@ package me.rerere.ai.agent
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.Tool
+import me.rerere.ai.core.ToolApprovalRequiredException
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -36,6 +43,28 @@ import org.junit.Test
 import java.io.IOException
 
 class AgentLoopTest {
+    @Test fun directoryTimingCountsFirstResponseDiscoveryAndDispatchSeparately() = runTest {
+        val timing = ToolTiming()
+        val directory = tool("infoset_tool_directory") { args ->
+            if (args.jsonObject["action"]?.jsonPrimitive?.content == "execute") {
+                timedToolStage(ToolTiming.Stage.NETWORK) { ok() }
+            } else ok()
+        }
+        provider.stream {
+            toolCall("lookup", directory.name, """{"action":"search","query":"abc"}""")
+            toolCall("apply", directory.name, """{"action":"execute","tool_name":"abc","arguments":{}}""")
+            finish()
+        }
+        provider.stream { text("done"); finish() }
+        withContext(timing) { runToEnd(request(tools = listOf(directory))) }
+        val stats = timing.snapshot()
+        assertEquals(2, stats.modelAttempts)
+        assertEquals(1, stats.discoveries)
+        assertEquals(1, stats.networkRequests)
+        assertEquals(1, stats.executions)
+        assertEquals(0, stats.approvalBatches)
+    }
+
     private val model = Model(modelId = "test-model")
     private val provider = FakeProvider()
 
@@ -215,12 +244,176 @@ class AgentLoopTest {
         assertTrue(result.getTools().all { it.isExecuted && it.finishedAt != null && !it.isPending })
         assertEquals("ok", result.tool("before").outputText())
         assertEquals("ok", result.tool("after").outputText())
-        assertEquals("""{"status":"cancelled"}""", result.tool("cancel").outputText())
+        assertEquals("""{"status":"cancel_requested"}""", result.tool("cancel").outputText())
         assertEquals(TurnPhase.COMPLETED, control.phase)
         val lifecycle = result.withToolLifecycle(kotlin.uuid.Uuid.random(), control.phase).toolLifecycle!!
         assertEquals(TurnPhase.CANCELLED, lifecycle.calls["cancel"])
         assertEquals(TurnPhase.COMPLETED, lifecycle.calls["after"])
         assertTrue(provider.requests.last().messages.last().getTools().all { it.isExecuted })
+    }
+
+    @Test fun unavailableWriteNeverReturnsToPendingOrBlocksSibling() = runTest {
+        var submitted = 0
+        val tools = listOf(
+            tool("write", needsApproval = true) {
+                submitted++
+                throw ToolUnavailableException("mcp:a:write", "private diagnostic", autoRetryAllowed = true)
+            },
+            tool("read"),
+        )
+        val previous = assistant(
+            UIMessagePart.Tool("a", "write", "{}", approvalState = ToolApprovalState.Approved),
+            UIMessagePart.Tool("b", "read", "{}"),
+        )
+        provider.stream { text("check receipt"); finish() }
+        val events = runToEnd(request(listOf(previous), tools).copy(runtimeTaskId = "one"))
+        assertEquals(1, submitted)
+        assertTrue(events.filterIsInstance<AgentEvent.MessageUpdated>().all { it.message.activeApprovalTools().isEmpty() })
+        val final = events.finished()
+        assertEquals(AgentFinishReason.Completed, final.reason)
+        assertEquals("ok", final.message.tool("b").outputText())
+        assertTrue(final.message.tool("a").outputText().contains("verify_before_retry"))
+        assertFalse(provider.requests.toString().contains("private diagnostic"))
+    }
+
+    @Test fun isolatedRetryableReadMayWaitForRuntimeWithoutApproval() = runTest {
+        val tool = tool("read") { throw ToolUnavailableException("mcp:a:read", "offline") }
+            .copy(safeToRetryAfterUnavailable = true)
+        val previous = assistant(UIMessagePart.Tool("one", "read", "{}"))
+        val events = mutableListOf<AgentEvent>()
+        val outcome = runCatching {
+            runAgent(request(listOf(previous), listOf(tool)).copy(runtimeTaskId = "one"), hooks).toList(events)
+        }
+        assertTrue((outcome.exceptionOrNull() as? ToolUnavailableException)?.autoRetryAllowed == true)
+        val retry = events.filterIsInstance<AgentEvent.MessageUpdated>().last().message.tool("one")
+        assertNull(retry.startedAt)
+        assertNull(retry.finishedAt)
+        assertFalse(retry.isExecuted)
+        assertEquals(ToolApprovalState.Auto, retry.approvalState)
+        assertTrue(events.filterIsInstance<AgentEvent.MessageUpdated>().all { it.message.activeApprovalTools().isEmpty() })
+        assertTrue(provider.requests.isEmpty())
+    }
+
+    @Test fun grantRemovedDuringSiblingStopsOnlyUnapprovedTarget() = runTest {
+        var revoked = false
+        val decisions = mutableListOf<Boolean>()
+        val tools = listOf(
+            tool("first") { revoked = true; ok() },
+            tool("guarded") { decisions += currentCoroutineContext()[ExecutionApproval]!!.approved; ok() }
+                .copy(needsApproval = { revoked }),
+            tool("last") { decisions += currentCoroutineContext()[ExecutionApproval]!!.approved; ok() },
+        )
+        provider.stream { tools.forEach { toolCall(it.name, it.name) }; finish() }
+        val pending = runToEnd(request(tools = tools)).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("guarded")), pending.reason)
+        assertNull(pending.message.tool("guarded").startedAt)
+        assertTrue(decisions.isEmpty())
+        provider.stream { text("done"); finish() }
+        val approved = pending.message.withApproval("guarded", ToolApprovalState.Approved)
+        val final = runToEnd(request(listOf(approved), tools)).finished()
+        assertEquals(listOf(true, false), decisions)
+        assertEquals(AgentFinishReason.Completed, final.reason)
+        assertEquals(pending.message.id, final.message.id)
+    }
+
+    @Test fun dispatchGuardCanRequestOneVisibleDecisionWithoutRepromptLoop() = runTest {
+        val tools = listOf(tool("write") { throw ToolApprovalRequiredException() })
+        provider.stream { toolCall("call-1", "write"); finish() }
+        val first = runToEnd(request(tools = tools)).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("call-1")), first.reason)
+        assertNull(first.message.tool("call-1").startedAt)
+        assertEquals(listOf("call-1"), first.message.activeApprovalTools().map { it.toolCallId })
+        provider.stream { text("denied"); finish() }
+        val approved = first.message.withApproval("call-1", ToolApprovalState.Approved)
+        val final = runToEnd(request(listOf(approved), tools)).finished()
+        assertEquals(AgentFinishReason.Completed, final.reason)
+        assertTrue(final.message.tool("call-1").outputText().contains("permission_denied"))
+    }
+
+    @Test fun policyFailureAndOversizeExceptionsAreCompactAndNeverAuthorize() = runTest {
+        val marker = "Bearer private"
+        var called = false
+        val tools = listOf(
+            tool("badPolicy") { called = true; ok() }.copy(needsApproval = { error(marker) }),
+            tool("noisy") { error(marker + "x".repeat(100_000)) },
+            tool("last"),
+        )
+        provider.stream { tools.forEach { toolCall(it.name, it.name) }; finish() }
+        provider.stream { text("done"); finish() }
+        val final = runToEnd(request(tools = tools)).finished()
+        assertFalse(called)
+        assertEquals("ok", final.message.tool("last").outputText())
+        assertTrue(final.message.tool("badPolicy").outputText().contains("approval_check_failed"))
+        assertTrue(final.message.tool("noisy").outputText().length < 200)
+        assertFalse(provider.requests.toString().contains(marker))
+    }
+
+    @Test fun cancellingOneOfTwoConcurrentTurnsCannotTouchTheSameCallIdInTheOther() = runTest {
+        val started = List(2) { CompletableDeferred<Unit>() }
+        val resume = CompletableDeferred<Unit>()
+        val owners = List(2) { TurnControl("turn-$it") }
+        val events = List(2) { mutableListOf<AgentEvent>() }
+        val jobs = List(2) { index ->
+            val provider = FakeProvider()
+            val tool = tool("same-name") {
+                started[index].complete(Unit)
+                resume.await()
+                listOf(UIMessagePart.Text("owner-$index"))
+            }
+            val pending = assistant(UIMessagePart.Tool("same-id", tool.name, "{}"))
+            provider.stream { text("done"); finish() }
+            val input = request(listOf(pending), listOf(tool)).copy(provider = provider, control = owners[index])
+            launch { runAgent(input, RecordingHooks(model)).toList(events[index]) }
+        }
+        started.forEach { it.await() }
+        assertEquals("cancel_requested", owners[0].interrupt())
+        jobs[0].cancelAndJoin()
+        resume.complete(Unit)
+        jobs[1].join()
+        assertEquals(TurnPhase.INTERRUPTED, owners[0].phase)
+        assertFalse(events[0].toString().contains("owner-"))
+        assertEquals(TurnPhase.COMPLETED, owners[1].phase)
+        assertEquals("owner-1", events[1].finished().message.tool("same-id").outputText())
+        events.flatten().filterIsInstance<AgentEvent.MessageUpdated>().forEach {
+            assertTrue(it.message.activeApprovalTools().isEmpty())
+        }
+    }
+
+    @Test fun malformedDirectoryReceiptsCannotReachTheProviderThroughACompletedTool() = runTest {
+        val invalid = UIMessagePart.Tool(
+            "bad", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"read","arguments":null}""",
+            output = listOf(UIMessagePart.Text("bad-receipt")),
+        )
+        provider.stream { text("done"); finish() }
+        runToEnd(request(listOf(assistant(UIMessagePart.Text("saved"), invalid))))
+        val sent = provider.requests.single().messages.last()
+        assertEquals(listOf("saved"), sent.texts())
+        assertTrue(sent.getTools().isEmpty())
+        assertFalse(sent.toString().contains("bad-receipt"))
+    }
+
+    @Test fun guardedDirectoryKeepsOnlyValidSchemaVersionUntilDispatch() = runTest {
+        val dispatched = mutableListOf<String>()
+        val directory = tool("infoset_tool_directory") { raw ->
+            dispatched += raw.jsonObject.getValue("schema_version").jsonPrimitive.content
+            ok()
+        }
+        val hash = "0123456789abcdef".repeat(2)
+        val marker = "untrusted-opaque-payload"
+        provider.stream {
+            for (version in listOf(hash, marker)) {
+                toolCall(if (version == hash) "valid" else "invalid", directory.name,
+                    """{"action":"execute","tool_name":"infoset_vault_read","arguments":{},"schema_version":"$version"}""")
+            }
+            finish()
+        }
+        provider.stream { text("done"); finish() }
+        val events = runToEnd(request(tools = listOf(directory)))
+        assertEquals(listOf(hash), dispatched)
+        assertFalse(provider.requests.toString().contains(marker))
+        assertFalse(events.toString().contains(marker))
+        assertFalse(events.finished().message.tool("valid").input.contains(hash))
     }
 
     @Test fun interruptedDirectoryInputNeverDispatches() = runTest {

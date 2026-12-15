@@ -37,6 +37,10 @@ class TurnControlTest {
             """{"committed":"true","ok":true}""" to "工具报告成功",
             """{"ok":false}""" to "工具报告失败",
             """{"error":"payload"}""" to "工具报告失败",
+            """{"status":"cancel_requested","ok":true}""" to "结果已返回，请核对",
+            """{"status":"CANCELLED","ok":true}""" to "结果已返回，请核对",
+            """{"status":"failed","ok":true}""" to "工具报告失败",
+            """{"outcome":"unknown","error":"tool_unavailable"}""" to "结果已返回，请核对",
             "payload" to "结果已返回，请核对",
         )) {
             val audit = mutableListOf<Pair<String, String>>()

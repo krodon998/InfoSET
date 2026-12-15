@@ -57,11 +57,16 @@ class MonthlyLetterTransactionTest {
         assertEquals(0, service.countExistingMonthly(original))
         val first = service.apply(actor, emptyList(), original, monthlyPin = pin)
         assertEquals(12, first.inserted)
+        assertEquals(12, first.monthlyReceipt?.verified)
+        assertEquals(true, first.monthlyReceipt?.rollbackAvailable)
+        assertEquals(service.verifyMonthly(actor, first.operationId), first.monthlyReceipt)
         assertEquals(0, first.duplicates)
         assertEquals(12, service.countExistingMonthly(batch(root = "renamed/")))
         val repeated = service.apply(actor, emptyList(), batch(), monthlyPin = pin)
         assertEquals(0, repeated.inserted)
         assertEquals(12, repeated.duplicates)
+        assertEquals(12, repeated.monthlyReceipt?.verified)
+        assertEquals(false, repeated.monthlyReceipt?.rollbackAvailable)
         assertFalse(service.verifyMonthly(actor, repeated.operationId).rollbackAvailable)
         val changed = batch(changed = true)
         assertEquals(11, service.countExistingMonthly(changed))
@@ -104,6 +109,34 @@ class MonthlyLetterTransactionTest {
         assertEquals(1, imported.duplicates)
         assertEquals(11, service.rollback(actor, imported.operationId))
         assertEquals(listOf(prior.id), dao.getUnopenedReceived().map { it.id })
+    }
+
+    @Test
+    fun failedReadBackRollsBackAllTwelveAndTheAuditRecord() = runBlocking {
+        // Synthetic fault after Room reports successful inserts. No open() and no source mutation.
+        val sqlite = db.openHelper.writableDatabase
+        sqlite.execSQL(
+            """CREATE TRIGGER damage_import AFTER INSERT ON mailbox_letters
+                WHEN NEW.source = 'monthly_life_letters'
+                BEGIN UPDATE mailbox_letters SET body = 'corrupted' WHERE id = NEW.id; END"""
+        )
+        val incoming = batch()
+        assertTrue(runCatching { service.apply(actor, emptyList(), incoming, monthlyPin = pin) }.isFailure)
+        assertTrue(db.mailboxLetterDao().getUnopenedReceived().isEmpty())
+        sqlite.query("SELECT count(*) FROM actor_audit_event WHERE actor_id = '$actor'").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(0, it.getInt(0))
+        }
+    }
+
+    @Test
+    fun mismatchedExistingBlobAtEndAbortsBatchAndPreservesOriginal() = runBlocking {
+        val incoming = batch()
+        val corrupt = incoming.last().copy(id = "legacy", body = "unrelated bytes")
+        db.mailboxLetterDao().insert(corrupt)
+        assertTrue(runCatching { service.countExistingMonthly(incoming) }.isFailure)
+        assertTrue(runCatching { service.apply(actor, emptyList(), incoming, monthlyPin = pin) }.isFailure)
+        assertEquals(listOf(corrupt.id), db.mailboxLetterDao().getUnopenedReceived().map { it.id })
     }
 
     @Test

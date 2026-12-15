@@ -117,7 +117,6 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
-import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.blocksCompression
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.branchSwitches
@@ -411,7 +410,7 @@ fun ChatPage(
     val toaster = LocalToaster.current
     var requestConsumed by rememberSaveable(requestToken) { mutableStateOf(false) }
     val fromRequest = requestToken != null
-    if (fromRequest && !requestConsumed) {
+    if (fromRequest && !requestConsumed && locating == null) {
         LaunchedEffect(requestToken, sessionReady, conversation) {
             if (!sessionReady) {
                 vm.fullConversation()
@@ -421,13 +420,14 @@ fun ChatPage(
             val target = if (nodeId != null && messageId != null && partId != null) {
                 RequestTarget(id, nodeId, messageId, partId)
             } else null
-            requestConsumed = true
             vm.chatListInitialized = true
             val call = pendingReplies(conversation, activeOnly = true).firstOrNull { it.id == messageId }
                 ?.calls?.firstOrNull { it.target == target }
             if (call != null) {
                 locating = RequestFocus(call.target, call.name)
             } else {
+                requestConsumed = true
+                vm.reconcileOnResume()
                 toaster.show("请求已处理或原消息已移除。")
                 chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
             }
@@ -446,6 +446,7 @@ fun ChatPage(
             },
             loadPage = { archiveInitialKey = it },
             finished = { status ->
+                requestConsumed = true
                 locating = null
                 if (status != null) toaster.show(status)
             },
@@ -630,7 +631,9 @@ fun ChatPage(
                 onOpenReplyReference = { pendingReply = it },
                 onLocateRequest = { request ->
                     val target = request.target
-                    if (target.conversation != id || hideCurrentFromTimeline) {
+                    if (target.conversation != id || hideCurrentFromTimeline ||
+                        (archive != null && pendingIndex(conversation, target, archive.itemSnapshotList.items) == null)
+                    ) {
                         navController.openChatSurface(Screen.Chat(
                             id = target.conversation.toString(), nodeId = target.node.toString(),
                             messageId = target.message.toString(), partId = target.part.toString(),
@@ -871,24 +874,15 @@ private fun ChatPageContent(
             val parts = inputState.getContents()
             return if (queued || inputState.isEditing()) parts else arrivals?.tag(parts) ?: parts
         }
-        var savingInput by remember(inputState) { mutableStateOf(false) }
+        // The input barrier and the visible cards are the very same projection. An old
+        // imported row or a cancelled tool cannot leave a send mode with no decision.
+        val approval = remember(conversation.id, conversation.messageNodes.lastOrNull()) {
+            pendingReplies(conversation, activeOnly = true).singleOrNull()
+        }
+        // The journal may finish after a branch switch. Release only that branch's exact draft.
+        val outboxScope: me.rerere.rikkahub.AppScope = koinInject()
         fun submitInput(send: () -> kotlinx.coroutines.Deferred<Boolean>) {
-            if (savingInput) return
-            val before = inputState.getContents()
-            val refs = inputState.outgoingAnnotations()
-            val receipt = send()
-            savingInput = true
-            scope.launch {
-                try {
-                    if (receipt.await() && !inputState.isEditing() &&
-                        inputState.getContents() == before && inputState.outgoingAnnotations() == refs
-                    ) {
-                        inputState.clearInput()
-                    }
-                } finally {
-                    savingInput = false
-                }
-            }
+            inputState.submitInput(outboxScope, send)
         }
         // Keep the list and wallpaper full height. Only interactive input clears the
         // floating rail. Scaffold includes that clearance in the last message's padding.
@@ -960,14 +954,14 @@ private fun ChatPageContent(
                                 onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
                                 onResumeMessageQueue = vm::resumeMessageQueue,
                                 onDispatchQueued = { item ->
-                                    vm.dispatchQueued(item, loadingJob, conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { conversation.isAwaitingToolApproval }?.id)
+                                    vm.dispatchQueued(item, loadingJob, approval?.id)
                                 },
                                 runningBackgroundTasks = backgroundTasks.count {
                                     it.status == BackgroundShellStatus.RUNNING
                                 },
                                 onShowBackgroundTasks = { showBackgroundTasks = true },
                                 loading = loadingJob != null,
-                                awaitingApproval = conversation.isAwaitingToolApproval,
+                                awaitingApproval = approval != null,
                                 settings = setting,
                                 assistant = assistant,
                                 chatModel = currentChatModel,
@@ -975,7 +969,7 @@ private fun ChatPageContent(
                                 completionProviders = completionProviders,
                                 toolControls = {
                                     val late by vm.lateResponses.collectAsStateWithLifecycle()
-                                    val stopped = conversation.currentMessages.lastOrNull { it.interruption != null }
+                                    val stopped = conversation.messageNodes.lastOrNull { it.currentMessage.interruption != null }?.currentMessage
                                     var dismissed by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
                                     if (stopped != null && stopped.id != dismissed) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -997,7 +991,7 @@ private fun ChatPageContent(
                                             TextButton({ dismissed = stopped.id }) { Text("×") }
                                         }
                                     }
-                                    PendingDecisions(conversation, vm) { target ->
+                                    if (approval != null) PendingDecisions(approval, vm) { target ->
                                         leaveComposer()
                                         onLocateRequest(target)
                                     }
@@ -1008,11 +1002,10 @@ private fun ChatPageContent(
                                         toaster.show("请先选择模型", type = ToastType.Error)
                                         return@ChatInput
                                     }
-                                    val pending = conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { conversation.isAwaitingToolApproval }
                                     submitInput {
-                                        if (loadingJob != null || pending != null) {
+                                        if (loadingJob != null || approval != null) {
                                             vm.interruptAndSend(
-                                                loadingJob, pending?.id,
+                                                loadingJob, approval?.id,
                                                 outgoing(),
                                                 inputState.outgoingAnnotations(),
                                             )
@@ -1038,8 +1031,7 @@ private fun ChatPageContent(
                                             toaster.show("请先选择模型", type = ToastType.Error)
                                             return@ChatInput
                                         }
-                                        val queued = loadingJob != null ||
-                                            conversation.isAwaitingToolApproval
+                                        val queued = loadingJob != null || approval != null
                                         submitInput {
                                             vm.handleMessageSend(
                                                 content = outgoing(queued = queued),

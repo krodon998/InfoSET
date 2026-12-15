@@ -23,8 +23,12 @@ internal enum class ToolReceipt(val label: String) {
             if (text == null || !text.trimStart().startsWith('{')) return UNKNOWN
             val response = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
                 ?: return UNKNOWN
+            val status = (response["status"] as? JsonPrimitive)?.content?.trim()?.lowercase()
             return when {
                 response["committed"] == JsonPrimitive(true) -> COMMITTED
+                status in setOf("cancel_requested", "cancelled", "canceled", "interrupted", "interrupted_before_dispatch") ||
+                    response["outcome"] == JsonPrimitive("unknown") -> UNKNOWN
+                status in setOf("failed", "failure", "error", "denied", "timeout") -> FAILED
                 response["ok"] == JsonPrimitive(false) -> FAILED
                 response["error"]?.let { it != JsonNull && it != JsonPrimitive(false) } == true -> FAILED
                 response["ok"] == JsonPrimitive(true) -> SUCCEEDED
@@ -71,7 +75,8 @@ class TurnControl(val turnId: String, private val onLate: (String, String) -> Un
 
     fun interrupt(): String? {
         val receipt = synchronized(this) {
-            if (phase == TurnPhase.COMPLETED || phase == TurnPhase.INTERRUPTED) return interruption
+            if (phase == TurnPhase.COMPLETED || phase == TurnPhase.INTERRUPTED || phase == TurnPhase.CANCELLED)
+                return interruption
             interruption = when (phase) {
                 TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL -> "interrupted_before_dispatch"
                 TurnPhase.TOOL_IN_FLIGHT -> "cancel_requested"

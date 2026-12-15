@@ -57,6 +57,7 @@ internal data class HistoricalImportResult(
     val sourceRelocated: Int = 0,
     val commentsInserted: Int = 0,
     val commentsExisting: Int = 0,
+    val monthlyReceipt: MonthlyReceipt? = null,
 )
 
 internal data class MailboxDraftPersistenceResult(
@@ -349,8 +350,15 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         }.also { require(it.distinct().size == 12) { "生活信存在重复版本。" } }
     }
 
+    private suspend fun alreadyImportedMonthly(row: MailboxLetterEntity, hash: String): Boolean {
+        val dao = db.mailboxLetterDao()
+        if (!dao.hasMonthlyVersion(row.unlockAt, hash)) return false
+        check(dao.matchesMonthlyBody(row.unlockAt, hash, row.body)) { "生活信版本与原始字节不一致。" }
+        return true
+    }
+
     suspend fun countExistingMonthly(letters: List<MailboxLetterEntity>): Int = db.withTransaction {
-        monthlyVersions(letters).count { db.mailboxLetterDao().hasMonthlyVersion(it.unlockAt, it.hash) }
+        monthlyVersions(letters).zip(letters).count { (version, row) -> alreadyImportedMonthly(row, version.hash) }
     }
 
     /** Check recorded versions, including pre-existing rows. Neither verification nor rollback
@@ -360,16 +368,20 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         require(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
+        val rolledBack = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        monthlyReceipt(snapshot, rolledBack)
+    }
+
+    private suspend fun monthlyReceipt(snapshot: HistoricalAdditions, rolledBack: Boolean): MonthlyReceipt {
         val pin = requireNotNull(snapshot.monthlyPin) { "请使用生活信导入批次。" }
         val versions = snapshot.monthlyVersions
-        val rolledBack = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
         val dao = db.mailboxLetterDao()
         val verified = versions.count { dao.hasMonthlyVersion(it.unlockAt, it.hash) }
         val reversible = !rolledBack && snapshot.letters.isNotEmpty() && snapshot.letters.all { row ->
             !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, row.id) &&
                 dao.canRollbackMonthly(row.id, row.unlockAt, row.writtenAt, row.sourceRef, row.title, row.summary, row.body)
         }
-        MonthlyReceipt(
+        return MonthlyReceipt(
             pin, versions.size, snapshot.letters.size, versions.size - snapshot.letters.size, verified,
             versions.map { it.unlockAt }, rolledBack, reversible,
         )
@@ -424,7 +436,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 require(letter.openedAt == null && letter.source != "user_sent")
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
                 val exists = if (letter.source == "monthly_life_letters" && hash != null) {
-                    db.mailboxLetterDao().hasMonthlyVersion(letter.unlockAt, hash)
+                    alreadyImportedMonthly(letter, hash)
                 } else {
                     db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, hash)
                 }
@@ -450,13 +462,29 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 postSourceUpdatesBefore = sourceUpdatesBefore,
                 postSourceUpdatesAfter = sourceUpdatesAfter,
             )
-            snapshots.write(operation, snapshot)
-            check(snapshots.read(operation) == snapshot)
             val count = newPosts.size + newLetters.size
             val duplicates = posts.size + letters.size - count
             record(operation.toString(), actor, "historical_import", null,
                 "inserted=$count existing=$duplicates commentsInserted=${additions.size} commentsExisting=${comments.size - additions.size} commentsFailed=0 sourceRelocated=" + sourceUpdatesAfter.size)
-            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size, additions.size, comments.size - additions.size)
+            // Verify the complete batch while a failed read-back can still abort every insert.
+            // The same actor-scoped receipt remains usable for explicit verification or undo.
+            val receipt = monthlyPin?.let {
+                check(db.daddyHomeDao().historicalReceipt(operation.toString(), actor)?.action == "historical_import")
+                monthlyReceipt(snapshot, rolledBack = false).also {
+                    check(it.verified == versions.size && (count == 0 || it.rollbackAvailable))
+                }
+            }
+            // Never leave a snapshot for a rejected batch. The rollback data must also round-trip
+            // before the mailbox and its audit row can commit.
+            try {
+                snapshots.write(operation, snapshot)
+                check(snapshots.read(operation) == snapshot)
+            } catch (failure: Exception) {
+                runCatching { snapshots.discard(operation) }
+                throw failure
+            }
+            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size,
+                additions.size, comments.size - additions.size, receipt)
         }
     }
 

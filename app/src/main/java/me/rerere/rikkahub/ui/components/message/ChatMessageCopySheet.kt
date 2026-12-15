@@ -297,6 +297,23 @@ internal fun ChatMessageCopySheet(
                 details.contextSegmentId?.let { MessageDetailRow("Context segment", it) }
                 if (details.stepCount > 1) MessageDetailRow("模型请求次数", details.stepCount.toString())
                 details.durationMillis?.let { MessageDetailRow("模型生成耗时", "%.3fs".format(Locale.US, it / 1000.0)) }
+                message.turnTiming?.let { timing ->
+                    Text("本轮耗时", style = MaterialTheme.typography.titleMedium)
+                    fun time(us: Long, count: Int) =
+                        "%.2f ms · %d 次".format(Locale.US, us / 1000.0, count)
+                    MessageDetailRow("等待首个响应", time(timing.modelWaitUs, timing.modelAttempts))
+                    MessageDetailRow("上下文编译", time(timing.compileUs, timing.compilations))
+                    if (timing.projectionReuses > 0) MessageDetailRow("复用已编译上下文", "${timing.projectionReuses} 次")
+                    MessageDetailRow("工具注册与发现", time(timing.discoveryUs, timing.discoveries))
+                    if (timing.approvalBatches > 0 || timing.awaitingSinceMs != null) {
+                        val waiting = if (timing.awaitingSinceMs == null) "" else " · 仍在等待"
+                        MessageDetailRow("审批等待", "${timing.approvalMs} ms$waiting")
+                    }
+                    MessageDetailRow("工具执行", time(timing.executeUs, timing.executions))
+                    if (timing.networkRequests > 0) {
+                        MessageDetailRow("其中 GitHub / MCP 请求累计", time(timing.networkUs, timing.networkRequests))
+                    }
+                }
                 details.lastUsage?.let { usage ->
                     MessageDetailRow("本次输入", usage.promptTokens.toString())
                     MessageDetailRow("本次输出", usage.completionTokens.toString())

@@ -37,25 +37,17 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
-import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.message.ChatMessageToolStep
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
 
 @Composable
-internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFocus) -> Unit) {
-    val replies = remember(chat.id, chat.messageNodes) { pendingReplies(chat) }
-    if (replies.isEmpty()) return
-    var open by remember(chat.id) { mutableStateOf(false) }
+internal fun PendingDecisions(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
+    if (!reply.current || reply.calls.isEmpty()) return
+    var open by remember(reply.id) { mutableStateOf(false) }
     BackHandler(enabled = open) { open = false }
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
-    val count = replies.filter { it.current }.sumOf { it.calls.size }
-    val heading =
-        when {
-            count > 0 -> "等你确认 · ${count} 项"
-            replies.first().latest -> "已失效的请求"
-            else -> "较早的请求"
-        }
+    val heading = "等你确认 · ${reply.calls.size} 项"
     val onLocate: (RequestFocus) -> Unit = {
         open = false
         locate(it)
@@ -81,10 +73,10 @@ internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFo
                 Text(
                     heading,
                     style = type.labelLarge,
-                    color = if (count > 0) colors.primary else colors.onSurfaceVariant,
+                    color = colors.primary,
                 )
                 Text(
-                    replies.first().calls.first().name,
+                    reply.calls.first().name,
                     Modifier.weight(1f),
                     style = type.bodySmall,
                     maxLines = 1,
@@ -104,35 +96,9 @@ internal fun PendingDecisions(chat: Conversation, vm: ChatVM, locate: (RequestFo
                         .padding(horizontal = 14.dp)
                         .padding(bottom = 6.dp)
                 ) {
-                    replies.forEach { reply ->
-                        key(reply.id) {
-                            HorizontalDivider(color = colors.outlineVariant)
-                            if (reply.current) {
-                                ActiveRequests(reply, vm, onLocate)
-                            } else {
-                                Text(
-                                    if (reply.latest) "已失效的请求" else "较早的请求",
-                                    modifier = Modifier.padding(top = 10.dp),
-                                    style = type.labelMedium,
-                                    color = colors.onSurfaceVariant,
-                                )
-                                reply.calls.forEach { RequestLabel(it, onLocate) }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "保留原回复和已完成的结果。",
-                                        Modifier.weight(1f),
-                                        style = type.bodySmall,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                    TextButton(
-                                        onClick = { vm.dismissPastApproval(reply.id) },
-                                        modifier = Modifier.testTag("chat.endPastRequests"),
-                                    ) {
-                                        Text("结束这 ${reply.calls.size} 项")
-                                    }
-                                }
-                            }
-                        }
+                    key(reply.id) {
+                        HorizontalDivider(color = colors.outlineVariant)
+                        ActiveRequests(reply, vm, onLocate)
                     }
                 }
         }
@@ -152,7 +118,7 @@ private fun RequestLabel(call: PendingCall, locate: (RequestFocus) -> Unit) {
     }
     call.scope?.let {
         Text(
-            "${it.tool} · ${it.action}\n${it.scope}",
+            "${it.tool} · ${it.action}\n${it.label}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

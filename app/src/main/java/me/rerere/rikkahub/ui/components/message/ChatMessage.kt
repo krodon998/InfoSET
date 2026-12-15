@@ -188,7 +188,8 @@ fun ChatMessage(
 ) {
     val source = node.currentMessage
     val selectedFocus = LocalRequestFocus.current?.takeIf {
-        it.target.node == node.id && it.target.message == source.id
+        it.target.node == node.id && it.target.message == source.id &&
+            (node.sourceConversationId == null || it.target.conversation == node.sourceConversationId)
     }
     val message = source
         .forOrdinaryChat(keepPendingApproval = true)

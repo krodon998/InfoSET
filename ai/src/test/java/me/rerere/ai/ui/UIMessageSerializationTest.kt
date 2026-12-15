@@ -13,6 +13,17 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class UIMessageSerializationTest {
+    @Test
+    fun timingIsOptionalAndResumesWithoutAddingAnApprovalMessage() {
+        val sample = UIMessage.assistant("text")
+        val legacy = Json.encodeToString(sample)
+        assertFalse("turnTiming" in legacy)
+        assertNull(Json.decodeFromString<UIMessage>(legacy).turnTiming)
+        val measured = sample.copy(turnTiming = TurnTiming(compileUs = 250, awaitingSinceMs = 6000))
+        assertEquals(measured, Json.decodeFromString<UIMessage>(Json.encodeToString(measured)))
+        assertEquals(sample.parts, measured.parts)
+    }
+
 
     @Test
     fun `derived views never change stored assistant text part identities or message count`() {

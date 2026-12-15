@@ -118,6 +118,20 @@ class ConversationInbox {
         } else items + item)
     }
 
+    /** An explicit new send may pass drafts held by a failed turn or process recovery.
+     * It never releases those drafts and never interrupts an active generation. */
+    @Synchronized
+    internal fun submit(item: QueuedMessage) {
+        if (state.value.paused && state.value.messages.isEmpty()) resume()
+        if (state.value.paused) {
+            enqueue(item)
+            promote(item.id)
+            resume()
+        } else {
+            enqueue(if (manual.isNotEmpty()) item.copy(immediate = true) else item)
+        }
+    }
+
     @Synchronized
     fun promote(id: Uuid): Boolean {
         val current = state.value

@@ -270,6 +270,7 @@ internal fun UIMessage.forGeneration(
     approvedMessage: Uuid?,
     resumedTask: String?,
     conversationId: Uuid? = null,
+    retryableTool: String? = null,
 ): UIMessage? {
     val tools = getTools()
     val open = tools.filterNot { it.isExecuted }
@@ -293,10 +294,15 @@ internal fun UIMessage.forGeneration(
                     setOf(TurnPhase.APPLYING_RESULT, TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL))
         }
     } else emptyList()
-    val resume = eligible.none { it.isPending } && eligible.any { it.canResumeExecution }
+    // The runtime can wake one explicitly retryable read. Keep Auto so the agent still
+    // checks the live permission and the target policy before actually dispatching it.
+    val safeRead = recovering && open.size == 1 && eligible.singleOrNull()?.let {
+        it.toolName == retryableTool && it.approvalState == me.rerere.ai.ui.ToolApprovalState.Auto
+    } == true
+    val resume = safeRead || (eligible.none { it.isPending } && eligible.any { it.canResumeExecution })
     val safe = parts.filterNot { part ->
         part is UIMessagePart.Tool && !part.isExecuted &&
-            (!resume || part !in eligible || (!explicit && !part.canResumeExecution))
+            (!resume || part !in eligible || (!explicit && !safeRead && !part.canResumeExecution))
     }
     return when {
         safe.isEmpty() -> null

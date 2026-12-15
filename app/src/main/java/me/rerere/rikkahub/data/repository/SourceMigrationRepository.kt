@@ -219,8 +219,11 @@ internal class SourceMigrationStore(
                     "Resolve source identity conflict before import"
                 }
                 if (prior.documentVersion > 0) {
-                    val latest = requireNotNull(dao.getVersion(input.objectId, prior.documentVersion))
-                    if (latest.contentSha256.equals(hash, ignoreCase = true)) {
+                    val latestHash = requireNotNull(dao.versionHash(input.objectId, prior.documentVersion))
+                    if (latestHash.equals(hash, ignoreCase = true)) {
+                        check(dao.matchesSnapshot(input.objectId, prior.documentVersion, hash, input.bytes)) {
+                            "Stored document differs from its fingerprint"
+                        }
                         val moved = prior.currentPath != input.sourcePath
                         dao.upsertObject(
                             prior.copy(
@@ -315,6 +318,9 @@ internal class SourceMigrationStore(
                     createdAt = now,
                 )
             )
+            check(dao.matchesSnapshot(input.objectId, version, hash, input.bytes)) {
+                "Snapshot verification failed"
+            }
             SourceImportResult(
                 operationId = operationId,
                 objectId = input.objectId,

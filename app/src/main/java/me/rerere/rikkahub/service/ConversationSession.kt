@@ -255,6 +255,8 @@ class ConversationSession(
         activeRequestModel.value = null
         replyMessageId.value = null
         generationStartedAt.value = null
+        approvalContext = null
+        turnControl = null
     }
 
     // 失败和取消也必须保存已收到的内容，且保存完成前不能释放生成任务。
@@ -318,7 +320,10 @@ class ConversationSession(
 
     val isInUse: Boolean
         get() = refCount.get() > 0 || _generationJob.value != null ||
-            inbox.state.value.items.isNotEmpty()
+            inbox.state.value.items.isNotEmpty() ||
+            // A real approval may outlive the screen (e.g. return from Android permissions).
+            // Evicting the session here discards the already compiled prompt and tool registry.
+            (approvalContext != null && state.value.isAwaitingToolApproval)
 
     // 空闲检查任务
     private var idleCheckJob: Job? = null

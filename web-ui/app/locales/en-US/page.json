@@ -16,6 +16,8 @@
       "tool_with_name": "[Tool] {{name}}"
     },
     "errors": {
+      "expired_approval": "This tool request has expired. Refreshing the conversation.",
+      "approval_failed": "Could not submit the decision. Check your connection and try again.",
       "load_detail_failed": "Failed to load conversation details"
     },
     "empty_state": {

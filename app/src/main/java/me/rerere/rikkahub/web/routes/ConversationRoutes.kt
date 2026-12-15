@@ -28,6 +28,8 @@ import me.rerere.rikkahub.web.dto.ConversationNodeUpdateEvent
 import me.rerere.rikkahub.web.dto.ConversationSnapshotEvent
 import me.rerere.rikkahub.web.dto.EditMessageRequest
 import me.rerere.rikkahub.web.dto.ErrorEvent
+import me.rerere.rikkahub.web.dto.ErrorResponse
+import me.rerere.rikkahub.web.dto.webApprovalMessage
 import me.rerere.rikkahub.web.dto.ForkConversationRequest
 import me.rerere.rikkahub.web.dto.ForkConversationResponse
 import me.rerere.rikkahub.web.dto.MoveConversationRequest
@@ -376,8 +378,17 @@ fun Route.conversationRoutes(
         post("/{id}/tool-approval") {
             val uuid = call.parameters["id"].toUuid("conversation id")
             val request = call.receive<ToolApprovalRequest>()
-            chatService.handleToolApproval(uuid, request.toolCallId, request.approved, request.reason, request.answer)
-            call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
+            val messageId = chatService.getConversation(uuid)?.webApprovalMessage(request)
+            val accepted = messageId != null && chatService.handleToolApproval(
+                uuid, request.toolCallId, request.approved, request.reason, request.answer,
+                expectedMessage = messageId,
+                expectedRequest = { it.id == uuid && it.webApprovalMessage(request) == messageId },
+            )
+            if (!accepted) {
+                call.respond(HttpStatusCode.Conflict, ErrorResponse("工具请求已失效，请刷新会话。", 409))
+            } else {
+                call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
+            }
         }
 
         // SSE /api/conversations/{id}/stream - Stream conversation updates

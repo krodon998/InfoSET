@@ -63,6 +63,7 @@ data class UIMessage(
     val interruption: String? = null,
     val hiddenSegments: Set<String> = emptySet(),
     val toolLifecycle: ToolTurnSnapshot? = null,
+    val turnTiming: TurnTiming? = null,
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -886,3 +887,22 @@ fun <T> List<T>.migrateToolNodes(
 
     return result
 }
+
+/** Local call-detail counters. No prompt text, tool payloads or approval events. */
+@Serializable
+data class TurnTiming(
+    val modelWaitUs: Long = 0,
+    val modelAttempts: Int = 0,
+    val discoveryUs: Long = 0,
+    val discoveries: Int = 0,
+    val approvalMs: Long = 0,
+    val approvalBatches: Int = 0,
+    val awaitingSinceMs: Long? = null,
+    val networkUs: Long = 0,
+    val networkRequests: Int = 0,
+    val compileUs: Long = 0,
+    val compilations: Int = 0,
+    val projectionReuses: Int = 0,
+    val executeUs: Long = 0,
+    val executions: Int = 0,
+)

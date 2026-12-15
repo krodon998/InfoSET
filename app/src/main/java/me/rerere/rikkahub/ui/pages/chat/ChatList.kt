@@ -67,7 +67,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
@@ -321,8 +321,7 @@ private fun ChatListNormal(
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
     val activeCalls = remember(conversation.id, conversation.messageNodes.lastOrNull()?.currentMessage) {
-        conversation.messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(conversation.id)
-            .orEmpty().map { it.toolCallId }
+        conversation.pendingToolCalls.map { it.toolCallId }
     }
     // The provider may reuse call ids in different replies. Bind to the live owner at composition.
     fun approvalFor(node: MessageNode): ((String, Boolean, String) -> Unit)? {

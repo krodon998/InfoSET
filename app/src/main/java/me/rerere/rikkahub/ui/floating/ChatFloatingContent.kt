@@ -73,6 +73,7 @@ import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.hooks.InputReceipts
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
@@ -439,21 +440,15 @@ private fun ReplyBar(
     var text by rememberSaveable(conversationId) { mutableStateOf("") }
 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var saving by androidx.compose.runtime.remember(conversationId) { mutableStateOf(false) }
+    val receipts = androidx.compose.runtime.remember(conversationId) { InputReceipts<String>() }
     fun send() {
         val original = text
         val content = original.trim()
-        if (saving || content.isEmpty()) return
-        val receipt = onSend(content)
-        saving = true
-        scope.launch {
-            try {
-                if (receipt.await() && text == original) {
-                    text = ""
-                    focusManager.clearFocus()
-                }
-            } finally {
-                saving = false
+        if (content.isEmpty()) return
+        receipts.submit(scope, content, { onSend(content) }) {
+            if (text == original) {
+                text = ""
+                focusManager.clearFocus()
             }
         }
     }

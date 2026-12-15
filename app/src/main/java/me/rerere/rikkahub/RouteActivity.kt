@@ -87,6 +87,7 @@ import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.model.ApprovalAddress
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
@@ -246,15 +247,25 @@ internal fun floatingConversationIntent(
     context: Context,
     conversationId: String,
     request: FloatingApproval? = null,
-): Intent = conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION).apply {
-    if (request != null) {
-        putExtra(EXTRA_REQUEST_NODE, request.nodeId.toString())
-        putExtra(EXTRA_REQUEST_MESSAGE, request.messageId.toString())
-        putExtra(EXTRA_REQUEST_PART, request.partId.toString())
-    }
+): Intent = if (request == null) {
+    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+} else {
+    approvalIntent(context, ApprovalAddress(Uuid.parse(conversationId), request.nodeId, request.messageId, request.partId))
 }
 
-private fun Intent.chatDestination(): Screen.Chat? {
+internal fun approvalIntent(context: Context, target: ApprovalAddress): Intent =
+    conversationIntent(context, target.conversation.toString()).apply {
+        action = ACTION_FLOATING_CONVERSATION
+        // PendingIntent equality ignores extras. Prevent collisions between windows or siblings.
+        data = android.net.Uri.Builder().scheme("infoset").authority("approval")
+            .appendPath(target.conversation.toString()).appendPath(target.node.toString())
+            .appendPath(target.message.toString()).appendPath(target.part.toString()).build()
+        putExtra(EXTRA_REQUEST_NODE, target.node.toString())
+        putExtra(EXTRA_REQUEST_MESSAGE, target.message.toString())
+        putExtra(EXTRA_REQUEST_PART, target.part.toString())
+    }
+
+internal fun Intent.chatDestination(): Screen.Chat? {
     fun uuid(extra: String): String? = getStringExtra(extra)?.let { raw -> runCatching { Uuid.parse(raw).toString() }.getOrNull() }
     val chat = uuid(EXTRA_CONVERSATION_ID) ?: return null
     if (action != ACTION_FLOATING_CONVERSATION || !hasExtra(EXTRA_REQUEST_PART)) return Screen.Chat(chat)
@@ -533,6 +544,8 @@ class RouteActivity : ComponentActivity() {
         }
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
+            val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
+            if (previous != null && previous != chat) narrationDrafts.keepDisplacedDraft(previous.id)
             while (chatStack.size > 2) chatStack.removeLastOrNull()
             if (chatStack.size == 1) {
                 chatStack.add(chat)
@@ -1049,7 +1062,9 @@ class RouteActivity : ComponentActivity() {
                                         requestToken = key.requestToken,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
-                                        pagedTimeline = Screen.SoftwareHome in backStack &&
+                                        // Direct request links always address the owner, even if the unified
+                                        // timeline hides that window or has loaded a different archive page.
+                                        pagedTimeline = key.requestToken == null && Screen.SoftwareHome in backStack &&
                                             (key.unifiedTimeline ||
                                                 Uuid.parse(key.id) ==
                                                 softwarePrimaryConversationId(settings.assistantId)),
