@@ -3,7 +3,7 @@
 set -eu -o pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
-./gradlew :app:installGithubDebug :app:installGithubDebugAndroidTest
+bash scripts/verify-tool-recovery.sh :app:installGithubDebug :app:installGithubDebugAndroidTest
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
 run_case() {
     local result
@@ -15,6 +15,14 @@ run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
 run_case me.rerere.rikkahub.service.DeliveryRestartTest write
 adb shell am force-stop com.infoset.app.debug
 run_case me.rerere.rikkahub.service.DeliveryRestartTest read
+run_case me.rerere.rikkahub.data.ai.tools.ScopedGrantStorageTest both
+run_case me.rerere.rikkahub.ui.pages.chat.ApprovalNavigationTest both
+run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#invalidStoredBytesAbortTheEntireCommit' both
+run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#repeatedImportIsIdempotent' both
 run_case me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace' both
+run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork' both
+run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
+run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both

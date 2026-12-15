@@ -2,18 +2,37 @@ name: Verify mailbox migration and chat recovery
 on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
+  push:
+    branches: [fix/tool-efficiency-reliability]
 permissions:
   contents: read
 concurrency:
-  group: migration-recovery-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: github.head_ref == 'fix/monthly-letters-and-tool-recovery'
+    if: >-
+      (github.head_ref == 'fix/monthly-letters-and-tool-recovery' && github.base_ref == 'feature/memory-sync-and-bubble-editor') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/fix/tool-efficiency-reliability')
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
+    outputs:
+      candidate: ${{ steps.scope.outputs.candidate }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        name: Limit this preview to the inspected application source
+        if: github.event_name == 'push' && github.repository == 'krodon998/InfoSET'
+        run: |
+          set -eu
+          source=612efa8f00171d218d27ab761835158d4cb8d222
+          if [[ "$(git rev-parse HEAD^)" == "$source" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]; then
+            git diff --exit-code "$source" HEAD -- . ':!.github/workflows/migration-recovery.yml' ':!.github/workflows/release.yml' ':!docs/maintenance/*.md' ':!scripts/check-migration-recovery.sh' ':!scripts/verify-tool-recovery.sh' ':!scripts/publish-tool-preview.sh'
+            echo "candidate=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,10 +51,19 @@ jobs:
       - name: Verify tool completion, delivery, routing and the two import paths
         run: |
           chmod +x gradlew
-          ./gradlew :ai:testDebugUnitTest \
-            --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
+          bash scripts/verify-tool-recovery.sh :ai:testDebugUnitTest \
+            --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
+            --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
+            --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
+            --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
+            --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
+            --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
+            --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
+            --tests '*SourceMigrationToolDirectoryTest' --tests '*SourceMigrationCoreTest' --tests '*ChatMessageDetailSnapshotTest' \
             --tests '*ApprovalBoundaryTest' --tests '*ApprovalContinuationTest' \
             --tests '*ConversationToolCallsTest' --tests '*ConversationMessagesTest' \
             --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
@@ -57,3 +85,46 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash scripts/check-migration-recovery.sh
+
+  sign:
+    needs: check
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      needs.check.outputs.candidate == github.sha
+    # The existing reusable release workflow declares a write job for stable tags.
+    # Its signing and upgrade jobs stay read-only. This RC cannot run its stable publisher.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: v0.1.0-preview.1203-rc.1
+      upgrade_from: v0.1.0-preview.1202-rc.1
+    secrets:
+      INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+      INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+      INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+      INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+
+  preview:
+    needs: [check, sign]
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      needs.check.outputs.candidate == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: candidate
+      - name: Publish the verified build and check all three downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-tool-preview.sh
