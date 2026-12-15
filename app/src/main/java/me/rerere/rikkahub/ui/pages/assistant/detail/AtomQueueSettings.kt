@@ -30,7 +30,13 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -> Unit, update: (Assistant) -> Unit) {
+internal fun AtomQueueSettings(
+    actor: Assistant,
+    section: String,
+    navigate: () -> Unit,
+    onOrganize: ((String) -> Unit)? = null,
+    update: (Assistant) -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val archive = koinInject<ConversationRepository>()
     val service = koinInject<AtomMergeService>()
@@ -288,8 +294,16 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
                             }
                             if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
-                                TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
-                                    enabled = !busy) { Text("从头重读此窗口 · 保留已有记忆") }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    if (onOrganize != null) FilledTonalButton(
+                                        onClick = { onOrganize(id) },
+                                        modifier = Modifier.testTag("memory.windows.organize"),
+                                        enabled = !busy && actor.enableMemory,
+                                    ) { Text("整理与打标") }
+                                    TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
+                                        enabled = !busy) { Text("从头重读") }
+                                }
                             }
                             if (cursor.writing.isNotEmpty()) {
                                 FilledTonalButton({
@@ -329,19 +343,14 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                         }, enabled = !busy) { Icon(HugeIcons.Cancel01, "跳过这条") }
                                     }
                                     var editing by remember(item) { mutableStateOf(false) }
-                                    TextButton({ editing = true }, enabled = !busy) {
-                                        Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
-                                    }
                                     if (editing) {
-                                        var tags by remember { mutableStateOf(item.tags.joinToString("，")) }
-                                        SoftwareAlertDialog(onDismissRequest = { editing = false },
-                                            title = { Text("审阅标签") },
-                                            text = { TextField(tags, { tags = it }, label = { Text("用逗号分隔") }) },
-                                            confirmButton = { TextButton({
-                                                val updated = item.copy(tags = tags.split(',', '，').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }.distinct())
-                                                change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
-                                                editing = false
-                                            }) { Text("保存") } })
+                                        InlineAtomTags(item.tags, cancel = { editing = false }) { tags ->
+                                            val updated = item.copy(tags = tags)
+                                            change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
+                                            editing = false
+                                        }
+                                    } else TextButton({ editing = true }, enabled = !busy) {
+                                        Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
                                     }
                                     item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
                                 }

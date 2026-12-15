@@ -458,6 +458,7 @@ fun ChatPage(
         state = chatListState,
         archive = archive,
         memory = vm.readingPosition,
+        followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
         explicitJump = (!fromRequest && (messageId != null || nodeId != null)) ||
             (fromRequest && !requestConsumed) || momentOrigin != null || pendingReply != null || locating != null,

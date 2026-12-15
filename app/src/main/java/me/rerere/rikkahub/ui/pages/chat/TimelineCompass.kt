@@ -34,6 +34,30 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.pages.software.visual.*
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 
+/** Measure consumed drag distance. Row offsets wrap at every message boundary. */
+internal class TimelineFlick {
+    private var started: Long? = null
+    private var distance = 0f
+
+    fun drag(deltaDp: Float, timeMs: Long): Boolean {
+        if (!deltaDp.isFinite() || deltaDp == 0f) return false
+        val elapsed = timeMs - (started ?: timeMs)
+        if (elapsed !in 0L..90L || started == null || deltaDp * distance < 0f) {
+            started = timeMs
+            distance = 0f
+        }
+        distance += deltaDp
+        val span = timeMs - checkNotNull(started)
+        // A short flick can finish before the next 48 ms sample. Coalesce high refresh panels.
+        val fast = kotlin.math.abs(distance) > span.coerceAtLeast(24L) * 1.15f
+        if (fast || span >= 48L) {
+            started = timeMs
+            distance = 0f
+        }
+        return fast
+    }
+}
+
 // The appearance switch and a pure-black chat surface can change independently of the
 // software palette. Resolve the entire floating control against the current chat.
 internal fun jumpPalette(darkMode: Boolean, surface: Color): InfosetPalette =

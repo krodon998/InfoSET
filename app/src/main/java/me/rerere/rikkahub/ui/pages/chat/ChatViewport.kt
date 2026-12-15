@@ -10,7 +10,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -32,6 +31,18 @@ internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: In
     else -> (itemCount - 1).coerceAtLeast(0)
 }
 
+/** A late layout of the same bubble can grow beyond the viewport without adding a row.
+ * Preserve an explicit jump backwards (including accessibility scrollToItem) instead of
+ * mistaking it for a resize. A different first row after a page load is expected. */
+internal fun shouldRepinTimeline(
+    countChanged: Boolean,
+    parkedIndex: Int,
+    parkedOffset: Int,
+    firstIndex: Int,
+    firstOffset: Int,
+): Boolean = countChanged || firstIndex > parkedIndex ||
+    (firstIndex == parkedIndex && firstOffset >= parkedOffset)
+
 /** Remember a message, never the index of a page that might be evicted while paused. */
 @Composable
 internal fun RestoreChatViewport(
@@ -42,6 +53,7 @@ internal fun RestoreChatViewport(
     live: List<MessageNode>,
     memory: ReadingPosition,
     explicitJump: Boolean,
+    followReflow: Boolean,
     initialKey: Int?,
     pageOf: suspend (Uuid, Uuid) -> Int?,
     loadPage: (Int?) -> Unit,
@@ -49,6 +61,7 @@ internal fun RestoreChatViewport(
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nodes by rememberUpdatedState(live)
+    val follow by rememberUpdatedState(followReflow)
     var message by rememberSaveable(chatId.toString()) { mutableStateOf(memory.message) }
     var origin by rememberSaveable(chatId.toString()) { mutableStateOf(memory.source) }
     var offset by rememberSaveable(chatId.toString()) { mutableStateOf(memory.offset) }
@@ -59,7 +72,8 @@ internal fun RestoreChatViewport(
             followJump = true
             return@LaunchedEffect
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        // Start during the incoming route transition, before RESUMED reveals a stale first page.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val intentionalDrag = state.isScrollInProgress
             if (!followJump && message == null && !state.isScrollInProgress) {
                 state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
@@ -100,21 +114,33 @@ internal fun RestoreChatViewport(
             initialized()
             var intentional = found || skipRestore
             var lastCount = state.layoutInfo.totalItemsCount
+            var parkedIndex = state.firstVisibleItemIndex
+            var parkedOffset = state.firstVisibleItemScrollOffset
             snapshotFlow<Triple<String?, String?, Int>?> {
                 if (state.isScrollInProgress) {
                     intentional = true
                     return@snapshotFlow null
                 }
                 if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
-                if (!intentional && state.canScrollForward) {
-                    if (lastCount != state.layoutInfo.totalItemsCount) return@snapshotFlow Triple(null, null, -1)
-                    return@snapshotFlow null
-                }
+                // requestScrollToItem publishes its new anchor before the next layout.
+                // Never overwrite a bottom anchor with that request and the old footer.
                 val view = state.layoutInfo
+                val anchor = view.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex }
+                if (anchor == null || anchor.offset != -state.firstVisibleItemScrollOffset) return@snapshotFlow null
+                if (!intentional && state.canScrollForward) {
+                    val changed = lastCount != state.layoutInfo.totalItemsCount
+                    if ((changed || follow) && shouldRepinTimeline(
+                            changed, parkedIndex, parkedOffset,
+                            state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
+                        )) return@snapshotFlow Triple(null, null, -1)
+                    intentional = true
+                }
                 val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
                 if (!state.canScrollForward) {
                     // A transient empty layout or placeholder must not overwrite a reading anchor.
                     if (view.visibleItemsInfo.lastOrNull()?.key != "ScrollBottomKey") return@snapshotFlow null
+                    parkedIndex = state.firstVisibleItemIndex
+                    parkedOffset = state.firstVisibleItemScrollOffset
                     return@snapshotFlow Triple(null, null, 0)
                 }
                 val history = archive?.itemSnapshotList?.items.orEmpty()
@@ -134,7 +160,8 @@ internal fun RestoreChatViewport(
                 if (position.first == null) {
                     intentional = false
                     if (position.third == -1 && !state.isScrollInProgress) {
-                        state.scrollToItem((lastCount - 1).coerceAtLeast(0))
+                        // Reflow can notify during measure. Queue the next pass instead of forcing a nested measure.
+                        state.requestScrollToItem((lastCount - 1).coerceAtLeast(0))
                         return@collect
                     }
                 }

@@ -50,6 +50,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
@@ -266,7 +270,7 @@ private fun ChatListNormal(
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
-    var isRecentScroll by remember { mutableStateOf(false) }
+    var recentFlick by remember(state) { mutableStateOf<Long?>(null) }
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -435,30 +439,26 @@ private fun ChatListNormal(
             }
         }
 
-        // Only a fast user drag reveals the compass. Programmatic restoration stays quiet.
-        LaunchedEffect(state, density, dragging) {
-            if (!dragging) {
-                delay(400)
-                isRecentScroll = false
-                return@LaunchedEffect
+        // Measure user input only. Pagination, new content and IME adjustment cannot
+        // trigger this by changing the index or the height of the first visible item.
+        val compass = remember(state, density) {
+            object : NestedScrollConnection {
+                private val speed = TimelineFlick()
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (speed.drag(consumed.y / density.density, now) && now - (recentFlick ?: -100L) >= 90L) {
+                            recentFlick = now
+                        }
+                    }
+                    return Offset.Zero
+                }
             }
-            var previous = state.firstVisibleItemScrollOffset
-            var index = state.firstVisibleItemIndex
-            var sample = 0L
-            var until = 0L
-            while (true) {
-                kotlinx.coroutines.delay(48)
-                val now = android.os.SystemClock.uptimeMillis()
-                val current = state.firstVisibleItemScrollOffset
-                val next = state.firstVisibleItemIndex
-                val dy = kotlin.math.abs(current - previous)
-                val limit = density.density * (now - sample).coerceIn(1L, 120L) * 1.15f
-                if (state.isScrollInProgress && sample != 0L && (dy > limit || kotlin.math.abs(next - index) > 1))
-                    until = now + 480
-                isRecentScroll = now < until
-                previous = current
-                index = next
-                sample = now
+        }
+        LaunchedEffect(recentFlick) {
+            if (recentFlick != null) {
+                delay(520)
+                recentFlick = null
             }
         }
 
@@ -474,6 +474,7 @@ private fun ChatListNormal(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(compass)
                     .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
@@ -923,12 +924,11 @@ private fun ChatListNormal(
             val captureProgress = LocalScrollCaptureInProgress.current
 
             // 消息快速跳转
-            val showJump = isRecentScroll && !state.isScrollInProgress &&
-                settings.displaySetting.showMessageJumper && !captureProgress
+            val showJump = recentFlick != null && settings.displaySetting.showMessageJumper &&
+                !captureProgress && (state.canScrollBackward || state.canScrollForward)
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(isRecentScroll && settings.displaySetting.showMessageJumper && !captureProgress &&
-                    (state.canScrollBackward || state.canScrollForward), onLeft, state)
+                TimelineCompass(showJump, onLeft, state)
             } else {
                 MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
             }

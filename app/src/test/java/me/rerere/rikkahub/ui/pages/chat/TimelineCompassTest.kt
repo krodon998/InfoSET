@@ -10,6 +10,36 @@ import org.junit.Test
 
 class TimelineCompassTest {
     @Test
+    fun reflowOfTheLastBubbleKeepsTheTailButManualReadingDoesNotMove() {
+        assertTrue(shouldRepinTimeline(false, 9, 208, 9, 208))
+        assertTrue(shouldRepinTimeline(true, 64, 7, 1, 20))
+        assertFalse(shouldRepinTimeline(false, 9, 208, 9, 180))
+        assertFalse(shouldRepinTimeline(false, 9, 208, 3, 500))
+    }
+
+    @Test
+    fun slowDragsAndTinyReversalsStayQuietEvenOverRowsOfDifferentHeights() {
+        val speed = TimelineFlick()
+        repeat(140) { assertFalse(speed.drag(-4f, 10L * it)) }
+        repeat(160) { assertFalse(speed.drag(if (it % 2 == 0) 6f else -6f, 1500L + 8L * it)) }
+        assertFalse(speed.drag(Float.NaN, 2900L))
+        assertFalse(speed.drag(0f, 2950L))
+    }
+
+    @Test
+    fun firstFastSwipeTriggersInBothDirectionsAtDifferentRefreshRates() {
+        for (frame in listOf(7L, 8L, 11L, 16L, 20L)) {
+            for (sign in listOf(-1, 1)) {
+                val speed = TimelineFlick()
+                assertTrue((1..4).any { speed.drag(sign * frame * 1.7f, frame * it) })
+            }
+        }
+        val speed = TimelineFlick()
+        assertTrue(speed.drag(58f, 1200L))
+        assertFalse(speed.drag(4f, 3000L))
+    }
+
+    @Test
     fun followsTheLiveChatIncludingPureBlackAndDaytimeRestoration() {
         assertSame(DayPalette, jumpPalette(false, Color.White))
         assertSame(NightPalette, jumpPalette(true, Color.White))

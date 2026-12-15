@@ -13,7 +13,8 @@ internal fun MemoryConsolidationRun.resultText(): String = when {
     !hasChanges -> stringResource(R.string.assistant_page_memory_dream_no_changes)
     else -> stringResource(
         R.string.assistant_page_memory_dream_updated,
-        (changedPaths.map { titles[it] ?: memoryFileTitle(it) } +
+        (listOfNotNull(changedAtomIds.distinct().size.takeIf { it > 0 }?.let { "$it 条原子" }) +
+            changedPaths.map { titles[it] ?: memoryFileTitle(it) } +
             deletedPaths.map { stringResource(R.string.assistant_page_memory_dream_removed, memoryFileTitle(it)) })
             .joinToString(", "),
     )

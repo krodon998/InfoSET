@@ -244,7 +244,8 @@ fun ChatMessage(
             settings.assistantMessageBreakMode,
             settings.messageBreakMaxSegments,
         )
-        val stable = !loading && originalKey != null && current?.visibilityKey(message) == originalKey
+        val stable = !loading && onBubbleVisibility != null && originalKey != null &&
+            current?.visibilityKey(message) == originalKey
         me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("选中的气泡") },
@@ -303,7 +304,7 @@ fun ChatMessage(
                     }
                 },
                 onDelete = {
-                    if (target.segmentIndex != null && onBubbleVisibility != null) {
+                    if (target.segmentIndex != null) {
                         val part = message.segmentForBubbleTarget(
                             target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments,
                         )
@@ -777,11 +778,17 @@ private fun MessagePartsBlock(
                 if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
-                        val bubbleTarget = MessageBubbleTarget(partIndex = block.index)
+                        val own = if (role == MessageRole.USER) {
+                            messageSegments.firstOrNull { it.sourcePartIndex == block.index }
+                        } else null
+                        val bubbleTarget = MessageBubbleTarget(partIndex = block.index, segmentIndex = own?.index)
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
                         // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
-                        if (role == MessageRole.USER) {
+                        val ownKey = own?.visibilityKey(message)
+                        if (ownKey != null && ownKey in message.hiddenSegments) {
+                            androidx.compose.material3.TextButton({ restore(ownKey) }) { Text("已隐藏 · 点击恢复") }
+                        } else if (role == MessageRole.USER) {
                             ReactionCorner(byTextPart[block.index].orEmpty(), role, onToggleReaction) {
                                 ChatMessageBubble(
                                     role = role,
@@ -1453,7 +1460,3 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation.UrlCitati
         }
     }
 }
-
-private fun me.rerere.ai.ui.DerivedMessageSegment.visibilityKey(message: UIMessage): String =
-    listOf(message.id, message.parts.getOrNull(sourcePartIndex)?.partId ?: sourcePartIndex,
-        sourceRange.first, sourceRange.last, text.hashCode()).joinToString("/")
