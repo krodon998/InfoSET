@@ -317,8 +317,9 @@ internal fun CompressionControls(
                 if (split > 0f) drawLine(soft, cut, end, 1.1.dp.toPx(), StrokeCap.Round)
                 drawCircle(ink, 1.7.dp.toPx(), cut)
             }
-            val step = ((barWidth - 14.dp - 39.dp) / 5).coerceIn(41.dp, 48.dp)
-            val wrap = barWidth < 294.dp || fontScale > 1.15f || window.count > 999
+            val totalWidth = ((window.count.toString().length + 1) * 8 * fontScale).dp
+            val step = ((barWidth - 14.dp - 39.dp - totalWidth) / 5).coerceIn(44.dp, 48.dp)
+            val wrap = barWidth < 273.dp + totalWidth || fontScale > 1.15f || window.count > 999
             @Composable
             fun navigation() {
                 GlassAction(ControlGlyph.Close, ink, step) {
@@ -349,7 +350,7 @@ internal fun CompressionControls(
                     modifier =
                         Modifier.width(
                                 if (wrap) 70.dp
-                                else (barWidth - 14.dp - step * 5).coerceIn(39.dp, 62.dp)
+                                else (barWidth - 14.dp - step * 5 - totalWidth).coerceIn(39.dp, 62.dp)
                             )
                             .padding(vertical = 10.dp)
                             .semantics { contentDescription = "原样保留的消息条数" },
@@ -447,16 +448,13 @@ private fun GlassAction(
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val latestClick by rememberUpdatedState(onClick)
-    var repeated by remember { mutableStateOf(false) }
-    LaunchedEffect(pressed, enabled, glyph) {
-        if (!pressed || !enabled) return@LaunchedEffect
-        repeated = false
-        if (glyph != ControlGlyph.Minus && glyph != ControlGlyph.Plus) return@LaunchedEffect
-        kotlinx.coroutines.delay(380)
-        repeated = true
-        while (true) {
-            latestClick()
+    val canRepeat = glyph == ControlGlyph.Minus || glyph == ControlGlyph.Plus
+    var repeating by remember(glyph) { mutableStateOf(false) }
+    LaunchedEffect(pressed, enabled, repeating) {
+        if (!pressed || !enabled) repeating = false
+        else if (repeating) while (true) {
             kotlinx.coroutines.delay(76)
+            latestClick()
         }
     }
     val depth by
@@ -466,10 +464,14 @@ private fun GlassAction(
         modifier =
             Modifier.size(step)
                 .clip(CircleShape)
-                .clickable(
+                .combinedClickable(
                     enabled = enabled,
                     role = Role.Button,
-                    onClick = { if (repeated) repeated = false else onClick() },
+                    onClick = onClick,
+                    onLongClick = if (canRepeat) ({
+                        latestClick()
+                        repeating = true
+                    }) else null,
                     interactionSource = source,
                     indication = null,
                 )

@@ -1156,7 +1156,8 @@ private fun ChatPageContent(
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
-                    tokenLabel = lastTokens?.let { "$it / $tokenLimit" } ?: "上限 $tokenLimit",
+                    tokenLabel = lastTokens?.let { "${tokenAmount(it)} / ${tokenAmount(tokenLimit)}" }
+                        ?: "上限 ${tokenAmount(tokenLimit)}",
                     estimatedLoad = if (used == null && (compressionOpen || compressingNow)) {
                         estimateCompressionLoad(conversation, tokenLimit)
                     } else null,
@@ -1666,5 +1667,14 @@ private fun MessageRemovalDialog(onDismiss: () -> Unit, onDelete: () -> Unit, on
                 }
             }
         }
+    }
+}
+
+private fun tokenAmount(count: Number): String {
+    val value = count.toLong()
+    return when {
+        value < 10_000 -> value.toString()
+        value % 1000L == 0L -> "${value / 1000}k"
+        else -> java.lang.String.format(java.util.Locale.ROOT, "%.1fk", value / 1000.0)
     }
 }

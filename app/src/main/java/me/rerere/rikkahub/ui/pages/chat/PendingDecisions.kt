@@ -97,7 +97,13 @@ internal fun PendingDecisions(reply: PendingReply, vm: ChatVM, locate: (RequestF
                     Surface(
                         modifier = Modifier.fillMaxWidth(.93f).fillMaxHeight(.78f),
                         shape = RoundedCornerShape(28.dp),
-                        color = colors.surfaceContainerHigh.copy(alpha = .97f),
+                        color = colors.surfaceContainerHigh.copy(alpha = .96f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp, androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = .55f),
+                                    colors.outlineVariant.copy(alpha = .42f), colors.primary.copy(alpha = .18f))
+                            )
+                        ),
                     ) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -139,21 +145,15 @@ private fun androidx.compose.foundation.layout.ColumnScope.ActiveRequests(reply:
     val eligible = reply.calls.mapNotNull { it.grantable }
     var selected by remember(eligible) { mutableStateOf(emptySet<String>()) }
     val chosen = eligible.filter { it.toolCallId in selected }
+    val single = reply.calls.singleOrNull()
     if (eligible.size > 1) {
-        TextButton(
-            onClick = {
-                selected =
-                    if (chosen.size == eligible.size) emptySet()
-                    else eligible.map { it.toolCallId }.toSet()
-            }
-        ) {
-            Text(if (chosen.size == eligible.size) "取消全选" else "全选可授权项")
-        }
-    }
-    if (chosen.isNotEmpty()) {
-        Text("已选 ${chosen.size} 项", style = MaterialTheme.typography.labelLarge)
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            GrantActions { vm.approveSelection(chosen, it, reply.id) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = {
+                selected = if (chosen.size == eligible.size) emptySet()
+                else eligible.map { it.toolCallId }.toSet()
+            }) { Text(if (chosen.size == eligible.size) "取消全选" else "全选可授权项") }
+            if (chosen.isNotEmpty()) Text("已选 ${chosen.size} 项", style = MaterialTheme.typography.labelLarge)
         }
     }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -180,33 +180,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.ActiveRequests(reply:
                         )
                     }
                 }
-                if (call.grantable == null || chosen.isEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
-                            modifier = Modifier.testTag("chat.denyRequest"),
-                        ) {
-                            Text("拒绝", color = MaterialTheme.colorScheme.error)
-                        }
-                        when {
-                            call.grantable != null ->
-                                GrantActions {
-                                    vm.approveSelection(listOf(call.grantable), it, reply.id)
-                                }
-                            call.question == null ->
-                                FilledTonalButton(
-                                    onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
-                                    modifier = Modifier.testTag("chat.allowOnce"),
-                                ) {
-                                    Text("仅允许本次")
-                                }
-                        }
-                    }
+                if (single == null && (call.grantable == null || chosen.isEmpty())) {
+                    RequestActions(call, vm, reply)
                 }
             }
+        }
+    }
+    if (single != null || chosen.isNotEmpty()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (single != null) RequestActions(single, vm, reply)
+        else FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            GrantActions { vm.approveSelection(chosen, it, reply.id) }
         }
     }
     if (eligible.isNotEmpty())
@@ -218,8 +202,33 @@ private fun androidx.compose.foundation.layout.ColumnScope.ActiveRequests(reply:
 }
 
 @Composable
+private fun RequestActions(call: PendingCall, vm: ChatVM, reply: PendingReply) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        TextButton(
+            onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
+            modifier = Modifier.testTag("chat.denyRequest"),
+        ) {
+            Text("拒绝", color = MaterialTheme.colorScheme.error)
+        }
+        when {
+            call.grantable != null ->
+                GrantActions {
+                    vm.approveSelection(listOf(call.grantable), it, reply.id)
+                }
+            call.question == null ->
+                FilledTonalButton(
+                    onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
+                    modifier = Modifier.testTag("chat.allowOnce"),
+                ) {
+                    Text("仅允许本次")
+                }
+        }
+    }
+}
+
+@Composable
 private fun GrantActions(approve: (String) -> Unit) {
-    TextButton(onClick = { approve("") }) { Text("仅本次") }
+    FilledTonalButton(onClick = { approve("") }) { Text("仅本次") }
     TextButton(onClick = { approve("session") }) { Text("本会话") }
     TextButton(onClick = { approve("always") }) { Text("始终允许") }
 }
