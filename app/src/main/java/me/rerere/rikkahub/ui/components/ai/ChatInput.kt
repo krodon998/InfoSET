@@ -1233,9 +1233,13 @@ private fun TextInputRow(
         }
         if (LocalSoftwareSurface.current) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
+            var selectionLayout by remember(state) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
             BasicTextField(
                 state = state.textContent,
                 modifier = fieldModifier,
+                // Paint into the native editor layer so selection magnification samples
+                // the same highlight. Keep IME handles and the platform lens in charge.
+                onTextLayout = { layout -> selectionLayout = layout() },
                 lineLimits = lineLimits,
                 keyboardOptions = keyboardOptions,
                 onKeyboardAction = sendAction,
@@ -1249,7 +1253,25 @@ private fun TextInputRow(
                         quickAction?.invoke()
                         Box(
                             Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
-                                .captureOrigin(LocalBubbleMotion.current, text = true),
+                                .captureOrigin(LocalBubbleMotion.current, text = true)
+                                .drawWithCache {
+                                    val selection = state.textContent.selection
+                                    val layout = selectionLayout
+                                    val path = if (selection.collapsed || layout == null ||
+                                        selection.max > layout.layoutInput.text.length || layout.lineCount > 6
+                                    ) null else layout.getPathForRange(selection.min, selection.max)
+                                    val sheen = Brush.verticalGradient(listOf(
+                                        Color.White.copy(alpha = .32f), Color(0xffb9d7ff).copy(alpha = .1f),
+                                        Color(0xffd7ecff).copy(alpha = .22f),
+                                    ))
+                                    onDrawBehind {
+                                        if (path != null) {
+                                            drawPath(path, sheen)
+                                            drawPath(path, Color.White.copy(alpha = .42f),
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(.8.dp.toPx()))
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.CenterStart,
                         ) {
                             if (state.textContent.text.isEmpty()) {
