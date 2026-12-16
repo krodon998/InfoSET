@@ -91,7 +91,7 @@ internal class MonthlyPreflight(private val ttlMillis: Long = 120_000) {
 }
 
 private val immutableGitId = Regex("[0-9a-f]{40}")
-private fun matchesGitBlob(sha: String, bytes: ByteArray): Boolean {
+internal fun matchesGitBlob(sha: String, bytes: ByteArray): Boolean {
     if (!immutableGitId.matches(sha)) return false
     val digest = MessageDigest.getInstance("SHA-1")
     digest.update("blob ${bytes.size}\u0000".toByteArray(Charsets.US_ASCII))

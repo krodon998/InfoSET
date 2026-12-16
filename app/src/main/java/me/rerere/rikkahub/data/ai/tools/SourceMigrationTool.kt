@@ -24,7 +24,7 @@ internal fun sourceMigrationTool(
     description = """
         Ordinary documents: preflight_document(binding_id, query) finds a unique file, detects its format
         and returns pinned arguments for import_document. Import verifies bytes and returns operation_id for
-        rollback_import. Never pass bodies. Use historical_import_github for letters and history.
+        rollback_import. Never pass bodies. Use infoset_life_import for native letters, delayed boxes, novels, posts and pools; historical_import_github for monthly manifests.
         Lists use after and next. Moves, identity conflicts and rollback require separate decisions.
     """.trimIndent().replace("\n", " "),
     needsApproval = { raw ->

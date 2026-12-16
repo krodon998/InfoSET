@@ -379,6 +379,7 @@ class ChatToolFactory internal constructor(
                 repository = objectReferenceRepository,
                 home = daddyHome,
             ))
+            add(boundLifeTool(assistant, database, github, daddyHome, historicalImports, readingRepository, recoverySchedulerRepository))
             add(sourceMigrationTool(sourceMigrationRepository, daddyHome))
             add(readingTool(readingRepository, daddyHome, assistant.id.toString()))
             addAll(buildCrossAppOperationTools(

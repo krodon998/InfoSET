@@ -1,0 +1,197 @@
+package me.rerere.rikkahub.data.ai.tools
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.*
+import me.rerere.rikkahub.data.gifts.DelayedBoxArchiveParser
+import me.rerere.rikkahub.data.gifts.HistoricalLetters
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.*
+
+private class NativeFile(
+    val file: SourceInspection,
+    val description: LifeDescription,
+    val history: HistoricalJsonBatch? = null,
+)
+
+private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile {
+    val raw = file.bytes.decodeToString(throwOnInvalidSequence = true)
+    val pending = NativeFile(file, LifeDescription(UNCLASSIFIED))
+    if (raw.isBlank()) return pending
+    if (file.path.endsWith(".json", true)) {
+        val json = runCatching { parseHistoricalJson(raw, assistant) }.getOrNull() ?: return pending
+        return NativeFile(file, LifeDescription(HISTORY_JSON), json)
+    }
+    val desc = classifyLife(file.path, raw, file.frontmatter?.kind)
+    val batch = "github/${file.bindingId}"
+    val external = file.frontmatter?.infosetId ?: file.blobSha
+    val place = buildJsonObject {
+        put("bindingId", file.bindingId)
+        put("repository", file.sourceRepo)
+        put("path", file.path)
+        put("revision", file.revision)
+        put("blob", file.blobSha)
+        put("externalId", external)
+    }.toString()
+    val data = when (desc.target) {
+        DELAYED -> {
+            val row = DelayedBoxArchiveParser.parseBoundEntry(file.path, file.bytes) ?: return pending
+            HistoricalJsonBatch(batch, letters = listOf(row))
+        }
+        LifeMigrationTargets.MAILBOX -> {
+            val written = desc.written ?: return pending
+            val unlock = desc.unlock ?: return pending
+            val parsed = parseLifeMailboxSource(file.bytes, file.path.substringAfterLast('/'), written)
+            val row = HistoricalLetters.Letter(external, place, desc.author ?: return pending,
+                desc.title ?: parsed.title, raw, written, unlock)
+            HistoricalJsonBatch(batch, letters = HistoricalLetters(batch, listOf(row)).toLetters())
+        }
+        LifeMigrationTargets.NOW -> {
+            val stamp = desc.written ?: return pending
+            val author = desc.author?.takeIf { it == assistant.name || it == "Aire" } ?: return pending
+            val post = DynamicPostEntity(
+                id = historicalKey("historical-post", batch, external),
+                authorId = assistant.id.toString(), authorLabel = author, body = raw,
+                status = DynamicPostStatuses.PUBLISHED, publishedAt = stamp,
+                sourceKind = "SOURCE_MIGRATION", sourceRef = place, originalText = raw,
+                originalCreatedAt = stamp, createdAt = stamp, updatedAt = stamp,
+            )
+            HistoricalJsonBatch(batch, posts = listOf(post))
+        }
+        LifeMigrationTargets.READING, LifeMigrationTargets.NOTE,
+        LifeMigrationTargets.LOTTERY, LifeMigrationTargets.REWARD -> null
+        else -> return pending
+    }
+    return NativeFile(file, desc, data)
+}
+
+internal fun boundLifeTool(
+    assistant: Assistant, db: AppDatabase, github: GitHubHomeGateway, home: DaddyHomeRepository,
+    history: HistoricalImportService, reading: ReadingRepository, scheduler: RecoverySchedulerRepository,
+) = Tool(
+    name = "infoset_life_import",
+    description = "生活内容原生迁入。discover 列绑定，带 bindingId、query、after 分页发现并识别。scan 传 paths 数组预检 1–64 个文件。import 同批传 paths、bindingId、revision、scanHash，一次批准原子写入。verify / rollback 传 operationId。信、延时盒、动态、小说、章节、纸条与抽奖按真实类型路由，不传正文。待接入格式不写入。十二封月信清单用 historical_import_github。",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback") },
+    parameters = { InputSchema.Obj(buildJsonObject {
+        putJsonObject("action") {
+            put("type", "string")
+            put("enum", JsonArray(listOf("discover", "scan", "import", "verify", "rollback").map(::JsonPrimitive)))
+        }
+        for (k in listOf("bindingId", "revision", "query", "after", "scanHash", "operationId")) {
+            putJsonObject(k) { put("type", "string") }
+        }
+        putJsonObject("paths") {
+            put("type", "array")
+            putJsonObject("items") { put("type", "string") }
+        }
+    }, listOf("action")) },
+    execute = { raw -> withContext(Dispatchers.IO) {
+        val args = raw.jsonObject
+        val actor = assistant.id.toString()
+        fun arg(k: String) = args[k]?.jsonPrimitive?.contentOrNull
+        fun output(json: JsonObject) = listOf(UIMessagePart.Text(json.toString()))
+        val action = arg("action")
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        try {
+            if (action == "verify" || action == "rollback") {
+                val id = requireNotNull(arg("operationId"))
+                val receipt = history.verifyLife(actor, id)
+                if (action == "verify") return@withContext output(receipt)
+                history.rollback(actor, id)
+                return@withContext output(history.verifyLife(actor, id).withSchedule(scheduler))
+            }
+            require(action in setOf("discover", "scan", "import"))
+            val bindings = github.readableArchiveBindings()
+            if (action == "discover" && arg("bindingId") == null) return@withContext output(buildJsonObject {
+                put("bindings", JsonArray(bindings.map {
+                    buildJsonObject { put("bindingId", it.id); put("repository", "${it.owner}/${it.repository}") }
+                }))
+            })
+            val binding = bindings.single { it.id == arg("bindingId") }
+            val repo = "${binding.owner}/${binding.repository}"
+            val branch = binding.defaultBranch ?: "main"
+            val ref = github.resolveRevision(binding.id, branch)
+            require(arg("revision") == null || arg("revision") == ref)
+            val tree = github.listSyncFiles(binding.id, "", ref)
+            val found = tree.keys.filter { path ->
+                path > arg("after").orEmpty() && path.contains(arg("query").orEmpty(), ignoreCase = true) &&
+                    path.substringAfterLast('.').lowercase() in setOf("json", "txt", "text", "md", "markdown")
+            }.sorted()
+            val paths = if (action == "discover") found.take(12)
+                else args.getValue("paths").jsonArray.map { it.jsonPrimitive.content }.sorted().also {
+                    require(it.size in 1..64 && it.distinct().size == it.size && it.all { path -> path in tree })
+                }
+            var total = 0L
+            val files = paths.map { path ->
+                val data = github.readFileBytes(binding.id, path, ref)
+                total += data.bytes.size
+                check(total <= 16L * 1024 * 1024 && data.sha == tree[path] && matchesGitBlob(data.sha, data.bytes))
+                val file = SourceInspection(binding.id, repo, ref, path, data.sha, sourceSha256(data.bytes),
+                    data.bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(data.bytes), data.bytes)
+                try {
+                    if (file.sourceKind in setOf("text", "markdown") || path.endsWith(".json", true)) nativeFile(file, assistant)
+                    else NativeFile(file, LifeDescription(UNCLASSIFIED))
+                } catch (_: Exception) {
+                    NativeFile(file, LifeDescription(UNCLASSIFIED))
+                }
+            }
+            val hash = sourceSha256(buildJsonArray {
+                listOf(actor, binding.id, binding.accountId.toString(), repo, binding.pathPrefix.orEmpty(), branch, ref)
+                    .forEach { add(it) }
+                files.forEach { add(it.file.path); add(it.file.contentSha256); add(it.description.target) }
+            }.toString().toByteArray())
+            val blocked = files.any { it.description.target == UNCLASSIFIED }
+            if (action != "import" || blocked) return@withContext output(buildJsonObject {
+                put("status", if (action == "discover") "discovered" else if (blocked) "pending_surface" else "scanned")
+                put("revision", ref)
+                put("bindingId", binding.id)
+                if (!blocked && action == "scan") put("scanHash", hash)
+                if (action == "discover" && found.size > paths.size) put("after", paths.last())
+                put("files", JsonArray(files.map {
+                    buildJsonObject { put("path", it.file.path); put("target", it.description.target) }
+                }))
+            })
+            check(arg("scanHash") == hash && arg("revision") == ref)
+            check(binding in github.readableArchiveBindings() && github.resolveRevision(binding.id, branch) == ref)
+            home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, repo)
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            val batches = files.mapNotNull { it.history }
+            val posts = batches.flatMap { it.posts }
+            val letters = batches.flatMap { it.letters }
+            require(posts.distinctBy { it.id }.size == posts.size && letters.distinctBy { it.id }.size == letters.size)
+            val receipt = db.withTransaction {
+                val writer = NativeLifeWriter(db, reading, tree)
+                for (item in files.filter { it.history == null }.sortedBy { it.description.order ?: Int.MAX_VALUE }) {
+                    writer.add(item.file, item.description)
+                }
+                val result = history.apply(actor, posts, letters, batches.flatMap { it.objects.toList() }.toMap(),
+                    batches.flatMap { it.comments }, life = writer.receipt(hash, files.size))
+                history.verifyLife(actor, result.operationId)
+            }
+            output(receipt.withSchedule(scheduler))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            output(buildJsonObject {
+                put("status", "not_verified")
+                put("reason", "请核对绑定、权限、来源版本、对象冲突和后续使用记录。勿重复提交，已有回执请先核验。")
+            })
+        }
+    } },
+)
+
+private suspend fun JsonObject.withSchedule(scheduler: RecoverySchedulerRepository): JsonObject = try {
+    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+    this
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    JsonObject(this + ("schedulePending" to JsonPrimitive(true)))
+}
