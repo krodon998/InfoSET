@@ -56,12 +56,12 @@ internal fun CompressionTimeline(
     val lens = updateTransition(editing, label = "Compression preview")
     val fade =
         lens.animateFloat(
-            transitionSpec = { if (still) snap() else if (targetState) tween(160) else tween(275) },
+            transitionSpec = { if (still) snap() else if (targetState) tween(225) else tween(275) },
             label = "Lens",
         ) {
             if (it) 1f else 0f
         }
-    val active = task != null || lens.currentState || editing
+    val active = task != null || lens.currentState || editing || lens.isRunning
     val sources =
         remember(field, task?.token, still) {
             task?.takeIf { !still && it.success == null }?.let { InkRegistry(it.sources) }
@@ -266,7 +266,7 @@ private fun GravityLens(
                     1.32f + frame.mass * 1.94f + (1f - frame.core) * 7.9f * (1f - frame.lift)
                 else .35f + frame.mass * .37f
             if (!held) angle += step * speed
-            val stretch = frame.weight * (if (active) 1f else kotlin.math.sqrt(fade.value.coerceIn(0f, 1f)))
+            val stretch = frame.weight * (if (active) 1f else fade.value.coerceIn(0f, 1f))
             field.well =
                 if (stretch > .002f && r > 1f)
                     GravityWell(
@@ -291,7 +291,7 @@ private fun GravityLens(
             .graphicsLayer {
                 val anchored =
                     docking > 0f && orbits.landing(event?.checkpointId, origin, bounds) != null
-                alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value * fade.value
+                alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value.coerceIn(0f, 1f)
             }
             .then(
                 if (active)

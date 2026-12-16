@@ -106,6 +106,7 @@ import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Menu03
+import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.datastore.Settings
@@ -991,8 +992,14 @@ private fun ChatPageContent(
                                             kotlinx.coroutines.delay(7000)
                                             vm.archiveNotice.compareAndSet(target, null)
                                         }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text("已隐藏", Modifier.weight(1f))
+                                        val shape = RoundedCornerShape(24.dp)
+                                        Row(
+                                            Modifier.clip(shape)
+                                                .chatSurfaceGlass(hazeState, MaterialTheme.colorScheme.surfaceContainer, shape)
+                                                .padding(start = 16.dp, end = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("已隐藏", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                                             TextButton({
                                                 vm.archiveNotice.compareAndSet(target, null)
                                                 navController.navigate(Screen.WindowPreview(
@@ -1000,7 +1007,9 @@ private fun ChatPageContent(
                                                     "hidden", target.second.toString(),
                                                 ))
                                             }) { Text("查看记录") }
-                                            TextButton({ vm.archiveNotice.compareAndSet(target, null) }) { Text("关闭") }
+                                            IconButton({ vm.archiveNotice.compareAndSet(target, null) }) {
+                                                Icon(HugeIcons.Cancel01, "关闭隐藏提示")
+                                            }
                                         }
                                     }
                                     val late by vm.lateResponses.collectAsStateWithLifecycle()
@@ -1012,11 +1021,16 @@ private fun ChatPageContent(
                                         }
                                         val key = conversation.id.toString()
                                         val token = "${stopped.id}/${stopped.runtimeTaskId}/${stopped.interruption}"
+                                        // A retry can swap the selected reply. Dismissing it must not
+                                        // revive a previous interruption when switching versions.
+                                        fun previousDismissals() = notices.getString(key, null).orEmpty()
+                                            .lineSequence().filter { it.isNotEmpty() }.toList()
                                         var dismissed by remember(key, token) {
-                                            mutableStateOf(notices.getString(key, null) == token)
+                                            mutableStateOf(token in previousDismissals())
                                         }
                                         fun dismissNotice() {
-                                            notices.edit().putString(key, token).apply()
+                                            val recent = (previousDismissals() + token).distinct().takeLast(32)
+                                            notices.edit().putString(key, recent.joinToString("\n")).apply()
                                             dismissed = true
                                         }
                                         val shape = RoundedCornerShape(24.dp)
@@ -1041,7 +1055,9 @@ private fun ChatPageContent(
                                                     original?.toText().orEmpty())
                                                 dismissNotice()
                                             }, enabled = inputState.isEmpty()) { Text("恢复草稿") }
-                                            TextButton({ dismissNotice() }) { Text("关闭") }
+                                            IconButton({ dismissNotice() }) {
+                                                Icon(HugeIcons.Cancel01, "关闭中断提示")
+                                            }
                                         }
                                     }
                                     if (approval != null) PendingDecisions(approval, vm) { target ->

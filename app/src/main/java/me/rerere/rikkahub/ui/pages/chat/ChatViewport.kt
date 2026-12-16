@@ -16,6 +16,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import androidx.compose.foundation.interaction.DragInteraction
 import me.rerere.rikkahub.data.model.MessageNode
 import kotlin.uuid.Uuid
 
@@ -74,7 +77,12 @@ internal fun RestoreChatViewport(
         }
         // Start during the incoming route transition, before RESUMED reveals a stale first page.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val intentionalDrag = state.isScrollInProgress
+            var intentionalDrag = state.isScrollInProgress
+            // A complete swipe can start and end between Room's refresh and its first layout.
+            val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
+                state.interactionSource.interactions.first { it is DragInteraction.Start }
+                intentionalDrag = true
+            }
             if (!followJump && message == null && !state.isScrollInProgress) {
                 state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
             }
@@ -84,7 +92,7 @@ internal fun RestoreChatViewport(
                 snapshotFlow {
                     Triple(archive.loadState.refresh, state.layoutInfo.totalItemsCount, state.isScrollInProgress)
                 }.first { (refresh, count, moving) ->
-                    if (!moving && count > 0 && state.canScrollForward) state.requestScrollToItem(count - 1)
+                    if (!moving && !intentionalDrag && count > 0 && state.canScrollForward) state.requestScrollToItem(count - 1)
                     moving || refresh !is LoadState.Loading
                 }
             }
@@ -95,10 +103,11 @@ internal fun RestoreChatViewport(
                 ready && (rows > 0 || nodes.isNotEmpty()) &&
                     state.layoutInfo.totalItemsCount > rows && state.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
-            val skipRestore = followJump
+            val skipRestore = followJump || intentionalDrag || state.isScrollInProgress
             followJump = false
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
             if (!skipRestore && id == null && initialKey != null) {
+                watchDrag.cancel()
                 loadPage(null)
                 return@repeatOnLifecycle
             }
@@ -112,7 +121,8 @@ internal fun RestoreChatViewport(
             val found = historyIndex >= 0 || tailIndex >= 0
             if (id != null && !found && archive != null) {
                 val key = pageOf(source, id)
-                if (key != null && key != initialKey && !state.isScrollInProgress) {
+                if (key != null && key != initialKey && !intentionalDrag && !state.isScrollInProgress) {
+                    watchDrag.cancel()
                     loadPage(key)
                     return@repeatOnLifecycle
                 }
@@ -121,6 +131,7 @@ internal fun RestoreChatViewport(
                 val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
                 state.requestScrollToItem(index, if (found) offset else 0)
             }
+            watchDrag.cancel()
             initialized()
             var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
