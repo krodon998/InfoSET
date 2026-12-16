@@ -956,7 +956,26 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         }
-                        if (message.parts[index] is UIMessagePart.Text) {
+                        if (content.length > 6000 && message.parts[index] is UIMessagePart.Text) {
+                            val pages = remember(content) {
+                                buildList<String> {
+                                    var start = 0
+                                    while (start < content.length) {
+                                        var end = minOf(start + 1800, content.length)
+                                        if (end < content.length && content[end - 1].isHighSurrogate()) end--
+                                        add(content.substring(start, end))
+                                        start = end
+                                    }
+                                }
+                            }
+                            var page by remember(raw.id, index, content) { mutableStateOf(0) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton({ page-- }, enabled = page > 0) { Text("上一段") }
+                                Text("${page + 1} / ${pages.size}")
+                                TextButton({ page++ }, enabled = page < pages.lastIndex) { Text("下一段") }
+                            }
+                            Text(pages[page], color = color)
+                        } else if (message.parts[index] is UIMessagePart.Text) {
                             ChatBubbleText(
                                 content,
                                 onClickCitation = {},

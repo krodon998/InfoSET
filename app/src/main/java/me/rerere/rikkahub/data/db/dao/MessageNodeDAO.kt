@@ -11,6 +11,10 @@ private const val TIMELINE_PAGE_SIZE = 64
 
 @Dao
 interface MessageNodeDAO {
+    @Query("""SELECT * FROM message_node WHERE conversation_id = :window
+        AND (id = :ref OR instr(messages, :ref) > 0) ORDER BY (id = :ref) DESC, node_index""")
+    suspend fun sourceCandidates(window: String, ref: String): List<MessageNodeEntity>
+
     // The payload has two historical encodings. This is only a prefilter. Decode and
     // check lifecycle, owner and selected version before returning any archive content.
     @Query("""SELECT n.* FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id

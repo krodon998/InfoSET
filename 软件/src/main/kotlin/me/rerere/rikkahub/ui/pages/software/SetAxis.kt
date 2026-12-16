@@ -187,7 +187,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         ).union(WindowInsets.ime)
         var shakeOpen by remember(tab) { mutableStateOf(false) }
         if (shakeOpen) {
-            Box(Modifier.fillMaxSize().background(observatoryPaper).windowInsetsPadding(clearance)) {
+            Box(Modifier.fillMaxSize().background(if (palette.night) palette.base else observatoryPaper).windowInsetsPadding(clearance)) {
                 ShakeLifeSurface(
                     onDismiss = { shakeOpen = false },
                     onImport = {

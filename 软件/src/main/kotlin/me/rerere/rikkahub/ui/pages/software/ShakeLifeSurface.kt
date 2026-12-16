@@ -261,8 +261,10 @@ internal fun ShakeLifeSurface(
             phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
         }
     val ended = phase == SkyPhase.Open
-    val ink = observatoryInk
-    val soft = observatorySteel
+    val night = Infoset.palette.night
+    val observatoryPaper = if (night) Infoset.palette.base else Color(0xfff2f3f6)
+    val ink = if (night) Infoset.palette.ink else observatoryInk
+    val soft = if (night) Color(0xffb6c5de) else observatorySteel
     Surface(Modifier.fillMaxSize(), color = observatoryPaper, contentColor = ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
@@ -680,10 +682,11 @@ private fun SkyAction(
 
 @Composable
 private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
+    val markInk = if (Infoset.palette.night) Infoset.palette.ink else observatoryInk
     Canvas(modifier) {
         val r = size.minDimension * .5f
         val c = center
-        val ink = observatoryInk
+        val ink = markInk
         val w = 1.48.dp.toPx()
         fun p(x: Float, y: Float) = c + Offset(x, y) * r
         fun line(x: Float, y: Float, u: Float, v: Float) =

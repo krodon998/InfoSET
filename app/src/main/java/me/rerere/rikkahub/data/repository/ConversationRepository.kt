@@ -590,6 +590,15 @@ class ConversationRepository(
         }
     }
 
+    suspend fun readerTitle(window: String) = conversationDAO.getConversationById(window)?.title
+
+    suspend fun sourceNode(window: String, ref: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val target = Uuid.parse(ref)
+        messageNodeDAO.sourceCandidates(window, target.toString()).asSequence()
+            .map { it.toMessageNode(false) }
+            .firstOrNull { it.id == target || it.messages.any { m -> m.id == target } }
+    }
+
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
 
     fun readerPages(window: String, offset: Int, includeSearchTarget: Boolean = false) = Pager(

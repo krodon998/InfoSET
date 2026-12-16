@@ -184,17 +184,13 @@ fun AssistantMemoryPage(
         scope.launch {
             try {
                 val id = Uuid.parse(conversationId.trim())
-                val window = conversationRepository.getConversationById(id)
+                val window = conversationRepository.readerTitle(id.toString())
                 if (window == null) {
                     Toast.makeText(context, "找不到来源窗口", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 val target = messageId?.trim()?.takeIf { it.isNotEmpty() }
-                val node = target?.let { ref ->
-                    window.messageNodes.firstOrNull { row ->
-                        row.messages.any { it.id.toString() == ref } || row.id.toString() == ref
-                    }
-                }
+                val node = target?.let { conversationRepository.sourceNode(id.toString(), it) }
                 val message = node?.let { row ->
                     row.messages.firstOrNull { it.id.toString() == target } ?: row.messages.getOrNull(row.selectIndex)
                 }
@@ -205,7 +201,7 @@ fun AssistantMemoryPage(
                 }
                 navController.navigate(Screen.HistoryReader(
                     conversationId = id.toString(),
-                    title = window.title.ifBlank { "来源聊天" },
+                    title = window.ifBlank { "来源聊天" },
                     nodeId = node?.id?.toString(),
                     messageId = message?.id?.toString(),
                 ))

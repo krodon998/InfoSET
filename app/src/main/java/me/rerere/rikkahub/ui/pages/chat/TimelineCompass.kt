@@ -79,9 +79,9 @@ internal fun InfosetPalette.jumpButton(elevated: Color): Color {
 
 internal fun InfosetPalette.jumpArrow(available: Boolean): Color =
     when {
-        !available -> ink.copy(alpha = .56f)
+        !available -> ink.copy(alpha = .72f)
         night -> lerp(accent, ink, .45f)
-        else -> lerp(accent, ink, .18f)
+        else -> lerp(accent, ink, .44f)
     }
 
 @Composable
