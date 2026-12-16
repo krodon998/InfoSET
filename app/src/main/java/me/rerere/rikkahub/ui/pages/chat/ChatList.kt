@@ -755,7 +755,7 @@ private fun ChatListNormal(
                             }
                         }
                         val joins = joinsByNode[node.id].orEmpty()
-                        joins.forEach { BranchJoinRecord(it) }
+                        joins.forEach { BranchJoinRecord(it, conversation.assistantId.toString()) }
                         if (joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
                     }
                 } else {

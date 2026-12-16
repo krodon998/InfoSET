@@ -31,7 +31,14 @@ private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile
     }
     val desc = classifyLife(file.path, raw, file.frontmatter?.kind)
     val batch = "github/${file.bindingId}"
-    val external = file.frontmatter?.infosetId ?: file.blobSha
+    // Prefer the author's explicit identity. Plain letters have an independent
+    // immutable identity from their collection, author, title and original timestamps.
+    val external = file.frontmatter?.infosetId ?: when (desc.target) {
+        LifeMigrationTargets.MAILBOX, LifeMigrationTargets.NOW -> historicalKey(
+            desc.target, batch, listOf(desc.author, desc.title, desc.written, desc.unlock).joinToString("\u0000")
+        )
+        else -> file.path
+    }
     val place = buildJsonObject {
         put("bindingId", file.bindingId)
         put("repository", file.sourceRepo)

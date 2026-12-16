@@ -151,10 +151,12 @@ internal fun BranchJoinDialog(
 }
 
 @Composable
-internal fun BranchJoinRecord(archive: BranchMetadata) {
+internal fun BranchJoinRecord(
+    archive: BranchMetadata,
+    owner: String = me.rerere.rikkahub.ui.context.LocalSettings.current.assistantId.toString(),
+) {
     val join = archive.join ?: return
     val nav = LocalNavController.current
-    val owner = me.rerere.rikkahub.ui.context.LocalSettings.current.assistantId.toString()
     var expanded by rememberSaveable(archive.id.toString()) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         TextButton(onClick = { expanded = !expanded }) {

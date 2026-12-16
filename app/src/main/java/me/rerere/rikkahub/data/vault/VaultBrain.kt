@@ -131,7 +131,7 @@ internal class PrivateEndpoint(
                     429 -> "接口限流或额度不足"
                     else -> "服务暂不可用"
                 })
-                val source = response.body.source()
+                val source = checkNotNull(response.body).source()
                 check(!source.request(1_048_577L))
                 currentCoroutineContext().ensureActive()
                 decode(Json.parseToJsonElement(source.readUtf8()).jsonObject)
