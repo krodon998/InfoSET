@@ -26,3 +26,5 @@ run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolU
 run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
+run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#pendingFutureLetterRemainsUnreadAfterMigration' both
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#readPagedWindowAndDeleteSelectedWindows' both
