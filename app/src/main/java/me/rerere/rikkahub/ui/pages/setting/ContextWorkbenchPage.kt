@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -166,7 +168,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Context Preset", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = draft.activePresetId == null,
                                 onClick = { draft = draft.copy(activePresetId = null) },
@@ -180,7 +182,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                                 )
                             }
                         }
-                        TextButton(onClick = { showPreset = true }) { Text("把当前开关、顺序与预算存为 Preset") }
+                        TextButton(onClick = { showPreset = true }, enabled = draft.presets.size < 100) {
+                            Text(if (draft.presets.size >= 100) "已达 100 个预设上限" else "把当前开关、顺序与预算存为 Preset")
+                        }
                     }
                 }
             }
@@ -315,7 +319,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                             ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens)
                         },
                     )
+                    if (draft.presets.size >= 100) return@TextButton
                     draft = draft.copy(presets = draft.presets + preset, activePresetId = preset.id)
+                    persist("保存并启用上下文预设", "context_preset")
                     presetName = ""
                     showPreset = false
                 }) { Text("保存") }

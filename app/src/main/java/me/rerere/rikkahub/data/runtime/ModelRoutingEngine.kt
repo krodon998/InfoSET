@@ -135,7 +135,7 @@ class ModelRoutingEngine(
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
                 candidates = candidates,
-                priority = explicitPool?.priority.orEmpty().filter { it in candidates },
+                priority = taskPriority(operation, candidates, explicitPool?.priority.orEmpty(), preferredCandidate),
                 createdAt = now,
                 preferredCandidate = preferredCandidate?.takeIf { it in candidates },
                 requiredAbilities = requiredAbilities.toList(),
@@ -919,4 +919,16 @@ class ModelRoutingEngine(
         )
         private const val ROUTING_HISTORY_MS = 30L * 24L * 60L * 60L * 1000L
     }
+}
+
+// Freeze a window's allowed selection first. Eligibility and failure checks still run on every attempt.
+internal fun taskPriority(
+    operation: ModelOperation,
+    candidates: List<ModelCandidateRef>,
+    priority: List<ModelCandidateRef>,
+    preferred: ModelCandidateRef?,
+): List<ModelCandidateRef> {
+    val allowed = priority.filter { it in candidates }
+    if (operation != ModelOperation.CHAT || preferred == null || preferred !in candidates) return allowed
+    return listOf(preferred) + allowed.filterNot { it == preferred }
 }
