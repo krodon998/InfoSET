@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -79,9 +78,9 @@ internal fun InfosetPalette.jumpButton(elevated: Color): Color {
 
 internal fun InfosetPalette.jumpArrow(available: Boolean): Color =
     when {
-        !available -> ink.copy(alpha = .72f)
-        night -> lerp(accent, ink, .45f)
-        else -> lerp(accent, ink, .44f)
+        !available -> ink.copy(alpha = .73f)
+        night -> Color(0xFFD3DFFF)
+        else -> Color(0xFF142652)
     }
 
 @Composable

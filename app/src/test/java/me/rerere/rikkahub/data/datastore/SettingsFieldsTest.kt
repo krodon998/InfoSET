@@ -115,10 +115,22 @@ class SettingsFieldsTest {
 
     // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
     @Test
+    fun legacyChatSelectionDoesNotAuthorizePrivateGeneration() {
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        val key = androidx.datastore.preferences.core.stringPreferencesKey("vault_model_pin")
+        preferences.remove(key)
+        val restored = preferences.toSettings()
+        assertEquals("", restored.vaultModelPin)
+        assertEquals(SAMPLE.chatModelId, restored.chatModelId)
+        assertEquals(SAMPLE.copy(vaultModelPin = ""), restored)
+    }
+
+    @Test
     fun `stored format stays compatible with existing data`() {
         val stored = mutablePreferencesOf().apply { putSettings(SAMPLE) }.asMap().mapKeys { it.key.name }
 
         assertEquals(STORED_KEYS, stored.keys)
+        assertEquals("private-model-fixture", stored["vault_model_pin"])
         assertEquals(false, stored["dynamic_color"])
         assertEquals(9090, stored["web_server_port"])
         assertEquals(1.5f, stored["default_tts_playback_speed"])
@@ -137,6 +149,7 @@ class SettingsFieldsTest {
     fun `missing keys read as first launch values`() {
         val settings = emptyPreferences().toSettings()
 
+        assertEquals("", settings.vaultModelPin)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.chatModelId)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.fastModelId)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.translateModeId)
@@ -331,6 +344,7 @@ private val STORED_KEYS = setOf(
     "habitat_setting",
     "favorite_models",
     "chat_model",
+    "vault_model_pin",
     "fast_model",
     "fast_model_reasoning_level",
     "memory_model",
