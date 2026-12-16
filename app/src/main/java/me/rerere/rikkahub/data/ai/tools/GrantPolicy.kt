@@ -66,6 +66,7 @@ internal data class GrantTarget(val tool: String, val action: String, val scope:
                                         }
                         }
                         .getOrDefault(scope)
+                tool == NowToolNames.POST && scope == "own_text_post" -> "仅以当前助手身份在此刻发布新文字动态"
                 scope == "library" -> "当前记忆库"
                 scope == "own_archive" -> "当前助手可访问的对话"
                 else -> scope
@@ -147,6 +148,12 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? =
                 return grantTarget(target, args["arguments"] ?: JsonObject(emptyMap()))
             }
             val action = field("action")
+            // Only this native text-only creation can be delegated. Keep publish_pending,
+            // attachments, arbitrary actors and all other publish operations one-shot.
+            if (name == NowToolNames.POST && action == "publish" &&
+                args.keys == setOf("action", "body") &&
+                (args["body"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true
+            ) return GrantTarget(name, action, "own_text_post")
             if (danger(name, raw) || ("action" in args && action == null)) return null
             val op =
                 when (name) {

@@ -236,6 +236,19 @@ interface DynamicPostDAO {
     )
     suspend fun getInteractions(postId: String): List<DynamicPostInteractionEntity>
 
+    @Query("""SELECT i.* FROM dynamic_post_interaction i
+        INNER JOIN dynamic_post p ON p.id = i.post_id
+        WHERE p.author_id = :owner AND p.deleted_at IS NULL
+          AND (:post IS NULL OR p.id = :post)
+          AND i.type IN ('COMMENT','REPLY','REACTION')
+          AND (:kind = 'all' OR (:kind = 'comments' AND i.type != 'REACTION')
+              OR (:kind = 'reactions' AND i.type = 'REACTION'))
+          AND (:stamp IS NULL OR i.created_at > :stamp OR (i.created_at = :stamp AND i.id > :afterId))
+        ORDER BY i.created_at, i.id LIMIT :limit""")
+    suspend fun ownedInteractions(
+        owner: String, post: String?, kind: String, stamp: Long?, afterId: String, limit: Int,
+    ): List<DynamicPostInteractionEntity>
+
     @Query("SELECT * FROM dynamic_post_interaction WHERE id = :id LIMIT 1")
     suspend fun getInteraction(id: String): DynamicPostInteractionEntity?
 
