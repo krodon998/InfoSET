@@ -1259,6 +1259,7 @@ private fun TextInputRow(
                         Box(
                             Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
                                 .captureOrigin(LocalBubbleMotion.current, text = true)
+                                .testTag("chat.cursor.track")
                                 .cursorSlide(state.textContent, isFocused, { selectionLayout }, { editorScroll.value }) {
                                     lensVisible = it
                                 }

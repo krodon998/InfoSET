@@ -74,6 +74,16 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash scripts/check-migration-recovery.sh
+      - name: Collect synthetic cursor and archive previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-software72-preview-${{ github.run_attempt }}
+          path: |
+            build/software72-preview/software72-*.png
+            build/software72-preview/InfoSET-cursor-72.mp4
+          if-no-files-found: warn
+          retention-days: 7
 
 
   sign:

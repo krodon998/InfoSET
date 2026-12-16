@@ -51,14 +51,14 @@ internal fun Modifier.cursorSlide(
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (down.type != PointerType.Touch || state.composition != null || !state.selection.collapsed ||
             state.text.isEmpty() || down.isConsumed) return@awaitEachGesture
-        val text = state.text
+        val text = state.text.toString()
         var dragging = false
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val pointer = event.changes.singleOrNull() ?: break
                 if (pointer.id != down.id || pointer.isConsumed || state.composition != null ||
-                    !state.selection.collapsed || state.text != text) break
+                    !state.selection.collapsed || state.text.toString() != text) break
                 if (!pointer.pressed) {
                     if (dragging) pointer.consume()
                     break
@@ -70,7 +70,7 @@ internal fun Modifier.cursorSlide(
                             pointer.uptimeMillis - down.uptimeMillis, viewConfiguration.longPressTimeoutMillis)) break
                 }
                 val result = layout() ?: break
-                if (result.layoutInput.text.text != text.toString()) break
+                if (result.layoutInput.text.text != text) break
                 val local = pointer.position + Offset(0f, scroll().toFloat())
                 val offset = result.getOffsetForPosition(local).coerceIn(0, text.length)
                 dragging = true

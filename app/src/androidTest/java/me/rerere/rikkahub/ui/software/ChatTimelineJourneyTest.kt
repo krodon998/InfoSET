@@ -87,6 +87,67 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun scrubDraftWithGlassAndVisitArchive() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("风把海面吹成了细碎的星光。")))
+        val capture = InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true"
+        withPrimaryChat(chat) {
+            val draft = "InfoSET 软件 72 · 把今晚的星光留在这里"
+            val input = hasTestTag("chat_input")
+            awaitNode(input)
+            val editor = compose.onNode(input, useUnmergedTree = true)
+            editor.performTouchInput { click() }
+            editor.performTextReplacement(draft)
+            compose.waitForIdle()
+            val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
+            val lens = hasTestTag("chat.cursor.lens")
+            fun frame(name: String) {
+                if (capture) captureJourneyWindow("software72-$name.png")
+            }
+            frame("1-editor")
+            track.performTouchInput {
+                down(Offset(center.x * .46f, center.y))
+                moveTo(Offset(center.x * .81f, center.y), 90)
+            }
+            try {
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(lens, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(lens, useUnmergedTree = true).assertIsDisplayed()
+                frame("2-lens")
+                val first = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+                for (step in 1..10) {
+                    track.performTouchInput { moveTo(Offset(center.x * (.81f + step * .05f), center.y), 30) }
+                    if (capture) SystemClock.sleep(55)
+                }
+                compose.waitForIdle()
+                val second = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+                assertTrue(first.collapsed && second.collapsed && first.start < second.start)
+                frame("3-caret")
+            } finally {
+                track.performTouchInput { up() }
+            }
+            compose.waitForIdle()
+            compose.onNode(lens, useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(draft, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            editor.performTextReplacement("")
+            fun visit(matcher: SemanticsMatcher) {
+                awaitNode(matcher)
+                compose.onNode(matcher).performClick()
+                if (capture) SystemClock.sleep(530)
+            }
+            visit(hasContentDescription("聊天设置"))
+            visit(hasText("窗口与档案"))
+            awaitNode(hasText("档案馆"))
+            frame("4-windows")
+            visit(hasText("档案馆"))
+            awaitNode(hasText("合流记录"))
+            frame("5-archive")
+        }
+    }
+
+    @Test
     fun cancellingAttachmentsReturnsToTheSameFullScreenDraft() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
