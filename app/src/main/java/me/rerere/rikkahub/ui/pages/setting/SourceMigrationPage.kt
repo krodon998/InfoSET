@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -203,10 +203,10 @@ class SourceMigrationVM(
             it.copy(
                 revision = result.revision,
                 tree = page.entries,
-                message = "同步完成 · 路由 " + living.routed + "/" + living.scanned +
+                message = "已迁入 " + living.routed + "/" + living.scanned +
                     " · 新版 " + result.updates + " · 移动 " + result.moved +
                     " · 冲突 " + result.conflicts +
-                    (if (living.failed > 0) " · 失败 " + living.failed else ""),
+                    (if (living.failed > 0) " · 未迁入 " + living.failed + "，请核对类型、作者和开启时间" else ""),
             )
         }
     }
@@ -306,10 +306,30 @@ fun SourceMigrationPage(
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("搬家中心") },
-                navigationIcon = { BackButton() },
-            )
+            Column {
+                TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() })
+                Text(
+                    "待迁 $pendingCount   ·   已同步 $syncedCount   ·   变化 $changedCount   ·   冲突 $conflictCount",
+                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (conflictCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (state.busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        },
+        bottomBar = {
+            if (state.selectedBindingId != null && state.localEntries.isEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f)) {
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = vm::scan, enabled = !state.busy) { Text("刷新来源") }
+                        Button(onClick = vm::reconcile, enabled = !state.busy && state.revision != null) {
+                            Text("同步生活内容")
+                        }
+                    }
+                }
+            }
         },
     ) { padding ->
         LazyColumn(
@@ -326,29 +346,8 @@ fun SourceMigrationPage(
                         Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("先选来源，再核对内容", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "选择已绑定的仓库，点「刷新来源」检查待迁入和冲突项，再点「同步生活内容」。本机文件可在下方选择。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            item("summary") {
-                Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 1.dp) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("搬家进度", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "待迁 $pendingCount · 已同步 $syncedCount",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        Text(
-                            "变化 $changedCount · 冲突 $conflictCount",
+                            "选好仓库后点「刷新来源」，核对落点再同步。批量迁入信件、延时盒和作品时，可让 Aire 先预检。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -399,29 +398,8 @@ fun SourceMigrationPage(
                     item(
                         onClick = { folderPicker.launch(null) },
                         headlineContent = { Text("选择文件夹") },
-                        supportingContent = { Text("扫描文件树，不写死目录结构") },
+                        supportingContent = { Text("先扫描，再选择要迁入的文件") },
                     )
-                }
-            }
-
-            if (state.selectedBindingId != null && state.localEntries.isEmpty()) {
-                item("actions") {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            onClick = vm::scan,
-                            enabled = !state.busy,
-                            modifier = Modifier.weight(1f),
-                        ) { Text("刷新来源") }
-                        Button(
-                            onClick = vm::reconcile,
-                            enabled = !state.busy && state.revision != null,
-                            modifier = Modifier.weight(1f),
-                        ) { Text("同步生活内容") }
-                    }
                 }
             }
 
@@ -465,21 +443,12 @@ fun SourceMigrationPage(
                 }
             }
 
-            if (state.busy) {
-                item("progress") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) { CircularProgressIndicator() }
-                }
-            }
-
             if (livingEntries.isNotEmpty()) {
                 item("livingTitle") {
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text("准备搬进家的内容", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "点目标标签可以改落点；同步会按稳定身份更新。",
+                            "轻点标签核对落点。作品进入书架，锁定时间不明的信件暂缓迁入。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

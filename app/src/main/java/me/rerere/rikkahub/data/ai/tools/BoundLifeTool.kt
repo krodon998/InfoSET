@@ -30,6 +30,7 @@ private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile
         return NativeFile(file, LifeDescription(HISTORY_JSON), json)
     }
     val desc = classifyLife(file.path, raw, file.frontmatter?.kind)
+    if (desc.invalidUnlock) return pending
     val batch = "github/${file.bindingId}"
     // Prefer the author's explicit identity. Plain letters have an independent
     // immutable identity from their collection, author, title and original timestamps.
@@ -50,7 +51,9 @@ private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile
     val data = when (desc.target) {
         DELAYED -> {
             val row = DelayedBoxArchiveParser.parseBoundEntry(file.path, file.bytes) ?: return pending
-            HistoricalJsonBatch(batch, letters = listOf(row))
+            HistoricalJsonBatch(batch, letters = listOf(row.copy(
+                unlockAt = desc.unlock ?: row.unlockAt, writtenAt = desc.written ?: row.writtenAt,
+            )))
         }
         LifeMigrationTargets.MAILBOX -> {
             val written = desc.written ?: return pending

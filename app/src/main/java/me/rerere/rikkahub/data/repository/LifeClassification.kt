@@ -15,12 +15,29 @@ internal data class LifeDescription(
     val unlock: Long? = null,
     val series: String? = null,
     val order: Int? = null,
+    val invalidUnlock: Boolean = false,
 )
 
 private val chapter = Regex("""^第\s*([0-9一二三四五六七八九十百零〇两]+)\s*[章节回卷]""")
-private val day = Regex("""\d{4}-\d{2}-\d{2}""")
-private fun String.dayMillis(): Long? = day.find(this)?.value?.let {
-    runCatching { LocalDate.parse(it).atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli() }.getOrNull()
+private val lifeZone = ZoneId.of("Asia/Shanghai")
+
+// A timestamp with an explicit time must never degrade to midnight.
+private fun String.lifeMillis(zone: ZoneId, written: Boolean = false): Long? {
+    val value = trim()
+    value.toLongOrNull()?.let {
+        return when (value.length) {
+            10 -> it * 1000L
+            13 -> it
+            else -> null
+        }
+    }
+    val iso = value.replaceFirst(' ', 'T')
+    return runCatching { java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching { java.time.LocalDateTime.parse(iso).atZone(zone).toInstant().toEpochMilli() }.getOrNull()
+        ?: runCatching {
+            val date = if (written) value.removeSuffix("凌晨").trim() else value
+            LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
+        }.getOrNull()
 }
 
 private fun chapterNumber(s: String): Int? {
@@ -37,7 +54,7 @@ private fun chapterNumber(s: String): Int? {
 }
 
 // Inspect metadata and headings only. A free-standing date is never evidence of a letter.
-internal fun classifyLife(path: String, raw: String, kind: String?): LifeDescription {
+internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId = lifeZone): LifeDescription {
     val lines = raw.removePrefix("\uFEFF").lineSequence().take(100).map { it.trim() }.toList()
     val header = lines.takeWhileIndexedHeader()
     val fields = header.mapNotNull { line ->
@@ -48,13 +65,14 @@ internal fun classifyLife(path: String, raw: String, kind: String?): LifeDescrip
     val title = field("title", "标题") ?: lines.firstOrNull { it.startsWith("# ") }?.drop(2)?.trim()
     val author = field("author", "作者", "寄件人", "from", "署名")
     val written = field("writtenat", "写于", "写作日期", "日期", "publishedat", "date")
-    val open = field("unlockat", "开启时间", "开启日", "开启日期", "打开时间", "拆封时间", "开启", "解锁时间")
+    val open = field("unlockat", "开启时间", "开启日", "开启日期", "打开时间", "拆封时间", "开启", "解锁时间", "解锁日期", "打开日期", "unlock_at")
     val series = field("series", "seriestitle", "系列")
     val stem = path.substringAfterLast('/').substringBeforeLast('.')
     val number = chapter.find(stem) ?: title?.let { chapter.find(it) }
     val order = field("chapterorder", "seriesorder", "order", "章序")?.toIntOrNull()
         ?: number?.groupValues?.get(1)?.let(::chapterNumber)
-    val explicit = kind ?: field("kind", "type", "类型")
+    val explicit = kind?.takeUnless { it in setOf("document", "text", "markdown") }
+        ?: field("kind", "type", "类型", "对象类型")
     val declared = suggestLifeTarget(explicit, "")
     val hint = suggestLifeTarget(null, path)
     val target = when {
@@ -70,8 +88,12 @@ internal fun classifyLife(path: String, raw: String, kind: String?): LifeDescrip
         else -> UNCLASSIFIED
     }
     val group = series ?: if (number != null) path.substringBeforeLast('/', "").substringAfterLast('/').ifBlank { null } else null
-    return LifeDescription(target, title, author, written?.toLongOrNull() ?: written?.dayMillis(),
-        open?.toLongOrNull() ?: open?.dayMillis(), group, order)
+    val created = written?.lifeMillis(zone, written = true)
+    val state = field("当前状态", "状态", "status")?.trim()?.trimEnd('。').orEmpty()
+    val waiting = state in setOf("待拆信", "待拆", "未拆", "unopened") || state.endsWith("仍为待拆信")
+    val unlock = if (open != null) open.lifeMillis(zone)
+        else if (waiting && target == LifeMigrationTargets.MAILBOX) created else null
+    return LifeDescription(target, title, author, created, unlock, group, order, open != null && unlock == null)
 }
 
 private fun List<String>.takeWhileIndexedHeader(): List<String> {

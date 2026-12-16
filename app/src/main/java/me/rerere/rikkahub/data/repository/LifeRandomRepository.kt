@@ -154,8 +154,6 @@ private fun stripFrontmatter(text: String): String {
     return if (end < 0) clean else lines.drop(end + 2).joinToString("\n")
 }
 
-private val lifeWrittenRegex = Regex("""^>\s*写于[：:]\s*(\d{4}-\d{2}-\d{2}).*$""")
-private val lifeOpenRegex = Regex("""^>\s*(?:打开时间|开启时间|开启日|开启日期)[：:]\s*(.+?)\s*$""")
 private val lifeAuthorRegex = Regex("""^>\s*(?:作者|寄件人|From)[：:]\s*(.+?)\s*$""", RegexOption.IGNORE_CASE)
 
 internal fun parseLifeMailboxSource(
@@ -171,27 +169,17 @@ internal fun parseLifeMailboxSource(
     val heading = lines[first].trim()
     val title = heading.takeIf { it.startsWith("# ") }?.removePrefix("# ")?.trim()
         ?.takeIf(String::isNotBlank) ?: fallbackTitle
-    var writtenAt: Long? = null
-    var unlockAt: Long? = null
+    val timing = classifyLife(fallbackTitle, decodeLifeSnapshot(bytes), "mailbox", zone)
+    require(!timing.invalidUnlock && timing.unlock != null) { "缺少明确的开启时间或待拆状态，未迁入信箱" }
     var index = if (heading.startsWith("# ")) first + 1 else first
     while (index < lines.size && lines[index].isBlank()) index++
     var headerEnd = index
     while (headerEnd < lines.size && lines[headerEnd].trimStart().startsWith(">")) {
-        val line = lines[headerEnd].trim()
-        lifeWrittenRegex.matchEntire(line)?.groupValues?.getOrNull(1)?.let { date ->
-            writtenAt = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
-        }
-        lifeOpenRegex.matchEntire(line)?.groupValues?.getOrNull(1)?.let { hint ->
-            Regex("""\d{4}-\d{2}-\d{2}""").find(hint)?.value?.let { date ->
-                unlockAt = LocalDate.parse(date).atStartOfDay(zone).toInstant().toEpochMilli()
-            }
-        }
         headerEnd++
     }
     while (headerEnd < lines.size && lines[headerEnd].isBlank()) headerEnd++
     val body = lines.drop(headerEnd).joinToString("\n").trim().ifBlank { text.trim() }
-    val written = writtenAt ?: fallbackAt
-    return LifeMailboxSource(title, body, written, unlockAt ?: written)
+    return LifeMailboxSource(title, body, timing.written ?: fallbackAt, timing.unlock)
 }
 
 private fun lifeSurfaceBody(bytes: ByteArray): String {
@@ -244,6 +232,25 @@ class LifeRandomRepository(
         }
     }
 
+    private fun checkedLifeTarget(path: String, bytes: ByteArray, kind: String?, manual: String?): String {
+        val inferred = suggestLifeTarget(kind, path)
+        if (sourceKindForPath(path) !in setOf("markdown", "text")) {
+            require(inferred != LifeMigrationTargets.READING || manual == null || manual == inferred)
+            return manual ?: inferred
+        }
+        val description = classifyLife(path, decodeLifeSnapshot(bytes), kind)
+        require(description.target != DELAYED) { "一年延时盒请由 Aire 预检后按原锁定日期迁入" }
+        val target = manual ?: description.target.takeUnless { it == UNCLASSIFIED } ?: inferred
+        require(description.target != LifeMigrationTargets.READING || target == LifeMigrationTargets.READING) {
+            "作品只能迁入书架"
+        }
+        require(!description.invalidUnlock && (description.unlock == null || target == LifeMigrationTargets.MAILBOX)) {
+            "请核对锁定时间和信箱归属"
+        }
+        if (target == LifeMigrationTargets.MAILBOX) parseLifeMailboxSource(bytes, path, 0L)
+        return target
+    }
+
     suspend fun importAndRoute(
         bindingId: String,
         path: String,
@@ -254,7 +261,7 @@ class LifeRandomRepository(
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
-        val suggested = manualTarget ?: suggestLifeTarget(inspection.frontmatter?.kind, inspection.path)
+        val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget)
         val imported = sourceMigration.importDocument(
             bindingId = bindingId,
             path = inspection.path,
@@ -263,7 +270,7 @@ class LifeRandomRepository(
             expectedContentSha256 = inspection.contentSha256,
             targetKind = suggested,
         )
-        return routeImported(imported.objectId, manualTarget)
+        return routeImported(imported.objectId, suggested)
     }
 
     suspend fun importLocalAndRoute(
@@ -274,7 +281,7 @@ class LifeRandomRepository(
         manualTarget: String? = null,
     ): LifeRouteResult {
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
-        val target = manualTarget ?: suggestLifeTarget(parseSourceFrontmatter(bytes)?.kind, relativePath)
+        val target = checkedLifeTarget(relativePath, bytes, parseSourceFrontmatter(bytes)?.kind, manualTarget)
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val imported = sourceMigration.importLocalDocument(
             sourceLocator = sourceLocator,
@@ -283,7 +290,7 @@ class LifeRandomRepository(
             bytes = bytes,
             targetKind = target,
         )
-        return routeImported(imported.objectId, manualTarget)
+        return routeImported(imported.objectId, target)
     }
 
     suspend fun routeImported(objectId: String, manualTarget: String? = null): LifeRouteResult {
@@ -369,6 +376,7 @@ class LifeRandomRepository(
         val parsed = parseLifeMailboxSource(version.bytes, fallback, version.createdAt)
         val id = "source-mailbox:" + objectId
         val prior = mailbox.getLetter(id)
+        require(prior == null || parsed.unlockAt >= prior.unlockAt) { "新版本会提前解锁，请核对原信" }
         val sourceRef = buildJsonObject {
             put("sourceObjectId", objectId)
             put("sourceRef", sourceObjectRef(objectId).stableKey)

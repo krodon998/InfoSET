@@ -23,4 +23,19 @@ class LifeClassificationTest {
         assertEquals(letter, classifyLife("moved/b.md", text, null))
         assertEquals(DELAYED, classifyLife("later/a.md", text, "delayed_box").target)
     }
+
+    @Test fun preciseUnlockSurvivesOffsetsAndAmbiguousTimesDoNotOpenEarly() {
+        fun letter(open: String) = classifyLife("letter.md",
+            "# fixture\n> 当前状态：待拆信\n> 写于：2026-12-15 凌晨\n> 开启时间：$open", "letter")
+        val stamp = java.time.Instant.parse("2027-02-03T09:42:00Z").toEpochMilli()
+        assertEquals(stamp, letter("2027-02-03 17:42").unlock)
+        assertEquals(stamp, letter("2027-02-03T09:42:00Z").unlock)
+        assertEquals(stamp, letter("2027-02-03T17:42:00+08:00").unlock)
+        assertEquals(stamp, letter((stamp / 1000).toString()).unlock)
+        assertTrue(letter("2027-02-03 晚上").invalidUnlock)
+        assertNull(letter("2027-02-03 28:15").unlock)
+        val pending = classifyLife("letter.md", "> 写于：2026-12-15 凌晨\n> 当前状态：待拆信", "letter")
+        assertNotNull(pending.written)
+        assertEquals(pending.written, pending.unlock)
+    }
 }
