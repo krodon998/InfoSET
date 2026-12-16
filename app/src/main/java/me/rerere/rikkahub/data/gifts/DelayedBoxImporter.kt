@@ -122,6 +122,13 @@ object DelayedBoxArchiveParser {
         )
     }
 
+    internal fun parseBoundEntry(path: String, bytes: ByteArray): MailboxLetterEntity? {
+        val content = bytes.decodeToString(throwOnInvalidSequence = true)
+        val relative = delayedBoxRelativePath(path) ?: path
+        val date = resolveUnlockDate(relative, content) ?: return null
+        return buildLetter(relative, content, bytes, date, 0L, System.currentTimeMillis())
+    }
+
     private fun buildLetter(
         relativePath: String,
         content: String,
