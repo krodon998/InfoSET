@@ -12,6 +12,12 @@ for attempt in 1 2 3; do
         grep -Eq 'Compilation error|DEX.*failed|There were failing tests|tests completed, .* failed' "$log"; then
         exit 1
     fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]] &&
+        grep -Eq 'Could not (GET|HEAD).*https://repo\.maven\.apache\.org/maven2/.*Received status code 429' "$log"; then
+        # Only switch after a Central throttle. Keep coordinates and verification unchanged.
+        export INFOSET_CENTRAL_MIRROR=google
+        echo "::warning::Maven Central returned 429. Prefer its Google Cloud mirror on retry."
+    fi
     echo "::warning::Dependency request rate-limited. Retrying after a cooldown."
     sleep "$((attempt * 45))"
 done
