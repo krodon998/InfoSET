@@ -828,7 +828,7 @@ private fun ChatListNormal(
 
                 joinsByNode[null].orEmpty().forEach { archived ->
                     item(key = "join-${archived.id}") {
-                        BranchJoinRecord(archived)
+                        BranchJoinRecord(archived, conversation.assistantId.toString())
                         Spacer(Modifier.height(12.dp))
                     }
                 }

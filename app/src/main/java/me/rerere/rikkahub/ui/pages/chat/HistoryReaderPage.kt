@@ -412,45 +412,50 @@ internal fun WindowBrowser(
     }
     Scaffold(
         topBar = {
-            SearchHeader(searching && !selecting) { expanded ->
-                if (expanded) {
-                    SearchTopBar {
-                        SearchCapsule(
-                            query,
-                            { query = it },
-                            "搜索窗口",
-                            ::back,
-                            active = searching && !selecting,
-                            submit = { nav.navigate(Screen.MessageSearch) },
+            Column {
+                SearchHeader(searching && !selecting) { expanded ->
+                    if (expanded) {
+                        SearchTopBar {
+                            SearchCapsule(
+                                query,
+                                { query = it },
+                                "搜索窗口",
+                                ::back,
+                                active = searching && !selecting,
+                                submit = { nav.navigate(Screen.MessageSearch) },
+                            )
+                        }
+                    } else {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = { back() }) {
+                                    Icon(
+                                        if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
+                                        stringResource(R.string.back)
+                                    )
+                                }
+                            },
+                            title = {
+                                when {
+                                    selecting -> Text("已选 " + selected.size, maxLines = 1)
+                                    else -> Text(if (picker) "选择窗口" else "窗口与档案", maxLines = 1)
+                                }
+                            },
+                            actions = {
+                                if (selecting) {
+                                    TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
+                                        Text(if (allSelected) "取消全选" else "全选")
+                                    }
+                                } else {
+                                    SoftwareVisualHost { RoundSearch("搜索窗口") { searching = true } }
+                                    WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
+                                }
+                            },
                         )
                     }
-                } else {
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = { back() }) {
-                                Icon(
-                                    if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
-                                    stringResource(R.string.back)
-                                )
-                            }
-                        },
-                        title = {
-                            when {
-                                selecting -> Text("已选 " + selected.size, maxLines = 1)
-                                else -> Text(if (picker) "选择窗口" else "窗口与档案", maxLines = 1)
-                            }
-                        },
-                        actions = {
-                            if (selecting) {
-                                TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
-                                    Text(if (allSelected) "取消全选" else "全选")
-                                }
-                            } else {
-                                SoftwareVisualHost { RoundSearch("搜索窗口") { searching = true } }
-                                WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
-                            }
-                        },
-                    )
+                }
+                if (openArchive != null && !selecting && !searching) {
+                    ArchiveTabs(active = true, current = {}, archive = openArchive)
                 }
             }
         },
@@ -582,9 +587,6 @@ internal fun WindowBrowser(
                 )
             }
         ) {
-            if (openArchive != null && !selecting) item(key = "archive-tabs") {
-                ArchiveTabs(active = true, current = {}, archive = openArchive)
-            }
             item(key = "window-folder-bar") {
                 WindowFolderBar(
                     folders = folders,

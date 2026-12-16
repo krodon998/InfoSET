@@ -1,6 +1,23 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.rikkahub.data.archive.archiveProvenance
+import me.rerere.rikkahub.data.archive.displayTime
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,9 +46,50 @@ import kotlin.uuid.Uuid
 
 @Composable
 internal fun ArchiveTabs(active: Boolean, current: () -> Unit, archive: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
-        FilterChip(active, current, label = { Text("进行中") })
-        FilterChip(!active, archive, label = { Text("档案馆") })
+    val colors = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.selectableGroup().clip(CircleShape)
+                .background(colors.surfaceContainerHigh.copy(alpha = .74f))
+                .border(1.dp, colors.outlineVariant.copy(alpha = .48f), CircleShape).padding(3.dp),
+        ) {
+            for ((first, label) in listOf(true to "进行中", false to "档案馆")) {
+                val selected = active == first
+                val tint by animateColorAsState(
+                    if (selected) colors.surface else colors.surface.copy(alpha = 0f),
+                    label = "Archive selection",
+                )
+                Box(
+                    Modifier.clip(CircleShape).background(tint)
+                        .selectable(selected, role = Role.Tab, onClick = if (first) current else archive)
+                        .heightIn(min = 42.dp).padding(horizontal = 22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, style = MaterialTheme.typography.titleSmall,
+                        color = if (selected) colors.primary else colors.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveHeading(title: String, detail: String, focused: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Text(
+        if (focused) "已定位 · $detail" else detail,
+        style = MaterialTheme.typography.labelMedium,
+        color = if (focused) colors.primary else colors.onSurfaceVariant,
+        modifier = Modifier.padding(top = 14.dp, bottom = 3.dp),
+    )
+    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun ArchiveEmpty(label: String, local: Boolean, showAll: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (local) TextButton(showAll) { Text("查看全部窗口") }
     }
 }
 
@@ -70,12 +128,12 @@ internal fun WindowArchive(
     BackHandler { back() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton({ back() }) { Text("返回") }
-            Text("窗口与档案", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
+            Text("窗口与档案", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (route.currentId != null) TextButton({ local = !local }) { Text(if (local) "当前窗口" else "全部窗口") }
         }
         ArchiveTabs(false, active, {})
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
             for ((id, name) in listOf("windows" to "已归档窗口与分支", "hidden" to "已隐藏消息", "joins" to "合流记录")) {
                 FilterChip(section == id, { select(id) }, label = { Text(name) })
             }
@@ -87,10 +145,12 @@ internal fun WindowArchive(
             key(filter) {
                 val rows by remember(owner, filter) { repo.hiddenArchive(owner, filter) }
                     .collectAsStateWithLifecycle(initialValue = null)
-                val ordered = rows.orEmpty().sortedByDescending { it.currentMessage.id.toString() == target }
+                fun focused(source: Uuid?, id: Uuid) =
+                    id.toString() == target && source?.toString() == route.currentId
+                val ordered = rows.orEmpty().sortedByDescending { focused(it.sourceConversationId, it.currentMessage.id) }
                 if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else if (ordered.isEmpty()) Text("没有已隐藏消息")
-                else if (target != null && ordered.none { it.currentMessage.id.toString() == target }) Text("此消息已恢复或移除")
+                else if (ordered.isEmpty()) ArchiveEmpty("没有已隐藏消息", local) { local = false }
+                else if (target != null && ordered.none { focused(it.sourceConversationId, it.currentMessage.id) }) Text("此消息已恢复或移除")
                 LazyColumn(Modifier.weight(1f)) {
                     items(ordered, key = { "${it.sourceConversationId}/${it.id}" }) { node ->
                         val source = checkNotNull(node.sourceConversationId)
@@ -99,9 +159,10 @@ internal fun WindowArchive(
                         val preview = message.forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
                             .firstOrNull()?.text.orEmpty().take(240)
                         HorizontalDivider()
-                        Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp))
-                        Text(preview.ifBlank { "非文字消息" }, maxLines = 4)
-                        Row {
+                        ArchiveHeading(title, message.archiveProvenance("").displayTime(), focused(source, message.id))
+                        Text(preview.ifBlank { "非文字消息" }, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             TextButton({
                                 nav.navigate(Screen.HistoryReader(source.toString(), title, node.id.toString(), message.id.toString()))
                             }) { Text("查看原文") }
@@ -121,23 +182,32 @@ internal fun WindowArchive(
                 (filter == null || row.id.toString() == filter || join?.mainId?.toString() == filter) &&
                     (join != null || (section == "windows" && row.id.toString() in hidden))
             }.sortedByDescending { it.id.toString() == target }
-            if (records.isEmpty()) Text(if (section == "joins") "还没有合流记录" else "还没有归档的窗口")
+            if (records.isEmpty()) ArchiveEmpty(
+                if (section == "joins") "还没有合流记录" else "还没有归档的窗口", local,
+            ) { local = false }
             key(section, filter) {
                 LazyColumn(Modifier.weight(1f)) {
                     items(records, key = { it.id.toString() }) { row ->
                         val join = row.join
                         val title = row.title.ifBlank { "未命名窗口" }
                         HorizontalDivider()
-                        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                        val detail = when {
+                            join != null -> "合流 · " + java.text.DateFormat.getDateTimeInstance(
+                                java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
+                            ).format(java.util.Date(join.createdAt))
+                            row.origin != null -> "已归档分支"
+                            else -> "已归档窗口"
+                        }
+                        ArchiveHeading(title, detail, row.id.toString() == target)
                         if (join != null) {
                             val summary by remember(repo, join) { repo.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)
-                            Text(summary)
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            Text(summary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                                 TextButton({
                                     nav.navigate(Screen.HistoryReader(join.mainId.toString(), "主线", join.afterNode?.toString()))
                                 }) { Text("主线原文") }
                                 TextButton({
-                                    nav.navigate(Screen.HistoryReader(row.id.toString(), title, join.topicNodeId?.toString()))
+                                    nav.navigate(Screen.HistoryReader(row.id.toString(), title, join.topicNodeId?.toString(), join.topicMessageId?.toString()))
                                 }) { Text("分支原文") }
                                 TextButton({
                                     perform {
@@ -150,11 +220,11 @@ internal fun WindowArchive(
                                 }, enabled = !busy) { Text("另开分支续聊") }
                             }
                         } else {
-                            Row {
+                            Row(Modifier.fillMaxWidth().testTag("archive.window.${row.id}"), horizontalArrangement = Arrangement.Center) {
                                 TextButton({ nav.navigate(Screen.HistoryReader(row.id.toString(), title)) }) { Text("查看原文") }
                                 TextButton({
                                     perform { vm.setTimelineHidden(owner, setOf(row.id), false) }
-                                }, enabled = !busy) { Text("恢复窗口") }
+                                }, enabled = !busy) { Text(if (row.origin == null) "恢复窗口" else "重新打开分支") }
                             }
                         }
                     }

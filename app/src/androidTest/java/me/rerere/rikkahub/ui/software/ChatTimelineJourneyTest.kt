@@ -545,7 +545,7 @@ class ChatTimelineJourneyTest {
         }
         fun openWindows() {
             click(settingsButton)
-            click(hasText("所有窗口"))
+            click(hasText("窗口与档案"))
         }
         fun closeWindowsToChat() {
             click(back)
@@ -609,6 +609,13 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText(model.finalText) and hasAnyAncestor(finalReplyFrame)).assertIsDisplayed()
                 assertEquals(0, projectedWork())
                 openWindows()
+                click(hasText("档案馆"))
+                fun archiveAction(window: Conversation, label: String) =
+                    hasText(label) and hasAnyAncestor(hasTestTag("archive.window.${window.id}"))
+                click(archiveAction(extra, "恢复窗口"))
+                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasText("进行中"))
+                awaitNode(hasText(extra.title))
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
                 click(hasContentDescription("更多操作"))
                 click(hasText("快速排序"))
@@ -616,8 +623,7 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText("取消") and hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
                 awaitNode(hasContentDescription("更多操作"))
                 awaitNode(hasContentDescription("重命名"))
-                click(hasContentDescription("恢复"))
-                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasContentDescription(ctx.getString(R.string.back)))
                 closeWindowsToChat()
                 val restoredWork = extra.messageNodes.single()
                 val restoredWorkTimelineKey = "archive-${extra.id}-${restoredWork.id}"
@@ -652,17 +658,22 @@ class ChatTimelineJourneyTest {
                 awaitNode(hasText("已选 2"))
                 assertEquals(1, projectedWork())
                 click(hasContentDescription("隐藏"))
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().size == 2 }
-                assertEquals(0, projectedWork())
+                compose.waitUntil(10_000) { projectedWork() == 0 }
+                awaitNode(hasText("档案馆"))
                 closeWindowsToChat()
                 openWindows()
-                click(hasText(extra.title))
+                click(hasText("档案馆"))
+                click(archiveAction(extra, "查看原文"))
                 awaitNode(hasText("fixtureworklog"))
                 click(back)
-                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
-                click(hasText(extra.title))
-                click(hasContentDescription("恢复"))
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().isEmpty() }
+                click(archiveAction(old, "恢复窗口"))
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(archiveAction(old, "恢复窗口")).fetchSemanticsNodes().isEmpty()
+                }
+                click(archiveAction(extra, "恢复窗口"))
+                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasText("进行中"))
+                awaitNode(hasText(old.title))
                 assertEquals(1, projectedWork())
                 runBlocking {
                     val home = koin.get<DaddyHomeRepository>()
@@ -775,8 +786,8 @@ class ChatTimelineJourneyTest {
             assertEquals(-1, indexForKey(target.id))
 
             compose.onNode(hasContentDescription("聊天设置")).performClick()
-            awaitNode(hasText("所有窗口"))
-            compose.onNode(hasText("所有窗口")).performClick()
+            awaitNode(hasText("窗口与档案"))
+            compose.onNode(hasText("窗口与档案")).performClick()
             awaitNode(hasText(chat.title))
             compose.onNode(hasText(chat.title)).performClick()
             val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))

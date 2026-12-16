@@ -288,7 +288,6 @@ fun ChatPage(
             repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
             mergeOpen = false
             if (main != id) navController.switchChatBranch(id.toString(), Screen.Chat(id = main.toString()))
-            navController.navigate(Screen.WindowPreview(conversation.assistantId.toString(), main.toString(), "joins", side.toString()))
         }
     }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
