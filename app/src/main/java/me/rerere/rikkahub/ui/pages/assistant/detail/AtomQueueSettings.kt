@@ -10,6 +10,13 @@ import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -259,11 +266,32 @@ internal fun AtomQueueSettings(
                                 }
                                 "已更新"
                             }
-                            HorizontalDivider()
-                            Text(window.title.ifBlank { actor.name.ifBlank { "Aire" } }, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped} · 待审 ${cursor.pending.size}"
-                            )
+                            val colors = MaterialTheme.colorScheme
+                            val still = systemReducedMotion()
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                                color = colors.surfaceContainerHigh.copy(alpha = .76f),
+                                border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+                                    Color.White.copy(alpha = .38f), colors.outlineVariant.copy(alpha = .42f),
+                                    colors.primary.copy(alpha = .16f),
+                                ))),
+                            ) {
+                                Column(Modifier.background(Brush.horizontalGradient(listOf(
+                                    colors.primary.copy(alpha = .07f), colors.surface.copy(alpha = .05f)
+                                ))).padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(window.title.ifBlank { actor.name.ifBlank { "Aire" } },
+                                            Modifier.weight(1f).padding(end = 10.dp), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                        Text("待审 ${cursor.pending.size}", color = colors.primary,
+                                            style = MaterialTheme.typography.labelLarge)
+                                    }
+                                    Text("${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped}",
+                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
                             var approved by remember(id) { mutableStateOf(emptySet<AtomCandidate>()) }
                             // Unchanged choices survive history navigation. Changed facts need fresh approval.
                             LaunchedEffect(id, cursor.pending) {
@@ -295,7 +323,7 @@ internal fun AtomQueueSettings(
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
                             }
                             if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     if (onOrganize != null) FilledTonalButton(
                                         onClick = { onOrganize(id) },
@@ -343,15 +371,19 @@ internal fun AtomQueueSettings(
                                         Text("提交 · ${batch.size} 条")
                                     }
                                 }
+                                val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     state = key(id) { androidx.compose.foundation.lazy.rememberLazyListState() },
                                 ) {
                                     items(choices.size) { index ->
                                         val item = choices[index]
-                                        val appear = remember(id, item) {
-                                            androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true }
+                                        val appear = remember(id, item, still) {
+                                            androidx.compose.animation.core.MutableTransitionState(
+                                                still || item in appeared || index > 7
+                                            ).apply { targetState = true }
                                         }
+                                        SideEffect { if (index <= 7) appeared.add(item) }
                                         androidx.compose.animation.AnimatedVisibility(
                                             visibleState = appear,
                                             enter = androidx.compose.animation.fadeIn(
@@ -366,13 +398,20 @@ internal fun AtomQueueSettings(
                                                     "update" -> "更新"
                                                     else -> "合并来源"
                                                 }
-                                                HorizontalDivider()
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
+                                                Row(Modifier.fillMaxWidth().background(
+                                                    if (item in approved) colors.primary.copy(alpha = .065f) else Color.Transparent,
+                                                    RoundedCornerShape(16.dp),
+                                                ), verticalAlignment = Alignment.CenterVertically) {
                                                     Checkbox(item in approved, { select ->
                                                         approved = if (select) approved + item else approved - item
                                                     }, enabled = !busy)
-                                                    Text((if (item.conflict) "冲突 · " else "") + action + " · " + item.fact,
-                                                        modifier = Modifier.weight(1f))
+                                                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                                        Text(if (item.conflict) "冲突 · $action" else action,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (item.conflict) colors.error else colors.primary)
+                                                        Text(item.fact, style = MaterialTheme.typography.bodyMedium)
+                                                    }
                                                     IconButton({
                                                         change { it.copy(pending = it.pending - item, skipped = it.skipped + 1) }
                                                     }, enabled = !busy) { Icon(HugeIcons.Cancel01, "跳过这条") }

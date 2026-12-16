@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.vault.vaultChoices
@@ -36,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -354,6 +360,7 @@ internal fun ModelOperation.label(): String = when (this) {
     ModelOperation.COMPRESSION -> "Compression"
 }
 
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     val nav = LocalNavController.current
@@ -364,6 +371,11 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     var result by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     val compatible = choices.count { it.endpoint != null }
+    fun openProvider(id: String?) {
+        expanded = false
+        if (id == null) nav.navigate(Screen.SettingProvider)
+        else nav.navigate(Screen.SettingProviderDetail(id))
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("私库专用模型", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -374,12 +386,15 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
             },
             style = MaterialTheme.typography.bodyMedium,
         )
-        Row {
-            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "选择模型 · $compatible") }
+        Text("测试只发送固定短句。", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            TextButton({ expanded = true }, enabled = !testing) { Text("选择模型 · $compatible") }
             TextButton(
                 enabled = selected != null && !testing,
                 onClick = {
                     val endpoint = selected?.endpoint ?: return@TextButton
+                    result = ""
                     testing = true
                     scope.launch {
                         try {
@@ -395,31 +410,76 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
             ) { Text(if (testing) "测试中…" else "测试连接") }
             if (settings.vaultModelPin.isNotBlank()) TextButton({
                 vm.updateSettings { it.copy(vaultModelPin = "") }
-            }) { Text("停用") }
+            }, enabled = !testing) { Text("停用") }
         }
         if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
+        if (result.isNotEmpty()) TextButton({ openProvider(selected?.provider?.id?.toString()) }) {
+            Text("供应商设置")
+        }
         if (expanded) {
-            Text("测试只发送固定短句。支持带密钥的本地 HTTPS 兼容服务。", style = MaterialTheme.typography.bodySmall)
-            choices.sortedBy { it.endpoint == null }.forEach { choice ->
-                val endpoint = choice.endpoint
-                val provider = choice.provider
-                val name = choice.model.displayName.ifBlank { choice.model.modelId }
-                TextButton(onClick = {
-                    if (endpoint == null) nav.navigate(Screen.SettingProviderDetail(provider.id.toString()))
-                    else {
-                        vm.updateSettings { it.copy(vaultModelPin = endpoint.pin) }
-                        expanded = false
+            var query by remember { mutableStateOf("") }
+            var available by remember { mutableStateOf(compatible > 0) }
+            val filtered = remember(choices, available, query) {
+                choices.filter { choice ->
+                    (choice.endpoint != null) == available && listOf(
+                        choice.provider.name, choice.model.displayName, choice.model.modelId,
+                        choice.endpoint?.api?.label.orEmpty(), choice.endpoint?.url?.host.orEmpty(),
+                    ).any { it.contains(query.trim(), ignoreCase = true) }
+                }
+            }
+            val sheet = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+            )
+            ModalBottomSheet(onDismissRequest = { expanded = false }, sheetState = sheet) {
+                Column(Modifier.fillMaxWidth().fillMaxHeight(.87f).padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("私库专用模型", style = MaterialTheme.typography.titleLarge)
+                    Text("仅使用带密钥的独立 HTTPS 接口，支持本地兼容服务。", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), placeholder = { Text("搜索供应商、模型或域名") },
+                        shape = MaterialTheme.shapes.extraLarge,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
+                        12.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
+                        FilterChip(available, { available = true }, label = { Text("可用 · $compatible") })
+                        FilterChip(!available, { available = false }, label = { Text("需配置 · ${choices.size - compatible}") })
                     }
-                }) {
-                    Text("${provider.name} · $name · " +
-                        (endpoint?.let { "${it.api.label} · ${it.url.host}" } ?: "${provider::class.simpleName} · ${choice.problem} ›"))
+                    if (filtered.isEmpty()) {
+                        Text(if (query.isNotBlank()) "没有匹配的模型" else if (available) "暂无兼容模型" else "没有待配置的模型",
+                            modifier = Modifier.weight(1f).padding(top = 14.dp), style = MaterialTheme.typography.bodyMedium)
+                    } else key(available, query) {
+                        LazyColumn(Modifier.weight(1f)) {
+                            items(filtered) { choice ->
+                                val provider = choice.provider
+                                val endpoint = choice.endpoint
+                                val picked = endpoint != null && endpoint.pin == settings.vaultModelPin
+                                ListItem(
+                                    headlineContent = { Text(choice.model.displayName.ifBlank { choice.model.modelId }) },
+                                    supportingContent = {
+                                        Text("${provider.name} · " + (endpoint?.let { "${it.api.label} · ${it.url.host}" }
+                                            ?: "${provider::class.simpleName} · ${choice.problem}"))
+                                    },
+                                    trailingContent = {
+                                        if (endpoint == null) Icon(HugeIcons.ArrowRight01, "前往配置")
+                                        else RadioButton(selected = picked, onClick = null)
+                                    },
+                                    modifier = Modifier.clickable {
+                                        if (endpoint == null) openProvider(provider.id.toString())
+                                        else {
+                                            vm.updateSettings { it.copy(vaultModelPin = endpoint.pin) }
+                                            expanded = false
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    TextButton({ openProvider(null) }, Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally)) {
+                        Text("供应商设置")
+                    }
                 }
             }
         }
-        if (expanded || result.isNotEmpty()) TextButton({
-            val provider = selected?.provider
-            if (provider == null) nav.navigate(Screen.SettingProvider)
-            else nav.navigate(Screen.SettingProviderDetail(provider.id.toString()))
-        }) { Text("供应商设置") }
     }
 }
