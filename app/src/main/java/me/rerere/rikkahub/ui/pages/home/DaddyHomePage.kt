@@ -682,6 +682,9 @@ fun DaddyHomePage(vm: DaddyHomeVM = koinViewModel()) {
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                             ) {
                                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    TextButton(onClick = { navController.navigate(Screen.SettingModelRouting) }) {
+                                        Text("私库专用模型与连接测试")
+                                    }
                                     val read = sectors[DaddyCapability.PRIVATE_VAULT_READ.ordinal].active
                                     val organize = sectors[DaddyCapability.PRIVATE_VAULT_ORGANIZE.ordinal].active
                                     val append = sectors[DaddyCapability.PRIVATE_VAULT_APPEND.ordinal].active

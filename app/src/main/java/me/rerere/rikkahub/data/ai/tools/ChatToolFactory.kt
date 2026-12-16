@@ -403,7 +403,9 @@ class ChatToolFactory internal constructor(
                 home = daddyHome,
             ))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
-            val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
+            val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, assistant.id, conversationId) {
+                settingsStore.settingsFlow.value
+            }
             add(vaultMetadataSearchTool(
                 daddyHome,
                 vaultBrain,

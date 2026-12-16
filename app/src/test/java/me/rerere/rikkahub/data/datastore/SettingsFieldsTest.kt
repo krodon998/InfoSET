@@ -249,6 +249,7 @@ private val SAMPLE = Settings(
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
+    vaultModelPin = "private-model-fixture",
     fastModelId = id(2),
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),

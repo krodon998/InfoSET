@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.vault.vaultChoices
+import me.rerere.rikkahub.data.vault.PrivateFailure
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
@@ -87,6 +91,9 @@ fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
             contentPadding = padding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item("vault-model") {
+                VaultModelPicker(settings, vm)
+            }
             item("default-models") {
                 CardGroup {
                     item(
@@ -345,4 +352,74 @@ internal fun ModelOperation.label(): String = when (this) {
     ModelOperation.BACKGROUND -> "Background"
     ModelOperation.TRANSLATION -> "Translation"
     ModelOperation.COMPRESSION -> "Compression"
+}
+
+@Composable
+private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
+    val nav = LocalNavController.current
+    val scope = rememberCoroutineScope()
+    val choices = remember(settings.providers) { settings.vaultChoices() }
+    val selected = choices.singleOrNull { it.endpoint?.pin == settings.vaultModelPin }
+    var expanded by remember { mutableStateOf(false) }
+    var result by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    val compatible = choices.count { it.endpoint != null }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("私库专用模型", style = MaterialTheme.typography.titleMedium)
+        Text(
+            when {
+                selected != null -> "${selected.provider.name} · ${selected.model.displayName.ifBlank { selected.model.modelId }} · ${selected.endpoint?.api?.label}"
+                settings.vaultModelPin.isNotBlank() -> "原接口已变化或不可用，请重新选择"
+                else -> "未选择。只向选定的 HTTPS 服务发送本次私密请求，不随聊天模型切换。"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Row {
+            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起" else "选择模型 · $compatible") }
+            TextButton(
+                enabled = selected != null && !testing,
+                onClick = {
+                    val endpoint = selected?.endpoint ?: return@TextButton
+                    testing = true
+                    scope.launch {
+                        try {
+                            endpoint.generate("Reply with OK.", "Connection test")
+                            result = "${endpoint.api.label} · 已收到文本响应"
+                        } catch (failure: PrivateFailure) {
+                            result = "${endpoint.api.label} · ${failure.reason}"
+                        } finally {
+                            testing = false
+                        }
+                    }
+                }
+            ) { Text(if (testing) "测试中…" else "测试连接") }
+            if (settings.vaultModelPin.isNotBlank()) TextButton({
+                vm.updateSettings { it.copy(vaultModelPin = "") }
+            }) { Text("停用") }
+        }
+        if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
+        if (expanded) {
+            Text("测试只发送固定短句。支持带密钥的本地 HTTPS 兼容服务。", style = MaterialTheme.typography.bodySmall)
+            choices.sortedBy { it.endpoint == null }.forEach { choice ->
+                val endpoint = choice.endpoint
+                val provider = choice.provider
+                val name = choice.model.displayName.ifBlank { choice.model.modelId }
+                TextButton(onClick = {
+                    if (endpoint == null) nav.navigate(Screen.SettingProviderDetail(provider.id.toString()))
+                    else {
+                        vm.updateSettings { it.copy(vaultModelPin = endpoint.pin) }
+                        expanded = false
+                    }
+                }) {
+                    Text("${provider.name} · $name · " +
+                        (endpoint?.let { "${it.api.label} · ${it.url.host}" } ?: "${provider::class.simpleName} · ${choice.problem} ›"))
+                }
+            }
+        }
+        if (expanded || result.isNotEmpty()) TextButton({
+            val provider = selected?.provider
+            if (provider == null) nav.navigate(Screen.SettingProvider)
+            else nav.navigate(Screen.SettingProviderDetail(provider.id.toString()))
+        }) { Text("供应商设置") }
+    }
 }
