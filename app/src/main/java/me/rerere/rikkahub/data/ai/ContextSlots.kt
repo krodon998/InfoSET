@@ -275,10 +275,11 @@ fun ContextConfiguration.rollbackLast(actor: String = "user"): ContextConfigurat
     )
 }
 
-fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
+/** The editor also needs slots outside the current environment, with the same overrides as assembly. */
+internal fun ContextConfiguration.previewSlots(): List<ContextSlot> {
     val preset = presets.find { it.id == activePresetId }
     val overrides = preset?.slots.orEmpty().associateBy(ContextPresetSlotState::slotId)
-    return withRequiredDefaults().slots.map { slot ->
+    return slots.map { slot ->
         if (slot.locked) return@map slot
         val override = overrides[slot.id]
         if (override == null) slot else slot.copy(
@@ -288,7 +289,33 @@ fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): Lis
             maxTokens = override.maxTokens,
             scope = override.scopeOverride ?: slot.scope,
         )
-    }.filter { slot -> slot.scope.matches(environment) && slot.activationCondition.matches(environment) }
+    }
+}
+
+fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> =
+    withRequiredDefaults().previewSlots().filter { slot ->
+        slot.scope.matches(environment) && slot.activationCondition.matches(environment)
+    }
+
+/** Keep preset controls separate from base controls. Content and labels remain shared. */
+internal fun ContextConfiguration.applySlotEdits(edited: List<ContextSlot>): ContextConfiguration {
+    val active = presets.find { it.id == activePresetId } ?: return copy(slots = edited)
+    val originals = slots.associateBy { it.id }
+    val prior = active.slots.associateBy { it.slotId }.toMutableMap()
+    val displayed = previewSlots().associateBy { it.id }
+    val base = edited.map { slot ->
+        val old = originals[slot.id] ?: return@map slot
+        if (old.locked || slot == displayed[slot.id]) return@map old
+        prior[slot.id] = ContextPresetSlotState(
+            slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
+            slot.scope.takeIf { it != old.scope || prior[slot.id]?.scopeOverride != null },
+        )
+        slot.copy(enabled = old.enabled, order = old.order, tokenBudget = old.tokenBudget,
+            maxTokens = old.maxTokens, scope = old.scope)
+    }
+    return copy(slots = base, presets = presets.map {
+        if (it.id == active.id) it.copy(slots = prior.values.toList(), updatedAt = System.currentTimeMillis()) else it
+    })
 }
 
 fun ContextConfiguration.effectiveSlots(environment: ContextSlotEnvironment): List<ContextSlot> {

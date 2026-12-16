@@ -4,6 +4,9 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.navigationBarsPadding
+import me.rerere.rikkahub.data.ai.previewSlots
+import me.rerere.rikkahub.data.ai.applySlotEdits
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -88,20 +91,30 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
         draft = settings.contextConfiguration.withMaterializedLegacySlots(settings)
     }
 
-    fun persist(reason: String, source: String = "context_workbench") {
-        val next = settings.contextConfiguration.changed(
-            actor = "user",
-            reason = reason,
-            source = source,
-        ) { current ->
-            draft.copy(
-                history = current.history,
-                version = current.version,
-                reloadGeneration = draft.reloadGeneration,
-            )
+    val displayed = remember(draft) { draft.previewSlots() }
+    var saving by remember { mutableStateOf(false) }
+    val canSave = !saving && !settings.init
+    fun persist(reason: String, source: String = "context_workbench", undo: Boolean = false) {
+        if (!canSave) return
+        val snapshot = draft
+        saving = true
+        savedNotice = null
+        vm.updateConfirmed({ live ->
+            val current = live.contextConfiguration
+            check(current.version == snapshot.version) { "上下文配置已变动" }
+            val next = if (undo) current.rollbackLast() else current.changed(
+                actor = "user", reason = reason, source = source, preset = snapshot.activePresetId,
+            ) { snapshot.copy(history = current.history, version = current.version) }
+            live.copy(contextConfiguration = next)
+        }) { ok ->
+            saving = false
+            savedNotice = when {
+                !ok -> "未确认写入，请核对当前配置后重试"
+                undo -> "已恢复上一版"
+                source == "context_preset" -> "预设已保存并启用"
+                else -> "已保存，下一轮生效"
+            }
         }
-        vm.updateSettings { it.copy(contextConfiguration = next) }
-        savedNotice = "已保存；下一轮请求立即生效"
     }
 
     Scaffold(
@@ -111,6 +124,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(
+                        enabled = canSave,
                         onClick = {
                             val next = draft.copy(reloadGeneration = draft.reloadGeneration + 1)
                             draft = next
@@ -123,6 +137,26 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
+        },
+        bottomBar = {
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f)) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    savedNotice?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TextButton(
+                            onClick = { persist("恢复上一版", undo = true) },
+                            enabled = canSave && settings.contextConfiguration.history.isNotEmpty(),
+                        ) { Text("恢复上一版") }
+                        Button(
+                            onClick = { persist("保存 Context Slots") },
+                            enabled = canSave,
+                            modifier = Modifier.testTag("context.save"),
+                        ) { Text(if (saving) "保存中…" else "保存并用于下一轮") }
+                    }
+                }
+            }
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { padding ->
@@ -137,9 +171,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("Runtime Context / Prompt Slots", style = MaterialTheme.typography.titleLarge)
+                        Text("下一轮上下文", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "按实际发送顺序装配。保存后下一次请求读取最新配置；Current User Message 与 Provider 硬约束保持锁定。",
+                            "按发送顺序排列。当前消息和供应商约束保持锁定。",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(
@@ -152,11 +186,10 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                                 label = { Text("最小上下文") },
                             )
                             Text(
-                                "revision ${draft.version} · reload ${draft.reloadGeneration}",
+                                "第 ${draft.version} 版 · 重载 ${draft.reloadGeneration} 次",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
-                        savedNotice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     }
                 }
             }
@@ -167,7 +200,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Context Preset", style = MaterialTheme.typography.titleMedium)
+                        Text("上下文预设", style = MaterialTheme.typography.titleMedium)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = draft.activePresetId == null,
@@ -182,8 +215,8 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                                 )
                             }
                         }
-                        TextButton(onClick = { showPreset = true }, enabled = draft.presets.size < 100) {
-                            Text(if (draft.presets.size >= 100) "已达 100 个预设上限" else "把当前开关、顺序与预算存为 Preset")
+                        TextButton(onClick = { showPreset = true }, enabled = canSave && draft.presets.size < 100) {
+                            Text(if (draft.presets.size >= 100) "已达 100 个预设上限" else "另存开关、顺序与预算")
                         }
                     }
                 }
@@ -202,7 +235,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                 }
             }
 
-            items(draft.slots.sortedBy(ContextSlot::order), key = ContextSlot::id) { slot ->
+            items(displayed.sortedBy(ContextSlot::order), key = ContextSlot::id) { slot ->
                 ContextSlotCard(
                     slot = slot,
                     displayContent = slot.displayContent(settings),
@@ -221,20 +254,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
 
             item("actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { persist("保存 Context Slots") },
-                        modifier = Modifier.fillMaxWidth().testTag("context.save"),
-                    ) { Text("保存并用于下一轮") }
-                    OutlinedButton(
-                        onClick = {
-                            val rolled = settings.contextConfiguration.rollbackLast()
-                            draft = rolled.withMaterializedLegacySlots(settings)
-                            vm.updateSettings { it.copy(contextConfiguration = rolled) }
-                            savedNotice = "已恢复上一版；下一轮请求立即生效"
-                        },
-                        enabled = settings.contextConfiguration.history.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text("恢复上一版上下文配置") }
                     Text(
                         "修改历史保留最近 20 版，并随整屋备份恢复。关闭某层预计可少用该层在消息详情中显示的 token 数。",
                         style = MaterialTheme.typography.bodySmall,
@@ -246,7 +265,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     }
 
     selectedSlotId?.let { id ->
-        val slot = draft.slots.find { it.id == id }
+        val slot = displayed.find { it.id == id }
         if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
             SoftwareAlertDialog(
                 onDismissRequest = { selectedSlotId = null },
@@ -302,7 +321,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
     if (showPreset) {
         SoftwareAlertDialog(
             onDismissRequest = { showPreset = false },
-            title = { Text("保存 Context Preset") },
+            title = { Text("保存并启用预设") },
             text = {
                 OutlinedTextField(
                     value = presetName,
@@ -314,9 +333,10 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
             confirmButton = {
                 TextButton(onClick = {
                     val preset = ContextPreset(
-                        name = presetName.ifBlank { "未命名 Preset" },
-                        slots = draft.slots.map { slot ->
-                            ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens)
+                        name = presetName.ifBlank { "未命名预设" },
+                        slots = displayed.map { slot ->
+                            ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
+                                slot.scope.takeIf { scope -> draft.slots.find { it.id == slot.id }?.scope != scope })
                         },
                     )
                     if (draft.presets.size >= 100) return@TextButton
@@ -599,16 +619,16 @@ private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, Strin
 }
 
 private fun ContextConfiguration.updateSlot(id: String, transform: (ContextSlot) -> ContextSlot) =
-    copy(slots = slots.map { if (it.id == id) transform(it) else it })
+    applySlotEdits(previewSlots().map { if (it.id == id) transform(it) else it })
 
 private fun ContextConfiguration.moveSlot(id: String, direction: Int): ContextConfiguration {
-    val ordered = slots.sortedBy(ContextSlot::order).toMutableList()
+    val ordered = previewSlots().sortedBy(ContextSlot::order).toMutableList()
     val index = ordered.indexOfFirst { it.id == id }
     val target = (index + direction).coerceIn(0, ordered.lastIndex)
     if (index < 0 || index == target || ordered[index].locked) return this
     val moved = ordered.removeAt(index)
     ordered.add(target, moved)
-    return copy(slots = ordered.mapIndexed { order, slot -> slot.copy(order = order * 10) })
+    return applySlotEdits(ordered.mapIndexed { order, slot -> slot.copy(order = order * 10) })
 }
 
 private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings): ContextConfiguration {

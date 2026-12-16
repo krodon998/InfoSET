@@ -12,6 +12,12 @@ import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.ContextPreset
+import me.rerere.rikkahub.data.ai.ContextPresetSlotState
+import me.rerere.rikkahub.data.ai.ContextSlotEnvironment
+import me.rerere.rikkahub.data.ai.applySlotEdits
+import me.rerere.rikkahub.data.ai.previewSlots
+import me.rerere.rikkahub.data.ai.resolvedSlots
 import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
@@ -111,6 +117,23 @@ class SettingsFieldsTest {
             restored.copy(assistantId = second.id).activityPolicyFor()
         )
         assertEquals(inherited, restored.autonomousActivityPolicy)
+    }
+
+    @Test
+    fun activePresetRoundTripsAndMatchesRequestWithoutOverwritingBaseControls() {
+        val base = ContextSlot(id = "preset-test", order = 50, enabled = false, tokenBudget = 60)
+        val preset = ContextPreset(name = "命名预设", slots = listOf(
+            ContextPresetSlotState(base.id, enabled = true, order = 10, tokenBudget = 800),
+        ))
+        val draft = ContextConfiguration(slots = listOf(base), presets = listOf(preset), activePresetId = preset.id)
+        val edit = draft.previewSlots().single().copy(order = 20, maxTokens = 300)
+        val saved = SAMPLE.copy(contextConfiguration = draft.applySlotEdits(listOf(edit)))
+        val restored = mutablePreferencesOf().apply { putSettings(saved) }.toSettings().contextConfiguration
+        assertEquals(preset.id, restored.activePresetId)
+        assertEquals("命名预设", restored.presets.single().name)
+        assertEquals(base, restored.slots.single { it.id == base.id })
+        val environment = ContextSlotEnvironment("a", "c", null, emptySet(), "p", "m", emptySet(), false)
+        assertEquals(edit, restored.resolvedSlots(environment).single { it.id == base.id })
     }
 
     // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
