@@ -14,7 +14,8 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+       github.event.before != '1e022f9445898d13ed96b6b55015c725279a967d')
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -87,17 +88,17 @@ jobs:
 
 
   sign:
-    name: Build signed ARM64 preview 1203
+    name: Build signed ARM64 preview 1204
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '5d58422684e6935ad131672c31b506c7ec879baf'
+      github.event.before == '1e022f9445898d13ed96b6b55015c725279a967d'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1203-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1204-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,8 +106,8 @@ jobs:
           persist-credentials: false
       - name: Check preview scope
         run: |
-          test "$(git rev-parse HEAD^)" = 5d58422684e6935ad131672c31b506c7ec879baf
-          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml' ':!scripts/publish-tool-preview.sh' ':!app/src/main/java/me/rerere/rikkahub/ui/pages/chat/ChatViewport.kt'
+          test "$(git rev-parse HEAD^)" = 1e022f9445898d13ed96b6b55015c725279a967d
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -170,10 +171,12 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1202-rc.1
+          old=v0.1.0-preview.1203-rc.1
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(cert "$prior")" == "$signing" ]]
+            prior_code=$("$tools/aapt" dump badging "$prior" | sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\\1/p")
+            [[ "$prior_code" =~ ^[0-9]+$ && "$INFOSET_VERSION_CODE" -gt "$prior_code" ]]
           done
           badge=$("$tools/aapt" dump badging "$apk")
           grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE' versionName='$INFOSET_VERSION_NAME'" <<< "$badge"
