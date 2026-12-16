@@ -169,6 +169,7 @@ class ChatGenerationForegroundService : Service() {
             .setContentText(
                 getString(
                     when (generation.activity) {
+                        SessionActivity.SavingBubble -> R.string.app_name // Local saves never acquire this service.
                         SessionActivity.Generating -> R.string.notification_live_update_title
                         SessionActivity.Compressing -> R.string.chat_page_compressing
                     }

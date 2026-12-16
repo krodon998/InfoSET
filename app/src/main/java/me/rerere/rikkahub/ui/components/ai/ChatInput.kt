@@ -302,11 +302,17 @@ fun ChatInput(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     listOf("立即插话", "排队发送").forEachIndexed { index, label ->
                         androidx.compose.material3.FilterChip(
-                            selected=(index==1)==queueNext,
+                            selected = (index == 1) == queueNext,
+                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
+                                containerColor = Color.Transparent,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .15f),
+                            ),
                             onClick={queueNext=index==1},
                             label={ Text(label) },
                             shape=CircleShape,
-                            modifier=Modifier.padding(horizontal=3.dp).testTag("chat.sendMode."+index)
+                            modifier = Modifier.padding(horizontal = 3.dp).clip(CircleShape)
+                                .chatSurfaceGlass(hazeState, containerColor, RoundedCornerShape(50))
+                                .testTag("chat.sendMode." + index)
                         )
                     }
                 }
@@ -786,7 +792,7 @@ private fun SendButton(
     val showStop = loading && empty
     val canSend = showStop || !empty
     val actionFill = if (LocalSoftwareSurface.current) {
-        Infoset.palette.accent
+        if (Infoset.palette.night) Color(0xFFB3C6D4) else Color(0xFF536E80)
     } else {
         MaterialTheme.colorScheme.primary
     }

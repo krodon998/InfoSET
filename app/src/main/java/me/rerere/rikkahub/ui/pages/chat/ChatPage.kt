@@ -136,6 +136,7 @@ import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.ai.ChatInput
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.ai.ChatTopBarCapsule
 import me.rerere.rikkahub.ui.components.ai.CompressionShortcut
 import me.rerere.rikkahub.ui.components.ai.CompressionTimeline
@@ -695,6 +696,7 @@ private fun ChatPageContent(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val filesManager: FilesManager = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val showingGeneration = loadingJob != null && sessionActivity != null && sessionActivity != SessionActivity.SavingBubble
     val fieldFocus = LocalFocusManager.current
     val ime = LocalSoftwareKeyboardController.current
     fun leaveComposer() {
@@ -898,7 +900,7 @@ private fun ChatPageContent(
                     compressionShortcut = {
                         if (canCompress) CompressionShortcut(used, compressionOpen) { setCompression(!compressionOpen) }
                     },
-                    loading = loadingJob != null,
+                    loading = showingGeneration,
                     processingStatus = processingStatus,
                     activeRequestModel = activeRequestModel,
                     currentChatModel = currentChatModel,
@@ -961,7 +963,7 @@ private fun ChatPageContent(
                                     it.status == BackgroundShellStatus.RUNNING
                                 },
                                 onShowBackgroundTasks = { showBackgroundTasks = true },
-                                loading = loadingJob != null,
+                                loading = showingGeneration,
                                 awaitingApproval = approval != null,
                                 settings = setting,
                                 assistant = assistant,
@@ -970,10 +972,28 @@ private fun ChatPageContent(
                                 completionProviders = completionProviders,
                                 toolControls = {
                                     val late by vm.lateResponses.collectAsStateWithLifecycle()
-                                    val stopped = conversation.messageNodes.lastOrNull { it.currentMessage.interruption != null }?.currentMessage
-                                    var dismissed by remember(conversation.id) { mutableStateOf<Uuid?>(null) }
-                                    if (stopped != null && stopped.id != dismissed) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val stopped = conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { it.interruption != null }
+                                    val context = LocalContext.current
+                                    if (stopped != null && loadingJob == null) {
+                                        val notices = remember(context) {
+                                            context.getSharedPreferences("chat_interruption_notices", 0)
+                                        }
+                                        val key = conversation.id.toString()
+                                        val token = "${stopped.id}/${stopped.runtimeTaskId}/${stopped.interruption}"
+                                        var dismissed by remember(key, token) {
+                                            mutableStateOf(notices.getString(key, null) == token)
+                                        }
+                                        fun dismissNotice() {
+                                            notices.edit().putString(key, token).apply()
+                                            dismissed = true
+                                        }
+                                        val shape = RoundedCornerShape(24.dp)
+                                        if (!dismissed) Row(
+                                            Modifier.clip(shape)
+                                                .chatSurfaceGlass(hazeState, MaterialTheme.colorScheme.surfaceContainer, shape)
+                                                .padding(start = 16.dp, end = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
                                             Text(when {
                                                 late.containsKey(stopped.runtimeTaskId.orEmpty()) ->
                                                     late[stopped.runtimeTaskId.orEmpty()].orEmpty() + " · 已停止后续调用"
@@ -987,9 +1007,9 @@ private fun ChatPageContent(
                                                     .lastOrNull { it.role == me.rerere.ai.core.MessageRole.USER && !it.isContextCheckpoint }
                                                 inputState.setMessageText("继续先前中断的任务，先核对已提交的操作，避免重复执行。" +
                                                     original?.toText().orEmpty())
-                                                dismissed = stopped.id
+                                                dismissNotice()
                                             }, enabled = inputState.isEmpty()) { Text("恢复草稿") }
-                                            TextButton({ dismissed = stopped.id }) { Text("×") }
+                                            TextButton({ dismissNotice() }) { Text("关闭") }
                                         }
                                     }
                                     if (approval != null) PendingDecisions(approval, vm) { target ->
@@ -1134,7 +1154,7 @@ private fun ChatPageContent(
                         state = chatListState,
                         restoreHistory = vm.readingPosition.message != null || focusMessageId != null,
                         selectionState = selectionState,
-                        loading = loadingJob != null,
+                        loading = showingGeneration,
                         compressing = sessionActivity == SessionActivity.Compressing,
                         processingStatus = processingStatus,
                         settings = setting,

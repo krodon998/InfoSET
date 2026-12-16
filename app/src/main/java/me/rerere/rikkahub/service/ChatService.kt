@@ -1131,7 +1131,7 @@ class ChatService(
                 }
             }
         }
-        session.setJob(job)
+        session.setJob(job, activity = if (queued.answer) SessionActivity.Generating else SessionActivity.SavingBubble)
         return job
     }
 

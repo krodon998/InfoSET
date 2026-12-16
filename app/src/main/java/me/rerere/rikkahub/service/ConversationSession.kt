@@ -413,6 +413,9 @@ class ConversationSession(
 /** Serialize approval saves without cancelling earlier decisions; stopping cancels the whole chain. */
 /** 会话任务槽里的任务类型 */
 enum class SessionActivity {
+    /** 仅保存分泡，不发起模型调用。 */
+    SavingBubble,
+
     /** 生成回复：发送、重新生成、审批后继续 */
     Generating,
 

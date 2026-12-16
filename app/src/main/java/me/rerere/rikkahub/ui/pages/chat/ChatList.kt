@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
 import me.rerere.rikkahub.ui.components.message.ReplySeed
+import me.rerere.rikkahub.ui.components.message.ChatMessageAssistantAvatar
 import me.rerere.rikkahub.ui.components.message.branchBubbleFill
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -837,6 +838,14 @@ private fun ChatListNormal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (LocalSoftwareSurface.current && lastLiveMessage?.role != MessageRole.ASSISTANT &&
+                                (assistant.useAssistantAvatar || settings.displaySetting.showModelIcon)
+                            ) {
+                                ChatMessageAssistantAvatar(
+                                    MessageRole.ASSISTANT, true, settings.getChatModelOf(conversation), assistant,
+                                    portraitOnly = true,
+                                )
+                            }
                             if (waitingForText && motion != null) {
                                 ReplySeed(
                                     motion,

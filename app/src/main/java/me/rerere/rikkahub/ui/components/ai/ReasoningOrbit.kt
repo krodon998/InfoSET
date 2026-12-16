@@ -405,8 +405,8 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                     val source = Offset(glow.x.coerceIn(inset, size.width - inset), glow.y.coerceIn(inset, size.height - inset))
                     halo(source, 42.dp.toPx(), p.glow, .24f * amount)
                     if (rim.length > 0f) {
-                        for (side in 0..4) {
-                            val phase = (progress + side * .2f) % 1f
+                        for (side in 0..1) {
+                            val phase = (progress + side * .5f) % 1f
                             val at = rim.getPosition(phase * rim.length)
                             val proximity = 1f - ((source - at).getDistance() / 90.dp.toPx()).coerceIn(0f, 1f)
                             val ink = if (side % 2 == 0) p.glow else p.gold
@@ -418,8 +418,6 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
                             drawCircle(Color.White, 2.dp.toPx(), at, alpha = amount)
                             fourStar(at, (if (side == 0) 9.dp else 6.dp).toPx() * sparkScale *
                                 (1f + .15f * proximity), Color.White, amount, ink)
-                            val satellite = at + Offset(cos(time.value * 4f + side), sin(time.value * 4f + side)) * (9.dp.toPx() * sparkScale)
-                            fourStar(satellite, 2.8.dp.toPx() * sparkScale, ink, .88f * amount)
                         }
                     }
                 }
