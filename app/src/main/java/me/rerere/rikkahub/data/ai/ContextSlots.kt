@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.InjectionPosition
@@ -79,6 +82,8 @@ data class ContextSlotScope(
     val once: Boolean = false,
 )
 
+// A clock default can match during encoding and change during decoding. Persist it
+// even when defaults are skipped. Keep the constructor fallback for old snapshots.
 @Serializable
 data class ContextSlot(
     val id: String = UUID.randomUUID().toString(),
@@ -99,7 +104,7 @@ data class ContextSlot(
     val dropPriority: Int = 500,
     val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
     val activationCondition: ContextActivationCondition = ContextActivationCondition(),
-    val createdAt: Long = System.currentTimeMillis(),
+    @EncodeDefault val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val managedBy: ContextSlotManager = ContextSlotManager.USER,
     /** Dynamic slots may expose generated content while keeping the body read-only. */
@@ -124,7 +129,7 @@ data class ContextPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val slots: List<ContextPresetSlotState>,
-    val createdAt: Long = System.currentTimeMillis(),
+    @EncodeDefault val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
 )
 
@@ -141,7 +146,7 @@ data class ContextConfigurationSnapshot(
 data class ContextConfigurationChange(
     val id: String = UUID.randomUUID().toString(),
     val actor: String,
-    val timestamp: Long = System.currentTimeMillis(),
+    @EncodeDefault val timestamp: Long = System.currentTimeMillis(),
     val before: ContextConfigurationSnapshot,
     val after: ContextConfigurationSnapshot,
     val changedSlots: List<String>,

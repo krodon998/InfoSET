@@ -2,6 +2,10 @@ package me.rerere.rikkahub.data.runtime
 
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.ContextPreset
 import me.rerere.rikkahub.data.ai.ContextPresetSlotState
@@ -33,7 +37,14 @@ class Release32Test {
             it.copy(presets = listOf(preset), activePresetId = preset.id)
         }
         val codec = ContextConfiguration.serializer()
-        val loaded = Json.decodeFromString(codec, Json.encodeToString(codec, saved)).normalized()
+        val encoded = Json.encodeToString(codec, saved)
+        val fields = Json.parseToJsonElement(encoded).jsonObject
+        val stored = fields.getValue("presets").jsonArray.single().jsonObject
+        assertEquals(preset.createdAt, stored.getValue("createdAt").jsonPrimitive.long)
+        val change = fields.getValue("history").jsonArray.single().jsonObject
+        assertEquals(saved.history.single().timestamp, change.getValue("timestamp").jsonPrimitive.long)
+        val loaded = Json.decodeFromString(codec, encoded).normalized()
+        assertEquals(saved.history, loaded.history)
         assertEquals(preset, loaded.presets.single())
         assertEquals(preset.id, loaded.activePresetId)
         assertEquals(initial.version + 1, loaded.version)
