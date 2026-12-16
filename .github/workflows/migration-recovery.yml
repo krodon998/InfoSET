@@ -11,7 +11,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery'
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
+      (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -39,6 +42,9 @@ jobs:
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
+            --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
+            --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
             --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
