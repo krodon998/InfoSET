@@ -7,33 +7,12 @@ import me.rerere.rikkahub.data.ai.normalized
 internal fun Settings.normalized(): Settings =
     withBuiltInDefaults().normalizeOfficialGitHubName().withoutInvalidReferences().withValuesInRange()
 
-// 补齐缺失的内置提供商/助手/TTS，内置提供商和推荐提供商的描述信息始终以代码里的为准
+// Missing preferences already get Settings.providers. A stored empty list is intentional.
 internal fun Settings.withBuiltInDefaults(): Settings {
-    var providers = this.providers.ifEmpty { DEFAULT_PROVIDERS }.toMutableList()
-    DEFAULT_PROVIDERS.forEach { defaultProvider ->
-        if (providers.none { it.id == defaultProvider.id }) {
-            providers.add(defaultProvider.copyProvider())
-        }
+    val providers = this.providers.filterNot { it.isUnusedRetiredTemplate() }.map { provider ->
+        val builtIn = DEFAULT_PROVIDERS.any { it.id == provider.id }
+        if (builtIn == provider.builtIn) provider else provider.copyProvider(builtIn = builtIn)
     }
-    providers = providers.map { provider ->
-        val defaultProvider = DEFAULT_PROVIDERS.find { it.id == provider.id }
-        val recommendedProvider = RECOMMENDED_PROVIDERS.find { it.id == provider.id }
-        when {
-            defaultProvider != null -> provider.copyProvider(
-                builtIn = defaultProvider.builtIn,
-                description = defaultProvider.description,
-                shortDescription = defaultProvider.shortDescription,
-            )
-
-            // 描述不落盘，从推荐列表添加的提供商读盘后按 id 补回
-            recommendedProvider != null -> provider.copyProvider(
-                description = recommendedProvider.description,
-                shortDescription = recommendedProvider.shortDescription,
-            )
-
-            else -> provider
-        }
-    }.toMutableList()
     // 内置助手可以删除，只在一个都不剩时补回，不按 id 逐个补齐
     val assistants = this.assistants.ifEmpty { DEFAULT_ASSISTANTS }
     val ttsProviders = this.ttsProviders.ifEmpty { DEFAULT_TTS_PROVIDERS }.toMutableList()

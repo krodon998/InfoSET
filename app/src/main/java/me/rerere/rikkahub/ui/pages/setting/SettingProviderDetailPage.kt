@@ -376,14 +376,8 @@ private fun SettingProviderConfigPage(
                         Icon(HugeIcons.Connect, null)
                     }
 
-                    if (!internalProvider.builtIn) {
-                        IconButton(
-                            onClick = {
-                                showDeleteDialog = true
-                            },
-                        ) {
-                            Icon(HugeIcons.Delete01, stringResource(R.string.delete))
-                        }
+                    IconButton(onClick = { showDeleteDialog = true }) {
+                        Icon(HugeIcons.Delete01, stringResource(R.string.delete))
                     }
                 },
             ) {
