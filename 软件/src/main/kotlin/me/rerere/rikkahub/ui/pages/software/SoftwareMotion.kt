@@ -46,10 +46,13 @@ internal enum class SoftwareMotion(private val disabled: Boolean) : MotionScheme
 internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean): ContentTransform {
     if (still) return EnterTransition.None togetherWith ExitTransition.None
     val direction = if (rtl) -1 else 1
-    val elapsed = InfosetMotion.SHORT
-    val curve = InfosetMotion.Std
-    val childIn = slideInHorizontally(tween(elapsed, easing = curve)) { direction * it }
-    val childOut = slideOutHorizontally(tween(elapsed, easing = curve)) { direction * it }
+    val elapsed = 355
+    val curve = androidx.compose.animation.core.CubicBezierEasing(.18f, .82f, .24f, 1f)
+    val rebound = androidx.compose.animation.core.spring<Float>(dampingRatio = .84f, stiffness = 420f)
+    val childIn = slideInHorizontally(tween(elapsed, easing = curve)) { direction * it * 3 / 4 } +
+        scaleIn(rebound, initialScale = .94f) + fadeIn(tween(140))
+    val childOut = slideOutHorizontally(tween(elapsed, easing = curve)) { direction * it * 3 / 4 } +
+        scaleOut(tween(elapsed, easing = curve), targetScale = .94f) + fadeOut(tween(235))
     val parentIn =
         slideInHorizontally(tween(elapsed, easing = curve)) { -direction * it / 5 } +
             scaleIn(tween(elapsed, easing = curve), initialScale = .975f) +

@@ -341,6 +341,17 @@ private fun ChatListNormal(
     }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
+    val branchStart = LocalChatBranchUi.current.slidingFrom
+    val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
+        if (branchStart == null) 0 else {
+            val history = loadedArchiveNodes.indexOfFirst { it.id == branchStart && it.sourceConversationId == conversation.id }
+            if (history >= 0) history else {
+                val local = (if (archive == null) conversation.messageNodes else liveUnifiedTail)
+                    .indexOfFirst { it.id == branchStart }
+                if (local >= 0) loadedArchiveNodes.size + local else Int.MAX_VALUE
+            }
+        }
+    }
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
     // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
     val needsSetup =
@@ -523,6 +534,7 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
+                                inMovingBranch = index >= split,
                                 showControl =
                                 archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
                             ) {
@@ -633,6 +645,7 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
+                                inMovingBranch = index >= split,
                                 showControl = !hidden && !selectionState.selecting,
                             ) {
                                 ListSelectableItem(
@@ -760,6 +773,7 @@ private fun ChatListNormal(
                             live.id,
                             current.role,
                             settings.displaySetting.bubbleOpacity,
+                            inMovingBranch = loadedArchiveNodes.size + index >= split,
                             showControl = !selectionState.selecting,
                         ) {
                             ListSelectableItem(
@@ -900,6 +914,7 @@ private fun ChatListNormal(
                 .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }
 
             ChatSelectionToolbar(
+                backdrop = hazeState,
                 state = selectionState,
                 allIds = selectableNodes.map { it.id },
                 onConfirm = {

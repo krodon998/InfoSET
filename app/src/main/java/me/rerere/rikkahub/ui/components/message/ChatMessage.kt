@@ -793,6 +793,7 @@ private fun MessagePartsBlock(
                                 ChatMessageBubble(
                                     role = role,
                                     forkAnchor = block.index == forkPart,
+                                    showBubble = !LocalSoftwareSurface.current || !hasFramedMarkdown(part.text),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(
                                         alpha = settings.displaySetting.bubbleOpacity
                                     ),
@@ -843,6 +844,9 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     forkAnchor = block.index == forkPart && segment == segments.last(),
+                                                    showBubble = (block.index == forkPart && segment == segments.last() ||
+                                                        settings.displaySetting.showAssistantBubble) &&
+                                                        (!LocalSoftwareSurface.current || !hasFramedMarkdown(segment.text)),
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
                                                         alpha = settings.displaySetting.bubbleOpacity
                                                     ),
@@ -1026,6 +1030,17 @@ private val plainChatLine = Regex("""[\p{L}\p{M}\p{N}\p{So} ，。！？、；�
 internal fun isPlainBubbleLine(content: String): Boolean =
     content.length in 1..128 && !content.first().isWhitespace() &&
         !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
+
+private val markdownTableRule = Regex("""^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$""")
+
+internal fun hasFramedMarkdown(content: String): Boolean {
+    if ('|' !in content && "```" !in content && "~~~" !in content) return false
+    return content.lineSequence().any { line ->
+        val start = line.trimStart()
+        start.startsWith("```") || start.startsWith("~~~") ||
+            ('|' in line && markdownTableRule.matches(line))
+    }
+}
 
 internal fun canDrawNativeBubble(content: String, streaming: Boolean): Boolean =
     isPlainBubbleLine(if (streaming && content.length <= 129) content.removeSuffix(" ") else content)

@@ -78,6 +78,16 @@ internal fun RestoreChatViewport(
             if (!followJump && message == null && !state.isScrollInProgress) {
                 state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
             }
+            // Room paging can replace an entire page between STARTED and first layout.
+            // Keep following the footer while refresh is pending, but yield to an explicit scroll.
+            if (!followJump && message == null && !intentionalDrag && archive != null) {
+                snapshotFlow {
+                    Triple(archive.loadState.refresh, state.layoutInfo.totalItemsCount, state.isScrollInProgress)
+                }.first { (refresh, count, moving) ->
+                    if (!moving && count > 0 && state.canScrollForward) state.requestScrollToItem(count - 1)
+                    moving || refresh !is LoadState.Loading
+                }
+            }
             // The footer exists even before the first DB page. Never use it as proof of readiness.
             snapshotFlow {
                 val rows = archive?.itemCount ?: nodes.size
@@ -107,12 +117,12 @@ internal fun RestoreChatViewport(
                     return@repeatOnLifecycle
                 }
             }
-            if (!skipRestore && !state.isScrollInProgress) {
+            if (!skipRestore && !state.isScrollInProgress && !intentionalDrag) {
                 val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                if (!intentionalDrag) state.requestScrollToItem(index, if (found) offset else 0)
+                state.requestScrollToItem(index, if (found) offset else 0)
             }
             initialized()
-            var intentional = found || skipRestore
+            var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
             var parkedIndex = state.firstVisibleItemIndex
             var parkedOffset = state.firstVisibleItemScrollOffset

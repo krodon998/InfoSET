@@ -42,6 +42,7 @@ internal fun CompressionTimeline(
     onConfirm: (String, Int) -> Unit,
     reduceMotion: Boolean = false,
     estimatedLoad: Float? = null,
+    tokenLabel: String? = null,
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -107,10 +108,11 @@ internal fun CompressionTimeline(
         var menuHeight by remember(field) { mutableStateOf(92.dp) }
         val free = (space - menuHeight - gap).coerceAtLeast(0.dp)
         val peak = minOf(space * .445f, maxOf(free * .5f, minOf(76.dp, space * .38f)))
-        val midpoint = if (editing) minOf(peak, free * .5f) else peak
+        val previewing = task == null
+        val midpoint = if (previewing) minOf(peak, free * .5f) else peak
         val automatic = task?.automatic == true
         val baseRadius =
-            minOf(maxWidth * .207f, space * .199f, 121.dp, if (editing) free * .304f else 121.dp) *
+            minOf(maxWidth * .207f, space * .199f, 121.dp, if (previewing) free * .304f else 121.dp) *
                 if (automatic) .44f else 1f
         val labels = MaterialTheme.colorScheme
         val keep =
@@ -171,6 +173,7 @@ internal fun CompressionTimeline(
                     { fraction = it },
                     onDismiss,
                     onConfirm,
+                    tokenLabel,
                 )
             }
         }
@@ -263,7 +266,7 @@ private fun GravityLens(
                     1.32f + frame.mass * 1.94f + (1f - frame.core) * 7.9f * (1f - frame.lift)
                 else .35f + frame.mass * .37f
             if (!held) angle += step * speed
-            val stretch = frame.weight * (if (active) 1f else fade.value)
+            val stretch = frame.weight * (if (active) 1f else kotlin.math.sqrt(fade.value.coerceIn(0f, 1f)))
             field.well =
                 if (stretch > .002f && r > 1f)
                     GravityWell(
@@ -288,7 +291,7 @@ private fun GravityLens(
             .graphicsLayer {
                 val anchored =
                     docking > 0f && orbits.landing(event?.checkpointId, origin, bounds) != null
-                alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value
+                alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value * fade.value
             }
             .then(
                 if (active)

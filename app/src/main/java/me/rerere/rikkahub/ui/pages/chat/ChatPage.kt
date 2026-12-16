@@ -331,10 +331,12 @@ fun ChatPage(
             dismissButton = { TextButton(onClick = { rename = null }) { Text("取消") } },
         )
     }
+    var slidingFrom by remember(id, nodeId) { mutableStateOf(nodeId.takeIf { branchOffset != null }) }
     val branchUi = ChatBranchUi(
         branches,
         { slide.value },
         { branchActions = it },
+        slidingFrom = slidingFrom,
         joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
         archivedInto = currentBranch?.join?.mainId,
     ) { node, next ->
@@ -346,6 +348,7 @@ fun ChatPage(
                     if (repository.hasBranchTarget(conversation.assistantId, next)) {
                         val offset =
                             chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
+                        slidingFrom = node
                         slide.animateTo(1f, tween(180))
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
                             id = next.conversationId.toString(),
@@ -756,10 +759,21 @@ private fun ChatPageContent(
     LaunchedEffect(compressingNow) {
         if (compressingNow) compressionOpen = false
     }
-    val used = remember(conversation.messageNodes, currentChatModel?.contextLength, canCompress) {
-        val length = currentChatModel?.contextLength?.takeIf { it > 0 }
-        if (canCompress && length != null) conversation.lastContextTokens()?.toFloat()?.div(length) else null
+    // The usage receipt belongs to the reply that produced it, even after changing the next model.
+    val lastTokens = remember(conversation.messageNodes, canCompress) {
+        if (canCompress) conversation.lastContextTokens() else null
     }
+    val tokenLimit = remember(conversation.messageNodes, conversation.config, assistant, setting.providers) {
+        val owner = conversation.currentMessages.lastOrNull {
+            it.role == me.rerere.ai.core.MessageRole.ASSISTANT
+        }?.modelId
+        conversation.config?.windowTokenBudget?.takeIf { it > 0 }
+            ?: owner?.let { id -> setting.providers.firstNotNullOfOrNull { provider ->
+                provider.models.firstOrNull { it.id == id }?.contextLength?.takeIf { it > 0 }
+            } }
+            ?: assistant.effectiveContextTokenBudget().coerceAtLeast(1)
+    }
+    val used = lastTokens?.toFloat()?.div(tokenLimit)
     fun setCompression(open: Boolean) {
         leaveComposer()
         compressionOpen = canCompress && !compressingNow && open
@@ -1124,11 +1138,9 @@ private fun ChatPageContent(
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
+                    tokenLabel = lastTokens?.let { "$it / $tokenLimit" } ?: "上限 $tokenLimit",
                     estimatedLoad = if (used == null && (compressionOpen || compressingNow)) {
-                        val limit = currentChatModel?.contextLength?.takeIf { it > 0 }
-                            ?: conversation.config?.windowTokenBudget?.takeIf { it > 0 }
-                            ?: assistant.effectiveContextTokenBudget()
-                        estimateCompressionLoad(conversation, limit)
+                        estimateCompressionLoad(conversation, tokenLimit)
                     } else null,
                     window = { range.value },
                     busy = loadingJob != null,

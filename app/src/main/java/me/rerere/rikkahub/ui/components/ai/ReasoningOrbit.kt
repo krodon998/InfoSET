@@ -104,12 +104,12 @@ internal fun OrbitPicker(
     val choice = (hover ?: selected).coerceIn(labels.indices)
     val focus = animateFloatAsState(
         orbit.radius(choice),
-        if (still) snap() else InfosetMotion.press(),
+        if (still) snap() else androidx.compose.animation.core.spring(dampingRatio = .78f, stiffness = 360f),
         label = "Orbit highlight"
     )
     val ink by animateColorAsState(
         orbitColors[choice.coerceAtMost(orbitColors.lastIndex)],
-        if (still) snap() else InfosetMotion.press(),
+        if (still) snap() else androidx.compose.animation.core.tween(185),
         label = "Orbit spectrum",
     )
     val lock = animateFloatAsState(

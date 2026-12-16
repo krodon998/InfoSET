@@ -529,7 +529,7 @@ private fun ModelHoldPickerButton(
         // Reserve the popup's fading margins even on 340 dp screens.
         val space = minOf(window.width - maxOf(anchor.x + 20f * unit, 84f * unit), anchor.y - 54f * unit)
         val step = ((space - 35f * unit) / choices.size).coerceAtMost(36f * unit)
-        if (paper && step >= 23f * unit * density.fontScale.coerceAtLeast(1f)) {
+        if (paper && step >= 21f * unit * density.fontScale.coerceIn(1f, 1.45f)) {
             ReasoningOrbit(choices.size, step, unit)
         } else {
             null
