@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,19 +89,27 @@ internal fun PendingDecisions(reply: PendingReply, vm: ChatVM, locate: (RequestF
                     Modifier.size(18.dp),
                 )
             }
-            if (open)
-                Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 264.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = 6.dp)
+            if (open) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { open = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
                 ) {
-                    key(reply.id) {
-                        HorizontalDivider(color = colors.outlineVariant)
-                        ActiveRequests(reply, vm, onLocate)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(.93f).fillMaxHeight(.78f),
+                        shape = RoundedCornerShape(28.dp),
+                        color = colors.surfaceContainerHigh.copy(alpha = .97f),
+                    ) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(heading, Modifier.weight(1f), style = type.titleMedium)
+                                TextButton({ open = false }) { Text("收起") }
+                            }
+                            HorizontalDivider(color = colors.outlineVariant)
+                            key(reply.id) { ActiveRequests(reply, vm, onLocate) }
+                        }
                     }
                 }
+            }
         }
     }
 }
@@ -126,7 +135,7 @@ private fun RequestLabel(call: PendingCall, locate: (RequestFocus) -> Unit) {
 }
 
 @Composable
-private fun ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
+private fun androidx.compose.foundation.layout.ColumnScope.ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocus) -> Unit) {
     val eligible = reply.calls.mapNotNull { it.grantable }
     var selected by remember(eligible) { mutableStateOf(emptySet<String>()) }
     val chosen = eligible.filter { it.toolCallId in selected }
@@ -141,61 +150,63 @@ private fun ActiveRequests(reply: PendingReply, vm: ChatVM, locate: (RequestFocu
             Text(if (chosen.size == eligible.size) "取消全选" else "全选可授权项")
         }
     }
-    reply.calls.forEachIndexed { index, call ->
-        key(call.target) {
-            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (call.grantable != null && eligible.size > 1) {
-                    Checkbox(
-                        call.id in selected,
-                        { checked ->
-                            selected = if (checked) selected + call.id else selected - call.id
-                        },
-                    )
-                }
-                Column(Modifier.weight(1f)) { RequestLabel(call, locate) }
-            }
-            if (call.question != null) {
-                ChainOfThought(steps = listOf(call.question)) { tool ->
-                    ChatMessageToolStep(
-                        tool,
-                        reply.id.toString(),
-                        onToolAnswer = { id, answer -> vm.handleToolAnswer(id, answer, reply.id) },
-                    )
-                }
-            }
-            if (call.grantable == null || chosen.isEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
-                        modifier = Modifier.testTag("chat.denyRequest"),
-                    ) {
-                        Text("拒绝", color = MaterialTheme.colorScheme.error)
-                    }
-                    when {
-                        call.grantable != null ->
-                            GrantActions {
-                                vm.approveSelection(listOf(call.grantable), it, reply.id)
-                            }
-                        call.question == null ->
-                            FilledTonalButton(
-                                onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
-                                modifier = Modifier.testTag("chat.allowOnce"),
-                            ) {
-                                Text("仅允许本次")
-                            }
-                    }
-                }
-            }
-        }
-    }
     if (chosen.isNotEmpty()) {
         Text("已选 ${chosen.size} 项", style = MaterialTheme.typography.labelLarge)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             GrantActions { vm.approveSelection(chosen, it, reply.id) }
+        }
+    }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        reply.calls.forEachIndexed { index, call ->
+            key(call.target) {
+                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (call.grantable != null && eligible.size > 1) {
+                        Checkbox(
+                            call.id in selected,
+                            { checked ->
+                                selected = if (checked) selected + call.id else selected - call.id
+                            },
+                        )
+                    }
+                    Column(Modifier.weight(1f)) { RequestLabel(call, locate) }
+                }
+                if (call.question != null) {
+                    ChainOfThought(steps = listOf(call.question)) { tool ->
+                        ChatMessageToolStep(
+                            tool,
+                            reply.id.toString(),
+                            onToolAnswer = { id, answer -> vm.handleToolAnswer(id, answer, reply.id) },
+                        )
+                    }
+                }
+                if (call.grantable == null || chosen.isEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = { vm.handleToolApproval(call.id, false, "", reply.id) },
+                            modifier = Modifier.testTag("chat.denyRequest"),
+                        ) {
+                            Text("拒绝", color = MaterialTheme.colorScheme.error)
+                        }
+                        when {
+                            call.grantable != null ->
+                                GrantActions {
+                                    vm.approveSelection(listOf(call.grantable), it, reply.id)
+                                }
+                            call.question == null ->
+                                FilledTonalButton(
+                                    onClick = { vm.handleToolApproval(call.id, true, "", reply.id) },
+                                    modifier = Modifier.testTag("chat.allowOnce"),
+                                ) {
+                                    Text("仅允许本次")
+                                }
+                        }
+                    }
+                }
+            }
         }
     }
     if (eligible.isNotEmpty())

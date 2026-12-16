@@ -115,7 +115,8 @@ class SourceMigrationVM(
                     if (bindings.isNotEmpty()) scan()
                 }
                 .onFailure { error ->
-                    _state.update { it.copy(message = error.message ?: error::class.simpleName) }
+                    _state.update { it.copy(message = error.message?.takeUnless { reason -> reason == "Failed requirement." || reason.isBlank() }
+                        ?: "无法核对来源。请检查所选仓库、分支和绑定目录，再刷新来源。") }
                 }
         }
     }
@@ -261,7 +262,8 @@ class SourceMigrationVM(
             _state.update { it.copy(busy = true, busyKey = key, message = null) }
             runCatching { block() }
                 .onFailure { error ->
-                    _state.update { it.copy(message = error.message ?: error::class.simpleName) }
+                    _state.update { it.copy(message = error.message?.takeUnless { reason -> reason == "Failed requirement." || reason.isBlank() }
+                        ?: "无法核对来源。请检查所选仓库、分支和绑定目录，再刷新来源。") }
                 }
             _state.update { it.copy(busy = false, busyKey = null) }
         }
@@ -305,7 +307,7 @@ fun SourceMigrationPage(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("生活内容迁入") },
+                title = { Text("搬家中心") },
                 navigationIcon = { BackButton() },
             )
         },
@@ -324,9 +326,9 @@ fun SourceMigrationPage(
                         Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("搬家中心", style = MaterialTheme.typography.titleLarge)
+                        Text("先选来源，再核对内容", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            "先看还有多少东西没搬、哪些变了、哪里冲突。原文先按字节保存，objectId 认身份；路径移动不会重新造一个对象。",
+                            "选择已绑定的仓库，点「刷新来源」检查待迁入和冲突项，再点「同步生活内容」。本机文件可在下方选择。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -32,7 +32,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -42,7 +41,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -169,7 +166,6 @@ fun AssistantMemoryPage(
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
     val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
         mutableStateOf(initialSection?.substringBefore('/'))
@@ -308,7 +304,7 @@ fun AssistantMemoryPage(
     Scaffold(
         topBar = {
             if (management) {
-                LargeFlexibleTopAppBar(
+                androidx.compose.material3.TopAppBar(
                     title = {
                         Text(stringResource(selectedSection?.let { memoryGroups[it] } ?: R.string.memory_settings_title))
                     },
@@ -326,14 +322,10 @@ fun AssistantMemoryPage(
                             Icon(HugeIcons.InformationCircle, "关于忆脉")
                         }
                     },
-                    scrollBehavior = scrollBehavior,
                     colors = CustomColors.topBarColors,
                 )
             }
         },
-        // Only the settings host measures a collapsing app bar. A detached connection
-        // would consume vertical pre-scroll before the archive or the reader sees it.
-        modifier = if (management) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         // The V2 surface paints the current sky / paper all the way through the system bars.
         contentWindowInsets = when {
             !management && settings.memoryUniverseV2 -> WindowInsets(0, 0, 0, 0)

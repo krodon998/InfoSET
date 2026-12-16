@@ -357,6 +357,23 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     }
                 }
 
+                item("migrationCenter") {
+                    CardGroup {
+                        item(
+                            onClick = { navController.navigate(Screen.SourceMigration) },
+                            leadingContent = {
+                                CardGroupIcon(
+                                    HugeIcons.Database02,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            },
+                            headlineContent = { Text("搬家中心") },
+                            supportingContent = { Text("从已绑定的 GitHub 或本机预览、迁入生活内容") },
+                        )
+                    }
+                }
+
                 item("infoOsSystemSettings") {
                     fun goTo(section: InfoOsSettingSection) {
                         navController.navigate(Screen.InfoOsSetting(section.name))

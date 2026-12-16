@@ -66,7 +66,7 @@ internal fun jumpPalette(darkMode: Boolean, surface: Color): InfosetPalette =
 @Composable
 internal fun chatJumpPalette() = jumpPalette(LocalDarkMode.current, MaterialTheme.colorScheme.surface)
 
-internal val InfosetPalette.jumpTint get() = if (night) .91f else .84f
+internal val InfosetPalette.jumpTint get() = if (night) .76f else .70f
 
 // Keep a custom Material surface if the arrows stay readable even over a contrasting bubble.
 internal fun InfosetPalette.jumpButton(elevated: Color): Color {
