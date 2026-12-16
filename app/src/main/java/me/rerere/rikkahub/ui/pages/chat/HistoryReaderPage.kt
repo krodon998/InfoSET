@@ -148,9 +148,18 @@ private fun ReaderBar(title: String, actions: @Composable () -> Unit = {}) {
 }
 
 @Composable
-fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
+fun WindowPreviewPage(
+    assistantId: String,
+    vm: HistoryVM = koinViewModel(),
+    route: Screen.WindowPreview = Screen.WindowPreview(assistantId),
+) {
     val nav = LocalNavController.current
-    WindowBrowser(assistantId, onBack = nav::popBackStack, vm = vm)
+    var section by rememberSaveable(route) { mutableStateOf(route.section) }
+    if (section != null) {
+        WindowArchive(route, section.orEmpty(), vm, { section = it }, { section = null })
+    } else {
+        WindowBrowser(assistantId, route.currentId, nav::popBackStack, vm = vm, openArchive = { section = "windows" })
+    }
 }
 
 @Composable
@@ -160,6 +169,7 @@ internal fun WindowBrowser(
     onBack: () -> Unit,
     onSelect: ((String) -> Unit)? = null,
     vm: HistoryVM = koinViewModel(),
+    openArchive: (() -> Unit)? = null,
 ) {
     val picker = onSelect != null
     val primary = remember(assistantId) { softwarePrimaryConversationId(Uuid.parse(assistantId)) }
@@ -201,8 +211,10 @@ internal fun WindowBrowser(
     var renameTitle by rememberSaveable { mutableStateOf("") }
 
     val saved = settings.windowOrder[assistantId].orEmpty()
-    val folderWindows = remember(windows, folderFilter, saved, primary) {
-        filterWindowsByFolder(orderedWindows(windows.filterNot { it.id == primary }, saved), folderFilter)
+    val folderWindows = remember(windows, folderFilter, saved, primary, hidden, picker) {
+        filterWindowsByFolder(orderedWindows(windows.filterNot {
+            it.id == primary || it.config?.branchJoin != null || (!picker && it.id.toString() in hidden)
+        }, saved), folderFilter)
     }
     val visibleWindows = remember(folderWindows, query, assistantName) {
         folderWindows.filter {
@@ -425,7 +437,7 @@ internal fun WindowBrowser(
                         title = {
                             when {
                                 selecting -> Text("已选 " + selected.size, maxLines = 1)
-                                else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
+                                else -> Text(if (picker) "选择窗口" else "窗口与档案", maxLines = 1)
                             }
                         },
                         actions = {
@@ -570,6 +582,9 @@ internal fun WindowBrowser(
                 )
             }
         ) {
+            if (openArchive != null && !selecting) item(key = "archive-tabs") {
+                ArchiveTabs(active = true, current = {}, archive = openArchive)
+            }
             item(key = "window-folder-bar") {
                 WindowFolderBar(
                     folders = folders,

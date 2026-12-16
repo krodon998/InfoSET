@@ -465,13 +465,19 @@ class ChatVM(
         )
     }
 
+    internal val archiveNotice = MutableStateFlow<Pair<Uuid, Uuid>?>(null)
+
     fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
-        viewModelScope.launch { chatService.setBubbleHidden(source, message, key, hide) }
+        viewModelScope.launch {
+            chatService.setBubbleHidden(source, message, key, hide)
+            if (hide) archiveNotice.value = source to message
+        }
     }
 
     fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.hideMessage(conversationId, message.id)
+            archiveNotice.value = conversationId to message.id
         }
     }
 
@@ -484,6 +490,7 @@ class ChatVM(
     fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
+            messages.firstOrNull()?.let { archiveNotice.value = conversationId to it.id }
         }
     }
 

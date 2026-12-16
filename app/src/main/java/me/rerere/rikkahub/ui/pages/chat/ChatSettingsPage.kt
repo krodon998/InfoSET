@@ -38,7 +38,7 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.theme.CustomColors
 
 @Composable
-fun ChatSettingsPage(assistantId: String) {
+fun ChatSettingsPage(assistantId: String, currentId: String? = null) {
     val navController = LocalNavController.current
     val settings = LocalSettings.current
     val assistant = runCatching { Uuid.parse(assistantId) }.getOrNull()
@@ -88,10 +88,10 @@ fun ChatSettingsPage(assistantId: String) {
             item {
                 CardGroup {
                     item(
-                        onClick = { navController.navigate(Screen.WindowPreview(assistant.id.toString())) },
+                        onClick = { navController.navigate(Screen.WindowPreview(assistant.id.toString(), currentId)) },
                         leadingContent = { CardGroupIcon(HugeIcons.Folder01) },
                         trailingContent = { TrailingArrow() },
-                        headlineContent = { Text("所有窗口") },
+                        headlineContent = { Text("窗口与档案") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.Favorite) },

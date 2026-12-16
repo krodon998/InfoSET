@@ -10,6 +10,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -211,6 +212,16 @@ class ConversationRepository(
                 }
             }
     }
+
+    internal fun hiddenArchive(owner: Uuid, window: String?) =
+        messageNodeDAO.hiddenCandidates(owner.toString(), window).map { rows ->
+            rows.mapNotNull { row ->
+                val node = row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId))
+                val message = node.currentMessage
+                node.takeIf { !message.isPermanentlyDeleted &&
+                    (message.isHiddenFromTimeline || message.hiddenSegments.isNotEmpty()) }
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
 
     fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->

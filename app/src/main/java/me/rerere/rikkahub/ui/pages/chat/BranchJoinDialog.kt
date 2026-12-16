@@ -154,11 +154,15 @@ internal fun BranchJoinDialog(
 internal fun BranchJoinRecord(archive: BranchMetadata) {
     val join = archive.join ?: return
     val nav = LocalNavController.current
+    val owner = me.rerere.rikkahub.ui.context.LocalSettings.current.assistantId.toString()
     var expanded by rememberSaveable(archive.id.toString()) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         TextButton(onClick = { expanded = !expanded }) {
             Text("合流记录 · " + archive.title.ifBlank { "未命名分支" } + if (expanded) " ▴" else " ▾")
         }
+        TextButton(onClick = {
+            nav.navigate(Screen.WindowPreview(owner, join.mainId.toString(), "joins", archive.id.toString()))
+        }) { Text("查看记录") }
         if (expanded) {
             val repository: ConversationRepository = koinInject()
             val summary by remember(join) { repository.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)

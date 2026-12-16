@@ -1093,7 +1093,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.WindowPreview> { key ->
-                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId, route = key)
                             }
                             entry<Screen.ChatWindowPicker> { key ->
                                 me.rerere.rikkahub.ui.pages.chat.ChatWindowPickerPage(
@@ -1114,7 +1114,7 @@ class RouteActivity : ComponentActivity() {
                                 me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
                             }
                             entry<Screen.ChatSettings> { key ->
-                                ChatSettingsPage(assistantId = key.assistantId)
+                                ChatSettingsPage(assistantId = key.assistantId, currentId = key.currentId)
                             }
 
                             entry<Screen.ShareHandler> { key ->
@@ -1701,10 +1701,15 @@ sealed interface Screen : NavKey {
     ) : Screen
 
     @Serializable
-    data class ChatSettings(val assistantId: String) : Screen
+    data class ChatSettings(val assistantId: String, val currentId: String? = null) : Screen
 
     @Serializable
-    data class WindowPreview(val assistantId: String) : Screen
+    data class WindowPreview(
+        val assistantId: String,
+        val currentId: String? = null,
+        val section: String? = null,
+        val targetId: String? = null,
+    ) : Screen
 
     @Serializable
     data class ChatWindowPicker(

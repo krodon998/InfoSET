@@ -288,6 +288,7 @@ fun ChatPage(
             repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
             mergeOpen = false
             if (main != id) navController.switchChatBranch(id.toString(), Screen.Chat(id = main.toString()))
+            navController.navigate(Screen.WindowPreview(conversation.assistantId.toString(), main.toString(), "joins", side.toString()))
         }
     }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
@@ -922,7 +923,7 @@ private fun ChatPageContent(
                     aireMoment = aireMoment,
                     onOpenMoment = { navController.navigate(Screen.SetMoments) },
                     onOpenSettings = {
-                        navController.navigate(Screen.ChatSettings(assistant.id.toString()))
+                        navController.navigate(Screen.ChatSettings(assistant.id.toString(), conversation.id.toString()))
                     },
                 )
             },
@@ -985,6 +986,24 @@ private fun ChatPageContent(
                                 hazeState = hazeState,
                                 completionProviders = completionProviders,
                                 toolControls = {
+                                    val notice by vm.archiveNotice.collectAsStateWithLifecycle()
+                                    notice?.let { target ->
+                                        LaunchedEffect(target) {
+                                            kotlinx.coroutines.delay(7000)
+                                            vm.archiveNotice.compareAndSet(target, null)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text("已隐藏", Modifier.weight(1f))
+                                            TextButton({
+                                                vm.archiveNotice.compareAndSet(target, null)
+                                                navController.navigate(Screen.WindowPreview(
+                                                    conversation.assistantId.toString(), target.first.toString(),
+                                                    "hidden", target.second.toString(),
+                                                ))
+                                            }) { Text("查看记录") }
+                                            TextButton({ vm.archiveNotice.compareAndSet(target, null) }) { Text("关闭") }
+                                        }
+                                    }
                                     val late by vm.lateResponses.collectAsStateWithLifecycle()
                                     val stopped = conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf { it.interruption != null }
                                     val context = LocalContext.current
