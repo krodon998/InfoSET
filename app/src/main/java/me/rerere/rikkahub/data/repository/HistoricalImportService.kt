@@ -29,6 +29,7 @@ internal data class HistoricalAdditions(
     val comments: List<DynamicPostInteractionEntity> = emptyList(),
     val monthlyPin: String? = null,
     val monthlyVersions: List<MonthlyVersion> = emptyList(),
+    val life: NativeReceipt? = null,
 )
 
 @Serializable
@@ -390,7 +391,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
                       objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap(),
                       comments: List<DynamicPostInteractionEntity> = emptyList(),
-                      monthlyPin: String? = null): HistoricalImportResult {
+                      monthlyPin: String? = null,
+                      life: NativeReceipt? = null): HistoricalImportResult {
         val versions = if (monthlyPin == null) emptyList() else {
             require(monthlyPin.isNotBlank() && posts.isEmpty() && comments.isEmpty() && objects.isEmpty())
             monthlyVersions(letters)
@@ -456,6 +458,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 posts = newPosts,
                 comments = additions,
                 monthlyPin = monthlyPin,
+                life = life,
                 monthlyVersions = versions,
                 letters = newLetters,
                 objects = addedObjects,
@@ -488,6 +491,33 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         }
     }
 
+    suspend fun verifyLife(actor: String, operation: String): JsonObject = db.withTransaction {
+        val id = UUID.fromString(operation)
+        check(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        val saved = snapshots.read(id)
+        check(saved.actor == actor)
+        val receipt = checkNotNull(saved.life)
+        val undone = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        if (!undone) {
+            receipt.verifyNative(db)
+            for (post in saved.posts) {
+                check(db.dynamicPostDao().getPost(post.id) == post)
+                check(db.dynamicPostDao().getObjects(post.id) == saved.objects[post.id].orEmpty())
+            }
+            for (item in saved.comments) check(db.dynamicPostDao().getInteraction(item.id) == item)
+            for (letter in saved.letters) {
+                check(db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, null))
+            }
+        }
+        buildJsonObject {
+            put("operationId", operation)
+            put("status", if (undone) "rolled_back" else "verified")
+            put("files", receipt.files)
+            put("scanHash", receipt.hash)
+            put("inserted", saved.posts.size + saved.letters.size + saved.comments.size + receipt.inserted)
+        }
+    }
+
     suspend fun rollback(actor: String, operation: String): Int = db.withTransaction {
         val id = UUID.fromString(operation)
         check(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
@@ -495,6 +525,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         db.daddyHomeDao().historicalReceipt(undo, actor)?.let { return@withTransaction 0 }
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
+        snapshot.life?.undoNative(db)
         var sourceRestored = 0
         snapshot.postSourceUpdatesBefore.zip(snapshot.postSourceUpdatesAfter).forEach { (before, after) ->
             val current = db.dynamicPostDao().getPost(after.id)
@@ -524,7 +555,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,
                 letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
         }
-        val removed = snapshot.posts.size + snapshot.letters.size + snapshot.comments.size
+        val removed = snapshot.posts.size + snapshot.letters.size + snapshot.comments.size + (snapshot.life?.inserted ?: 0)
         record(undo, actor, "historical_rollback", operation,
             "removed=$removed sourceRestored=" + sourceRestored)
         removed
