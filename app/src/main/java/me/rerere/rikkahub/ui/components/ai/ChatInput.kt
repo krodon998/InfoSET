@@ -406,6 +406,7 @@ fun ChatInput(
                     Box(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                         TextInputRow(
                             state = state,
+                            backdrop = hazeState,
                             assistant = assistant,
                             completionProviders = completionProviders,
                             onSendMessage = { sendMessage() },
@@ -1041,6 +1042,7 @@ internal fun shouldSendOnKeyboardAction(sendOnEnter: Boolean, empty: Boolean, co
 @Composable
 private fun TextInputRow(
     state: ChatInputState,
+    backdrop: HazeState,
     assistant: Assistant,
     completionProviders: List<ChatCompletionProvider>,
     onSendMessage: () -> Unit,
@@ -1234,8 +1236,11 @@ private fun TextInputRow(
         if (LocalSoftwareSurface.current) {
             val textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 19.sp)
             var selectionLayout by remember(state) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+            val editorScroll = androidx.compose.foundation.rememberScrollState()
+            var lensVisible by remember(state) { mutableStateOf(false) }
             BasicTextField(
                 state = state.textContent,
+                scrollState = editorScroll,
                 modifier = fieldModifier,
                 // Paint into the native editor layer so selection magnification samples
                 // the same highlight. Keep IME handles and the platform lens in charge.
@@ -1254,6 +1259,9 @@ private fun TextInputRow(
                         Box(
                             Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
                                 .captureOrigin(LocalBubbleMotion.current, text = true)
+                                .cursorSlide(state.textContent, isFocused, { selectionLayout }, { editorScroll.value }) {
+                                    lensVisible = it
+                                }
                                 .drawWithCache {
                                     val selection = state.textContent.selection
                                     val layout = selectionLayout
@@ -1284,6 +1292,9 @@ private fun TextInputRow(
                                 )
                             }
                             editor()
+                            if (lensVisible && isFocused) selectionLayout?.let { layout ->
+                                CursorGlass(layout, state.textContent.selection.end, editorScroll.value, backdrop)
+                            }
                         }
                         expandAction?.invoke()
                     }
