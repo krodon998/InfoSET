@@ -1238,6 +1238,7 @@ private fun TextInputRow(
             var selectionLayout by remember(state) { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
             val editorScroll = androidx.compose.foundation.rememberScrollState()
             var lensVisible by remember(state) { mutableStateOf(false) }
+            val caretInk = cursorInk(me.rerere.rikkahub.ui.theme.LocalDarkMode.current)
             BasicTextField(
                 state = state.textContent,
                 scrollState = editorScroll,
@@ -1248,7 +1249,7 @@ private fun TextInputRow(
                 lineLimits = lineLimits,
                 keyboardOptions = keyboardOptions,
                 onKeyboardAction = sendAction,
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                cursorBrush = SolidColor(if (lensVisible) Color.Transparent else caretInk),
                 textStyle = textStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                 decorator = { editor ->
                     Row(
@@ -1260,6 +1261,21 @@ private fun TextInputRow(
                             Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
                                 .captureOrigin(LocalBubbleMotion.current, text = true)
                                 .testTag("chat.cursor.track")
+                                .drawWithCache {
+                                    val caret = if (lensVisible && isFocused) selectionLayout?.let {
+                                        it.getCursorRect(state.textContent.selection.end.coerceIn(0, it.layoutInput.text.length))
+                                            .translate(Offset(0f, -editorScroll.value.toFloat()))
+                                    } else null
+                                    onDrawWithContent {
+                                        drawContent()
+                                        if (caret != null && caret.bottom > 0f && caret.top < size.height) {
+                                            val x = caret.center.x.coerceIn(0f, size.width)
+                                            drawLine(caretInk, Offset(x, caret.top.coerceAtLeast(0f)),
+                                                Offset(x, caret.bottom.coerceAtMost(size.height)), 2.dp.toPx(),
+                                                cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                        }
+                                    }
+                                }
                                 .cursorSlide(state.textContent, isFocused, { selectionLayout }, { editorScroll.value }) {
                                     lensVisible = it
                                 }

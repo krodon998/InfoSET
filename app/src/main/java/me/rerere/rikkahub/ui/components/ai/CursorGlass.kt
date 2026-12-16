@@ -35,6 +35,8 @@ import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun cursorInk(night: Boolean): Color = if (night) Color(0xff87b2ff) else Color(0xff406ef5)
+
 /** Wait for horizontal intent. A tap, long press, IME composition and vertical scroll stay native. */
 internal fun wantsCursorGlass(dx: Float, dy: Float, slop: Float, elapsed: Long, timeout: Long): Boolean =
     elapsed in 0 until timeout && abs(dx) > slop && abs(dx) > abs(dy) * 1.35f
@@ -125,7 +127,7 @@ internal fun CursorGlass(
         val colors = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(48)
         val layer = rememberGraphicsLayer()
-        val blue = if (night) Color(0xff87b2ff) else Color(0xff406ef5)
+        val blue = cursorInk(night)
         val rim = Brush.linearGradient(listOf(
             Color.White.copy(.92f), blue.copy(.31f), colors.onSurface.copy(.32f),
             Color(0xffffdbab).copy(.46f), Color.White.copy(.8f),

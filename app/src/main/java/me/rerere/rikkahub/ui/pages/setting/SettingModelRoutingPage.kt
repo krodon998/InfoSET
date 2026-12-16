@@ -51,6 +51,9 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Modality
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.Search01
+import androidx.compose.material3.IconButton
 import me.rerere.hugeicons.stroke.DragDropHorizontal
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
@@ -438,9 +441,15 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(), placeholder = { Text("搜索供应商、模型或域名") },
+                        leadingIcon = { Icon(HugeIcons.Search01, null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) IconButton({ query = "" }) {
+                                Icon(HugeIcons.Cancel01, "清空搜索")
+                            }
+                        },
                         shape = MaterialTheme.shapes.extraLarge,
                     )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
                         12.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
                         FilterChip(available, { available = true }, label = { Text("可用 · $compatible") })
                         FilterChip(!available, { available = false }, label = { Text("需配置 · ${choices.size - compatible}") })

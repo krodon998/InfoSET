@@ -18,6 +18,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -108,7 +109,7 @@ internal fun PendingDecisions(reply: PendingReply, vm: ChatVM, locate: (RequestF
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(heading, Modifier.weight(1f), style = type.titleMedium)
-                                TextButton({ open = false }) { Text("收起") }
+                                IconButton({ open = false }) { Icon(HugeIcons.ArrowDown01, "收起") }
                             }
                             HorizontalDivider(color = colors.outlineVariant)
                             key(reply.id) { ActiveRequests(reply, vm, onLocate) }
