@@ -349,6 +349,13 @@ class ContextProviderAdapterTest {
         assertEquals(project.instructions, actual.content)
         assertEquals(native.mappings[preview.id], actual.providerTarget)
         assertEquals(slot.id, actual.slotId)
+        val screen = ContextPreview(kotlin.uuid.Uuid.random(), project, compiled.toSnapshots(native.mappings))
+        assertTrue(screen.projectText.contains(native.messages.single { it.developerInstruction }.toText()))
+        assertTrue(screen.report(slot, true).contains("input · developer"))
+        val edited = screen.copy(project = project.copy(instructions = "new instructions"))
+        assertTrue(edited.projectText.contains("new instructions"))
+        assertTrue(edited.report(slot, true).contains("fixture instructions"))
+        assertFalse(edited.report(slot, true).contains("new instructions"))
         assertTrue(ContextComposer.compile(listOf(base.withSlot(slot.copy(tokenBudget = 1))), 4000)
             .selectedItems.isEmpty())
     }

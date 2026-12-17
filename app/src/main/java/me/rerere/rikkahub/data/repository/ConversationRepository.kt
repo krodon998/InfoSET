@@ -1757,11 +1757,16 @@ class ConversationRepository(
     /**
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
+    internal fun observeProjectContext(id: Uuid, actor: Uuid) =
+        conversationDAO.observeConfigForActor(id.toString(), actor.toString()).map { value ->
+            value?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        }
+
     internal suspend fun projectContext(id: Uuid, actor: Uuid) =
         conversationDAO.configForActor(
             id.toString(),
             actor.toString()
-        )?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        )?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
 
     suspend fun conversationContextMode(id: Uuid, actor: Uuid): ConversationContextMode =
         conversationDAO.configForActor(id.toString(), actor.toString())

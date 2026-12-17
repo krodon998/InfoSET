@@ -1245,7 +1245,9 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.ContextWorkbench> {
-                                ContextWorkbenchPage()
+                                ContextWorkbenchPage(
+                                    activeChat = backStack.filterIsInstance<Screen.Chat>().lastOrNull()?.id
+                                )
                             }
 
                             entry<Screen.ActivityJournal> {

@@ -30,6 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.flow.collectLatest
+import me.rerere.rikkahub.data.ai.ContextPreview
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.ui.hooks.readStringPreference
+import org.koin.compose.koinInject
+import kotlin.uuid.Uuid
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,8 +85,28 @@ import org.koin.androidx.compose.koinViewModel
 import kotlin.math.abs
 
 @Composable
-fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
+fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = null) {
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val conversations = koinInject<ConversationRepository>()
+    val facts = koinInject<RuntimeFactStore>()
+    val owner = settings.assistantId
+    var preview by remember(owner, activeChat) { mutableStateOf(ContextPreview()) }
+    var refresh by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { refresh++ }
+    LaunchedEffect(owner, activeChat, refresh) {
+        val choices = listOfNotNull(activeChat, context.readStringPreference("lastConversationId"),
+            context.readStringPreference("infoset.primaryConversationIdV2.$owner")).distinct()
+        val id = choices.mapNotNull { runCatching { Uuid.parse(it) }.getOrNull() }
+            .firstOrNull { conversations.belongsToAssistant(it, owner) }
+        if (id == null) {
+            preview = ContextPreview()
+            return@LaunchedEffect
+        }
+        conversations.observeProjectContext(id, owner).collectLatest { project ->
+            preview = ContextPreview(id, project, facts.latestChatProjection(id, owner))
+        }
+    }
     var draft by remember { mutableStateOf(settings.contextConfiguration.withRequiredDefaults()) }
     var selectedSlotId by remember { mutableStateOf<String?>(null) }
     var showNewSlot by remember { mutableStateOf(false) }
@@ -228,7 +256,14 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("发送顺序", style = MaterialTheme.typography.titleMedium)
+                    Column(Modifier.weight(1f)) {
+                        Text("发送顺序", style = MaterialTheme.typography.titleMedium)
+                        Text(preview.conversation?.let { "会话 ${it.toString().take(8)} · 上次 CHAT 为请求投影" }
+                            ?: "上次 CHAT 为请求投影", style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { refresh++ }) {
+                        Icon(HugeIcons.Refresh, contentDescription = "刷新会话与请求快照")
+                    }
                     IconButton(onClick = { showNewSlot = true }) {
                         Icon(HugeIcons.Add01, contentDescription = "新建 Prompt Slot")
                     }
@@ -238,7 +273,8 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
             items(displayed.sortedBy(ContextSlot::order), key = ContextSlot::id) { slot ->
                 ContextSlotCard(
                     slot = slot,
-                    displayContent = slot.displayContent(settings),
+                    displayContent = slot.displayContent(settings, preview),
+                    report = preview.report(slot),
                     onToggle = { enabled ->
                         if (!slot.locked) {
                             draft =
@@ -270,13 +306,14 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
             SoftwareAlertDialog(
                 onDismissRequest = { selectedSlotId = null },
                 title = { Text("本轮用户消息") },
-                text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。") },
+                text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。\n\n${preview.report(slot, details = true)}") },
                 confirmButton = { TextButton(onClick = { selectedSlotId = null }) { Text("知道了") } },
             )
         } else if (slot != null) {
             ContextSlotEditor(
                 original = slot,
-                actualContent = slot.displayContent(settings),
+                actualContent = slot.displayContent(settings, preview),
+                preview = preview,
                 settings = settings,
                 onDismiss = { selectedSlotId = null },
                 onSave = { edited ->
@@ -355,6 +392,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel()) {
 private fun ContextSlotCard(
     slot: ContextSlot,
     displayContent: String,
+    report: String,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onMove: (Int) -> Unit,
@@ -410,7 +448,7 @@ private fun ContextSlotCard(
                 Text(
                     if (currentMessage) {
                         "来自叙说中本轮发送的内容"
-                    } else if (slot.editable) {
+                    } else if (slot.editable || displayContent.isNotBlank()) {
                         displayContent.take(120).ifBlank { "正文为空" }
                     } else {
                         "运行时生成 · 点按查看来源与预算"
@@ -418,6 +456,7 @@ private fun ContextSlotCard(
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                 )
+                Text(report, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             if (currentMessage) {
                 Text("始终启用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
@@ -436,6 +475,7 @@ private fun ContextSlotCard(
 private fun ContextSlotEditor(
     original: ContextSlot,
     actualContent: String,
+    preview: ContextPreview,
     settings: Settings,
     onDismiss: () -> Unit,
     onSave: (ContextSlot) -> Unit,
@@ -466,11 +506,14 @@ private fun ContextSlotEditor(
                     OutlinedTextField(
                         value = if (slot.editable) slot.content else actualContent,
                         onValueChange = { if (slot.editable) slot = slot.copy(content = it) },
-                        label = { Text(if (slot.editable) "正文" else "本轮由 Runtime 生成") },
+                        label = { Text(if (slot.editable) "正文" else "当前来源 · 发送时按作用域和预算筛选") },
                         readOnly = !slot.editable,
                         minLines = 4,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+                item {
+                    Text(preview.report(original, details = true), style = MaterialTheme.typography.bodySmall)
                 }
                 item {
                     OutlinedTextField(
@@ -513,7 +556,11 @@ private fun ContextSlotEditor(
                         onClick = {
                             val entries = SlotScopeKind.entries
                             scopeKind = entries[(scopeKind.ordinal + 1) % entries.size]
-                            scopeValue = scopeKind.defaultTarget(settings).orEmpty()
+                            scopeValue = when (scopeKind) {
+                                SlotScopeKind.CONVERSATION -> preview.conversation?.toString()
+                                SlotScopeKind.PROJECT -> preview.project?.projectId
+                                else -> scopeKind.defaultTarget(settings)
+                            }.orEmpty()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("作用域 · ${scopeKind.label}") }
@@ -683,7 +730,8 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
     return base.copy(slots = base.slots + additions)
 }
 
-private fun ContextSlot.displayContent(settings: Settings): String = when {
+private fun ContextSlot.displayContent(settings: Settings, preview: ContextPreview): String = when {
+    sourceType == ContextSlotSourceType.PROJECT_CONTEXT -> preview.projectText
     content.isNotBlank() -> content
     id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
     else -> ""
