@@ -64,7 +64,13 @@ import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.datastore.withOperationModelPool
-import me.rerere.rikkahub.data.datastore.withOrderedPool
+import me.rerere.rikkahub.data.datastore.saveTaskOrder
+import me.rerere.rikkahub.data.datastore.withTaskEffort
+import me.rerere.rikkahub.data.datastore.EffortRange
+import me.rerere.ai.core.ReasoningLevel
+import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
 import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -78,78 +84,53 @@ import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val navController = LocalNavController.current
-    var editing by remember { mutableStateOf<ModelOperation?>(null) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) = SettingModelPage(vm, routing = true)
 
-    Scaffold(
-        containerColor = CustomColors.topBarColors.containerColor,
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.setting_model_routing_title)) },
-                navigationIcon = { BackButton() },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = padding + PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item("vault-model") {
-                VaultModelPicker(settings, vm)
-            }
-            item("default-models") {
-                CardGroup {
+@Composable
+internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: PaddingValues) {
+    var editing by remember { mutableStateOf<ModelOperation?>(null) }
+    var effort by remember { mutableStateOf<ModelOperation?>(null) }
+    val groups = listOf(
+        "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION),
+        "后台任务" to listOf(ModelOperation.BACKGROUND, ModelOperation.TITLE, ModelOperation.SUGGESTION,
+            ModelOperation.OCR, ModelOperation.TRANSLATION),
+        "记忆" to listOf(ModelOperation.MEMORY, ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE,
+            ModelOperation.MEMORY_EMBED),
+    )
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item("vault-model") { VaultModelPicker(settings, vm) }
+        for ((title, operations) in groups) item(title) {
+            CardGroup(title = { Text(title) }) {
+                for (op in operations) {
+                    val pool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == op }
+                    val resolved = settings.resolveModelCandidates(op)
+                    val first = resolved.firstOrNull { it.ref == pool?.priority?.firstOrNull() } ?: resolved.firstOrNull()
+                    val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
                     item(
-                        onClick = { navController.navigate(Screen.SettingModels) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_default_model)) },
-                        trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        onClick = { editing = op },
+                        headlineContent = { Text(op.label()) },
+                        supportingContent = {
+                            Text((if (pool == null) "继承 · " else "") + name +
+                                if (resolved.size > 1) " · 备用 ${resolved.size - 1}" else "",
+                                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        },
+                        trailingContent = {
+                            if (op != ModelOperation.MEMORY_EMBED) {
+                                val range = settings.modelRoutingPolicy.effort[op]
+                                TextButton({ effort = op }) {
+                                    Text(range?.labelText() ?: "思考 · 跟随")
+                                }
+                            } else Icon(HugeIcons.ArrowRight01, null)
+                        }
                     )
                 }
             }
-            item("policy") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(
-                            R.string.setting_model_routing_policy_version,
-                            settings.modelRoutingPolicy.version,
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        stringResource(R.string.setting_model_routing_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            ModelOperation.entries.forEach { operation ->
-                item("operation:${operation.name}") {
-                    val explicit = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
-                    val resolved = settings.resolveModelCandidates(operation)
-                    CardGroup {
-                        item(
-                            onClick = { editing = operation },
-                            headlineContent = { Text(operation.label()) },
-                            supportingContent = {
-                                Text(
-                                    if (explicit == null) {
-                                        stringResource(R.string.setting_model_routing_inherited)
-                                    } else {
-                                        stringResource(R.string.setting_model_routing_allowed_count, resolved.size)
-                                    }
-                                )
-                            },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, contentDescription = null) },
-                        )
-                    }
-                }
-            }
+        }
+    }
+    effort?.let { op ->
+        EffortDialog(op, settings.modelRoutingPolicy.effort[op], { effort = null }) { range ->
+            vm.updateSettings { it.withTaskEffort(op, range) }
+            effort = null
         }
     }
 
@@ -163,7 +144,7 @@ fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) {
                 editing = null
             },
             onSave = { selected ->
-                vm.updateSettings { it.withOrderedPool(operation, selected, selected) }
+                vm.updateSettings { it.saveTaskOrder(operation, selected) }
                 editing = null
             },
         )
@@ -331,14 +312,13 @@ internal fun ModelPoolSheet(
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterHorizontally),
             ) {
                 TextButton(onClick = onReset) {
                     Text(stringResource(R.string.setting_model_routing_reset))
                 }
                 Button(
                     onClick = { onSave(selected) },
-                    modifier = Modifier.weight(1f),
                 ) {
                     Text(stringResource(R.string.setting_model_routing_save))
                 }
@@ -349,18 +329,18 @@ internal fun ModelPoolSheet(
 
 @Composable
 internal fun ModelOperation.label(): String = when (this) {
-    ModelOperation.CHAT -> "Chat"
-    ModelOperation.TITLE -> "Title"
-    ModelOperation.SUGGESTION -> "Suggestion"
-    ModelOperation.OCR -> "OCR"
+    ModelOperation.CHAT -> "叙说"
+    ModelOperation.TITLE -> "标题"
+    ModelOperation.SUGGESTION -> "建议回复"
+    ModelOperation.OCR -> "图文识别"
     ModelOperation.MEMORY -> "记忆 · 默认候选池"
     ModelOperation.MEMORY_EXTRACT -> "原文提取与打标"
     ModelOperation.MEMORY_ORGANIZE -> "原子整理与成段"
     ModelOperation.MEMORY_EMBED -> "向量召回"
-    ModelOperation.TOOL_REASONING -> "Tool reasoning"
-    ModelOperation.BACKGROUND -> "Background"
-    ModelOperation.TRANSLATION -> "Translation"
-    ModelOperation.COMPRESSION -> "Compression"
+    ModelOperation.TOOL_REASONING -> "工具推理"
+    ModelOperation.BACKGROUND -> "后台活动"
+    ModelOperation.TRANSLATION -> "翻译"
+    ModelOperation.COMPRESSION -> "上下文压缩"
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -491,4 +471,57 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
             }
         }
     }
+}
+
+private fun ReasoningLevel.caption() = when (this) {
+    ReasoningLevel.OFF -> "关闭"
+    ReasoningLevel.AUTO -> "自动"
+    ReasoningLevel.LOW -> "低"
+    ReasoningLevel.MEDIUM -> "中"
+    ReasoningLevel.HIGH -> "高"
+    ReasoningLevel.XHIGH -> "超高"
+    ReasoningLevel.MAX -> "最大"
+}
+
+private fun EffortRange.labelText() =
+    if (min == max) "思考 · ${min.caption()}" else "${min.caption()} 至 ${max.caption()}"
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, save: (EffortRange?) -> Unit) {
+    var low by remember(op) { mutableStateOf(saved?.min ?: ReasoningLevel.OFF) }
+    var high by remember(op) { mutableStateOf(saved?.max ?: ReasoningLevel.LOW) }
+    SoftwareAlertDialog(
+        onDismissRequest = close,
+        title = { Text(op.label() + " · 思考程度") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("上下限选同一档即可固定。自动请求按上限发送，不支持时选范围内的可用档，无法匹配则请求关闭。实际用量由服务商决定。")
+                for (lower in listOf(false, true)) {
+                    Text(if (lower) "下限" else "上限", style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 12.dp))
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp,
+                            androidx.compose.ui.Alignment.CenterHorizontally),
+                    ) {
+                        for (level in ReasoningLevel.entries.filterNot { it == ReasoningLevel.AUTO }) {
+                            FilterChip(
+                                selected = level == (if (lower) low else high),
+                                onClick = {
+                                    if (lower) { low = level; if (high < low) high = low }
+                                    else { high = level; if (low > high) low = high }
+                                },
+                                label = { Text(level.caption()) },
+                            )
+                        }
+                    }
+                }
+                TextButton({ save(null) }, modifier = Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally)) {
+                    Text("恢复跟随")
+                }
+            }
+        },
+        confirmButton = { Button({ save(EffortRange(low, high)) }) { Text("保存") } },
+        dismissButton = { TextButton(close) { Text("取消") } },
+    )
 }

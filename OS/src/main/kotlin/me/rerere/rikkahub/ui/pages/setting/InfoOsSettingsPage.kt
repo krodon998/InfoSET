@@ -552,8 +552,8 @@ fun InfoOsSettingsPage(
                         )
                         item(
                             onClick = { navController.navigate(Screen.SettingModelRouting) },
-                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
-                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
+                            headlineContent = { Text("模型与提示词") },
+                            supportingContent = { Text("默认模型 · 调度与思考范围 · 提示词") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(

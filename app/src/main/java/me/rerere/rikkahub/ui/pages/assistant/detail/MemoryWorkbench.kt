@@ -49,7 +49,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
             val pool = settings.effectiveModelPool(stage)
             val available = settings.resolveModelCandidates(stage)
             val ordered = available.sortedBy { c -> pool?.priority?.indexOf(c.ref)?.takeIf { it >= 0 } ?: Int.MAX_VALUE }
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { editStage = stage }.padding(vertical = 8.dp)) {
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { editStage = stage }.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 IText(stage.label(), t.title)
                 val detail = when {
                     ordered.isEmpty() -> "选择候选模型"
@@ -134,7 +134,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
     editStage?.let { stage ->
         ModelPoolSheet(operation = stage, settings = settings, onDismiss = { editStage = null },
             onReset = { update { it.withoutOperationModelPool(stage) }; editStage = null },
-            onSave = { refs -> update { it.withOperationModelPool(stage, refs) }; editStage = null })
+            onSave = { refs -> update { it.saveTaskOrder(stage, refs) }; editStage = null })
     }
 }
 

@@ -36,6 +36,12 @@ import me.rerere.hugeicons.stroke.Translate
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.supportsOperation
+import me.rerere.rikkahub.data.datastore.displayChoice
+import me.rerere.rikkahub.data.datastore.withDefaultChoice
+import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
 import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ModelListState
@@ -56,6 +62,7 @@ private enum class ModelSettingTab(
     @param:StringRes private val labelRes: Int,
 ) : PagerTab {
     MODEL(HugeIcons.AiBrain01, R.string.setting_model_page_tab_model),
+    ROUTING(HugeIcons.Zap, R.string.setting_model_routing_title),
     PROMPT(HugeIcons.AiEditing, R.string.setting_model_page_tab_prompt);
 
     override val label: String
@@ -63,16 +70,16 @@ private enum class ModelSettingTab(
 }
 
 @Composable
-fun SettingModelPage(vm: SettingVM = koinViewModel()) {
+fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val pagerState = rememberPagerState { ModelSettingTab.entries.size }
+    val pagerState = rememberPagerState(initialPage = if (routing) ModelSettingTab.ROUTING.ordinal else 0) { ModelSettingTab.entries.size }
 
     Scaffold(
         containerColor = CustomColors.topBarColors.containerColor,
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.setting_model_page_title)) },
+                title = { Text("模型与提示词") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -112,6 +119,7 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
                         contentPadding = contentPadding,
                     )
 
+                    ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding)
                     ModelSettingTab.PROMPT -> PromptSettingsPage(
                         settings = settings,
                         vm = vm,
@@ -127,7 +135,7 @@ fun SettingModelPage(vm: SettingVM = koinViewModel()) {
 private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding: PaddingValues) {
     // CardGroup 里放不了弹窗，各项的选择状态先在这里建好，弹窗统一放在列表后面
     val chatModel = rememberModelListState(
-        modelId = settings.chatModelId,
+        modelId = settings.displayChoice(ModelOperation.CHAT, settings.chatModelId),
         providers = settings.providers,
         type = ModelType.CHAT,
     )
@@ -136,16 +144,20 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
-    val memoryModel = rememberModelListState(modelId = settings.memoryModelId, providers = settings.providers, type = ModelType.CHAT)
+    val memoryModel = rememberModelListState(modelId = settings.displayChoice(ModelOperation.MEMORY, settings.memoryModelId), providers = settings.providers, type = ModelType.CHAT)
     val translateModel = rememberModelListState(
-        modelId = settings.translateModeId,
+        modelId = settings.displayChoice(ModelOperation.TRANSLATION, settings.translateModeId),
         providers = settings.providers,
         type = ModelType.CHAT,
     )
     val ocrModel = rememberModelListState(
-        modelId = settings.ocrModelId,
+        modelId = settings.displayChoice(ModelOperation.OCR, settings.ocrModelId),
         providers = settings.providers,
         type = ModelType.CHAT,
+        allowedCandidates = settings.providers.flatMap { provider ->
+            provider.models.filter { it.supportsOperation(ModelOperation.OCR) }
+                .map { ModelCandidateRef(provider.id, it.id) }
+        }.toSet(),
     )
 
     LazyColumn(
@@ -213,7 +225,7 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                 formItem(headlineContent = { Text("记忆默认模型") }, supportingContent = { Text("提取与整理都优先使用各自的步骤池，其次使用共用记忆池；两者均未设置时使用此模型。") }) {
                     ModelField(model = memoryModel.currentModel, onClick = { memoryModel.open() },
                         placeholder = stringResource(R.string.setting_model_page_memory_model_follow_fast),
-                        onClear = { vm.updateSettings { it.copy(memoryModelId = null) } })
+                        onClear = { vm.updateSettings { it.withoutOperationModelPool(ModelOperation.MEMORY).copy(memoryModelId = null) } })
                 }
                 if (memoryModel.currentModel != null) item(
                     headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
@@ -250,17 +262,17 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
     }
 
     ModelListSheet(state = chatModel) {
-        vm.updateSettings { latest -> latest.copy(chatModelId = it.id) }
+        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.CHAT, it) }
     }
-    ModelListSheet(state = memoryModel) { model -> vm.updateSettings { it.copy(memoryModelId = model.id) } }
+    ModelListSheet(state = memoryModel) { model -> vm.updateSettings { it.withDefaultChoice(ModelOperation.MEMORY, model) } }
     ModelListSheet(state = fastModel) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }
     }
     ModelListSheet(state = translateModel) {
-        vm.updateSettings { latest -> latest.copy(translateModeId = it.id) }
+        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.TRANSLATION, it) }
     }
     ModelListSheet(state = ocrModel) {
-        vm.updateSettings { latest -> latest.copy(ocrModelId = it.id) }
+        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.OCR, it) }
     }
 }
 
