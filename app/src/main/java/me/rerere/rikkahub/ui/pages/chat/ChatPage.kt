@@ -465,7 +465,8 @@ fun ChatPage(
         memory = vm.readingPosition,
         followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
-        explicitJump = (!fromRequest && (messageId != null || nodeId != null)) ||
+        explicitJump = (!fromRequest && (messageId != null || nodeId != null) &&
+            (branchOffset == null || !arrived)) ||
             (fromRequest && !requestConsumed) || momentOrigin != null || pendingReply != null || locating != null,
         initialKey = archiveInitialKey,
         pageOf = { origin, message ->
@@ -580,7 +581,7 @@ fun ChatPage(
         vm.chatListInitialized = true
         onMomentOriginHandled()
     }
-    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady) {
+    LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady, archive) {
         if (momentOrigin != null || fromRequest) return@LaunchedEffect
         if (branchOffset != null && arrived && vm.chatListInitialized) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
@@ -619,7 +620,33 @@ fun ChatPage(
                 }
                 // partIndexOf also resolves deterministic IDs for legacy messages that predate persisted part IDs.
                 partId?.let { node.messages[branchIndex].partIndexOf(it) }
-                chatListState.scrollToItem(historyCount + index, -(branchOffset ?: 0))
+                val position = if (archive == null) index else {
+                    // A unified page includes this conversation. Adding its size to the full
+                    // conversation index can overshoot the list and snap to the last reply.
+                    androidx.compose.runtime.snapshotFlow { archive.loadState.refresh }
+                        .first { it !is androidx.paging.LoadState.Loading }
+                    val rows = archive.itemSnapshotList.items
+                    val inPage = rows.indexOfFirst { it.id == node.id && it.sourceConversationId == id }
+                    if (inPage >= 0) inPage else {
+                        val direct = repository.importedHistoryPageStart(
+                            conversation.assistantId, id, hiddenWindows, node.currentMessage.id, id,
+                        )
+                        if (direct != null && direct != archiveInitialKey) {
+                            archiveInitialKey = direct
+                            return@LaunchedEffect
+                        }
+                        val liveIndex = unifiedTail(rows, conversation.messageNodes).indexOfFirst { it.id == node.id }
+                        if (liveIndex >= 0) rows.size + liveIndex else null
+                    }
+                }
+                if (position != null) {
+                    chatListState.scrollToItem(position, -(branchOffset ?: 0))
+                    if (branchOffset != null) {
+                        vm.readingPosition.message = node.currentMessage.id.toString()
+                        vm.readingPosition.source = id.toString()
+                        vm.readingPosition.offset = -branchOffset
+                    }
+                }
             }
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
@@ -1199,7 +1226,8 @@ private fun ChatPageContent(
                             conversation
                         },
                         state = chatListState,
-                        restoreHistory = vm.readingPosition.message != null || focusMessageId != null,
+                        restoreHistory = vm.readingPosition.message != null || focusMessageId != null ||
+                            LocalChatBranchUi.current.slidingFrom != null,
                         selectionState = selectionState,
                         loading = showingGeneration,
                         compressing = sessionActivity == SessionActivity.Compressing,

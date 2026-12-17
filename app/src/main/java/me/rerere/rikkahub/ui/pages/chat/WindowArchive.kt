@@ -5,6 +5,8 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -55,13 +57,15 @@ internal fun ArchiveTabs(active: Boolean, current: () -> Unit, archive: () -> Un
         ) {
             for ((first, label) in listOf(true to "进行中", false to "档案馆")) {
                 val selected = active == first
+                val touch = remember { MutableInteractionSource() }
                 val tint by animateColorAsState(
                     if (selected) colors.surface else colors.surface.copy(alpha = 0f),
                     label = "Archive selection",
                 )
                 Box(
                     Modifier.clip(CircleShape).background(tint)
-                        .selectable(selected, role = Role.Tab, onClick = if (first) current else archive)
+                        .setPressFeedback(touch)
+                        .selectable(selected, touch, indication = null, role = Role.Tab, onClick = if (first) current else archive)
                         .heightIn(min = 42.dp).padding(horizontal = 22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -133,9 +137,14 @@ internal fun WindowArchive(
             if (route.currentId != null) TextButton({ local = !local }) { Text(if (local) "当前窗口" else "全部窗口") }
         }
         ArchiveTabs(false, active, {})
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-            for ((id, name) in listOf("windows" to "已归档窗口与分支", "hidden" to "已隐藏消息", "joins" to "合流记录")) {
-                FilterChip(section == id, { select(id) }, label = { Text(name) })
+        val categories = listOf("windows" to "已归档窗口", "branches" to "已归档分支",
+            "hidden" to "已隐藏消息", "joins" to "合流记录")
+        for (pair in categories.chunked(2)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+                for ((id, name) in pair) {
+                    WindowFolderChip(label = name, selected = section == id, onClick = { select(id) })
+                }
             }
         }
         if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
@@ -179,11 +188,20 @@ internal fun WindowArchive(
         } else {
             val records = windows.filter { row ->
                 val join = row.join
-                (filter == null || row.id.toString() == filter || join?.mainId?.toString() == filter) &&
-                    (join != null || (section == "windows" && row.id.toString() in hidden))
+                val related = filter == null || row.id.toString() == filter ||
+                    join?.mainId?.toString() == filter || row.origin?.parentId?.toString() == filter
+                related && when (section) {
+                    "joins" -> join != null
+                    "branches" -> join != null || (row.origin != null && row.id.toString() in hidden)
+                    else -> join == null && row.origin == null && row.id.toString() in hidden
+                }
             }.sortedByDescending { it.id.toString() == target }
             if (records.isEmpty()) ArchiveEmpty(
-                if (section == "joins") "还没有合流记录" else "还没有归档的窗口", local,
+                when (section) {
+                    "joins" -> "还没有合流记录"
+                    "branches" -> "还没有归档的分支"
+                    else -> "还没有归档的窗口"
+                }, local,
             ) { local = false }
             key(section, filter) {
                 LazyColumn(Modifier.weight(1f)) {

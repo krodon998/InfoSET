@@ -460,7 +460,6 @@ private fun ChatListNormal(
             }
         }
 
-        val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -740,9 +739,6 @@ private fun ChatListNormal(
                                 }
                             }
                         }
-                        val joins = joinsByNode[node.id].orEmpty()
-                        joins.forEach { BranchJoinRecord(it, conversation.assistantId.toString()) }
-                        if (joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
                     }
                 } else {
                     items(
@@ -812,12 +808,6 @@ private fun ChatListNormal(
                     }
                 }
 
-                joinsByNode[null].orEmpty().forEach { archived ->
-                    item(key = "join-${archived.id}") {
-                        BranchJoinRecord(archived, conversation.assistantId.toString())
-                        Spacer(Modifier.height(12.dp))
-                    }
-                }
                 if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
                     item(key = "ConversationSystemPrompt") {
                         Box(Modifier.padding(horizontal = 16.dp)) {
@@ -925,13 +915,19 @@ private fun ChatListNormal(
             )
 
             val captureProgress = LocalScrollCaptureInProgress.current
+            if (!captureProgress && archive?.loadState?.prepend is androidx.paging.LoadState.Loading &&
+                state.firstVisibleItemIndex < 3) {
+                me.rerere.rikkahub.ui.floating.HistoryLoader(
+                    Modifier.align(Alignment.TopCenter).padding(top = innerPadding.calculateTopPadding() + 8.dp)
+                )
+            }
 
             // 消息快速跳转
             val showJump = recentFlick != null && settings.displaySetting.showMessageJumper &&
                 !captureProgress && (state.canScrollBackward || state.canScrollForward)
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(showJump, onLeft, state)
+                TimelineCompass(showJump, onLeft, state, hazeState)
             } else {
                 MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
             }

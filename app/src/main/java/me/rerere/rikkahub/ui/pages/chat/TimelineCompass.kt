@@ -8,6 +8,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import dev.chrisbanes.haze.HazeState
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -84,7 +89,7 @@ internal fun InfosetPalette.jumpArrow(available: Boolean): Color =
     }
 
 @Composable
-internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: LazyListState) {
+internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: LazyListState, backdrop: HazeState) {
     val p = chatJumpPalette()
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     val scope = rememberCoroutineScope()
@@ -95,7 +100,11 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
         enter = fadeIn(specs) + scaleIn(specs, initialScale = .91f),
         exit = fadeOut(specs) + scaleOut(specs, targetScale = .94f),
     ) {
-        Column(Modifier.hairlineGlass(CircleShape, p, p.jumpTint, 5.dp).padding(vertical = 3.dp)) {
+        val shape = RoundedCornerShape(50)
+        val surface = if (still) Modifier.hairlineGlass(CircleShape, p, p.jumpTint, 5.dp)
+            else Modifier.clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
+                .hairlineGlass(CircleShape, p, p.jumpTint, 0.dp)
+        Column(surface.padding(vertical = 3.dp)) {
             listOf("最上方", "最下方").forEachIndexed { i, label ->
                 val press = remember { MutableInteractionSource() }
                 val dir = if (i == 0) -1f else 1f

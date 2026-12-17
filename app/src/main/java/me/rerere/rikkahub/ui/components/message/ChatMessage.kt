@@ -1284,7 +1284,7 @@ internal fun ChatMessageBubble(
     }
     // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
     // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
-    val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
+    val opposite = if (paper) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
     val outline = MaterialTheme.colorScheme.outlineVariant
     val edge = remember(outline, color.alpha, outgoing) {
