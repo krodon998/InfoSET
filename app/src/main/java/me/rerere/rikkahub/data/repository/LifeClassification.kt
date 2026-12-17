@@ -64,15 +64,15 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
     fun field(vararg keys: String) = keys.firstNotNullOfOrNull { fields[it]?.takeIf(String::isNotBlank) }
     val title = field("title", "标题") ?: lines.firstOrNull { it.startsWith("# ") }?.drop(2)?.trim()
     val author = field("author", "作者", "寄件人", "from", "署名")
-    val written = field("writtenat", "写于", "写作日期", "日期", "publishedat", "date")
+    val written = field("writtenat", "written_at", "写于", "写作日期", "日期", "publishedat", "published_at", "date")
     val open = field("unlockat", "开启时间", "开启日", "开启日期", "打开时间", "拆封时间", "开启", "解锁时间", "解锁日期", "打开日期", "unlock_at")
-    val series = field("series", "seriestitle", "系列")
+    val series = field("series", "seriestitle", "series_title", "系列")
     val stem = path.substringAfterLast('/').substringBeforeLast('.')
     val number = chapter.find(stem) ?: title?.let { chapter.find(it) }
-    val order = field("chapterorder", "seriesorder", "order", "章序")?.toIntOrNull()
+    val order = field("chapterorder", "chapter_order", "seriesorder", "series_order", "order", "章序")?.toIntOrNull()
         ?: number?.groupValues?.get(1)?.let(::chapterNumber)
-    val explicit = kind?.takeUnless { it in setOf("document", "text", "markdown") }
-        ?: field("kind", "type", "类型", "对象类型")
+    val explicit = listOf(kind, field("kind"), field("type", "类型", "对象类型"))
+        .firstOrNull { !it.isNullOrBlank() && it.lowercase() !in setOf("document", "text", "markdown") }
     val declared = suggestLifeTarget(explicit, "")
     val hint = suggestLifeTarget(null, path)
     val target = when {
@@ -98,5 +98,19 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
 
 private fun List<String>.takeWhileIndexedHeader(): List<String> {
     val end = if (firstOrNull() == "---") drop(1).indexOf("---").let { if (it < 0) 0 else it + 2 } else 0
-    return take(end) + drop(end).takeWhile { it.isBlank() || it.startsWith('>') || it.startsWith('#') }
+    return take(end) + drop(end).takeWhile { line ->
+        line.isBlank() || line.startsWith('>') || line.startsWith('#') ||
+            lifeHeader.matches(line)
+    }
+}
+
+private val lifeHeader = Regex(
+    """(?i)^-?\s*(?:kind|type|类型|对象类型|title|标题|author|作者|寄件人|署名|from|日期|写于|写作日期|date|written_?at|published_?at|unlock_?at|开启(?:时间|日|日期)?|打开(?:日期|时间)|拆封时间|解锁(?:日期|时间)|当前状态|状态|status|series(?:_?title)?|系列|(?:chapter_?|series_?)?order|章序)\s*[:：].*$"""
+)
+
+internal fun lifeReadIssue(priorBytes: Long, size: Long, verified: Boolean): String? = when {
+    !verified -> "版本或文件校验不一致，请重新发现"
+    size > 16L * 1024 * 1024 -> "单文件超过 16 MiB"
+    priorBytes + size > 16L * 1024 * 1024 -> "批次超过 16 MiB，请分批预检"
+    else -> null
 }

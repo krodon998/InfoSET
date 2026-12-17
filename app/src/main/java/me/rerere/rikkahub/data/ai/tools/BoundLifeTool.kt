@@ -139,17 +139,33 @@ internal fun boundLifeTool(
                     require(it.size in 1..64 && it.distinct().size == it.size && it.all { path -> path in tree })
                 }
             var total = 0L
-            val files = paths.map { path ->
-                val data = github.readFileBytes(binding.id, path, ref)
-                total += data.bytes.size
-                check(total <= 16L * 1024 * 1024 && data.sha == tree[path] && matchesGitBlob(data.sha, data.bytes))
-                val file = SourceInspection(binding.id, repo, ref, path, data.sha, sourceSha256(data.bytes),
-                    data.bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(data.bytes), data.bytes)
+            val issues = mutableMapOf<String, String>()
+            val files = paths.mapNotNull { path ->
                 try {
-                    if (file.sourceKind in setOf("text", "markdown") || path.endsWith(".json", true)) nativeFile(file, assistant)
-                    else NativeFile(file, LifeDescription(UNCLASSIFIED))
+                    val data = github.readFileBytes(binding.id, path, ref)
+                    val issue = lifeReadIssue(total, data.bytes.size.toLong(),
+                        data.sha == tree[path] && matchesGitBlob(data.sha, data.bytes))
+                    if (issue != null) {
+                        issues[path] = issue
+                        return@mapNotNull null
+                    }
+                    total += data.bytes.size
+                    val file = SourceInspection(binding.id, repo, ref, path, data.sha, sourceSha256(data.bytes),
+                        data.bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(data.bytes), data.bytes)
+                    val item = if (file.sourceKind in setOf("text", "markdown") || path.endsWith(".json", true)) {
+                        nativeFile(file, assistant)
+                    } else NativeFile(file, LifeDescription(UNCLASSIFIED))
+                    if (item.description.target == UNCLASSIFIED) {
+                        issues[path] = "请核对类型、作者、写作时间与开启时间，或改用对应的专用导入"
+                    }
+                    item
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (denied: SecurityException) {
+                    throw denied
                 } catch (_: Exception) {
-                    NativeFile(file, LifeDescription(UNCLASSIFIED))
+                    issues[path] = "无法读取或解析，请核对绑定、版本和编码"
+                    null
                 }
             }
             val hash = sourceSha256(buildJsonArray {
@@ -157,15 +173,20 @@ internal fun boundLifeTool(
                     .forEach { add(it) }
                 files.forEach { add(it.file.path); add(it.file.contentSha256); add(it.description.target) }
             }.toString().toByteArray())
-            val blocked = files.any { it.description.target == UNCLASSIFIED }
+            val blocked = issues.isNotEmpty() || files.size != paths.size || files.any { it.description.target == UNCLASSIFIED }
             if (action != "import" || blocked) return@withContext output(buildJsonObject {
                 put("status", if (action == "discover") "discovered" else if (blocked) "pending_surface" else "scanned")
                 put("revision", ref)
                 put("bindingId", binding.id)
                 if (!blocked && action == "scan") put("scanHash", hash)
                 if (action == "discover" && found.size > paths.size) put("after", paths.last())
-                put("files", JsonArray(files.map {
-                    buildJsonObject { put("path", it.file.path); put("target", it.description.target) }
+                val byPath = files.associateBy { it.file.path }
+                put("files", JsonArray(paths.map { path ->
+                    buildJsonObject {
+                        put("path", path)
+                        put("target", byPath[path]?.description?.target ?: UNCLASSIFIED)
+                        issues[path]?.let { put("reason", it) }
+                    }
                 }))
             })
             check(arg("scanHash") == hash && arg("revision") == ref)

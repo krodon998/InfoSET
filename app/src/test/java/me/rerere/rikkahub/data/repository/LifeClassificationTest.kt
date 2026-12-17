@@ -14,6 +14,23 @@ class LifeClassificationTest {
         assertEquals(UNCLASSIFIED, classifyLife("作品/b.md", "unavailable", "unhandled").target)
     }
 
+    @Test fun plainMetadataSurvivesMovesButDialogueDoesNotDeclareAType() {
+        val body = "kind: markdown\ntype: letter\n作者：fixture\nwritten_at: 2026-01-01\nunlock_at: 2027-01-01\n\nbody"
+        val letter = classifyLife("relocated/1.txt", body, null)
+        assertEquals("mailbox", letter.target)
+        assertTrue(requireNotNull(letter.written) < requireNotNull(letter.unlock))
+        assertEquals(UNCLASSIFIED, classifyLife("2.txt", "dialogue\n$body", null).target)
+        assertEquals(42, classifyLife("3.md", "series_title: fixture\nchapter_order: 42", null).order)
+    }
+
+    @Test fun failedFileCannotTurnAnIncompleteBatchIntoAValidScan() {
+        val limit = 16L * 1024 * 1024
+        assertNull(lifeReadIssue(1, limit - 1, true))
+        assertNotNull(lifeReadIssue(0, 1, false))
+        assertNotNull(lifeReadIssue(0, limit + 1, true))
+        assertNotNull(lifeReadIssue(limit, 1, true))
+    }
+
     @Test fun lockedLetterIsIdentifiedAfterMoveAndDatesAreNotInterchanged() {
         val text = "# title\n> 写于：2026-01-02\n> 开启日：2027-01-02\n> 作者：fixture\n\nbody"
         val letter = classifyLife("a.md", text, null)
