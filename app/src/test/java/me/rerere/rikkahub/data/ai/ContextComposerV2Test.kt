@@ -360,6 +360,14 @@ class ContextProviderAdapterTest {
             .selectedItems.isEmpty())
     }
 
+    @Test fun bindingRuntimeStatePreservesItsNoCacheDirective() {
+        val runtime = defaultContextSlots().single { it.id == "runtime_state" }
+        val source = systemItem("live", ContextLayerKind.RUNTIME_STATE, "sample")
+            .copy(slotId = runtime.id, cachePolicy = ContextCachePolicy.NO_CACHE)
+        val layer = ContextLayer(ContextLayerKind.RUNTIME_STATE, "test", selectionReason = "state", items = listOf(source))
+        assertEquals(ContextCachePolicy.NO_CACHE, layer.withSlot(runtime).items.single().cachePolicy)
+    }
+
     @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
         val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
         val request = summaryRequest(listOf(
@@ -375,7 +383,13 @@ class ContextProviderAdapterTest {
         assertFalse(request.last().toText().contains(prompt))
         assertFalse(isStructuredSummary("I won't summarize the chat"))
         assertFalse(isStructuredSummary("[Summary of previous conversation]\n## User Goals\npartial"))
-        assertTrue(isStructuredSummary(prompt.substringAfter("empty section.").trim()))
+        val example = prompt.substringAfter("empty section.").trim()
+        assertTrue(isStructuredSummary(example))
+        assertFalse(isStructuredSummary(example.replaceFirst(Regex("## User Goals[\\s\\S]*?## Key Context"),
+            "## User Goals\n## Key Context")))
+        val mid = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh", midTurn = true)
+        assertTrue(mid.contains("separate assistant"))
+        assertFalse(mid.contains("you will continue"))
     }
 
     @Test fun reorderedPresetCannotPlaceAnOldTurnAfterTheLiveQuestion() {

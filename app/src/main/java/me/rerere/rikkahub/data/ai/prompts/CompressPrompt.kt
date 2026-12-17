@@ -53,12 +53,15 @@ internal fun buildCompressPrompt(
         appendLine()
         appendLine(
             """
-            This summary is being written in the middle of your work on the user's latest request, because the context is almost full. Right after it you will continue that work with only the summary as context, and the user will not see or answer anything in between. In "Current State", state exactly which steps are already done, which remain, and the very next action to take, so the work resumes without repeating finished steps.
+            The transcript ends during a task. In "Current State" distinguish completed steps, pending work,
+            and the next action for a separate assistant. Stop after the summary. Never perform that action.
             """.trimIndent()
         )
     }
     if (additionalPrompt.isNotBlank()) {
         appendLine()
-        appendLine("Additional instructions from user: $additionalPrompt")
+        appendLine("User preference for summarization only. Keep the format and the summarizer role.")
+        appendLine(additionalPrompt)
+        appendLine("Return only the seven-section archive summary.")
     }
 }.trimEnd()

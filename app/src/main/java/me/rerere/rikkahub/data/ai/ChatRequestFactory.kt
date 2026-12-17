@@ -1326,8 +1326,17 @@ internal fun liveSharedStateItem(slot: ContextSlot?, state: String, segment: Str
 private fun String.limitContextSlot(maxTokens: Int?): String {
     val limit = maxTokens?.coerceAtLeast(0) ?: return this
     if (limit == 0) return ""
-    val maxChars = limit * 4
-    return if (length <= maxChars) this else take(maxChars).trimEnd() + "\n[slot truncated by token limit]"
+    if (ContextComposer.estimateTextTokens(this) <= limit) return this
+    // Match the compiler's mixed-language estimate and never split a surrogate pair.
+    val suffix = "…"
+    var low = 0
+    var high = length
+    while (low < high) {
+        val mid = (low + high + 1) / 2
+        if (ContextComposer.estimateTextTokens(take(mid) + suffix) <= limit) low = mid else high = mid - 1
+    }
+    if (low > 0 && this[low - 1].isHighSurrogate()) low--
+    return take(low).trimEnd().takeIf { it.isNotEmpty() }?.plus(suffix).orEmpty()
 }
 
 private fun ContextSlot.contentLimitTokens(): Int? = listOfNotNull(maxTokens, tokenBudget).minOrNull()
@@ -1446,7 +1455,7 @@ internal fun ContextLayer.withSlot(slot: ContextSlot?): ContextLayer {
                     fixedOrder || it == ContextInsertionPoint.SYSTEM_END
                 },
                 depth = if (fixedOrder) item.depth else slot.depth,
-                cachePolicy = slot.cachePolicy,
+                cachePolicy = if (item.cachePolicy == ContextCachePolicy.NO_CACHE) item.cachePolicy else slot.cachePolicy,
                 scope = item.scope ?: slot.scope.toString(),
             )
         },
@@ -1762,10 +1771,16 @@ internal fun isStructuredSummary(value: String): Boolean {
     var heading = 0
     var body = false
     for (line in lines.drop(1)) {
-        if (heading < headings.size && line.trim() == "## " + headings[heading]) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed.startsWith("## ") && trimmed.removePrefix("## ") in headings) {
+            if (heading >= headings.size || trimmed != "## " + headings[heading] || (heading > 0 && !body)) return false
             heading++
             body = false
-        } else if (line.isNotBlank()) body = true
+        } else {
+            if (heading == 0) return false
+            body = true
+        }
     }
     return heading == headings.size && body
 }

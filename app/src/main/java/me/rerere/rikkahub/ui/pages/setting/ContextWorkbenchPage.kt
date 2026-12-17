@@ -438,9 +438,9 @@ private fun ContextSlotCard(
                     if (currentMessage) {
                         "user · 发送时计入本轮 token"
                     } else {
-                        "#${slot.order} · ${slot.insertionPoint.label()} · ${slot.role.name.lowercase()} · ${estimateTokens(
-                            displayContent
-                        )} token"
+                        val position = if (slot.chronological) "对话原序" else slot.insertionPoint.label()
+                        "#${slot.order} · $position · ${slot.boundRole ?: slot.role.name.lowercase()}" +
+                            if (displayContent.isBlank()) "" else " · 约 ${estimateTokens(displayContent)} token"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -502,7 +502,7 @@ private fun ContextSlotEditor(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                item {
+                if (slot.editable || actualContent.isNotBlank()) item {
                     OutlinedTextField(
                         value = if (slot.editable) slot.content else actualContent,
                         onValueChange = { if (slot.editable) slot = slot.copy(content = it) },
@@ -533,7 +533,7 @@ private fun ContextSlotEditor(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                item {
+                if (!slot.chronological) item {
                     OutlinedButton(
                         onClick = {
                             val entries = ContextInsertionPoint.entries
@@ -542,7 +542,9 @@ private fun ContextSlotEditor(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("注入位置 · ${slot.insertionPoint.label()}") }
                 }
-                item {
+                if (slot.boundRole != null) item {
+                    Text("实际角色 · ${slot.boundRole}", style = MaterialTheme.typography.bodySmall)
+                } else item {
                     OutlinedButton(
                         onClick = {
                             val entries = ContextSlotRole.entries
@@ -797,4 +799,18 @@ private fun SlotScopeKind.toScope(target: String): ContextSlotScope = when (this
     SlotScopeKind.ONCE -> ContextSlotScope(global = false, once = true)
 }
 
-private fun estimateTokens(content: String): Int = if (content.isBlank()) 0 else (content.length + 3) / 4
+private val ContextSlot.chronological: Boolean get() = sourceType in setOf(
+    ContextSlotSourceType.CHECKPOINT, ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE
+)
+
+private val ContextSlot.boundRole: String? get() = when (sourceType) {
+    ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE -> "保留原角色"
+    ContextSlotSourceType.PROJECT_CONTEXT -> "项目指令 developer · 资料 user"
+    ContextSlotSourceType.TOOL_CONTRACT -> "developer / tools"
+    ContextSlotSourceType.MEMORY_SUMMARY, ContextSlotSourceType.RETRIEVED_MEMORY,
+    ContextSlotSourceType.RUNTIME_STATE, ContextSlotSourceType.USER_PROFILE,
+    ContextSlotSourceType.CHECKPOINT -> "user"
+    else -> null
+}
+
+private fun estimateTokens(content: String): Int = me.rerere.rikkahub.data.ai.ContextComposer.estimateTextTokens(content)
