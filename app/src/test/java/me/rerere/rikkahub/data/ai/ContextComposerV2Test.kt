@@ -325,6 +325,17 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
+        val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
+        val request = summaryRequest(listOf(UIMessage.user("question"), UIMessage.assistant("response")), prompt)
+        assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), request.map { it.role })
+        assertTrue(request.last().toText().indexOf("question") < request.last().toText().indexOf("response"))
+        assertFalse(request.last().toText().contains(prompt))
+        assertFalse(isStructuredSummary("I won't summarize the chat"))
+        assertFalse(isStructuredSummary("[Summary of previous conversation]\n## User Goals\npartial"))
+        assertTrue(isStructuredSummary(prompt.substringAfter("empty section.").trim()))
+    }
+
     @Test fun reorderedPresetCannotPlaceAnOldTurnAfterTheLiveQuestion() {
         val messages = listOf(
             UIMessage.user("summary").copy(isContextCheckpoint = true),

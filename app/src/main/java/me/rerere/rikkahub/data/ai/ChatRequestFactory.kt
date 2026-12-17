@@ -16,6 +16,7 @@ import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Modality
@@ -513,13 +514,7 @@ class ChatRequestFactory(
         return request to hooks
     }
 
-    /**
-     * 生成压缩摘要。
-     *
-     * 请求按正常对话组装（系统提示词、工具定义、参数和 sessionId 都相同），只在末尾追加压缩指令，
-     * 前缀与上一轮对话一致，可以命中提示词缓存，模型也能看到工具调用和结果。
-     * 工具定义必须保留：它属于请求前缀，去掉或改动 tool_choice 都会让缓存失效。
-     */
+    /** Summarize the exact requested prefix separately from the interactive agent. */
     suspend fun generateCompressionSummary(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
@@ -554,7 +549,7 @@ class ChatRequestFactory(
         commit: suspend (String) -> Unit,
     ): String {
         val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
-        val compressionMessages = messages + UIMessage.user(compressPrompt).copy(isSynthetic = true)
+        val compressionMessages = summaryRequest(messages, compressPrompt)
         return runtimeModelExecutor.executeSingleStep(
             taskId = runtimeCheckpointRef,
             operation = ModelOperation.COMPRESSION,
@@ -565,28 +560,30 @@ class ChatRequestFactory(
             // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
             requiredAbilities = emptySet(),
             request = { prepared ->
-                val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
-                val (requestMessages, params) = buildStep(
-                    turn = activeTurn,
-                    messages = compressionMessages,
+                val requestParams = TextGenerationParams(
+                    model = prepared.model,
+                    reasoningLevel = prepared.model.coerceReasoningLevel(turn.settings.fastModelReasoningLevel),
+                    customHeaders = prepared.model.customHeaders,
+                    providerId = prepared.providerSetting.id,
+                    providerName = prepared.providerSetting.name,
+                    tools = emptyList(),
                 )
-                val requestParams = params.copy(maxTokens = null)
                 runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
-                // 压缩指令作为 synthetic current-task item 进入同一 Composer；模板转换器会跳过它。
                 val result = prepared.provider.generateText(
                     providerSetting = prepared.providerSetting,
-                    messages = requestMessages,
+                    messages = compressionMessages,
                     params = requestParams,
                 )
                 val summary = result.message.compressionSummaryOrNull()
                     ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
-                summary.ifBlank { error("Failed to generate compressed summary") }
+                check(isStructuredSummary(summary)) { "模型未返回结构化摘要，已保留原上下文。请检查压缩模型后重试。" }
+                summary
             },
             commit = commit,
         )
     }
 
-    /** 一步请求实际发出的消息和参数；正常对话和压缩共用，二者的请求前缀必须一致才能命中提示词缓存 */
+    /** Assemble the interactive turn, including the selected tools and role configuration. */
     private suspend fun buildStep(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
@@ -1699,3 +1696,46 @@ internal fun backgroundTextGenerationParams(
 
 internal fun Settings.retryPolicy() =
     if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK else RetryPolicy.NONE
+
+internal fun summaryRequest(messages: List<UIMessage>, instructions: String): List<UIMessage> {
+    val transcript = buildString {
+        for (source in messages) {
+            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults()
+            val label = if (message.isContextCheckpoint) "previous summary" else message.role.name.lowercase()
+            appendLine("[$label]")
+            for (part in message.parts) when (part) {
+                is UIMessagePart.Text -> appendLine(part.text)
+                is UIMessagePart.Tool -> {
+                    if (part.isProtectedVaultInvocation()) {
+                        appendLine("[private operation omitted]")
+                    } else {
+                        appendLine("[tool ${part.toolName}]")
+                        for (output in part.output.filterIsInstance<UIMessagePart.Text>()) appendLine(output.text)
+                    }
+                }
+                is UIMessagePart.Reasoning -> Unit
+                else -> appendLine("[non-text part]")
+            }
+        }
+    }
+    return listOf(
+        UIMessage.system(instructions).copy(isSynthetic = true),
+        UIMessage.user(transcript).copy(isSynthetic = true),
+    )
+}
+
+internal fun isStructuredSummary(value: String): Boolean {
+    val headings = listOf("User Goals", "Key Context", "Decisions and Conclusions", "Tool Results and Artifacts",
+        "Errors and Resolutions", "Open Items", "Current State")
+    val lines = value.trim().lines()
+    if (lines.firstOrNull()?.trim() != "[Summary of previous conversation]") return false
+    var heading = 0
+    var body = false
+    for (line in lines.drop(1)) {
+        if (heading < headings.size && line.trim() == "## " + headings[heading]) {
+            heading++
+            body = false
+        } else if (line.isNotBlank()) body = true
+    }
+    return heading == headings.size && body
+}
