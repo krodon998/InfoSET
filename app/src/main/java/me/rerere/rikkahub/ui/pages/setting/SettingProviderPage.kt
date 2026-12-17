@@ -163,6 +163,7 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
                     BackButton()
                 },
                 actions = {
+                    me.rerere.rikkahub.ui.components.ai.SubscriptionUsageButton(settings.providers)
                     ImportProviderButton {
                         addProvider(it.copyProvider(Uuid.random()))
                     }

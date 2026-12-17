@@ -61,7 +61,27 @@ class ChatGPTProvider(
     client: OkHttpClient,
     private val credentials: AccountCredentialProvider,
 ) : Provider<ProviderSetting.ChatGPT> {
-    private val client = client.withAccountAuthenticator(credentials)
+    private data class QuotaScope(val provider: kotlin.uuid.Uuid, val account: String)
+    private fun scope(setting: ProviderSetting.ChatGPT): QuotaScope? {
+        val credential = setting.credential ?: return null
+        val account = credential.accountId?.takeIf { it.isNotBlank() }
+            ?: credential.email?.takeIf { it.isNotBlank() } ?: return null
+        return QuotaScope(setting.id, account)
+    }
+    private val observed = java.util.concurrent.ConcurrentHashMap<QuotaScope, Pair<Long, ProviderQuota.UsageLimits>>()
+    private val client = client.withAccountAuthenticator(credentials).newBuilder().addInterceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        val owner = request.tag(QuotaScope::class.java)
+        if (owner != null && response.request.url.host == "api.openai.com" &&
+            (response.isSuccessful || response.code == 429)) {
+            val now = System.currentTimeMillis() / 1000L
+            subscriptionWindows(now) { response.header(it) }?.let { limits ->
+                observed[owner] = now to limits
+            }
+        }
+        response
+    }.build()
     private val responseAPI = ResponseAPI(this.client)
 
     override suspend fun listModels(providerSetting: ProviderSetting.ChatGPT): List<Model> {
@@ -73,8 +93,14 @@ class ChatGPTProvider(
         return parseCodexModels(client.fetchBody(request))
     }
 
-    override suspend fun getQuota(providerSetting: ProviderSetting.ChatGPT): ProviderQuota {
-        return ProviderQuota.UsageLimits(windows = emptyList(), limitReached = false)
+    override suspend fun getQuota(providerSetting: ProviderSetting.ChatGPT): ProviderQuota? {
+        val owner = scope(providerSetting) ?: return null
+        val (sampled, limits) = observed[owner] ?: return null
+        val now = System.currentTimeMillis() / 1000L
+        if (now - sampled !in 0L..600L) return null
+        val active = limits.windows.filter { (it.resetsAt?.epochSeconds ?: Long.MAX_VALUE) > now }
+        if (active.isEmpty()) return null
+        return ProviderQuota.UsageLimits(active, active.any { it.usedPercent >= 100.0 })
     }
 
     override suspend fun streamText(
@@ -87,6 +113,7 @@ class ChatGPTProvider(
             capabilities = CODEX_CAPABILITIES,
             configureRequest = {
                 configureAuth(providerSetting, params.customHeaders)
+                scope(providerSetting)?.let { tag(QuotaScope::class.java, it) }
             },
         ),
         messages = messages,

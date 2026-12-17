@@ -81,6 +81,7 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
             LargeFlexibleTopAppBar(
                 title = { Text("模型与提示词") },
                 navigationIcon = { BackButton() },
+                actions = { me.rerere.rikkahub.ui.components.ai.SubscriptionUsageButton(settings.providers) },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
             )
