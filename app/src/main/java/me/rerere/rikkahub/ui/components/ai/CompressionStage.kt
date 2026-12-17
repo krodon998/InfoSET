@@ -64,7 +64,7 @@ internal fun CompressionTimeline(
     val active = task != null || lens.currentState || editing || lens.isRunning
     val sources =
         remember(field, task?.token, still) {
-            task?.takeIf { !still && it.success == null }?.let { InkRegistry(it.sources) }
+            task?.takeIf { !still && it.success != false }?.let { InkRegistry(it.sources) }
         }
     val orbits = remember(field) { CheckpointOrbits() }
     LaunchedEffect(orbits, active) { if (active) orbits.clear() }
