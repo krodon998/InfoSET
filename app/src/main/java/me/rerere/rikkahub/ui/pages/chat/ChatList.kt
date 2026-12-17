@@ -87,7 +87,6 @@ import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
@@ -353,19 +352,6 @@ private fun ChatListNormal(
         }
     }
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
-    // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
-    val needsSetup =
-        remember(
-            settings.init,
-            settings.providers,
-            settings.chatModelId,
-            settings.assistants,
-            conversation.assistantId,
-            conversation.config
-        ) {
-            !settings.init && settings.getChatModelOf(conversation) == null
-        }
-
     Box(
         modifier = Modifier
             .fillMaxSize(),
@@ -879,13 +865,6 @@ private fun ChatListNormal(
                                 )
                             }
                         }
-                    }
-                }
-
-                // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
-                if (needsSetup) {
-                    item(key = "QuickStartCard") {
-                        QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
                     }
                 }
 

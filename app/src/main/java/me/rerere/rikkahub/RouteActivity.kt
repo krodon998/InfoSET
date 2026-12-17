@@ -159,7 +159,6 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorPage
 import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingBookPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingSettingsPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingShelfPage
@@ -1421,7 +1420,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.QuickStart> {
-                                QuickStartPage()
+                                SettingProviderPage() // Compatibility with a saved pre-73 navigation stack.
                             }
 
                             entry<Screen.SettingFiles> {

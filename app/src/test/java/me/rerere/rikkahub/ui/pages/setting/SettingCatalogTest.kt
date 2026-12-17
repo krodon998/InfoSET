@@ -6,6 +6,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingCatalogTest {
+    @Test fun dataManagementSearchFollowsTheNewHierarchy() {
+        assertEquals(SettingDestination.MOVE_CENTER, SettingCatalog.search("搬家") { "" }.first().destination)
+        assertEquals(null, SettingCatalog.recentEntry("support.quick_start"))
+        assertEquals(R.string.infoset_data_management, SettingCatalog.recentEntry("backup.page")?.breadcrumbRes?.last())
+    }
+
     @Test
     fun bubbleMaterialAndReplySegmentationHaveDistinctSettings() {
         for (word in listOf("液态玻璃", "玻璃气泡", "bubble material")) {
