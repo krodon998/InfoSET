@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.data.runtime
 
 import kotlin.uuid.Uuid
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.provider.CustomBody
+import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.data.model.BranchJoin
 import me.rerere.rikkahub.data.model.writableBranch
@@ -22,6 +28,44 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class Release32Test {
+    @Test fun eachTaskRejectsChatLayersAndSessionsExceptChat() {
+        val data = UIMessage.user("evidence")
+        val chat = listOf(UIMessage.user("bond").copy(developerInstruction = true), data)
+        val params = TextGenerationParams(model = Model(modelId = "test", displayName = "Test"),
+            sessionId = "chat", contextSegmentId = "live",
+            customBody = listOf("messages", "instructions", "previous_response_id", "temperature").map {
+                CustomBody(it, JsonPrimitive("x"))
+            })
+        for (op in ModelOperation.entries) {
+            val policy = op.contextPolicy()
+            assertEquals(op == ModelOperation.CHAT, runCatching { policy.validate(chat) }.isSuccess)
+            if (op == ModelOperation.MEMORY_EMBED) {
+                val vectors = EmbeddingGenerationParams(params.model, listOf("evidence"), customBody = params.customBody)
+                assertEquals(listOf("temperature"), policy.embeddingParams(vectors).customBody.map { it.key })
+                assertEquals(true, runCatching { policy.textParams(params, "task") }.isFailure)
+            } else {
+                val result = policy.textParams(params, "task")
+                assertEquals(op == ModelOperation.CHAT, result.sessionId == "chat")
+                if (op != ModelOperation.CHAT) {
+                    assertEquals(null, result.contextSegmentId)
+                    assertEquals(listOf("temperature"), result.customBody.map { it.key })
+                }
+            }
+        }
+        val contract = listOf(UIMessage.system("task"), data)
+        ModelOperation.COMPRESSION.contextPolicy().validate(contract.map { it.copy(isSynthetic = true) })
+        assertEquals(true, runCatching { ModelOperation.COMPRESSION.contextPolicy().validate(contract) }.isFailure)
+        for (op in listOf(ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY_EXTRACT, ModelOperation.TOOL_REASONING)) {
+            op.contextPolicy().validate(contract + UIMessage.assistant("own tool step"))
+        }
+        for (op in listOf(ModelOperation.TITLE, ModelOperation.TRANSLATION, ModelOperation.SUGGESTION)) {
+            op.contextPolicy().validate(listOf(data))
+            assertEquals(true, runCatching { op.contextPolicy().validate(contract) }.isFailure)
+        }
+        ModelOperation.BACKGROUND.contextPolicy().validate(contract)
+        assertEquals(true, runCatching { ModelOperation.BACKGROUND.contextPolicy().validate(contract + data) }.isFailure)
+    }
+
     @Test fun narrationFollowsOwnedMergesAfterRestartButNeverLoopsOrCrossesOwners() {
         val a = Uuid.random()
         val b = Uuid.random()

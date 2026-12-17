@@ -129,14 +129,23 @@ class RuntimeModelExecutor(
             usageTag.copy(runtimeAttemptId = attempt.id),
         )
         // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
+        val policy = operation.contextPolicy()
+        fun dispatch(messages: List<UIMessage>, params: TextGenerationParams): TextGenerationParams {
+            policy.validate(messages)
+            return policy.textParams(routingEngine.limitEffort(operation, params), taskId)
+        }
         val provider = object : Provider<ProviderSetting> by recorded {
+            override suspend fun generateEmbedding(
+                providerSetting: ProviderSetting, params: me.rerere.ai.provider.EmbeddingGenerationParams,
+            ) = recorded.generateEmbedding(providerSetting, policy.embeddingParams(params))
+
             override suspend fun generateText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = recorded.generateText(providerSetting, messages, routingEngine.limitEffort(operation, params))
+            ) = recorded.generateText(providerSetting, messages, dispatch(messages, params))
 
             override suspend fun streamText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = recorded.streamText(providerSetting, messages, routingEngine.limitEffort(operation, params))
+            ) = recorded.streamText(providerSetting, messages, dispatch(messages, params))
         }
         val fallbackFromModel = state.value.attempts
             .filter { previous ->
