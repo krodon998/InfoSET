@@ -7,6 +7,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,6 +21,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -301,19 +305,28 @@ fun ChatInput(
             if (interrupt && !state.isEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     listOf("立即插话", "排队发送").forEachIndexed { index, label ->
-                        androidx.compose.material3.FilterChip(
-                            selected = (index == 1) == queueNext,
-                            colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
-                                containerColor = Color.Transparent,
-                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .15f),
-                            ),
-                            onClick={queueNext=index==1},
-                            label={ Text(label) },
-                            shape=CircleShape,
-                            modifier = Modifier.padding(horizontal = 3.dp).clip(CircleShape)
-                                .chatSurfaceGlass(hazeState, containerColor, RoundedCornerShape(50))
+                        val selected = (index == 1) == queueNext
+                        val source = remember { MutableInteractionSource() }
+                        val pressed by source.collectIsPressedAsState()
+                        val shape = RoundedCornerShape(50)
+                        val colors = MaterialTheme.colorScheme
+                        Box(
+                            Modifier.padding(horizontal = 4.dp)
                                 .testTag("chat.sendMode." + index)
-                        )
+                                .clip(shape)
+                                .chatSurfaceGlass(hazeState, containerColor, shape, GlassSurface.Lens, lensPressed = pressed)
+                                .background(if (selected) colors.primary.copy(alpha = .16f)
+                                    else colors.surface.copy(alpha = .22f), shape)
+                                .border(1.dp, if (selected) colors.primary.copy(.48f)
+                                    else colors.outlineVariant.copy(.46f), shape)
+                                .selectable(selected, source, GlassPress(Infoset.env.reducedMotion, colors.primary),
+                                    role = Role.RadioButton, onClick = { queueNext = index == 1 })
+                                .heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) colors.primary else colors.onSurface)
+                        }
                     }
                 }
             }
@@ -793,7 +806,7 @@ private fun SendButton(
     val showStop = loading && empty
     val canSend = showStop || !empty
     val actionFill = if (LocalSoftwareSurface.current) {
-        if (Infoset.palette.night) Color(0xFFB3C6D4) else Color(0xFF536E80)
+        if (Infoset.palette.night) Color(0xFFB3C6D4) else Color(0xFF819FC1)
     } else {
         MaterialTheme.colorScheme.primary
     }

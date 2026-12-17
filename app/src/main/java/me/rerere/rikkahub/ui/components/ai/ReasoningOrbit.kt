@@ -62,7 +62,7 @@ internal class ReasoningOrbit(val count: Int, val step: Float, val unit: Float) 
     fun radius(index: Int) = core + (index + .5f) * step
 
     fun hit(dx: Float, dy: Float): Int? {
-        if (count < 2 || step <= 0f || dx < -12f * unit || dy > 10f * unit) return null
+        if (count < 2 || step <= 0f) return null
         val distance = hypot(dx, dy)
         if (!distance.isFinite() || distance < core || distance >= extent) return null
         return ((distance - core) / step).toInt().coerceAtMost(count - 1)
@@ -157,9 +157,9 @@ internal fun OrbitPicker(
                 val touch = finger()
                 val tilt = if (still) 0f else (touch.x / orbit.extent).coerceIn(-1f, 1f)
                 val pitch = if (still) 0f else (-touch.y / orbit.extent).coerceIn(0f, 1f)
-                val sweep = 96f
+                val sweep = 360f
                 for (i in labels.indices) {
-                    val radius = orbit.radius(i)
+                    val radius = orbit.radius(i) * (.80f + .20f * progress)
                     val color = orbitColors[i.coerceAtMost(orbitColors.lastIndex)]
                     val start = anchor - Offset(radius, radius)
                     val bounds = Size(radius * 2f, radius * 2f)
@@ -235,7 +235,7 @@ internal fun OrbitPicker(
                     }
                 }
                 val grip = lock.value.coerceIn(0f, 1f)
-                val r = focus.value
+                val r = focus.value * (.80f + .20f * progress)
                 val corner = anchor - Offset(r, r)
                 val box = Size(2f * r, 2f * r)
                 drawArc(
@@ -259,7 +259,7 @@ internal fun OrbitPicker(
                     style = Stroke(1.6.dp.toPx())
                 )
                 if (grip > .001f) {
-                    val direction = Offset(touch.x.coerceAtLeast(0f), touch.y.coerceAtMost(0f))
+                    val direction = touch
                     val axis = direction / direction.getDistance().coerceAtLeast(1f)
                     val point = anchor + axis * r
                     // A short parallax trail links the moving finger to the settling band.
@@ -310,7 +310,8 @@ internal fun OrbitPicker(
                     Infoset.type.label,
                     Modifier.absoluteOffset {
                         val half = 8.5f * this.density * fontScale + 2.dp.toPx()
-                        IntOffset((anchor.x + .27f * r).roundToInt(), (anchor.y - .963f * r - half).roundToInt())
+                        val radius = r * (.8f + .2f * reveal.value.coerceIn(0f, 1f))
+                        IntOffset((anchor.x + .27f * radius).roundToInt(), (anchor.y - .963f * radius - half).roundToInt())
                     }.graphicsLayer {
                         alpha = ((reveal.value * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
                     }.background(if (active) ink else Color(0xE5122044), CircleShape)
@@ -379,8 +380,8 @@ internal fun Modifier.composerLight(enabled: Boolean): Modifier {
             pressed = false
         }
     }.drawWithCache {
-        val inset = minOf(15.dp.toPx(), size.minDimension * .31f)
-        val sparkScale = (inset / 14.dp.toPx()).coerceIn(0f, 1f)
+        val inset = minOf(1.dp.toPx(), size.minDimension * .1f)
+        val sparkScale = (size.minDimension / 52.dp.toPx()).coerceIn(.55f, .85f)
         val path = Path().apply {
             addRoundRect(RoundRect(Rect(inset, inset, size.width - inset, size.height - inset),
                 CornerRadius(minOf(24.dp.toPx(), size.minDimension * .5f) - inset)))

@@ -682,7 +682,8 @@ private fun SkyAction(
 
 @Composable
 private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
-    val markInk = if (Infoset.palette.night) Infoset.palette.ink else observatoryInk
+    val night = Infoset.palette.night
+    val markInk = if (night) Infoset.palette.ink else observatoryInk
     Canvas(modifier) {
         val r = size.minDimension * .5f
         val c = center
@@ -719,13 +720,15 @@ private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
             SkyGlyph.Observe -> {
                 drawCircle(
                     Brush.linearGradient(
-                        listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
+                        if (night) listOf(Color(0xffa5bce6), Color(0xff273654), Color(0xff63779a))
+                        else listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
                     ),
                     r * .96f,
                 )
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(Color.White, Color(0xffd8dfe9)),
+                        if (night) listOf(Color(0xff344762), Color(0xff11192e))
+                        else listOf(Color.White, Color(0xffd8dfe9)),
                         p(-.31f, -.34f),
                         r * 1.32f,
                     ),

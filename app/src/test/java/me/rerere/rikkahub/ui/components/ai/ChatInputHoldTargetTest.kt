@@ -117,8 +117,8 @@ class ChatInputHoldTargetTest {
                 }
                 assertNull(orbit.hit(0f, 0f))
                 assertNull(orbit.hit(orbit.extent, 0f))
-                assertNull(orbit.hit(-orbit.radius(0), 0f))
-                assertNull(orbit.hit(0f, orbit.radius(0)))
+                assertEquals(0, orbit.hit(-orbit.radius(0), 0f))
+                assertEquals(0, orbit.hit(0f, orbit.radius(0)))
                 assertNull(orbit.hit(Float.NaN, 0f))
             }
         }
