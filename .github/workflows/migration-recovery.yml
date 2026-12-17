@@ -154,11 +154,24 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            bash scripts/verify-tool-recovery.sh assembleGithubRelease
-          else
-            ./gradlew assembleGithubRelease
-          fi
+          build_release() {
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              bash scripts/verify-tool-recovery.sh assembleGithubRelease
+            else
+              ./gradlew assembleGithubRelease
+            fi
+          }
+          for attempt in 1 2 3; do
+            if build_release; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            echo "::warning::Release build attempt $attempt failed. Removing partial NDK 28.2.13676358 and retrying once the SDK download can be fetched cleanly."
+            rm -rf "$ANDROID_HOME/ndk/28.2.13676358" "$ANDROID_HOME/.temp"/* 2>/dev/null || true
+            sleep $((attempt * 15))
+          done
 
       - name: Check ARM64 signature, package and version
         env:
