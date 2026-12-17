@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.components.ai.glassOrigin
+import me.rerere.rikkahub.ui.components.ai.cursorAnchor
 import me.rerere.rikkahub.ui.components.ai.wantsCursorGlass
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,6 +17,14 @@ class Release32UiTest {
         assertFalse(wantsCursorGlass(4f, 1f, 8f, 110, 500))
         assertFalse(wantsCursorGlass(13f, 16f, 8f, 110, 500))
         assertFalse(wantsCursorGlass(22f, 6f, 8f, 500, 500))
+    }
+
+    @Test fun draggingASelectedRangeKeepsTheFarEndpoint() {
+        assertEquals(9, cursorAnchor(2, 9, 3))
+        assertEquals(2, cursorAnchor(2, 9, 8))
+        assertEquals(9, cursorAnchor(9, 2, 2))
+        assertNull(cursorAnchor(2, 9, 10))
+        assertNull(cursorAnchor(3, 3, 3))
     }
 
     @Test fun onlyFramedMarkdownLosesTheOuterSurface() {

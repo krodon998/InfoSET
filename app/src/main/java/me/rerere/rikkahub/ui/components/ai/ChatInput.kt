@@ -1323,7 +1323,8 @@ private fun TextInputRow(
                             }
                             editor()
                             if (lensVisible && isFocused) selectionLayout?.let { layout ->
-                                CursorGlass(layout, state.textContent.selection.end, editorScroll.value, backdrop)
+                                CursorGlass(layout, state.textContent.selection.end, editorScroll.value, backdrop,
+                                    state.textContent.selection)
                             }
                         }
                         expandAction?.invoke()

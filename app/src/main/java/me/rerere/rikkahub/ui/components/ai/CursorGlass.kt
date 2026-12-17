@@ -41,6 +41,12 @@ internal fun cursorInk(night: Boolean): Color = if (night) Color(0xff87b2ff) els
 internal fun wantsCursorGlass(dx: Float, dy: Float, slop: Float, elapsed: Long, timeout: Long): Boolean =
     elapsed in 0 until timeout && abs(dx) > slop && abs(dx) > abs(dy) * 1.35f
 
+/** Preserve the far end of an existing selection while its near end follows the finger. */
+internal fun cursorAnchor(start: Int, end: Int, down: Int): Int? {
+    if (start == end || down !in minOf(start, end)..maxOf(start, end)) return null
+    return if (abs(down - start) < abs(down - end)) end else start
+}
+
 internal fun Modifier.cursorSlide(
     state: TextFieldState,
     focused: Boolean,
@@ -51,16 +57,25 @@ internal fun Modifier.cursorSlide(
     if (!focused) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (down.type != PointerType.Touch || state.composition != null || !state.selection.collapsed ||
+        if (down.type != PointerType.Touch || state.composition != null ||
             state.text.isEmpty() || down.isConsumed) return@awaitEachGesture
         val text = state.text.toString()
+        val initial = state.selection
+        val anchor = if (initial.collapsed) null else {
+            val result = layout() ?: return@awaitEachGesture
+            if (result.layoutInput.text.text != text) return@awaitEachGesture
+            cursorAnchor(initial.start, initial.end, result.getOffsetForPosition(
+                down.position + Offset(0f, scroll().toFloat())
+            )) ?: return@awaitEachGesture
+        }
+        var expected = initial
         var dragging = false
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val pointer = event.changes.singleOrNull() ?: break
                 if (pointer.id != down.id || pointer.isConsumed || state.composition != null ||
-                    !state.selection.collapsed || state.text.toString() != text) break
+                    state.selection != expected || state.text.toString() != text) break
                 if (!pointer.pressed) {
                     if (dragging) pointer.consume()
                     break
@@ -77,7 +92,8 @@ internal fun Modifier.cursorSlide(
                 val offset = result.getOffsetForPosition(local).coerceIn(0, text.length)
                 dragging = true
                 pointer.consume()
-                if (offset != state.selection.end) state.edit { selection = TextRange(offset) }
+                expected = TextRange(anchor ?: offset, offset)
+                if (expected != state.selection) state.edit { selection = expected }
                 show(true)
             }
         } finally {
@@ -95,7 +111,7 @@ internal fun glassOrigin(anchor: Int, extent: Int, limit: Int, gutter: Int): Int
 /** Read exactly one laid-out line. No screenshots, clipboard reads or second editable field. */
 @Composable
 internal fun CursorGlass(
-    layout: TextLayoutResult, offset: Int, scroll: Int, backdrop: HazeState,
+    layout: TextLayoutResult, offset: Int, scroll: Int, backdrop: HazeState, selection: TextRange = TextRange(offset),
 ) {
     val index = offset.coerceIn(0, layout.layoutInput.text.length)
     val caret = layout.getCursorRect(index)
@@ -112,7 +128,10 @@ internal fun CursorGlass(
             ): IntOffset {
                 val x = anchorBounds.left + caret.center.x.roundToInt()
                 val y = anchorBounds.top + caret.top.roundToInt() - scroll - gap - popupContentSize.height
-                return IntOffset(glassOrigin(x, popupContentSize.width, windowSize.width, inset), y.coerceAtLeast(inset))
+                val below = anchorBounds.top + caret.bottom.roundToInt() - scroll + gap
+                val limit = (windowSize.height - popupContentSize.height - inset).coerceAtLeast(inset)
+                val top = if (y < inset && below <= limit) below else y.coerceIn(inset, limit)
+                return IntOffset(glassOrigin(x, popupContentSize.width, windowSize.width, inset), top)
             }
         }
     }
@@ -128,6 +147,11 @@ internal fun CursorGlass(
         val shape = RoundedCornerShape(48)
         val layer = rememberGraphicsLayer()
         val blue = cursorInk(night)
+        val highlight = remember(layout, line, selection) {
+            val from = maxOf(selection.min, layout.getLineStart(line))
+            val to = minOf(selection.max, layout.getLineEnd(line))
+            if (from < to) layout.getPathForRange(from, to) else null
+        }
         val rim = Brush.linearGradient(listOf(
             Color.White.copy(.92f), blue.copy(.31f), colors.onSurface.copy(.32f),
             Color(0xffffdbab).copy(.46f), Color.White.copy(.8f),
@@ -156,7 +180,11 @@ internal fun CursorGlass(
             layer.record {
                 clipRect(top = cy - halfLine, bottom = cy + halfLine) {
                     scale(zoom, zoom, pivot = Offset(cx, cy)) {
-                        drawText(layout, color = colors.onSurface, topLeft = Offset(cx, cy) - caret.center)
+                        val origin = Offset(cx, cy) - caret.center
+                        if (highlight != null) translate(origin.x, origin.y) {
+                            drawPath(highlight, blue.copy(.2f))
+                        }
+                        drawText(layout, color = colors.onSurface, topLeft = origin)
                     }
                 }
             }
