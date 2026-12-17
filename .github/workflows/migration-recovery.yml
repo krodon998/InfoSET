@@ -15,7 +15,7 @@ jobs:
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
        github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-       github.event.before != '1e022f9445898d13ed96b6b55015c725279a967d')
+       github.event.before != 'aa9078345baba963441b5b38d46cdd1026741434')
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -90,17 +90,17 @@ jobs:
 
 
   sign:
-    name: Build signed ARM64 preview 1204
+    name: Build signed ARM64 preview 1205
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '1e022f9445898d13ed96b6b55015c725279a967d'
+      github.event.before == 'aa9078345baba963441b5b38d46cdd1026741434'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1204-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1205-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,7 +108,7 @@ jobs:
           persist-credentials: false
       - name: Check preview scope
         run: |
-          test "$(git rev-parse HEAD^)" = 1e022f9445898d13ed96b6b55015c725279a967d
+          test "$(git rev-parse HEAD^)" = aa9078345baba963441b5b38d46cdd1026741434
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
       - name: Set up JDK
@@ -173,9 +173,11 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1203-rc.1
+          old=v0.1.0-preview.1204-rc.1
+          baseline_sha=7d5d6d890416cb70ed436f607f059c07962965c0704c9cd9cb3a393aa0151430
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
+            [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
             [[ "$(cert "$prior")" == "$signing" ]]
             prior_code=$("$tools/aapt" dump badging "$prior" | sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\\1/p")
             [[ "$prior_code" =~ ^[0-9]+$ && "$INFOSET_VERSION_CODE" -gt "$prior_code" ]]
@@ -192,6 +194,10 @@ jobs:
           arm64_sha256=$(sha256sum "$apk" | cut -d' ' -f1)
           signing_certificate_sha256=$signing
           certificate_baseline=$old
+          baseline_arm64_sha256=$baseline_sha
+          previous_check_run=50066577160
+          previous_check_result=emulator_window_timeout
+          window_test_change=e79ee343ae15fb5a625516b21d0cc5df2acd1a62
           regression_tests=not_run
           emulator_upgrade=not_run
           EOF
