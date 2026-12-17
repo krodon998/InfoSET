@@ -634,29 +634,16 @@ class ChatRequestFactory(
             modelId = turn.model.modelId,
             activeToolNames = activeToolNames,
             memoryRecallHappened =
-            turn.archiveRecall.isNotEmpty() || turn.passiveSurface?.injectedContent?.isNotBlank() == true,
+                turn.archiveRecall.any { it.source != "branch_join" } ||
+                    turn.passiveSurface?.injectedContent?.isNotBlank() == true ||
+                    turn.passiveSurface?.candidates?.any { it.injected } == true,
         )
         val latest = settingsStore.awaitLoaded().contextConfiguration
         val configuration = turn.settings.contextConfiguration.forRequest(latest)
         val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
-        fun ContextLayer.configured(id: String): ContextLayer {
-            val slot = activeSlot(id) ?: return copy(enabled = false)
-            return copy(
-                priority = slot.priority,
-                insertionOrder = slot.order,
-                tokenBudget = slot.maxTokens ?: slot.tokenBudget ?: tokenBudget,
-                enabled = enabled && slot.enabled,
-                items = items.map { item -> item.copy(
-                    priority = if (item.slotId != null) item.priority else slot.dropPriority,
-                    slotId = item.slotId ?: slot.id,
-                    mappedRole = item.mappedRole ?: slot.role,
-                    cachePolicy = if (item.slotId != null) item.cachePolicy else slot.cachePolicy,
-                    scope = item.scope ?: slot.scope.toString()
-                ) },
-            )
-        }
+        fun ContextLayer.configured(id: String) = withSlot(activeSlot(id))
         val history = ContextComposer.historyLayers(
             messages = modelHistory,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
@@ -827,50 +814,8 @@ class ChatRequestFactory(
                     )
                 )
             }
-            activeProjectContext?.copy(
-                instructions = ""
-            )?.asContextText()?.takeIf(String::isNotBlank)?.let { projectPrompt ->
-                add(
-                    ContextComposer.item(
-                        id = "project:${activeProjectContext.projectId}",
-                        layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RAW,
-                        source = "conversation.projectContext",
-                        selectionReason = "active conversation project scope",
-                        provenance = ContextProvenance(
-                            sourceType = "project",
-                            sourceId = activeProjectContext.projectId,
-                            conversationId = turn.conversationId.toString(),
-                        ),
-                        messages = listOf(UIMessage.system(projectPrompt).copy(isSynthetic = true)),
-                        insertionOrder = size,
-                    )
-                )
-            }
-            activeProjectContext?.instructions?.takeIf(String::isNotBlank)?.let { instructions ->
-                add(
-                    ContextComposer.item(
-                        id = "project-instructions:${activeProjectContext.projectId}",
-                        layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RULE,
-                        source = "conversation.projectContext.instructions",
-                        scope = "project:" + activeProjectContext.projectId,
-                        mappedRole = ContextSlotRole.DEVELOPER,
-                        selectionReason = "active project instructions",
-                        provenance = ContextProvenance(
-                            "project_instructions",
-                            activeProjectContext.projectId,
-                            conversationId = turn.conversationId.toString()
-                        ),
-                        content = instructions,
-                        messages = listOf(
-                            UIMessage.system(
-                                "<project_instructions>\n$instructions\n</project_instructions>"
-                            ).copy(isSynthetic = true)
-                        ),
-                        insertionOrder = size,
-                    )
-                )
+            if (activeProjectContext != null) {
+                addAll(activeProjectContext.projectItems(turn.conversationId.toString(), size))
             }
             collectInjections(
                 messages = modelHistory,
@@ -1431,6 +1376,82 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     contextMode = contextMode,
     windowTokenBudget = windowTokenBudget,
 )
+
+/** Both the workbench and request assembly use the same project body and authorities. */
+internal fun ProjectContext.projectItems(conversationId: String, offset: Int = 0): List<ContextItem> = buildList {
+    this@projectItems.copy(
+        instructions = ""
+    ).asContextText().takeIf(String::isNotBlank)?.let { projectPrompt ->
+        add(
+            ContextComposer.item(
+                id = "project:${this@projectItems.projectId}",
+                layer = ContextLayerKind.PROJECT_CONTEXT,
+                contentKind = ContextContentKind.RAW,
+                source = "conversation.projectContext",
+                selectionReason = "active conversation project scope",
+                provenance = ContextProvenance(
+                    sourceType = "project",
+                    sourceId = this@projectItems.projectId,
+                    conversationId = conversationId,
+                ),
+                messages = listOf(UIMessage.system(projectPrompt).copy(isSynthetic = true)),
+                insertionOrder = offset + size,
+            )
+        )
+    }
+    this@projectItems.instructions.takeIf(String::isNotBlank)?.let { instructions ->
+        add(
+            ContextComposer.item(
+                id = "project-instructions:${this@projectItems.projectId}",
+                layer = ContextLayerKind.PROJECT_CONTEXT,
+                contentKind = ContextContentKind.RULE,
+                source = "conversation.projectContext.instructions",
+                scope = "project:" + this@projectItems.projectId,
+                mappedRole = ContextSlotRole.DEVELOPER,
+                selectionReason = "active project instructions",
+                provenance = ContextProvenance(
+                    "project_instructions",
+                    this@projectItems.projectId,
+                    conversationId = conversationId
+                ),
+                content = instructions,
+                messages = listOf(
+                    UIMessage.system(
+                        "<project_instructions>\n$instructions\n</project_instructions>"
+                    ).copy(isSynthetic = true)
+                ),
+                insertionOrder = offset + size,
+            )
+        )
+    }
+}
+
+internal fun ContextLayer.withSlot(slot: ContextSlot?): ContextLayer {
+    if (slot == null) return copy(enabled = false)
+    val fixedOrder = kind in setOf(ContextLayerKind.CHECKPOINT, ContextLayerKind.RECENT_RAW,
+        ContextLayerKind.CURRENT_USER_MESSAGE)
+    return copy(
+        priority = slot.priority,
+        insertionOrder = slot.order,
+        tokenBudget = listOfNotNull(slot.maxTokens, slot.tokenBudget, tokenBudget).minOrNull(),
+        enabled = enabled && slot.enabled,
+        items = items.map { item ->
+            // Child mode/lore slots own their placement. SYSTEM_END is also the historical
+            // default of built-in slots, whose transport anchors must remain intact.
+            if (item.slotId != null && item.slotId != slot.id) item else item.copy(
+                priority = slot.dropPriority,
+                slotId = slot.id,
+                mappedRole = item.mappedRole ?: slot.role,
+                insertionPoint = item.insertionPoint ?: slot.insertionPoint.takeUnless {
+                    fixedOrder || it == ContextInsertionPoint.SYSTEM_END
+                },
+                depth = if (fixedOrder) item.depth else slot.depth,
+                cachePolicy = slot.cachePolicy,
+                scope = item.scope ?: slot.scope.toString(),
+            )
+        },
+    )
+}
 
 private fun ProjectContext.asContextText(): String = buildString {
     val hasContext = listOf(

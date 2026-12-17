@@ -325,6 +325,34 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun workbenchProjectAndRequestUseTheSameSplitPayloadAndTightestBudget() {
+        val project = me.rerere.rikkahub.data.model.ProjectContext(
+            projectId = "p", instructions = "fixture instructions", currentTask = "fixture task"
+        )
+        val source = project.projectItems("conversation")
+        val slot = defaultContextSlots().single { it.id == "project_context" }
+        val base = ContextLayer(ContextLayerKind.PROJECT_CONTEXT, "conversation", selectionReason = "test",
+            tokenBudget = 4000, items = source)
+        val layer = base.withSlot(slot.copy(maxTokens = 3000, tokenBudget = 2000))
+        assertEquals(2000, layer.tokenBudget)
+        assertFalse(base.withSlot(null).enabled)
+        val compiled = ContextComposer.compile(listOf(layer), 4000)
+        val native = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+        val preview = source.single { it.source.endsWith(".instructions") }
+        assertEquals(preview.messages.single().toText(), native.messages.single { it.developerInstruction }.toText())
+        assertEquals("input · developer", native.mappings[preview.id])
+        assertTrue(native.messages.single { !it.developerInstruction }.toText().contains("fixture task"))
+        val legacy = ContextProviderAdapter.project(compiled, ProviderSetting.Google())
+        assertTrue(legacy.mappings.getValue(preview.id).contains("degraded"))
+        assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), legacy.messages.map { it.role })
+        val actual = compiled.toSnapshots(native.mappings).single().items.single { it.id == preview.id }
+        assertEquals(project.instructions, actual.content)
+        assertEquals(native.mappings[preview.id], actual.providerTarget)
+        assertEquals(slot.id, actual.slotId)
+        assertTrue(ContextComposer.compile(listOf(base.withSlot(slot.copy(tokenBudget = 1))), 4000)
+            .selectedItems.isEmpty())
+    }
+
     @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
         val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
         val request = summaryRequest(listOf(
