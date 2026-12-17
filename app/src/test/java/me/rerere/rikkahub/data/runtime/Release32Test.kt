@@ -13,10 +13,23 @@ import me.rerere.rikkahub.data.ai.changed
 import me.rerere.rikkahub.data.ai.normalized
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.EffortRange
+import me.rerere.ai.core.ReasoningLevel
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class Release32Test {
+    @Test fun effortStaysWithinTaskAndModelLimits() {
+        val range = EffortRange(ReasoningLevel.OFF, ReasoningLevel.MEDIUM)
+        val levels = listOf(ReasoningLevel.OFF, ReasoningLevel.AUTO, ReasoningLevel.LOW, ReasoningLevel.MAX)
+        assertEquals(ReasoningLevel.LOW, range.resolve(ReasoningLevel.AUTO, levels))
+        assertEquals(ReasoningLevel.LOW, range.resolve(ReasoningLevel.MAX, levels))
+        assertEquals(ReasoningLevel.OFF, range.resolve(ReasoningLevel.OFF, levels))
+        assertEquals(ReasoningLevel.OFF, range.resolve(ReasoningLevel.MAX, listOf(ReasoningLevel.HIGH)))
+        assertEquals(ReasoningLevel.LOW, EffortRange(ReasoningLevel.LOW, ReasoningLevel.LOW)
+            .resolve(ReasoningLevel.OFF, levels))
+    }
+
     @Test fun windowSelectionPrecedesFallbackWithoutExpandingAuthority() {
         val a = ModelCandidateRef(Uuid.random(), Uuid.random())
         val b = ModelCandidateRef(Uuid.random(), Uuid.random())

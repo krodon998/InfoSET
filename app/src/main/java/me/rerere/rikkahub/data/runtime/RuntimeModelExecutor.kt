@@ -6,6 +6,8 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.UsageRecorder
@@ -122,10 +124,20 @@ class RuntimeModelExecutor(
             )
             throw waitingException(routingEngine.selectNext(taskId))
         }
-        val provider = usageRecorder.wrap(
+        val recorded = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
             usageTag.copy(runtimeAttemptId = attempt.id),
         )
+        // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
+        val provider = object : Provider<ProviderSetting> by recorded {
+            override suspend fun generateText(
+                providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
+            ) = recorded.generateText(providerSetting, messages, routingEngine.limitEffort(operation, params))
+
+            override suspend fun streamText(
+                providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
+            ) = recorded.streamText(providerSetting, messages, routingEngine.limitEffort(operation, params))
+        }
         val fallbackFromModel = state.value.attempts
             .filter { previous ->
                 previous.taskId == attempt.taskId &&
@@ -215,7 +227,10 @@ class RuntimeModelExecutor(
         configuredModel: String = params.model.modelId,
         fallbackFrom: String? = null,
     ) {
-        runtimeFacts.annotateAttempt(attemptId, params, configuredModel, fallbackFrom)
+        val taskId = state.value.attempts.firstOrNull { it.id == attemptId }?.taskId
+        val op = state.value.tasks.firstOrNull { it.taskId == taskId }?.operation
+        runtimeFacts.annotateAttempt(attemptId, op?.let { routingEngine.limitEffort(it, params) } ?: params,
+            configuredModel, fallbackFrom)
     }
 
     suspend fun recordProviderEvidence(

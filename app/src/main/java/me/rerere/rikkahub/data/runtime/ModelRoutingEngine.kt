@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.db.dao.RuntimeModelMetric
@@ -71,6 +72,28 @@ class ModelRoutingEngine(
     private val daddyHome: DaddyHomeRepository,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = runtimeStore.state
+
+    internal fun limitEffort(
+        operation: ModelOperation,
+        params: me.rerere.ai.provider.TextGenerationParams,
+    ): me.rerere.ai.provider.TextGenerationParams {
+        val limits = settingsStore.settingsFlow.value.modelRoutingPolicy.effort
+        val range = limits[operation] ?: when (operation) {
+            ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY_EXTRACT -> limits[ModelOperation.MEMORY]
+            else -> null
+        } ?: return params
+        val supported = params.model.supportedReasoningLevels().filterNot {
+            params.model.modelId.contains("deepseek", ignoreCase = true) &&
+                it in setOf(me.rerere.ai.core.ReasoningLevel.MEDIUM, me.rerere.ai.core.ReasoningLevel.XHIGH)
+        }
+        return params.copy(
+            reasoningLevel = range.resolve(params.reasoningLevel, supported),
+            customBody = params.customBody.filterNot {
+                it.key.lowercase() in setOf("thinking", "reasoning", "reasoning_effort", "enable_thinking",
+                    "thinking_budget", "thinking_mode", "thinkingconfig", "thinking_config")
+            },
+        )
+    }
 
     fun activeTask(operation: ModelOperation, checkpointRef: String): RuntimeTaskExecution? =
         runtimeStore.state.value.tasks.asSequence()
