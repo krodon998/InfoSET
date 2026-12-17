@@ -3,11 +3,11 @@
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
-out=build/software72-preview
+out=build/software73-preview
 mkdir -p "$out"
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
 caseName='me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#scrubDraftWithGlassAndVisitArchive'
-movie=/sdcard/Download/InfoSET-cursor-72.mp4
+movie=/sdcard/Download/InfoSET-cursor-73.mp4
 pid=""
 finish() {
     if [[ "$pid" =~ ^[0-9]+$ ]]; then
@@ -19,7 +19,7 @@ finish() {
     fi
     adb shell settings put global animator_duration_scale "$original" || true
     for name in 1-editor 2-lens 3-caret 4-windows 5-archive; do
-        adb pull "/sdcard/Download/InfoSET-native-preview/software72-$name.png" "$out/" || true
+        adb pull "/sdcard/Download/InfoSET-native-preview/software73-$name.png" "$out/" || true
     done
     adb pull "$movie" "$out/" || echo "::warning::Screen recording unavailable, check the PNG frames."
 }

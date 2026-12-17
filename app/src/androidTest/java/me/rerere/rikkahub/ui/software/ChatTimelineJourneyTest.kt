@@ -93,7 +93,7 @@ class ChatTimelineJourneyTest {
             .updateCurrentMessages(listOf(UIMessage.assistant("风把海面吹成了细碎的星光。")))
         val capture = InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true"
         withPrimaryChat(chat) {
-            val draft = "InfoSET 软件 72 · 把今晚的星光留在这里"
+            val draft = "InfoSET 软件 73 · 把今晚的星光留在这里"
             val input = hasTestTag("chat_input")
             awaitNode(input)
             val editor = compose.onNode(input, useUnmergedTree = true)
@@ -103,7 +103,7 @@ class ChatTimelineJourneyTest {
             val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
             val lens = hasTestTag("chat.cursor.lens")
             fun frame(name: String) {
-                if (capture) captureJourneyWindow("software72-$name.png")
+                if (capture) captureJourneyWindow("software73-$name.png")
             }
             frame("1-editor")
             track.performTouchInput {
@@ -142,8 +142,42 @@ class ChatTimelineJourneyTest {
             awaitNode(hasText("档案馆"))
             frame("4-windows")
             visit(hasText("档案馆"))
-            awaitNode(hasText("合流记录"))
+            for (label in listOf("已归档窗口", "已归档分支", "已隐藏消息", "合流记录")) {
+                awaitNode(hasText(label))
+                compose.onNode(hasText(label)).assertIsDisplayed()
+            }
             frame("5-archive")
+        }
+    }
+
+    @Test
+    fun archivedPrimaryRestartsOnWritableMain() {
+        val koin = GlobalContext.get()
+        val owner = runBlocking { koin.get<SettingsStore>().awaitLoaded() }.assistantId
+        val main = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("主线恢复测试")))
+        val archivedId = Uuid.random()
+        val archived = Conversation.ofId(archivedId, assistantId = owner)
+            .copy(config = ConversationConfig(branchJoin = me.rerere.rikkahub.data.model.BranchJoin(
+                main.id, archivedId, null, "user:self", 1L, "fixture"
+            )))
+            .updateCurrentMessages(listOf(UIMessage.assistant("已归档的测试窗口")))
+        runBlocking { koin.get<ConversationRepository>().insertConversation(main) }
+        try {
+            withPrimaryChat(archived) {
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val field = hasTestTag("chat_input")
+                awaitNode(field)
+                compose.onNode(hasText("已归档 · 查看主线")).assertDoesNotExist()
+                assertEquals(main.id.toString(), context.readStringPreference("infoset.primaryConversationIdV2.$owner"))
+                val editor = compose.onNode(field, useUnmergedTree = true)
+                editor.performTextReplacement("可编辑")
+                compose.waitForIdle()
+                assertEquals("可编辑", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                editor.performTextReplacement("")
+            }
+        } finally {
+            runBlocking { koin.get<ChatService>().deleteConversation(main.id) }
         }
     }
 
