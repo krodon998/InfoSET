@@ -64,6 +64,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
@@ -654,6 +655,9 @@ class ChatTimelineJourneyTest {
                         assistants = it.assistants + assistant,
                         assistantId = assistant.id,
                         chatModelId = model.model.id,
+                        // This loopback provider models exactly one CHAT turn, including approval resumption.
+                        enableAutoTitle = false,
+                        enableSuggestion = false,
                         providers = listOf(model.provider)
                     ).withOrderedPool(
                         me.rerere.rikkahub.data.datastore.ModelOperation.CHAT,
@@ -677,6 +681,8 @@ class ChatTimelineJourneyTest {
             withPrimaryChat(primary) {
                 val input = hasTestTag("chat_input")
                 awaitNode(input)
+                val chatService = koin.get<ChatService>()
+                val live = chatService.getConversationFlow(primary.id)
                 compose.onNode(input).performTextInput(model.prompt)
                 compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
                 val timelineTag = hasTestTag("chat.timeline")
@@ -691,13 +697,60 @@ class ChatTimelineJourneyTest {
                     }
                     timeline.performScrollToKey(key)
                 }
-                fun finalReplyNode() = runBlocking { repository.getConversationById(primary.id) }
-                    ?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
+                // ARCHIVE_READ authorizes the capability. Reading a different window still
+                // requires a decision scoped to that particular conversation.
+                val expectedRead = buildJsonObject {
+                    put("action", "execute")
+                    put("tool_name", "conversation_read")
+                    put("arguments", buildJsonObject {
+                        put("conversation_id", extra.id.toString())
+                        put("offset", 0)
+                        put("limit", 20)
+                    })
+                }
+                fun matchesRead(chat: Conversation): Boolean {
+                    if (chat.id != primary.id || chat.assistantId != assistant.id) return false
+                    val call = chat.pendingToolCalls.singleOrNull() ?: return false
+                    return call.toolName == "infoset_tool_directory" &&
+                        call.toolCallId == "fixture-directory-11" && Json.parseToJsonElement(call.input) == expectedRead
+                }
                 compose.waitUntil(60_000) {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
-                    finalReplyNode() != null
+                    val chat = live.value
+                    check(chat.messageNodes.lastOrNull()?.currentMessage?.toText()?.trim() != model.finalText) {
+                        "跨窗口读取未经过审批"
+                    }
+                    chat.pendingToolCalls.isNotEmpty()
                 }
-                val finalReply = requireNotNull(finalReplyNode())
+                val pending = live.value
+                assertTrue("只允许读本次样本窗口的前 20 条", matchesRead(pending))
+                val replyId = pending.messageNodes.last().currentMessage.id
+                val readCall = pending.pendingToolCalls.single()
+                assertTrue(chatService.handleToolApproval(
+                    conversationId = primary.id,
+                    toolCallId = readCall.toolCallId,
+                    approved = true,
+                    expectedMessage = replyId,
+                    expectedRequest = ::matchesRead,
+                ))
+                // Wait on session updates. Do not decode the growing transcript from Room on every frame.
+                compose.waitUntil(60_000) {
+                    model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
+                    val chat = live.value
+                    check(chat.pendingToolCalls.all { it.toolCallId == readCall.toolCallId }) {
+                        "窗口操作出现非预期审批"
+                    }
+                    chat.messageNodes.lastOrNull()?.currentMessage?.toText()?.trim() == model.finalText
+                }
+                val finalReply = runBlocking {
+                    kotlinx.coroutines.withTimeout(15_000) {
+                        chatService.getGenerationJobStateFlow(primary.id).first { it == null || it.isCompleted }
+                    }
+                    repository.getConversationById(primary.id)
+                }?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
+                    ?: error("最终回复未写入原会话")
+                assertEquals(replyId, finalReply.currentMessage.id)
+                assertEquals(1, finalReply.currentMessage.getTools().count { it.toolCallId == readCall.toolCallId && it.isExecuted })
                 scrollWhenIndexed(finalReply.id)
                 val finalReplyFrame = hasTestTag("chat.node.${finalReply.id}")
                 awaitNode(finalReplyFrame)
