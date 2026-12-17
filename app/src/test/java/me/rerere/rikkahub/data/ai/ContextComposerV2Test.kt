@@ -325,6 +325,24 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun reorderedPresetCannotPlaceAnOldTurnAfterTheLiveQuestion() {
+        val messages = listOf(
+            UIMessage.user("summary").copy(isContextCheckpoint = true),
+            UIMessage.user("one"), UIMessage.assistant("first answer"),
+            UIMessage.user("two"), UIMessage.user("three"),
+        )
+        val history = ContextComposer.historyLayers(messages, 4)
+        val compiled = ContextComposer.compile(
+            listOf(history.currentUserMessage.copy(insertionOrder = 110),
+                history.recentRaw.copy(insertionOrder = 180), history.checkpoint.copy(insertionOrder = 200)),
+            totalTokenBudget = 2000,
+        )
+        for (provider in listOf(ProviderSetting.OpenAI(), ProviderSetting.Google(), ProviderSetting.Claude())) {
+            val projected = ContextProviderAdapter.project(compiled, provider).messages
+            assertEquals(messages.map { it.id }, projected.map { it.id })
+        }
+    }
+
     @Test
     fun `all providers receive one identical compiled system prefix`() {
         val compiled = ContextComposer.compile(

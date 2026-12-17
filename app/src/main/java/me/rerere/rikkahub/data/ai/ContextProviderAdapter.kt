@@ -68,7 +68,15 @@ object ContextProviderAdapter {
         )
         // Anchor to the undisturbed transcript. Inserting one mode must not change the
         // depth of a second. Round depth to the start of an atomic historical exchange.
-        val dialogue = selected.filter { it.layer in dialogueKinds }
+        // Presets may move Recent Raw past the locked current slot. Budget the layers
+        // independently, but always replay the transcript in its original chronology.
+        val dialogue = selected.filter { it.layer in dialogueKinds }.sortedBy {
+            when (it.layer) {
+                ContextLayerKind.CHECKPOINT -> 0
+                ContextLayerKind.RECENT_RAW -> 1
+                else -> 2
+            }
+        }
         val currentIndex = dialogue.indexOfFirst { it.layer == ContextLayerKind.CURRENT_USER_MESSAGE }
             .takeIf { it >= 0 } ?: dialogue.size
         val recentIndex = dialogue.indexOfFirst { it.layer == ContextLayerKind.RECENT_RAW }
@@ -83,7 +91,7 @@ object ContextProviderAdapter {
                         index--
                         remaining -= dialogue[index].messages.size
                     }
-                    index
+                    index.coerceAtMost(currentIndex)
                 }
                 else -> currentIndex
             }

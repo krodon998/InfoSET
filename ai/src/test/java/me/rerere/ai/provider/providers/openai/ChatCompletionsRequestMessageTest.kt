@@ -31,6 +31,20 @@ import org.junit.Test
  */
 class ChatCompletionsRequestMessageTest {
 
+    @Test fun deepSeekToolReplayKeepsAllFragmentsAndFillsOnlyMissingFields() {
+        val messages = listOf(UIMessage.assistant("earlier"), UIMessage.user("question"),
+            UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+                UIMessagePart.Reasoning(reasoning = "part1"), UIMessagePart.Reasoning(reasoning = "part2"),
+                createExecutedTool("call_a", "search", "{}", "done"), UIMessagePart.Text("answer"),
+            )))
+        val wire = invokeBuildMessages(messages, true, ReasoningReplayFormat.DEEPSEEK_TOOLS)
+        assertEquals(listOf("", "part1part2", ""), wire.map { it.jsonObject }
+            .filter { it["role"]?.jsonPrimitive?.content == "assistant" }
+            .map { it.getValue("reasoning_content").jsonPrimitive.content })
+        assertFalse(invokeBuildMessages(messages, false, ReasoningReplayFormat.DEEPSEEK_TOOLS)
+            .toString().contains("part1"))
+    }
+
     private lateinit var api: ChatCompletionsAPI
 
     @Before
