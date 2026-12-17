@@ -9,6 +9,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.vault.vaultChoices
+import me.rerere.rikkahub.data.vault.vaultDispatch
+import me.rerere.rikkahub.data.vault.generate
 import me.rerere.rikkahub.data.vault.PrivateFailure
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -348,12 +350,18 @@ internal fun ModelOperation.label(): String = when (this) {
 private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
-    val choices = remember(settings.providers) { settings.vaultChoices() }
-    val selected = choices.singleOrNull { it.endpoint?.pin == settings.vaultModelPin }
+    val providers = koinInject<me.rerere.ai.provider.ProviderManager>()
+    val availability = koinInject<ProviderAvailabilityRepository>()
+    val accounts = koinInject<me.rerere.rikkahub.data.ai.account.ProviderAccountManager>()
+    val login by accounts.loginStatus.collectAsStateWithLifecycle()
+    val choices = remember(settings.providers, login) {
+        settings.vaultChoices { availability.status(it).ready }
+    }
+    val selected = choices.singleOrNull { it.pin == settings.vaultModelPin }
     var expanded by remember { mutableStateOf(false) }
     var result by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
-    val compatible = choices.count { it.endpoint != null }
+    val compatible = choices.count { it.pin != null }
     fun openProvider(id: String?) {
         expanded = false
         if (id == null) nav.navigate(Screen.SettingProvider)
@@ -363,9 +371,9 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         Text("私库专用模型", style = MaterialTheme.typography.titleMedium)
         Text(
             when {
-                selected != null -> "${selected.provider.name} · ${selected.model.displayName.ifBlank { selected.model.modelId }} · ${selected.endpoint?.api?.label}"
+                selected != null -> selected.label
                 settings.vaultModelPin.isNotBlank() -> "原接口已变化或不可用，请重新选择"
-                else -> "未选择。只向选定的 HTTPS 服务发送本次私密请求，不随聊天模型切换。"
+                else -> "未选择。私库只使用手选模型，不跟随聊天切换。"
             },
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -376,15 +384,15 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
             TextButton(
                 enabled = selected != null && !testing,
                 onClick = {
-                    val endpoint = selected?.endpoint ?: return@TextButton
+                    val choice = selected ?: return@TextButton
                     result = ""
                     testing = true
                     scope.launch {
                         try {
-                            endpoint.generate("Reply with OK.", "Connection test")
-                            result = "${endpoint.api.label} · 已收到文本响应"
+                            choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test")
+                            result = "${choice.type} · 已收到文本响应"
                         } catch (failure: PrivateFailure) {
-                            result = "${endpoint.api.label} · ${failure.reason}"
+                            result = "${choice.type} · ${failure.reason}"
                         } finally {
                             testing = false
                         }
@@ -401,12 +409,12 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         }
         if (expanded) {
             var query by remember { mutableStateOf("") }
-            var available by remember { mutableStateOf(compatible > 0) }
+            var available by remember { mutableStateOf(false) }
             val filtered = remember(choices, available, query) {
                 choices.filter { choice ->
-                    (choice.endpoint != null) == available && listOf(
+                    (!available || choice.pin != null) && listOf(
                         choice.provider.name, choice.model.displayName, choice.model.modelId,
-                        choice.endpoint?.api?.label.orEmpty(), choice.endpoint?.url?.host.orEmpty(),
+                        choice.type, choice.source, choice.host,
                     ).any { it.contains(query.trim(), ignoreCase = true) }
                 }
             }
@@ -417,7 +425,7 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                 Column(Modifier.fillMaxWidth().fillMaxHeight(.87f).padding(horizontal = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("私库专用模型", style = MaterialTheme.typography.titleLarge)
-                    Text("仅使用带密钥的独立 HTTPS 接口，支持本地兼容服务。", style = MaterialTheme.typography.bodySmall)
+                    Text("所选服务会收到本次私库任务的内容。不可用时停止，不会自动换模型。", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(), placeholder = { Text("搜索供应商、模型或域名") },
@@ -431,32 +439,32 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     )
                     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(
                         12.dp, androidx.compose.ui.Alignment.CenterHorizontally)) {
+                        FilterChip(!available, { available = false }, label = { Text("全部 · ${choices.size}") })
                         FilterChip(available, { available = true }, label = { Text("可用 · $compatible") })
-                        FilterChip(!available, { available = false }, label = { Text("需配置 · ${choices.size - compatible}") })
                     }
                     if (filtered.isEmpty()) {
-                        Text(if (query.isNotBlank()) "没有匹配的模型" else if (available) "暂无兼容模型" else "没有待配置的模型",
+                        Text(if (query.isNotBlank()) "没有匹配的模型" else if (available) "暂无可用模型" else "请先配置模型",
                             modifier = Modifier.weight(1f).padding(top = 14.dp), style = MaterialTheme.typography.bodyMedium)
                     } else key(available, query) {
                         LazyColumn(Modifier.weight(1f)) {
                             items(filtered) { choice ->
                                 val provider = choice.provider
-                                val endpoint = choice.endpoint
-                                val picked = endpoint != null && endpoint.pin == settings.vaultModelPin
+                                val pin = choice.pin
+                                val picked = pin != null && pin == settings.vaultModelPin
                                 ListItem(
                                     headlineContent = { Text(choice.model.displayName.ifBlank { choice.model.modelId }) },
                                     supportingContent = {
-                                        Text("${provider.name} · " + (endpoint?.let { "${it.api.label} · ${it.url.host}" }
-                                            ?: "${provider::class.simpleName} · ${choice.problem}"))
+                                        Text(listOfNotNull(choice.source, choice.type, choice.host.takeIf { it.isNotBlank() },
+                                            choice.problem?.let { "不可用 · $it" }).joinToString(" · "))
                                     },
                                     trailingContent = {
-                                        if (endpoint == null) Icon(HugeIcons.ArrowRight01, "前往配置")
+                                        if (pin == null) Icon(HugeIcons.ArrowRight01, "前往配置")
                                         else RadioButton(selected = picked, onClick = null)
                                     },
                                     modifier = Modifier.clickable {
-                                        if (endpoint == null) openProvider(provider.id.toString())
+                                        if (pin == null) openProvider(provider.id.toString())
                                         else {
-                                            vm.updateSettings { it.copy(vaultModelPin = endpoint.pin) }
+                                            vm.updateSettings { it.copy(vaultModelPin = pin) }
                                             expanded = false
                                         }
                                     },

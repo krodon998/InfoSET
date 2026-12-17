@@ -124,6 +124,8 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            vaultProviders = get(),
+            vaultAvailability = get(),
             chatGptMigrator = get(),
             filesManager = get(),
             sourceHttpClient = get(),

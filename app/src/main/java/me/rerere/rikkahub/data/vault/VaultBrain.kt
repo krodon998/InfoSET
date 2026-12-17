@@ -4,6 +4,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.ai.provider.ModelType
@@ -154,28 +157,43 @@ internal class PrivateEndpoint(
 internal class PrivateFailure(val reason: String) : Exception()
 
 internal class VaultChoice(
-    val provider: ProviderSetting, val model: Model, val endpoint: PrivateEndpoint?, val problem: String?,
-)
+    val provider: ProviderSetting,
+    val model: Model,
+    val target: ProviderSetting,
+    val type: String,
+    val endpoint: PrivateEndpoint?,
+    val pin: String?,
+    val problem: String?,
+) {
+    val source: String get() {
+        val owner = if (provider.id == target.id) provider.name else "${provider.name} → ${target.name}"
+        val account = (target as? ProviderSetting.Account)?.credential?.email?.takeIf { it.isNotBlank() }
+        return if (account == null) owner else "$owner / $account"
+    }
+    val host get() = (target as? ProviderSetting.ApiKey)?.baseUrl?.toHttpUrlOrNull()?.host.orEmpty()
+    val label get() = "${model.displayName.ifBlank { model.modelId }} · $source · $type"
+}
 
-internal fun vaultChoice(p: ProviderSetting, m: Model): VaultChoice {
-    fun reject(reason: String) = VaultChoice(p, m, null, reason)
-    if (!p.enabled) return reject("供应商未启用")
-    if (p !is ProviderSetting.ApiKey) return reject("账号型接口不支持独立密钥会话")
+// Existing HTTPS pins keep their isolated transport. Other configurations use their
+// registered Provider directly, never as a retry after a failure.
+private fun directEndpoint(p: ProviderSetting, m: Model): PrivateEndpoint? {
+    if (!p.enabled) return null
+    if (p !is ProviderSetting.ApiKey) return null
     if (m.type != ModelType.CHAT || m.modelId.isBlank() ||
-        Modality.TEXT !in m.inputModalities || Modality.TEXT !in m.outputModalities) return reject("需要文本输入与输出")
+        Modality.TEXT !in m.inputModalities || Modality.TEXT !in m.outputModalities) return null
     if (p.customHeaders.isNotEmpty() || m.customHeaders.isNotEmpty() ||
-        m.customBodies.isNotEmpty() || m.providerOverwrite != null) return reject("不支持自定义请求或供应商覆盖")
+        m.customBodies.isNotEmpty() || m.providerOverwrite != null) return null
     val key = p.apiKey.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty)
-        ?: return reject("缺少独立接口密钥")
-    if (key.any { it.code !in 33..126 }) return reject("密钥格式无效")
-    val base = p.baseUrl.toHttpUrlOrNull() ?: return reject("接口地址无效")
+        ?: return null
+    if (key.any { it.code !in 33..126 }) return null
+    val base = p.baseUrl.toHttpUrlOrNull() ?: return null
     if (!base.isHttps || base.username.isNotEmpty() || base.password.isNotEmpty() ||
-        base.query != null || base.fragment != null) return reject("需要无凭据、无查询参数的 HTTPS 地址")
+        base.query != null || base.fragment != null) return null
     val api = when (p) {
         is ProviderSetting.OpenAI -> if (p.useResponseApi) PrivateApi.RESPONSES else PrivateApi.CHAT
         is ProviderSetting.Claude -> PrivateApi.CLAUDE
         is ProviderSetting.Google -> {
-            if (p.vertexAI || p.useInteractionsApi) return reject("请选择 Gemini 密钥模式的 generateContent")
+            if (p.vertexAI || p.useInteractionsApi) return null
             PrivateApi.GEMINI
         }
     }
@@ -184,37 +202,126 @@ internal fun vaultChoice(p: ProviderSetting, m: Model): VaultChoice {
         is ProviderSetting.Claude -> "messages"
         is ProviderSetting.Google -> {
             val id = m.modelId.removePrefix("models/")
-            if (!id.matches(Regex("[a-zA-Z0-9_.-]+"))) return reject("Gemini 模型名称无效")
+            if (!id.matches(Regex("[a-zA-Z0-9_.-]+"))) return null
             "models/$id:generateContent"
         }
     }.trimStart('/')
     if (path.isBlank() || path.any { it in "?#\\%" || it.isWhitespace() } ||
-        path.split('/').any { it == "." || it == ".." }) return reject("接口路径无效")
-    val url = (base.toString().trimEnd('/') + "/" + path).toHttpUrlOrNull() ?: return reject("接口路径无效")
+        path.split('/').any { it == "." || it == ".." }) return null
+    val url = (base.toString().trimEnd('/') + "/" + path).toHttpUrlOrNull() ?: return null
     val identity = listOf(p.id, m.id, m.modelId, api.name, url).joinToString("\u0000")
     val pin = "${p.id}/${m.id}/" + java.security.MessageDigest.getInstance("SHA-256").digest(identity.toByteArray())
         .joinToString("") { "%02x".format(it) }
-    return VaultChoice(p, m, PrivateEndpoint(api, url, m.modelId, key, pin), null)
+    return PrivateEndpoint(api, url, m.modelId, key, pin)
 }
 
-internal fun Settings.vaultChoices() = providers.flatMap { p -> p.models.map { vaultChoice(p, it) } }
+internal fun vaultChoice(
+    p: ProviderSetting, m: Model,
+    accountReady: (ProviderSetting.Account) -> Boolean = { it.credential != null },
+): VaultChoice {
+    val target = m.providerOverwrite ?: p
+    val type = when (target) {
+        is ProviderSetting.ChatGPT -> "ChatGPT 订阅"
+        is ProviderSetting.Grok -> "Grok 订阅"
+        is ProviderSetting.Claude -> "Anthropic"
+        is ProviderSetting.Google -> when {
+            target.vertexAI -> "Vertex AI"
+            target.useInteractionsApi -> "Gemini Interactions"
+            else -> "Gemini"
+        }
+        is ProviderSetting.OpenAI -> if (target.useResponseApi) "Responses" else "OpenAI 兼容"
+    }
+    val url = (target as? ProviderSetting.ApiKey)?.baseUrl?.toHttpUrlOrNull()
+    val problem = when {
+        !p.enabled || !target.enabled -> "供应商未启用"
+        m.modelId.isBlank() -> "缺少模型名称"
+        m.type != ModelType.CHAT || Modality.TEXT !in m.inputModalities ||
+            Modality.TEXT !in m.outputModalities -> "需要文本输入与输出"
+        target is ProviderSetting.Account && (target.credential == null || !accountReady(target)) -> "请登录或重新授权"
+        target is ProviderSetting.Google && target.vertexAI && target.useServiceAccount ->
+            if (target.projectId.isBlank() || target.serviceAccountEmail.isBlank() ||
+                target.privateKey.isBlank()) "服务账号配置不完整" else null
+        target is ProviderSetting.ApiKey && url == null -> "接口地址无效"
+        target is ProviderSetting.ApiKey && target.apiKey.isBlank() &&
+            target.customHeaders.isEmpty() && m.customHeaders.isEmpty() &&
+            url?.host in setOf("api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com") ->
+            "缺少接口凭据"
+        else -> null // A local or custom service may intentionally need no key.
+    }
+    val direct = if (problem == null) directEndpoint(p, m) else null
+    val identity = when (target) {
+        is ProviderSetting.Account -> listOf(target.credential?.accountId, target.credential?.email)
+        is ProviderSetting.OpenAI -> listOf(url, if (target.useResponseApi) target.responsesPath else target.chatCompletionsPath)
+        is ProviderSetting.Google -> listOf(url, target.projectId, target.location, target.useInteractionsApi,
+            target.useServiceAccount, target.serviceAccountEmail)
+        is ProviderSetting.Claude -> listOf(url)
+    }
+    val pin = if (problem != null) null else direct?.pin ?: run {
+        val key = (listOf("provider", p.id, m.id, m.modelId, target.id, type) + identity).joinToString("\u0000")
+        "${p.id}/${m.id}/" + java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+    return VaultChoice(p, m, target, type, direct, pin, problem)
+}
 
-internal fun privateBrain(settings: Settings, actor: Uuid, chat: Uuid, latest: () -> Settings): VaultBrain? {
-    if (settings.vaultModelPin.isEmpty()) return null
-    fun selected(s: Settings): PrivateEndpoint? {
+internal fun Settings.vaultChoices(
+    ready: (ProviderSetting.Account) -> Boolean = { it.credential != null },
+) = providers.flatMap { p -> p.models.map { vaultChoice(p, it, ready) } }
+
+internal fun interface VaultDispatch {
+    suspend fun generate(provider: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams): UIMessage
+}
+
+internal fun ProviderManager.vaultDispatch() = VaultDispatch { provider, messages, params ->
+    getProviderByType(provider).generateText(provider, messages, params).message
+}
+
+internal suspend fun VaultChoice.generate(dispatch: VaultDispatch, instruction: String, input: String): String {
+    check(pin != null)
+    if (endpoint != null) return endpoint.generate(instruction, input)
+    return try {
+        val data = model.customBodies.filterNot { it.key.trim().lowercase() in protectedFields }
+        val isolated = model.copy(tools = emptySet(), providerOverwrite = null, customBodies = data)
+        val params = TextGenerationParams(model = isolated, customHeaders = isolated.customHeaders,
+            customBody = data, sessionId = null, tools = emptyList(), providerId = target.id)
+        val answer = dispatch.generate(target, listOf(UIMessage.system(instruction), UIMessage.user(input)), params)
+        currentCoroutineContext().ensureActive()
+        check(answer.getTools().isEmpty())
+        answer.toText().also { check(it.isNotBlank() && it.length <= 80_000) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Provider errors may contain private input. No raw errors, retries or alternate providers.
+        throw PrivateFailure("未取得完整文本，请检查账号、接口或模型可用性")
+    }
+}
+
+private val protectedFields = setOf("messages", "system", "instructions", "systeminstruction", "system_instruction",
+    "input", "prompt", "contents", "tools", "tool_choice", "toolconfig", "tool_config", "model", "store",
+    "previous_response_id", "previous_interaction_id", "session_id", "conversation", "thread_id", "cached_content",
+    "cachedcontent", "metadata", "history", "context", "assistant_id")
+
+internal fun privateBrain(
+    settings: Settings, actor: Uuid, chat: Uuid,
+    dispatch: VaultDispatch,
+    accountReady: (ProviderSetting.Account) -> Boolean = { it.credential != null },
+    latest: () -> Settings,
+): VaultBrain? {
+    fun selected(s: Settings): VaultChoice? {
         val ids = s.vaultModelPin.split('/')
         if (ids.size != 3) return null
         val p = s.providers.singleOrNull { it.id.toString() == ids[0] } ?: return null
         val m = p.models.singleOrNull { it.id.toString() == ids[1] } ?: return null
-        return vaultChoice(p, m).endpoint?.takeIf { it.pin == s.vaultModelPin }
+        return vaultChoice(p, m, accountReady).takeIf { it.pin == s.vaultModelPin }
     }
     val destination = selected(settings) ?: return null
     return object : VaultBrain {
-        override val binding = VaultBrainBinding(actor, chat, destination.pin, destination.url.toString())
+        override val binding = VaultBrainBinding(actor, chat, checkNotNull(destination.pin),
+            destination.endpoint?.url?.toString() ?: "${destination.type} · ${destination.target.id}")
         override suspend fun run(instruction: String, input: String): String {
             val current = checkNotNull(selected(latest()))
             check(current.pin == destination.pin)
-            val result = current.generate(instruction, input)
+            val result = current.generate(dispatch, instruction, input)
             check(selected(latest())?.pin == destination.pin)
             return result
         }

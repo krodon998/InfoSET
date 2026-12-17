@@ -137,6 +137,17 @@ class SettingsFieldsTest {
     }
 
     // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
+    @Test fun selectedVaultProviderAndModelSurvivePreferences() {
+        val model = me.rerere.ai.provider.Model(modelId = "local-fixture")
+        val host = ProviderSetting.OpenAI(baseUrl = "http://localhost:1234/v1", models = listOf(model))
+        val pin = checkNotNull(me.rerere.rikkahub.data.vault.vaultChoice(host, model).pin)
+        val original = SAMPLE.copy(providers = listOf(host), vaultModelPin = pin)
+        val restored = mutablePreferencesOf().apply { putSettings(original) }.toSettings()
+        assertEquals(pin, restored.vaultModelPin)
+        val provider = restored.providers.single { it.id == host.id }
+        assertEquals(pin, me.rerere.rikkahub.data.vault.vaultChoice(provider, provider.models.single()).pin)
+    }
+
     @Test
     fun legacyChatSelectionDoesNotAuthorizePrivateGeneration() {
         val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
