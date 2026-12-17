@@ -108,7 +108,10 @@ jobs:
           persist-credentials: false
       - name: Check preview scope
         run: |
-          test "$(git rev-parse HEAD^)" = aa9078345baba963441b5b38d46cdd1026741434
+          case "$(git rev-parse HEAD^)" in
+            aa9078345baba963441b5b38d46cdd1026741434|72cafc1c5c32fed796cc325723eff9b1132085a8) ;;
+            *) exit 1 ;;
+          esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
           echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
       - name: Set up JDK
