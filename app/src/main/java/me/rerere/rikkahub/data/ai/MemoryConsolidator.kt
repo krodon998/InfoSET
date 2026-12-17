@@ -347,7 +347,7 @@ class MemoryConsolidator(
             runStage(
                 ModelOperation.MEMORY_EXTRACT,
                 buildMemoryConsolidationPrompt(false),
-                buildMemoryConsolidationInput(files, batches.map { it.input }),
+                buildMemoryConsolidationInput(emptyList(), batches.map { it.input }),
                 extractionTools.filter { it.name !in MemoryToolNames.WRITES },
             ).message.getTools()
         }

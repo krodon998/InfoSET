@@ -327,7 +327,14 @@ class ContextComposerV2Test {
 class ContextProviderAdapterTest {
     @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
         val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
-        val request = summaryRequest(listOf(UIMessage.user("question"), UIMessage.assistant("response")), prompt)
+        val request = summaryRequest(listOf(
+            UIMessage.system("secret persona"),
+            UIMessage.user("secret bond").copy(developerInstruction = true),
+            UIMessage.user("secret recall").copy(isSynthetic = true),
+            UIMessage.user("question"), UIMessage.assistant("response")
+        ), prompt)
+        assertFalse(request.any { it.toText().contains("secret") })
+        assertEquals(prompt, request.first().toText())
         assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), request.map { it.role })
         assertTrue(request.last().toText().indexOf("question") < request.last().toText().indexOf("response"))
         assertFalse(request.last().toText().contains(prompt))

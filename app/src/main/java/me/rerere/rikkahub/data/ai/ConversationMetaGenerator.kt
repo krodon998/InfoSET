@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
@@ -88,8 +90,10 @@ class ConversationMetaGenerator(
                         UIMessage.user(
                             prompt.applyPlaceholders(
                                 "locale" to Locale.getDefault().displayName,
-                                "content" to conversation.currentMessages
-                                    .takeLast(recentMessages)
+                                "content" to conversation.currentMessages.filterNot {
+                                    it.isSynthetic || it.developerInstruction || it.isPermanentlyDeleted ||
+                                        it.isHiddenFromTimeline || it.role == me.rerere.ai.core.MessageRole.SYSTEM
+                                }.takeLast(recentMessages)
                                     .joinToString("\n\n") { it.summaryAsText(maxLength = 500) },
                             )
                         ),

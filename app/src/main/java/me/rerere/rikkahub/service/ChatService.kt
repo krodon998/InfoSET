@@ -2165,14 +2165,12 @@ class ChatService(
             .mapNotNull { it.forGeneration(false, null, null, conversation.id) }
         val sources = messages.mapNotNullTo(hashSetOf()) { if (it.isContextCheckpoint) null else it.id.toString() }
         session.compressionSignal.track(sources, automatic) {
-            // 必须和对话用同一套请求组装；Runtime 会把当前聊天模型当作压缩池里的优先候选。
-            val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
             val boundaryNodeId = nodes[endIndex - 1].id
             val runtimeCheckpointRef =
                 "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}"
             var checkpointId: String? = null
             requestFactory.generateCompressionSummary(
-                turn = turn,
+                conversation = conversation,
                 messages = messages,
                 compressPrompt = buildCompressPrompt(
                     additionalPrompt = additionalPrompt,

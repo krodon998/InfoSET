@@ -516,18 +516,23 @@ class ChatRequestFactory(
 
     /** Summarize the exact requested prefix separately from the interactive agent. */
     suspend fun generateCompressionSummary(
-        turn: ChatTurnContext,
+        conversation: Conversation,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
-        // 组装请求要把全部历史过一遍输入转换器，长对话要算好几秒：不能放在调用方的主线程上，
-        // 这段纯计算里也检查不到取消。放进独立的协程，调用方取消时 await 立刻返回、不用等它算完；
-        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前。
+        // Resolve routing only. Never load Chat memory, relationship, modes or tools for a summary.
+        val settings = settingsStore.awaitLoaded()
+        val preferred = settings.getChatModelOf(conversation)?.let { model ->
+            model.findProvider(settings.providers)?.let { ModelCandidateRef(it.id, model.id) }
+        }
         val work = CoroutineScope(Dispatchers.IO).async {
             requestCompressionSummary(
-                turn = turn,
+                assistantId = conversation.assistantId,
+                conversationId = conversation.id,
+                preferred = preferred,
+                reasoningLevel = settings.fastModelReasoningLevel,
                 messages = messages,
                 compressPrompt = compressPrompt,
                 runtimeCheckpointRef = runtimeCheckpointRef,
@@ -542,19 +547,21 @@ class ChatRequestFactory(
     }
 
     private suspend fun requestCompressionSummary(
-        turn: ChatTurnContext,
+        assistantId: Uuid,
+        conversationId: Uuid,
+        preferred: ModelCandidateRef?,
+        reasoningLevel: ReasoningLevel,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
-        val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
         val compressionMessages = summaryRequest(messages, compressPrompt)
         return runtimeModelExecutor.executeSingleStep(
             taskId = runtimeCheckpointRef,
             operation = ModelOperation.COMPRESSION,
             checkpointRef = runtimeCheckpointRef,
-            usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
+            usageTag = UsageTag(UsageSource.COMPRESSION, assistantId, conversationId),
             preferredCandidate = preferred,
             // Compression is a summary-only request and explicitly forbids tool calls.
             // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
@@ -562,7 +569,7 @@ class ChatRequestFactory(
             request = { prepared ->
                 val requestParams = TextGenerationParams(
                     model = prepared.model,
-                    reasoningLevel = prepared.model.coerceReasoningLevel(turn.settings.fastModelReasoningLevel),
+                    reasoningLevel = prepared.model.coerceReasoningLevel(reasoningLevel),
                     customHeaders = prepared.model.customHeaders,
                     providerId = prepared.providerSetting.id,
                     providerName = prepared.providerSetting.name,
@@ -1700,6 +1707,8 @@ internal fun Settings.retryPolicy() =
 internal fun summaryRequest(messages: List<UIMessage>, instructions: String): List<UIMessage> {
     val transcript = buildString {
         for (source in messages) {
+            if (source.developerInstruction || (!source.isContextCheckpoint &&
+                    (source.isSynthetic || source.role == MessageRole.SYSTEM))) continue
             val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults()
             val label = if (message.isContextCheckpoint) "previous summary" else message.role.name.lowercase()
             appendLine("[$label]")

@@ -406,7 +406,6 @@ class AireNudgeRuntime(
                 settings = settings,
                 facts = facts,
                 allowedKinds = policy.allowedKinds,
-                sharedContext = sharedContext,
             )) {
                 null -> {
                     recordRest(assistantId, "模型暂不可用，已经延后")
@@ -502,7 +501,6 @@ class AireNudgeRuntime(
         settings: Settings,
         facts: AireNudgeStateFacts,
         allowedKinds: Set<AutonomousActivityKind>,
-        sharedContext: String,
     ): AireNudgeAction? {
         val candidates = settings.resolveModelCandidates(ModelOperation.BACKGROUND)
         if (candidates.isEmpty()) return null
@@ -548,8 +546,6 @@ class AireNudgeRuntime(
                                     appendLine("room_seen_recently=${facts.roomSeenRecently}")
                                     appendLine("tasks_seen_recently=${facts.tasksSeenRecently}")
                                     appendLine("allowed_kinds=${allowedKinds.sortedBy { it.name }.joinToString(",") { it.name }}")
-                                    appendLine("shared_state:")
-                                    append(sharedContext.ifBlank { "(none)" }.take(1200))
                                 }
                             ),
                         ),
