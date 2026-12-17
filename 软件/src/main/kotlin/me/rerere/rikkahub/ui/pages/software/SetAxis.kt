@@ -99,6 +99,9 @@ internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): 
     else -> SetAxisMotion.SWITCH
 }
 
+internal fun setAxisTravelBack(from: SetAxis, to: SetAxis): Boolean =
+    to.ordinal < from.ordinal
+
 @Composable
 internal fun SetAxisFrame(
     selected: SetAxis,

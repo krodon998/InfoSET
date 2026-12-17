@@ -51,6 +51,14 @@ class SetAxisTest {
     }
 
     @Test
+    fun `axis travel reverses when moving back across the dock`() {
+        assertEquals(false, setAxisTravelBack(SetAxis.CORE, SetAxis.ARMILLARY))
+        assertEquals(true, setAxisTravelBack(SetAxis.ARMILLARY, SetAxis.CORE))
+        assertEquals(false, setAxisTravelBack(SetAxis.HOME, SetAxis.CHAT))
+        assertEquals(true, setAxisTravelBack(SetAxis.CHAT, SetAxis.HOME))
+    }
+
+    @Test
     fun lensStretchDependsOnLagAndResetsAtRest() {
         for (i in 0..400) {
             val x = i / 100f

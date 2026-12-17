@@ -5,6 +5,7 @@ import me.rerere.rikkahub.ui.pages.software.sharedBackdrop
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import me.rerere.rikkahub.ui.pages.software.pageTravel
+import me.rerere.rikkahub.ui.pages.software.setAxisTravelBack
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -471,9 +472,18 @@ class RouteActivity : ComponentActivity() {
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
+        var axisMotionOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
+        fun travelToAxis(target: SetAxis, returnTo: SetAxis? = null) {
+            if (target == axis) {
+                axisOrigin = returnTo
+                return
+            }
+            axisMotionOrigin = axis
+            axisOrigin = returnTo
+            axis = target
+        }
         fun returnFromAxis() {
-            axis = axisOrigin ?: SetAxis.HOME
-            axisOrigin = null
+            travelToAxis(axisOrigin ?: SetAxis.HOME)
         }
         val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
         val stacks = buildMap {
@@ -539,8 +549,7 @@ class RouteActivity : ComponentActivity() {
             if (previous != null && previous != chatStack.lastOrNull()) {
                 narrationDrafts.keepDisplacedDraft(previous.id)
             }
-            axisOrigin = null
-            axis = SetAxis.CHAT
+            travelToAxis(SetAxis.CHAT)
         }
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
@@ -552,8 +561,7 @@ class RouteActivity : ComponentActivity() {
             } else if (chatStack[1] != chat) {
                 chatStack[1] = chat
             }
-            if (axis != SetAxis.CHAT) axisOrigin = axis
-            axis = SetAxis.CHAT
+            if (axis != SetAxis.CHAT) travelToAxis(SetAxis.CHAT, returnTo = axis)
         }
         fun returnFromAxisRoot(): Boolean {
             if (axis == SetAxis.HOME &&
@@ -574,6 +582,7 @@ class RouteActivity : ComponentActivity() {
             return atRoot
         }
         LaunchedEffect(axis, backStack.size) {
+            if (backStack.size > 2) axisMotionOrigin = null
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(
                     when (axis) {
@@ -635,7 +644,14 @@ class RouteActivity : ComponentActivity() {
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText, lowerFloor = lowerFloor) {
             val environment = Infoset.env
             val still = environment.lowGpu || environment.reducedMotion || environment.thermalSevere
-            fun softwareTransition(back: Boolean) = pageTravel(back, rtl, still || systemReducedMotion())
+            val axisSwitchBack = axisMotionOrigin
+                ?.takeIf { it != axis && backStack.size <= 2 }
+                ?.let { setAxisTravelBack(it, axis) }
+            fun softwareTransition(back: Boolean) = pageTravel(
+                axisSwitchBack ?: back,
+                rtl,
+                still || systemReducedMotion(),
+            )
             SharedTransitionLayout {
                 CompositionLocalProvider(
                     LocalHabitatNight provides habitatNight,
@@ -839,8 +855,7 @@ class RouteActivity : ComponentActivity() {
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onOpenHabitat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CORE
+                                                travelToAxis(SetAxis.CORE, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenMailbox = {
@@ -892,14 +907,12 @@ class RouteActivity : ComponentActivity() {
                                         },
                                         onOpenChat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CHAT
+                                                travelToAxis(SetAxis.CHAT, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenMemory = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.MEMORY
+                                                travelToAxis(SetAxis.MEMORY, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenDaddyHome = {
@@ -987,8 +1000,7 @@ class RouteActivity : ComponentActivity() {
                             }
                             entry<Screen.SetArmillary> {
                                 SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
-                                    axisOrigin = SetAxis.ARMILLARY
-                                    axis = it
+                                    travelToAxis(it, returnTo = SetAxis.ARMILLARY)
                                 })
                             }
                             entry<Screen.Habitat> {
@@ -1518,8 +1530,7 @@ class RouteActivity : ComponentActivity() {
                             SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                         }
                         SetAxisFrame(axis, primaryVisible, { target ->
-                            axisOrigin = null
-                            axis = target
+                            travelToAxis(target)
                         }) {
                             NavDisplay(
                                 entries = visibleEntries,
