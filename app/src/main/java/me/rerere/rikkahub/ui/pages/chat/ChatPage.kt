@@ -71,6 +71,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import me.rerere.rikkahub.data.model.writableBranch
+import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -185,6 +187,7 @@ fun ChatPage(
     pendingMomentIds: List<String> = emptyList(),
     onMomentsAttached: () -> Unit = {},
     pagedTimeline: Boolean = false,
+    resumeMain: Boolean = false,
     branchOffset: Int? = null,
     requestToken: String? = null,
 ) {
@@ -283,12 +286,27 @@ fun ChatPage(
     val branches = remember(id, routes) { branchSwitches(id, routes) }
     val relatives = remember(id, routes) { joinCandidates(id, routes) }
     val currentBranch = routes.find { it.id == id }
+    val host = LocalContext.current
+    fun rememberMain(main: Uuid) {
+        host.writeStringPreference("infoset.primaryConversationIdV2.${conversation.assistantId}", main.toString())
+        host.writeStringPreference("infoset.primaryConversationId.${conversation.assistantId}", main.toString())
+    }
+    val liveMain = remember(id, routes) { writableBranch(id, routes) }
+    LaunchedEffect(id, resumeMain, liveMain) {
+        if (resumeMain && liveMain != null && liveMain != id) {
+            rememberMain(liveMain)
+            navController.switchChatBranch(id.toString(), Screen.Chat(id = liveMain.toString(), unifiedTimeline = true))
+        }
+    }
     var mergeOpen by rememberSaveable(id.toString()) { mutableStateOf(false) }
     if (mergeOpen && currentBranch != null) {
         BranchJoinDialog(currentBranch, relatives, onDismiss = { mergeOpen = false }) { main, side, note ->
             repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
             mergeOpen = false
-            if (main != id) navController.switchChatBranch(id.toString(), Screen.Chat(id = main.toString()))
+            if (pagedTimeline) rememberMain(main)
+            if (main != id) navController.switchChatBranch(
+                id.toString(), Screen.Chat(id = main.toString(), unifiedTimeline = pagedTimeline)
+            )
         }
     }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
@@ -339,7 +357,7 @@ fun ChatPage(
         { branchActions = it },
         slidingFrom = slidingFrom,
         joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
-        archivedInto = currentBranch?.join?.mainId,
+        archivedInto = currentBranch?.join?.let { liveMain ?: it.mainId },
     ) { node, next ->
         if (!leaving && arrived) {
             leaving = true

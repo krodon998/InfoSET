@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.runtime
 
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.model.BranchMetadata
+import me.rerere.rikkahub.data.model.BranchJoin
+import me.rerere.rikkahub.data.model.writableBranch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -19,6 +22,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class Release32Test {
+    @Test fun narrationFollowsOwnedMergesAfterRestartButNeverLoopsOrCrossesOwners() {
+        val a = Uuid.random()
+        val b = Uuid.random()
+        val c = Uuid.random()
+        fun row(id: Uuid, dest: Uuid?) = BranchMetadata(id, "", null,
+            dest?.let { BranchJoin(it, id, null, "self", 0L, "") })
+        val links = listOf(row(a, b), row(b, c))
+        assertEquals(c, writableBranch(a, links + row(c, null)))
+        assertEquals(null, writableBranch(a, links))
+        assertEquals(null, writableBranch(a, links + row(c, a)))
+    }
+
     @Test fun effortStaysWithinTaskAndModelLimits() {
         val range = EffortRange(ReasoningLevel.OFF, ReasoningLevel.MEDIUM)
         val levels = listOf(ReasoningLevel.OFF, ReasoningLevel.AUTO, ReasoningLevel.LOW, ReasoningLevel.MAX)

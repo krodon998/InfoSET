@@ -89,6 +89,8 @@ import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.model.ApprovalAddress
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.model.writableBranch
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
@@ -980,11 +982,9 @@ class RouteActivity : ComponentActivity() {
                                     val canonical = softwarePrimaryConversationId(owner)
                                     val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
                                         ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
-                                    val primary = when {
-                                        trusted == canonical -> canonical
-                                        trusted != null && conversations.belongsToAssistant(trusted, owner) -> trusted
-                                        else -> canonical
-                                    }
+                                    val owned = conversations.observeBranchMetadata(owner).first()
+                                    val primary = trusted?.let { writableBranch(it, owned) }
+                                        ?: writableBranch(canonical, owned) ?: canonical
                                     val id = primary.toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
                                         writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
@@ -1075,6 +1075,8 @@ class RouteActivity : ComponentActivity() {
                                         files = key.files.map { it.toUri() },
                                         // Direct request links always address the owner, even if the unified
                                         // timeline hides that window or has loaded a different archive page.
+                                        resumeMain = key.unifiedTimeline && key.requestToken == null &&
+                                            key.nodeId == null && key.messageId == null && key.branchOffset == null,
                                         pagedTimeline = key.requestToken == null && Screen.SoftwareHome in backStack &&
                                             (key.unifiedTimeline ||
                                                 Uuid.parse(key.id) ==
