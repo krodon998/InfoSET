@@ -43,7 +43,7 @@ internal enum class SoftwareMotion(private val disabled: Boolean) : MotionScheme
  * One NavDisplay transition drives both pages. Keep the parent painted behind its child, including
  * during predictive back. A cancelled swipe can seek directly back to its origin.
  */
-internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean): ContentTransform {
+internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean, dockSwitch: Boolean = false): ContentTransform {
     if (still) return EnterTransition.None togetherWith ExitTransition.None
     // Both sheets travel and recede around the same centre. A reverse gesture
     // seeks the same curves backwards, leaving the host's persistent dock alone.
@@ -56,7 +56,7 @@ internal fun pageTravel(back: Boolean, rtl: Boolean, still: Boolean): ContentTra
     val outgoing = slideOutHorizontally(tween(315, easing = move)) { -direction * it * 4 / 5 } +
         scaleOut(tween(290, easing = move), targetScale = .76f) +
         fadeOut(tween(260, easing = move))
-    return (incoming togetherWith outgoing).apply { targetContentZIndex = if (back) -1f else 1f }
+    return (incoming togetherWith outgoing).apply { targetContentZIndex = if (back && !dockSwitch) -1f else 1f }
 }
 
 /**

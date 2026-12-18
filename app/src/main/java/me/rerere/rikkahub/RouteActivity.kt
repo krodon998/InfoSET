@@ -583,8 +583,11 @@ class RouteActivity : ComponentActivity() {
             if (atRoot) returnFromAxis()
             return atRoot
         }
+        val onAxisDestination = backStack.lastOrNull() == axisDestination ||
+            (axisDestination == Screen.SetChatStart && axis == SetAxis.CHAT &&
+                backStack.size == 2 && backStack.lastOrNull() is Screen.Chat)
         LaunchedEffect(axis, backStack.size, backStack.lastOrNull()) {
-            if (backStack.lastOrNull() != axisDestination) axisMotionOrigin = null
+            if (!onAxisDestination) axisMotionOrigin = null
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(
                     when (axis) {
@@ -647,12 +650,13 @@ class RouteActivity : ComponentActivity() {
             val environment = Infoset.env
             val still = environment.lowGpu || environment.reducedMotion || environment.thermalSevere
             val axisSwitchBack = axisMotionOrigin
-                ?.takeIf { it != axis && backStack.lastOrNull() == axisDestination }
+                ?.takeIf { it != axis && onAxisDestination }
                 ?.let { setAxisTravelBack(it, axis) }
             fun softwareTransition(back: Boolean) = pageTravel(
                 axisSwitchBack ?: back,
                 rtl,
                 still || systemReducedMotion(),
+                dockSwitch = axisSwitchBack != null,
             )
             SharedTransitionLayout {
                 CompositionLocalProvider(
@@ -1023,18 +1027,7 @@ class RouteActivity : ComponentActivity() {
                                 MailboxSettingsPage(section = key.section)
                             }
 
-                            entry<Screen.Chat>(
-                                metadata = mapOf(CHAT_SURFACE to true) + NavDisplay.transitionSpec {
-                                    val fromChat = initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true
-                                    if (fromChat && (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    } else if (inSet) {
-                                        softwareTransition(back = false)
-                                    } else {
-                                        fadeIn() togetherWith fadeOut()
-                                    }
-                                }
-                            ) { key ->
+                            entry<Screen.Chat>(metadata = mapOf(CHAT_SURFACE to true)) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
                                 var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
                                 val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in
@@ -1525,7 +1518,13 @@ class RouteActivity : ComponentActivity() {
                                     }
                                 },
                                 transitionSpec = {
-                                    if (inSet) {
+                                    // Resolve motion on the current stack, not in cached chat entry metadata.
+                                    val chatSwap = initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true
+                                    if (axisSwitchBack == null && chatSwap &&
+                                        (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (inSet) {
                                         softwareTransition(back = false)
                                     } else if (backStack.size == 1) {
                                         fadeIn() togetherWith fadeOut()

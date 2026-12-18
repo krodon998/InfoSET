@@ -30,6 +30,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.tools.*
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
@@ -46,6 +48,14 @@ internal fun AtomQueueSettings(
 ) {
     val context = LocalContext.current.applicationContext
     val archive = koinInject<ConversationRepository>()
+    val mainWindow by produceState<kotlin.uuid.Uuid?>(null, actor.id, archive) {
+        value = null
+        archive.observeBranchMetadata(actor.id).collect { rows ->
+            val trusted = context.readStringPreference("infoset.primaryConversationIdV2.${actor.id}")
+                ?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
+            value = narrationMain(actor.id, trusted, rows)
+        }
+    }
     val service = koinInject<AtomMergeService>()
     val scope = rememberCoroutineScope()
     val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
@@ -240,7 +250,7 @@ internal fun AtomQueueSettings(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                        Text((page + number + 1).toString().padStart(2, '0') + "    " + window.title.ifBlank { actor.name.ifBlank { "Aire" } },
+                                        Text((page + number + 1).toString().padStart(2, '0') + "    " + (if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
                                         Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${cursor.position} 条",
                                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
@@ -281,7 +291,7 @@ internal fun AtomQueueSettings(
                                 ))).padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(window.title.ifBlank { actor.name.ifBlank { "Aire" } },
+                                        Text((if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             Modifier.weight(1f).padding(end = 10.dp), maxLines = 1,
                                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                                         Text("待审 ${cursor.pending.size}", color = colors.primary,
