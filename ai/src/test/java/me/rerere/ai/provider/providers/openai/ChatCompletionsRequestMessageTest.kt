@@ -31,6 +31,22 @@ import org.junit.Test
  */
 class ChatCompletionsRequestMessageTest {
 
+    @Test fun deepSeekCompatibleMessagesKeepDynamicEvidenceAfterSharedHistory() {
+        fun render(cue: String) = invokeBuildMessages(listOf(
+            UIMessage.system("identity"), UIMessage.user("first"), UIMessage.assistant("answer"),
+            UIMessage.user(cue).copy(isSynthetic = true),
+            UIMessage.user("state-$cue").copy(isSynthetic = true), UIMessage.user("ask-$cue"),
+        ), true, ReasoningReplayFormat.DEEPSEEK_TOOLS)
+        val first = render("a")
+        val next = render("b")
+        assertEquals(first.take(3), next.take(3))
+        assertEquals(listOf("system", "user", "assistant", "user", "user", "user"),
+            next.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+        assertEquals(listOf("b", "state-b", "ask-b"), next.takeLast(3).map {
+            it.jsonObject.getValue("content").jsonPrimitive.content
+        })
+    }
+
     @Test fun deepSeekToolReplayKeepsAllFragmentsAndFillsOnlyMissingFields() {
         val messages = listOf(UIMessage.assistant("earlier"), UIMessage.user("question"),
             UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
