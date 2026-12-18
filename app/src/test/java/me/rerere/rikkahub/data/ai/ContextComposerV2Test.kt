@@ -478,6 +478,19 @@ class ContextProviderAdapterTest {
         assertEquals(ContextCachePolicy.NO_CACHE, layer.withSlot(runtime).items.single().cachePolicy)
     }
 
+    @Test fun summaryReferencesOnlyExactRepeatedToolResultsAcrossMessages() {
+        val block = "sample ".repeat(80)
+        fun reply(id: String, output: String) = UIMessage.assistant("done").copy(parts = listOf(
+            me.rerere.ai.ui.UIMessagePart.Tool(id, "fixture", "{}",
+                output = listOf(me.rerere.ai.ui.UIMessagePart.Text(output)))
+        ))
+        val text = summaryRequest(listOf(reply("a", block), UIMessage.user("retry"), reply("b", block),
+            reply("c", block + "updated")), "compress").last().toText()
+        assertTrue("identical result to tool #1" in text)
+        assertTrue("updated" in text && "retry" in text)
+        assertEquals(2, text.split(block).size - 1)
+    }
+
     @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
         val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
         val request = summaryRequest(listOf(

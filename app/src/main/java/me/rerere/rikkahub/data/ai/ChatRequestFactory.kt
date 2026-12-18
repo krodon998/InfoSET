@@ -1747,11 +1747,15 @@ internal fun Settings.retryPolicy() =
     if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK else RetryPolicy.NONE
 
 internal fun summaryRequest(messages: List<UIMessage>, instructions: String): List<UIMessage> {
+    // Only the summary transcript shares references across turns. Never reuse a result
+    // outside this request, across tools, or after a change in arguments or output.
+    val firstResults = hashMapOf<Triple<String, String, String>, Int>()
+    var toolNumber = 0
     val transcript = buildString {
         for (source in messages) {
             if (source.developerInstruction || (!source.isContextCheckpoint &&
                     (source.isSynthetic || source.role == MessageRole.SYSTEM))) continue
-            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults()
+            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope()
             val label = if (message.isContextCheckpoint) "previous summary" else message.role.name.lowercase()
             appendLine("[$label]")
             for (part in message.parts) when (part) {
@@ -1760,8 +1764,17 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
                     if (part.isProtectedVaultInvocation()) {
                         appendLine("[private operation omitted]")
                     } else {
-                        appendLine("[tool ${part.toolName}]")
-                        for (output in part.output.filterIsInstance<UIMessagePart.Text>()) appendLine(output.text)
+                        val number = ++toolNumber
+                        appendLine("[tool ${part.toolName} #$number]")
+                        val only = part.output.singleOrNull() as? UIMessagePart.Text
+                        val first = if (only != null && only.metadata == null && only.text.length >= 384) {
+                            firstResults.getOrPut(Triple(part.toolName, part.input, only.text)) { number }
+                        } else number
+                        if (first != number) {
+                            appendLine("[identical result to tool #$first]")
+                        } else {
+                            for (output in part.output) if (output is UIMessagePart.Text) appendLine(output.text)
+                        }
                     }
                 }
                 is UIMessagePart.Reasoning -> Unit
