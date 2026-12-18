@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.components.ai.glassOrigin
 import me.rerere.rikkahub.ui.components.ai.cursorAnchor
+import me.rerere.rikkahub.ui.components.ai.movingCursorEnd
 import me.rerere.rikkahub.ui.components.ai.wantsCursorGlass
 import org.junit.Assert.*
 import org.junit.Test
@@ -17,6 +18,16 @@ class Release32UiTest {
         assertFalse(wantsCursorGlass(4f, 1f, 8f, 110, 500))
         assertFalse(wantsCursorGlass(13f, 16f, 8f, 110, 500))
         assertFalse(wantsCursorGlass(22f, 6f, 8f, 500, 500))
+    }
+
+    @Test fun nativeSelectionLensFollowsEitherEndAndIgnoresSingleCaretTaps() {
+        assertEquals(3, movingCursorEnd(2, 9, 3, 9, false))
+        assertEquals(7, movingCursorEnd(2, 9, 2, 7, false))
+        assertEquals(1, movingCursorEnd(9, 2, 9, 1, true))
+        assertEquals(5, movingCursorEnd(1, 1, 2, 5, false))
+        assertNull(movingCursorEnd(3, 3, 4, 4, false))
+        assertEquals(4, movingCursorEnd(3, 3, 4, 4, true))
+        assertNull(movingCursorEnd(3, 3, 3, 3, true))
     }
 
     @Test fun draggingASelectedRangeKeepsTheFarEndpoint() {

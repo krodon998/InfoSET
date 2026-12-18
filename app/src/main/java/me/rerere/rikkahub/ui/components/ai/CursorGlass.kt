@@ -47,6 +47,18 @@ internal fun cursorAnchor(start: Int, end: Int, down: Int): Int? {
     return if (abs(down - start) < abs(down - end)) end else start
 }
 
+/** Native selection handles live in their own popup. Track which end actually moved. */
+internal fun movingCursorEnd(
+    oldStart: Int, oldEnd: Int, start: Int, end: Int, rapid: Boolean,
+): Int? = when {
+    start == oldStart && end == oldEnd -> null
+    start == end -> if (rapid && oldStart == oldEnd) end else null
+    oldStart == oldEnd -> end
+    start == oldStart -> end
+    end == oldEnd -> start
+    else -> null
+}
+
 internal fun Modifier.cursorSlide(
     state: TextFieldState,
     focused: Boolean,
@@ -119,7 +131,7 @@ internal fun CursorGlass(
     val lineHeight = layout.getLineBottom(line) - layout.getLineTop(line)
     val density = LocalDensity.current
     val inset = with(density) { 6.dp.roundToPx() }
-    val gap = with(density) { 10.dp.roundToPx() }
+    val gap = with(density) { 4.dp.roundToPx() }
     val position = remember(caret, scroll, inset, gap) {
         object : PopupPositionProvider {
             override fun calculatePosition(
@@ -157,14 +169,14 @@ internal fun CursorGlass(
             Color(0xffffdbab).copy(.46f), Color.White.copy(.8f),
         ))
         Canvas(
-            Modifier.testTag("chat.cursor.lens").size(112.dp, 82.dp)
+            Modifier.testTag("chat.cursor.lens").size(118.dp, 86.dp)
                 .graphicsLayer {
                     scaleX = lift.value
                     scaleY = lift.value
                 }
-                .shadow(9.dp, shape).clip(shape)
+                .shadow(7.dp, shape).clip(shape)
                 .chatSurfaceGlass(backdrop, colors.surface, shape, GlassSurface.Lens, lensPressed = !still)
-                .background(colors.surface.copy(if (night) .74f else .66f))
+                .background(colors.surface.copy(if (night) .51f else .40f))
                 .border(1.dp, rim, shape)
         ) {
             val w = size.width
@@ -172,7 +184,7 @@ internal fun CursorGlass(
             drawRect(Brush.verticalGradient(listOf(
                 Color.White.copy(.23f), Color.Transparent, colors.onSurface.copy(.055f), Color.White.copy(.18f),
             )))
-            val zoom = minOf(1.53f, h * .57f / lineHeight.coerceAtLeast(1f))
+            val zoom = minOf(1.65f, h * .57f / lineHeight.coerceAtLeast(1f))
             val cx = center.x
             val cy = center.y
             val halfLine = lineHeight * zoom / 2f
@@ -188,13 +200,13 @@ internal fun CursorGlass(
                     }
                 }
             }
-            val edge = w * .16f
+            val edge = w * .18f
             clipRect(left = edge, right = w - edge) { drawLayer(layer) }
-            for (i in 0 until 8) {
-                val inner = edge * i / 8f
-                val outer = edge * (i + 1) / 8f
-                val t = 1f - (i + .5f) / 8f
-                val shift = edge * .21f * t * t
+            for (i in 0 until 16) {
+                val inner = edge * i / 16f
+                val outer = edge * (i + 1) / 16f
+                val t = 1f - (i + .5f) / 16f
+                val shift = edge * .32f * t * t
                 for (left in listOf(true, false)) {
                     clipRect(left = if (left) inner else w - outer, right = if (left) outer else w - inner) {
                         translate(if (left) -shift else shift) {
@@ -218,7 +230,11 @@ internal fun CursorGlass(
                     cubicTo(.69f * w, y * h, .75f * w, y * h, .80f * w, (y + d) * h)
                     close()
                 }
-                drawPath(glint, Color.White.copy(if (night) .35f else .76f))
+                drawPath(glint, Brush.verticalGradient(
+                    listOf(Color.White.copy(if (night) .52f else .87f), Color.White.copy(.23f)),
+                    startY = minOf(y, y + d) * h,
+                    endY = maxOf(y, y + d) * h,
+                ))
             }
         }
     }
