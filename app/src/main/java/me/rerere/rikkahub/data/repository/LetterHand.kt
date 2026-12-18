@@ -28,30 +28,93 @@ internal class LetterHand(
     suspend fun archived(actor: String, batch: String, id: String) =
         audit.letterOperation(actor, marker(actor, batch, id))?.action == "letter_undo"
 
-    private suspend fun find(actor: String, id: String): Pair<ActorAuditEventEntity, MailboxLetterEntity>? {
-        val batch = audit.letterOperation(actor, index(actor, id))?.sourceRef
-        val candidates = if (batch == null) audit.recentLetterImports(actor)
-            else listOfNotNull(audit.historicalReceipt(batch, actor))
-        // Old installations have encrypted batches without the per-letter index.
-        for (row in candidates) {
-            if (row.action != "historical_import" || audit.historicalReceipt("undo/" + row.id, actor) != null) continue
-            val snap = runCatching { snapshots.read(UUID.fromString(row.id)) }.getOrNull() ?: continue
-            if (snap.actor != actor || snap.life == null) continue
-            val letter = snap.letters.singleOrNull { it.id == id && it.source == "historical_letter" } ?: continue
-            return row to letter
+    private fun fromBatch(actor: String, id: String, batch: String): MailboxLetterEntity? {
+        val snap = snapshots.read(UUID.fromString(batch))
+        if (snap.actor != actor || snap.life == null) return null
+        return snap.letters.singleOrNull { it.id == id && it.source == "historical_letter" }
+    }
+
+    // Read at most eight legacy snapshots per call. A status query never advances the cursor.
+    private suspend fun lookup(
+        actor: String, binding: String, repo: String, id: String, action: String, operationId: String?,
+    ): JsonObject? {
+        val job = "letter-lookup/" + handDigest(actor, binding, repo, id)
+        val previous = audit.letterOperation(actor, job)
+        val initial = LetterLookup.decode(previous?.detail)
+        val control = action in setOf("letter_resume", "letter_status", "letter_cancel")
+        if (control && (previous == null || operationId != job)) {
+            return handIssue("NOT_AVAILABLE", "请使用本次预览返回的 operationId 和原绑定。")
         }
-        return null
+        suspend fun save(next: LetterLookup): JsonObject {
+            if (next != initial) audit.upsertAuditEvent(ActorAuditEventEntity(
+                id = job, actorId = actor, action = "letter_lookup", executionSource = "CHAT_TOOL",
+                sourceRef = handDigest(binding, repo), targetRef = id, detail = next.encode(),
+                result = "SUCCEEDED", occurredAt = System.currentTimeMillis()
+            ))
+            return buildJsonObject {
+                put("operationId", job)
+                put("stage", "finding_import_receipt")
+                put("status", next.phase)
+                put("checkedBatches", next.checked)
+                put("needsForeground", false)
+                put("next", when (next.phase) {
+                    "searching" -> "用同一 bindingId 和 operationId 执行 letter_resume、letter_status 或 letter_cancel。"
+                    "cancelled" -> "已取消查找，信件未改变。可重新预览。"
+                    "ready" -> "使用原 objectId 执行 letter_preview。"
+                    else -> "未找到可核验的本助手回执，请核对迁入记录。"
+                })
+            }
+        }
+        if (action == "letter_status") return save(initial)
+        if (action == "letter_cancel") return save(
+            if (initial.phase == "searching") initial.copy(phase = "cancelled") else initial
+        )
+        if (action == "letter_resume" && initial.phase != "searching") return save(initial)
+        if (audit.letterOperation(actor, index(actor, id)) != null) return null
+        if (action != "letter_preview" && action != "letter_resume") {
+            return handIssue("NEEDS_PREVIEW", "先按 objectId 预览并核验当前助手的迁入回执。")
+        }
+        if (action == "letter_preview" && previous != null && initial.phase == "searching") return save(initial)
+        val cursor = if (action == "letter_resume") initial else LetterLookup()
+        val rows = audit.recentLetterImports(actor, cursor.before, cursor.after)
+        for ((offset, row) in rows.take(LetterLookup.PAGE).withIndex()) {
+            val rowLetter = try {
+                fromBatch(actor, id, row.id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                return handIssue("NOT_AVAILABLE", "迁入回执暂时无法读取，请恢复本机加密快照后重试。")
+            } ?: continue
+            val key = GitLetterKey.parse(rowLetter.sourceRef)
+            if (key == null || key.binding != binding || key.repo != repo) return handIssue("NOT_AVAILABLE", "请核对原迁入绑定。")
+            link(actor, row.id, id)
+            if (previous != null) save(cursor.copy(phase = "ready", checked = cursor.checked + offset + 1))
+            return null
+        }
+        if (rows.size <= LetterLookup.PAGE) {
+            if (previous == null) return handIssue("NOT_AVAILABLE", "请核对当前助手和原迁入记录。")
+            return save(cursor.copy(checked = cursor.checked + rows.size, phase = "not_found"))
+        }
+        val tail = rows[LetterLookup.PAGE - 1]
+        return save(LetterLookup(tail.occurredAt, tail.id, cursor.checked + LetterLookup.PAGE))
     }
 
     suspend fun operate(
         actor: String, binding: String, repo: String, id: String, action: String,
         expectedRevision: String? = null, requestId: String? = null,
         allowedTree: Map<String, String>? = null,
+        operationId: String? = null,
     ): JsonObject = db.withTransaction {
         val conflict = handIssue("CONFLICT", "重新预览，核对来源、拆信状态、时间顺序与引用。保留两件。")
         val unavailable = handIssue("NOT_AVAILABLE", "请确认当前助手有该绑定及原始迁入回执。旧批次可在迁入记录核对。")
-        if (!id.startsWith("historical-letter-")) return@withTransaction unavailable
-        val (batch, letter) = find(actor, id) ?: return@withTransaction unavailable
+        if (!id.startsWith("historical-letter-") || id.length > 96) return@withTransaction unavailable
+        lookup(actor, binding, repo, id, action, operationId)?.let { return@withTransaction it }
+        val batchId = audit.letterOperation(actor, index(actor, id))?.sourceRef ?: return@withTransaction unavailable
+        val batch = audit.historicalReceipt(batchId, actor) ?: return@withTransaction unavailable
+        if (batch.action != "historical_import" || audit.historicalReceipt("undo/$batchId", actor) != null) {
+            return@withTransaction unavailable
+        }
+        val letter = fromBatch(actor, id, batchId) ?: return@withTransaction unavailable
         val key = GitLetterKey.parse(letter.sourceRef) ?: return@withTransaction unavailable
         if (key.binding != binding || key.repo != repo ||
             (allowedTree != null && allowedTree[key.path] != key.blob)) return@withTransaction unavailable
@@ -96,7 +159,7 @@ internal class LetterHand(
                 put("after", version)
             }
         }
-        if (action == "letter_preview") return@withTransaction response("preview", hidden, current)
+        if (action == "letter_preview" || action == "letter_resume") return@withTransaction response("preview", hidden, current)
         if (requestId.isNullOrBlank() || requestId.length > 128 || expectedRevision.isNullOrBlank()) {
             return@withTransaction handIssue("NEEDS_PREVIEW", "传入 requestId 和预览中的 currentRevision 作为 expectedRevision。")
         }

@@ -14,11 +14,12 @@ interface DaddyHomeDAO {
     @Query("""SELECT a.* FROM actor_audit_event a
         WHERE a.actor_id = :actor AND a.action = 'historical_import' AND a.result = 'SUCCEEDED'
         AND NOT EXISTS(SELECT 1 FROM actor_audit_event u WHERE u.id = 'undo/' || a.id)
-        ORDER BY a.occurred_at DESC, a.id LIMIT 32""")
-    suspend fun recentLetterImports(actor: String): List<ActorAuditEventEntity>
+        AND (a.occurred_at < :before OR (a.occurred_at = :before AND a.id > :afterId))
+        ORDER BY a.occurred_at DESC, a.id LIMIT 9""")
+    suspend fun recentLetterImports(actor: String, before: Long, afterId: String): List<ActorAuditEventEntity>
 
     @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND id = :id
-        AND result = 'SUCCEEDED' AND action IN ('letter_index','letter_undo','letter_restore')""")
+        AND result = 'SUCCEEDED' AND action IN ('letter_index','letter_undo','letter_restore','letter_lookup')""")
     suspend fun letterOperation(actor: String, id: String): ActorAuditEventEntity?
 
     @Query(

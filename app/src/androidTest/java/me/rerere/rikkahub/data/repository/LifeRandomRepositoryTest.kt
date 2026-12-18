@@ -209,7 +209,25 @@ class LifeRandomRepositoryTest {
             history.letterHand.operate(by, "aire-memory", "krodon998/Aire-memory", target.id, action, version, request)
         fun kotlinx.serialization.json.JsonObject.value(key: String) = getValue(key).jsonPrimitive.content
         assertEquals("NOT_AVAILABLE", call("letter_preview", by = "other").value("status"))
-        val preview = call("letter_preview")
+        // Simulate an installation from before per-letter indexing and a tied cursor boundary.
+        val audit = db.daddyHomeDao()
+        val oldIndex = requireNotNull(audit.letterOperation(actor, "letter-index/" + handDigest(actor, target.id)))
+        audit.upsertAuditEvent(oldIndex.copy(action = "legacy_fixture"))
+        repeat(9) {
+            val newer = history.apply(actor, emptyList(), emptyList(),
+                life = NativeReceipt("empty-$it", 0, emptyList(), emptyMap(), emptyMap()))
+            val event = requireNotNull(audit.historicalReceipt(newer.operationId, actor))
+            audit.upsertAuditEvent(event.copy(occurredAt = Long.MAX_VALUE - 1))
+        }
+        val job = call("letter_preview").value("operationId")
+        suspend fun resume(action: String) = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$actor"))
+            .letterHand.operate(actor, "aire-memory", "krodon998/Aire-memory", target.id, action, operationId = job)
+        assertEquals("8", resume("letter_status").value("checkedBatches"))
+        assertEquals("cancelled", resume("letter_cancel").value("status"))
+        assertEquals("cancelled", resume("letter_resume").value("status"))
+        assertEquals("searching", call("letter_preview").value("status"))
+        val preview = resume("letter_resume")
+        assertEquals("ready", resume("letter_status").value("status"))
         assertEquals("preview", preview.value("status"))
         assertFalse(preview.toString().contains("Synthetic only"))
         val token = preview.getValue("object").jsonObject.value("currentRevision")
@@ -225,6 +243,8 @@ class LifeRandomRepositoryTest {
         assertEquals("changed", call("letter_restore", changed.value("after"), "restore").value("status"))
         assertTrue(mail.matchesRawLetter(target.id, sampleBody.toByteArray()))
         assertEquals("0", history.verifyLife(actor, batch.operationId).value("individuallyArchived"))
+        assertTrue(mail.markOpened(target.id, Long.MAX_VALUE, "user:self") == 1)
+        assertEquals("CONFLICT", call("letter_preview").value("status"))
     }
 
     @Test
