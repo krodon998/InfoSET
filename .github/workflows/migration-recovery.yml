@@ -15,7 +15,7 @@ jobs:
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
        github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-       github.event.before != 'aa9078345baba963441b5b38d46cdd1026741434')
+       github.event.before != 'c2fca606a6b0121d62f6dd051768ce1860f2783c')
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
@@ -90,17 +90,17 @@ jobs:
 
 
   sign:
-    name: Build signed ARM64 preview 1205
+    name: Build signed ARM64 preview 1206
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'db57479f820da39940dc9729647b73b9bf395716'
+      github.event.before == 'c2fca606a6b0121d62f6dd051768ce1860f2783c'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1205-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1206-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -109,7 +109,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            db57479f820da39940dc9729647b73b9bf395716) ;;
+            c2fca606a6b0121d62f6dd051768ce1860f2783c) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -189,8 +189,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1204-rc.1
-          baseline_sha=7d5d6d890416cb70ed436f607f059c07962965c0704c9cd9cb3a393aa0151430
+          old=v0.1.0-preview.1205-rc.1
+          baseline_sha=9003f6df24346adcab44d9fd18b89142d41587882b09a8c6b16e7f07c3d76292
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -211,10 +211,9 @@ jobs:
           signing_certificate_sha256=$signing
           certificate_baseline=$old
           baseline_arm64_sha256=$baseline_sha
-          previous_check_run=50066577160
-          previous_check_result=emulator_window_timeout
-          window_test_change=e79ee343ae15fb5a625516b21d0cc5df2acd1a62
-          regression_tests=not_run
+          previous_check_run=50245935313
+          previous_check_result=unit_and_debug_passed_emulator_pending_at_dispatch
+          regression_tests=not_rerun_for_signing
           emulator_upgrade=not_run
           EOF
       - uses: actions/upload-artifact@v4
