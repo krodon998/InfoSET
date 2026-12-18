@@ -1,0 +1,80 @@
+package me.rerere.rikkahub.data.repository
+
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LifeZipTest {
+    @get:Rule val cache = TemporaryFolder()
+
+    private fun zip(vararg paths: String, payload: ByteArray = "# 合成\n原文".toByteArray()) =
+        ByteArrayOutputStream().also { stream ->
+            ZipOutputStream(stream).use { zip ->
+                paths.forEach {
+                    zip.putNextEntry(ZipEntry(it))
+                    zip.write(payload)
+                    zip.closeEntry()
+                }
+            }
+        }.toByteArray()
+
+    private fun read(bytes: ByteArray, expected: String? = null, vararg paths: String) =
+        readLifeZip(cache.root, bytes.inputStream(), expected, paths.toSet()) { index, data -> index to data }
+
+    @Test fun githubRootAndExactSelection() {
+        val bytes = zip("Fixture-main/卷/第十二章.md", "Fixture-main/纸条/a.txt",
+            "Fixture-main/头像.jpg", "Fixture-main/.github/meta.json")
+        val (index, empty) = read(bytes)
+        assertTrue(empty.isEmpty())
+        assertEquals(2, index.skipped)
+        assertEquals("zip:Fixture", index.binding)
+        assertEquals(64, index.revision.length)
+        val path = "卷/第十二章.md"
+        val result = read(bytes, index.revision, path)
+        assertEquals(index, result.first)
+        assertEquals(setOf(path), result.second.keys)
+        assertEquals("# 合成\n原文", result.second.getValue(path).decodeToString())
+        assertTrue(cache.root.list()!!.isEmpty())
+    }
+
+    @Test fun ordinaryFolderStaysAndReplacedSourceIsRejected() {
+        val a = zip("作品/a.md")
+        val index = read(a).first
+        assertEquals("作品/a.md", index.sizes.keys.single())
+        assertThrows(LifeZipIssue::class.java) { read(zip("作品/b.md"), index.revision) }
+        assertThrows(LifeZipIssue::class.java) { read(a, index.revision, "a.md") }
+    }
+
+    @Test fun maliciousNamesAndAmbiguousDuplicatesFailEvenWhenUnselected() {
+        for (path in listOf("../a.md", "/file", "a//b", "a\\b.txt", "C:/a.md", "A.md", "x/\u202efile")) {
+            assertThrows(LifeZipIssue::class.java) { read(zip("a.md", path)) }
+        }
+        assertTrue(cache.root.list()!!.isEmpty())
+    }
+
+    @Test fun truncatedArchiveLargePayloadAndTooManyMembersFail() {
+        val bytes = zip("x.txt")
+        assertThrows(Exception::class.java) { read(bytes.copyOf(bytes.size - 22)) }
+        assertThrows(LifeZipIssue::class.java) {
+            read(zip("x.txt", payload = ByteArray(16 * 1024 * 1024 + 1)), null, "x.txt")
+        }
+        val paths = Array(65) { "$it.txt" }
+        assertThrows(LifeZipIssue::class.java) { read(zip(*paths), null, *paths) }
+        assertTrue(cache.root.list()!!.isEmpty())
+    }
+
+    @Test fun centralDirectoryCrcIsCheckedBeforeReturningAnyPayload() {
+        val bytes = zip("x.txt")
+        val central = (0..bytes.size - 4).first {
+            bytes[it] == 80.toByte() && bytes[it + 1] == 75.toByte() &&
+                bytes[it + 2] == 1.toByte() && bytes[it + 3] == 2.toByte()
+        }
+        bytes[central + 16] = (bytes[central + 16].toInt() xor 1).toByte()
+        assertThrows(Exception::class.java) { read(bytes, null, "x.txt") }
+        assertTrue(cache.root.list()!!.isEmpty())
+    }
+}
