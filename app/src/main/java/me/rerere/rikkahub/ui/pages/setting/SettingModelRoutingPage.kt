@@ -73,6 +73,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.datastore.withOperationModelPool
 import me.rerere.rikkahub.data.datastore.saveTaskOrder
@@ -118,7 +119,9 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
             for (op in operations) item(op.name) {
                 val pool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == op }
                 val resolved = settings.resolveModelCandidates(op)
-                val first = resolved.firstOrNull()
+                val priority = settings.effectiveModelPool(op)?.priority.orEmpty()
+                val first = priority.firstNotNullOfOrNull { ref -> resolved.find { it.ref == ref } }
+                    ?: resolved.firstOrNull()
                 val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
                 val colors = MaterialTheme.colorScheme
                 val (tint, ink) = when (title) {
@@ -220,7 +223,7 @@ internal fun ModelPoolSheet(
     onSave: (List<ModelCandidateRef>) -> Unit,
 ) {
     val availability = koinInject<ProviderAvailabilityRepository>()
-    val explicit = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }
+    val explicit = settings.effectiveModelPool(operation)
     val inherited = settings.resolveModelCandidates(operation).map { it.ref }
     val initialOrder = explicit?.let { pool ->
         (pool.priority.filter { it in pool.allowedCandidates } +

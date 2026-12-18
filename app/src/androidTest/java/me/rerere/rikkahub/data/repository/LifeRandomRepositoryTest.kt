@@ -37,9 +37,9 @@ class LifeRandomRepositoryTest {
         val history = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$owner"))
         val reading = ReadingRepository(context, db)
         val body = "# 小纸条\n\n synthetic ".toByteArray()
-        fun plan(path: String) = planLifeZip(
-            LifeZipIndex(sourceSha256(path.toByteArray()), "fixture", mapOf(path to body.size.toLong()), 0),
-            mapOf(path to body), actor, emptyMap(),
+        suspend fun plan(path: String, bytes: ByteArray = body) = planLifeZip(
+            LifeZipIndex(sourceSha256(path.toByteArray()), "fixture", mapOf(path to bytes.size.toLong()), 0),
+            mapOf(path to bytes), actor, emptyMap(), db.sourceMigrationDao().allObjects(),
         )
         suspend fun write(path: String): String {
             val p = plan(path)
@@ -50,6 +50,9 @@ class LifeRandomRepositoryTest {
         val first = write("抽奖/小纸条.md")
         val copy = write("抽奖/小纸条.md")
         assertEquals("0", history.verifyLife(owner, copy).getValue("inserted").jsonPrimitive.content)
+        val edited = plan("抽奖/小纸条.md", body + "合并新段落".toByteArray())
+        assertTrue(edited.files.single().file.bindingId.startsWith("zip:fixture:copy:"))
+        assertTrue(edited.destinations.single().warning.orEmpty().contains("另存"))
         val moved = write("新目录/改名.txt")
         val id = db.lifeRandomDao().allMembers().single().sourceObjectId
         assertEquals("新目录/改名.txt", db.sourceMigrationDao().getObject(id)?.currentPath)

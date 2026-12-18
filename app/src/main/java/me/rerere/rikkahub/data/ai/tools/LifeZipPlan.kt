@@ -34,14 +34,15 @@ internal fun planLifeZip(
     require(data.isNotEmpty() && index.sizes.keys.containsAll(data.keys))
     val warnings = mutableMapOf<String, String>()
     val byHash = previous.groupBy { it.contentSha256 }
-    val byPath = previous.associateBy { it.currentPath }
+    val byPath = previous.groupBy { it.currentPath }
     val files = data.toSortedMap().map { (path, bytes) ->
         val hash = sourceSha256(bytes)
-        val prior = byPath[path]
-        val exact = byHash[hash]?.singleOrNull()?.takeIf {
-            it.currentPath == path || it.currentPath !in index.sizes
-        }
-        val changed = prior != null && prior.contentSha256 != hash
+        val atPath = byPath[path].orEmpty()
+        val exact = atPath.singleOrNull { it.contentSha256 == hash }
+            ?: byHash[hash]?.singleOrNull()?.takeIf { old ->
+                old.currentPath !in index.sizes && atPath.none { it.sourceBindingId == old.sourceBindingId }
+            }
+        val changed = atPath.isNotEmpty() && exact == null
         val matches = overlap?.matches(path).orEmpty()
         val warning = when {
             changed -> "同路径内容已变，保留旧版并另存"
@@ -53,7 +54,7 @@ internal fun planLifeZip(
         }
         if (warning != null) warnings[path] = listOf(warning, matches.take(3).joinToString("、"))
             .filter { it.isNotEmpty() }.joinToString(" · ")
-        val binding = if (changed) "${index.binding}:copy:$hash" else index.binding
+        val binding = exact?.sourceBindingId ?: if (changed) "${index.binding}:copy:$hash" else index.binding
         val source = SourceInspection(binding, "local/${index.binding}", index.revision, path,
             hash, hash, bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(bytes), bytes)
         try {

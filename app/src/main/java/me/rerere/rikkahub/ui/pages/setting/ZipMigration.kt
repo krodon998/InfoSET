@@ -115,7 +115,10 @@ internal class ZipMigration(
             val data = readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source)),
                 snapshot.revision, paths) { _, content -> content }
             val dao = db.sourceMigrationDao()
-            val previous = dao.objectsForBinding(snapshot.binding).filter { it.documentVersion > 0 }
+            val previous = dao.allObjects().filter {
+                it.documentVersion > 0 && it.sourceRepo == "local/${snapshot.binding}" &&
+                    (it.sourceBindingId == snapshot.binding || it.sourceBindingId.startsWith("${snapshot.binding}:copy:"))
+            }
             val overlap = ZipOverlap(data)
             var compared = 0L
             for (old in previous) {
@@ -203,6 +206,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
             it.contains(search.trim(), true) && (!selectedOnly || it in selected)
         }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else if (preview[it]?.warning != null) 1 else 2 }
     }
+    val likely = remember(paths) { paths.filter(::suggestedZipPath) }
     Dialog(onDismissRequest = { if (!zip.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.91f), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -235,8 +239,11 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                             label = { Text("搜索目录或文件名") })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             TextButton(enabled = !zip.busy, onClick = {
-                                zip.select(selected + paths.filter(::suggestedZipPath))
-                            }) { Text("智能选取") }
+                                if (likely.isEmpty()) {
+                                    // A renamed folder can lose every path cue. Offer its contents for local preflight.
+                                    zip.select(selected + paths)
+                                } else zip.select(selected + likely)
+                            }) { Text(if (likely.isNotEmpty()) "智能选取" else "按目录选") }
                             TextButton(enabled = !zip.busy, onClick = {
                                 val all = paths.toSet()
                                 zip.select(if (selected.containsAll(all)) selected - all else selected + all)
