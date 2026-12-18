@@ -74,15 +74,21 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
     val explicit = listOf(kind, field("kind"), field("type", "类型", "对象类型"))
         .firstOrNull { !it.isNullOrBlank() && it.lowercase() !in setOf("document", "text", "markdown") }
     val declared = suggestLifeTarget(explicit, "")
-    val hint = suggestLifeTarget(null, path)
+    // Specific headings and leaf names outrank a broad container such as 抽奖/.
+    // Never use ordinary body prose as a routing instruction.
+    val hint = sequenceOf(stem, title.orEmpty(), path)
+        .map { suggestLifeTarget(null, it) }
+        .firstOrNull { it != LifeMigrationTargets.DOCUMENT } ?: LifeMigrationTargets.DOCUMENT
+    val datedGift = (stem == "礼物" || "月份信" in stem || title?.contains("月份信") == true) &&
+        (open != null || path.split('/').any { it.matches(Regex("20[0-9]{2}")) })
     val target = when {
         stem.equals("readme", true) || stem.equals("manifest", true) -> UNCLASSIFIED
         explicit in setOf("delayed_box", "一年延时盒") -> DELAYED
         declared != LifeMigrationTargets.DOCUMENT -> declared
         explicit != null -> UNCLASSIFIED
         series != null || number != null || lines.any { chapter.containsMatchIn(it.trimStart('#', ' ')) } -> LifeMigrationTargets.READING
+        datedGift || "延时盒" in path || header.any { "延时盒" in it } -> DELAYED
         hint == LifeMigrationTargets.READING -> hint
-        "延时盒" in path || header.any { "延时盒" in it } -> DELAYED
         open != null && (author != null || written != null) -> LifeMigrationTargets.MAILBOX
         hint != LifeMigrationTargets.DOCUMENT -> hint
         else -> UNCLASSIFIED

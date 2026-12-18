@@ -137,7 +137,8 @@ object DelayedBoxArchiveParser {
         sourceModifiedAt: Long,
         importedAt: Long,
     ): MailboxLetterEntity {
-        val kind = if (relativePath.substringAfterLast('/').contains("月份信")) {
+        val kind = if (relativePath.substringAfterLast('/').contains("月份信") ||
+            heading.find(content)?.groupValues?.get(1)?.contains("月份信") == true) {
             DailyGiftKind.MONTH_LETTER
         } else {
             DailyGiftKind.DATE_ENTRY

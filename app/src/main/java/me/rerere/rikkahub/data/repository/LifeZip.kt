@@ -73,7 +73,7 @@ internal fun <T> readLifeZip(
             val prefix = if (root.isEmpty()) "" else "$root/"
             val sizes = files.mapKeys { it.key.removePrefix(prefix) }.toSortedMap()
             val index = LifeZipIndex(revision, root.substringBeforeLast('-'), sizes, count - sizes.size)
-            ensureZip(selected.size <= 64 && sizes.keys.containsAll(selected), "请重新选择，单批最多 64 项")
+            ensureZip(selected.size <= 512 && sizes.keys.containsAll(selected), "请重新选择，单批最多 512 项")
             var total = 0L
             val content = selected.sorted().associateWith { path ->
                 val e = checkNotNull(zip.getEntry(prefix + path))

@@ -15,13 +15,13 @@ import me.rerere.rikkahub.data.gifts.HistoricalLetters
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.*
 
-private class NativeFile(
+internal class NativeFile(
     val file: SourceInspection,
     val description: LifeDescription,
     val history: HistoricalJsonBatch? = null,
 )
 
-private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile {
+internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: String? = null): NativeFile {
     val raw = file.bytes.decodeToString(throwOnInvalidSequence = true)
     val pending = NativeFile(file, LifeDescription(UNCLASSIFIED))
     if (raw.isBlank()) return pending
@@ -29,9 +29,13 @@ private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile
         val json = runCatching { parseHistoricalJson(raw, assistant) }.getOrNull() ?: return pending
         return NativeFile(file, LifeDescription(HISTORY_JSON), json)
     }
-    val desc = classifyLife(file.path, raw, file.frontmatter?.kind)
-    if (desc.invalidUnlock) return pending
-    val batch = "github/${file.bindingId}"
+    val detected = classifyLife(file.path, raw, file.frontmatter?.kind)
+    if (detected.invalidUnlock) return pending
+    // A sealed source cannot be exposed early by rerouting it to an ordinary document.
+    if (target != null && target !in setOf(DELAYED, LifeMigrationTargets.MAILBOX) &&
+        (detected.unlock != null || detected.target in setOf(DELAYED, LifeMigrationTargets.MAILBOX))) return pending
+    val desc = if (target == null) detected else detected.copy(target = target)
+    val batch = if (file.bindingId.startsWith("zip:")) file.bindingId else "github/${file.bindingId}"
     // Prefer the author's explicit identity. Plain letters have an independent
     // immutable identity from their collection, author, title and original timestamps.
     val external = file.frontmatter?.infosetId ?: when (desc.target) {
@@ -77,6 +81,7 @@ private fun nativeFile(file: SourceInspection, assistant: Assistant): NativeFile
         }
         LifeMigrationTargets.READING, LifeMigrationTargets.NOTE,
         LifeMigrationTargets.LOTTERY, LifeMigrationTargets.REWARD -> null
+        LifeMigrationTargets.ADULT -> if (file.bindingId.startsWith("zip:")) null else return pending
         else -> return pending
     }
     return NativeFile(file, desc, data)
@@ -193,19 +198,7 @@ internal fun boundLifeTool(
             check(binding in github.readableArchiveBindings() && github.resolveRevision(binding.id, branch) == ref)
             home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, repo)
             home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            val batches = files.mapNotNull { it.history }
-            val posts = batches.flatMap { it.posts }
-            val letters = batches.flatMap { it.letters }
-            require(posts.distinctBy { it.id }.size == posts.size && letters.distinctBy { it.id }.size == letters.size)
-            val receipt = db.withTransaction {
-                val writer = NativeLifeWriter(db, reading, tree)
-                for (item in files.filter { it.history == null }.sortedBy { it.description.order ?: Int.MAX_VALUE }) {
-                    writer.add(item.file, item.description)
-                }
-                val result = history.apply(actor, posts, letters, batches.flatMap { it.objects.toList() }.toMap(),
-                    batches.flatMap { it.comments }, life = writer.receipt(hash, files.size))
-                history.verifyLife(actor, result.operationId)
-            }
+            val receipt = applyLifeFiles(actor, files, tree, hash, db, reading, history)
             output(receipt.withSchedule(scheduler))
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -218,7 +211,27 @@ internal fun boundLifeTool(
     } },
 )
 
-private suspend fun JsonObject.withSchedule(scheduler: RecoverySchedulerRepository): JsonObject = try {
+internal suspend fun applyLifeFiles(
+    actor: String, files: List<NativeFile>, tree: Map<String, String>, hash: String,
+    db: AppDatabase, reading: ReadingRepository, history: HistoricalImportService,
+): JsonObject {
+    require(files.isNotEmpty() && files.none { it.description.target == UNCLASSIFIED })
+    val batches = files.mapNotNull { it.history }
+    val posts = batches.flatMap { it.posts }
+    val letters = batches.flatMap { it.letters }
+    require(posts.distinctBy { it.id }.size == posts.size && letters.distinctBy { it.id }.size == letters.size)
+    return db.withTransaction {
+        val writer = NativeLifeWriter(db, reading, tree)
+        for (item in files.filter { it.history == null }.sortedBy { it.description.order ?: Int.MAX_VALUE }) {
+            writer.add(item.file, item.description)
+        }
+        val result = history.apply(actor, posts, letters, batches.flatMap { it.objects.toList() }.toMap(),
+            batches.flatMap { it.comments }, life = writer.receipt(hash, files.size))
+        history.verifyLife(actor, result.operationId)
+    }
+}
+
+internal suspend fun JsonObject.withSchedule(scheduler: RecoverySchedulerRepository): JsonObject = try {
     scheduler.reconcile(RecoveryReconcileReason.APP_START)
     this
 } catch (cancelled: CancellationException) {

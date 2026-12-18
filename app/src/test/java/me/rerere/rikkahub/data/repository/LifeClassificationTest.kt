@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LifeClassificationTest {
+    @Test fun leafAndMetadataSurviveFolderChangesAndBodyCannotRoute() {
+        assertEquals("note", classifyLife("抽奖/小纸条.md", "# 标题", null).target)
+        assertEquals("adult_random", classifyLife("抽奖/欲望碎片/01.md", "# 标题", null).target)
+        assertEquals("reward", classifyLife("其他/1.md", "# 小奖励", null).target)
+        assertEquals("reading", classifyLife("抽奖/a.md", "kind: novel", null).target)
+        assertEquals(DELAYED, classifyLife("x/2027/02/02-15/礼物.md", "# 合成", null).target)
+        assertEquals(DELAYED, classifyLife("x/2027/02/00-月份信｜02-01开启.md", "# 合成", null).target)
+        assertEquals(UNCLASSIFIED, classifyLife("x/a.md", "合成正文提到了纸条、抽奖和礼物", null).target)
+    }
+
     @Test fun metadataOverridesDirectoryAndNovelDoesNotBecomeAMoment() {
         val chapter = classifyLife("卷名/第十二章.md", "# 第十二章", null)
         assertEquals("reading", chapter.target)

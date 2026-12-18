@@ -41,6 +41,12 @@ class LifeZipTest {
         assertTrue(cache.root.list()!!.isEmpty())
     }
 
+    @Test fun manyIdenticalLeafNamesAreIndependentAndWholeSelectionFits() {
+        val paths = Array(431) { "2027/分组$it/礼物.md" }
+        val bytes = zip(*paths)
+        assertEquals(431, read(bytes, null, *paths).second.size)
+    }
+
     @Test fun ordinaryFolderStaysAndReplacedSourceIsRejected() {
         val a = zip("作品/a.md")
         val index = read(a).first
@@ -62,7 +68,7 @@ class LifeZipTest {
         assertThrows(LifeZipIssue::class.java) {
             read(zip("x.txt", payload = ByteArray(16 * 1024 * 1024 + 1)), null, "x.txt")
         }
-        val paths = Array(65) { "$it.txt" }
+        val paths = Array(513) { "$it.txt" }
         assertThrows(LifeZipIssue::class.java) { read(zip(*paths), null, *paths) }
         assertTrue(cache.root.list()!!.isEmpty())
     }
