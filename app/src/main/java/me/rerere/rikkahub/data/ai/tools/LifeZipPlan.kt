@@ -3,12 +3,13 @@ package me.rerere.rikkahub.data.ai.tools
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.*
 
-internal data class ZipDestination(val path: String, val target: String, val detail: String)
+internal data class ZipDestination(val path: String, val target: String, val detail: String, val warning: String? = null)
 
 internal class LifeZipPlan(
     val files: List<NativeFile>,
     val tree: Map<String, String>,
     val fingerprint: String,
+    warnings: Map<String, String>,
 ) {
     val destinations = files.map { item ->
         val desc = item.description
@@ -20,21 +21,47 @@ internal class LifeZipPlan(
                 "开启 " + date.toLocalDate() + " " + date.toLocalTime()
             }.orEmpty()
             else -> listOfNotNull(desc.series, desc.order?.let { "第 ${it} 章" }, desc.author).joinToString(" · ")
-        })
+        }, warnings[item.file.path])
     }
 }
 
 /** Local user import. No GitHub access, inference, embeddings or tool execution. */
 internal fun planLifeZip(
     index: LifeZipIndex, data: Map<String, ByteArray>, assistant: Assistant, overrides: Map<String, String>,
+    previous: List<me.rerere.rikkahub.data.db.entity.SourceObjectEntity> = emptyList(),
+    overlap: ZipOverlap? = null,
 ): LifeZipPlan {
     require(data.isNotEmpty() && index.sizes.keys.containsAll(data.keys))
+    val warnings = mutableMapOf<String, String>()
+    val byHash = previous.groupBy { it.contentSha256 }
+    val byPath = previous.associateBy { it.currentPath }
     val files = data.toSortedMap().map { (path, bytes) ->
         val hash = sourceSha256(bytes)
-        val source = SourceInspection(index.binding, "local/${index.binding}", index.revision, path,
+        val prior = byPath[path]
+        val exact = byHash[hash]?.singleOrNull()?.takeIf {
+            it.currentPath == path || it.currentPath !in index.sizes
+        }
+        val changed = prior != null && prior.contentSha256 != hash
+        val matches = overlap?.matches(path).orEmpty()
+        val warning = when {
+            changed -> "同路径内容已变，保留旧版并另存"
+            exact != null && exact.currentPath != path -> "原文一致，更新来源位置"
+            exact != null -> "原文已存在"
+            matches.isNotEmpty() -> "正文有重叠，按新文件保留"
+            overlap?.limited == true -> "部分内容超出比对范围"
+            else -> null
+        }
+        if (warning != null) warnings[path] = listOf(warning, matches.take(3).joinToString("、"))
+            .filter { it.isNotEmpty() }.joinToString(" · ")
+        val binding = if (changed) "${index.binding}:copy:$hash" else index.binding
+        val source = SourceInspection(binding, "local/${index.binding}", index.revision, path,
             hash, hash, bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(bytes), bytes)
         try {
-            nativeFile(source, assistant, overrides[path])
+            // A confirmed class can follow an exact byte match. Similarities are warnings only.
+            val previousTarget = exact?.targetKind?.takeIf {
+                it in LifeMigrationTargets.random || it == LifeMigrationTargets.READING
+            }
+            nativeFile(source, assistant, overrides[path] ?: previousTarget)
         } catch (_: Exception) {
             NativeFile(source, LifeDescription(UNCLASSIFIED))
         }
@@ -46,8 +73,8 @@ internal fun planLifeZip(
         for (item in files) {
             tree[item.file.path] = item.file.blobSha
             append('\u0000').append(item.file.path).append('\u0000').append(item.file.contentSha256)
-            append('\u0000').append(item.description.target)
+            append('\u0000').append(item.description.target).append('\u0000').append(item.file.bindingId)
         }
     }
-    return LifeZipPlan(files, tree, sourceSha256(signature.toByteArray()))
+    return LifeZipPlan(files, tree, sourceSha256(signature.toByteArray()), warnings)
 }

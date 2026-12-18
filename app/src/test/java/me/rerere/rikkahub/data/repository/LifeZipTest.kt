@@ -47,6 +47,22 @@ class LifeZipTest {
         assertEquals(431, read(bytes, null, *paths).second.size)
     }
 
+    @Test fun mergedEditedAndSplitMarkdownOnlySuggestPriorSources() {
+        val a = "合成甲段保留足够长的独立文字以便再次识别。"
+        val b = "另一份完全不同的合成文档也有一段完整内容。"
+        val common = "# 重复标题不应成为合并文档的判断条件\n"
+        val incoming = ZipOverlap(mapOf(
+            "合集.md" to (common + a + b + "\n新增内容").toByteArray(),
+            "拆分.md" to ("**" + a.replace("保留", "保 留") + "**").toByteArray(),
+            "其他.md" to (common + "短语").toByteArray(),
+        ))
+        incoming.compare("旧甲", (common + a).toByteArray())
+        incoming.compare("旧乙", b.toByteArray())
+        assertEquals(setOf("旧甲", "旧乙"), incoming.matches("合集.md"))
+        assertEquals(setOf("旧甲"), incoming.matches("拆分.md"))
+        assertTrue(incoming.matches("其他.md").isEmpty())
+    }
+
     @Test fun ordinaryFolderStaysAndReplacedSourceIsRejected() {
         val a = zip("作品/a.md")
         val index = read(a).first

@@ -112,8 +112,23 @@ internal class ZipMigration(
         val expected = fingerprint
         owner = actor.name
         val plan = withContext(Dispatchers.IO) {
-            readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source)),
-                snapshot.revision, paths) { i, data -> planLifeZip(i, data, actor, overrides) }
+            val data = readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source)),
+                snapshot.revision, paths) { _, content -> content }
+            val dao = db.sourceMigrationDao()
+            val previous = dao.objectsForBinding(snapshot.binding).filter { it.documentVersion > 0 }
+            val overlap = ZipOverlap(data)
+            var compared = 0L
+            for (old in previous) {
+                ensureActive()
+                if (compared >= 64L * 1024 * 1024) {
+                    overlap.limited = true
+                    break
+                }
+                val bytes = dao.getVersion(old.objectId, old.documentVersion)?.bytes ?: continue
+                compared += bytes.size
+                overlap.compare(old.currentPath, bytes)
+            }
+            planLifeZip(snapshot, data, actor, overrides, previous, overlap)
         }
         val rows = plan.destinations.associateBy { it.path }
         if (commit) {
@@ -186,7 +201,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     val paths = remember(index, search, selectedOnly, selected, preview) {
         index?.sizes?.keys.orEmpty().filter {
             it.contains(search.trim(), true) && (!selectedOnly || it in selected)
-        }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else 1 }
+        }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else if (preview[it]?.warning != null) 1 else 2 }
     }
     Dialog(onDismissRequest = { if (!zip.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.91f), shape = MaterialTheme.shapes.extraLarge) {
@@ -254,6 +269,8 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                                     Text(path.substringAfterLast('/'), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(path.substringBeforeLast('/', "根目录"), maxLines = 2,
                                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    row?.warning?.let { Text(it, color = MaterialTheme.colorScheme.tertiary,
+                                        style = MaterialTheme.typography.labelMedium) }
                                     if (!row?.detail.isNullOrBlank()) Text(row?.detail.orEmpty(),
                                         color = if (row?.target == UNCLASSIFIED) MaterialTheme.colorScheme.error
                                             else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
@@ -301,7 +318,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
             title = { Text(if (confirm) "确认迁入 · ${zip.owner}" else "撤销此批次？") },
             text = {
                 Text(if (confirm) preview.values.groupingBy { zipLabel(it.target) }.eachCount()
-                    .entries.joinToString(" · ") { "${it.key} ${it.value}" } + "\n\n将写入全部已选项，包含搜索隐藏的项目。"
+                    .entries.joinToString(" · ") { "${it.key} ${it.value}" } + "\n\n含 ${preview.values.count { it.warning != null }} 项旧来源提示。合并或拆分内容单独保留。将写入全部已选项，包括搜索隐藏的项目。"
                 else "仅撤销此回执对应的新增和改动。已被使用的内容会阻止撤销。")
             },
             confirmButton = { TextButton(onClick = {
