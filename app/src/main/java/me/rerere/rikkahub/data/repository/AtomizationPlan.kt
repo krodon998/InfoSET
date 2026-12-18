@@ -21,6 +21,21 @@ internal data class AtomCandidate(
     val fact: String get() = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
 }
 
+internal enum class AtomLane(val label: String) { KEEP("建议"), CHECK("待判断"), QUIET("低优先") }
+
+private val technical = Regex(
+    """提示词|代码分析|编译|堆栈|报错|日志输出|你是一个|请扮演|以下指令|系统消息|\x60{3}|\b(?:prompt|gradle|fun|class|import|package|return|override|diff|commit)\b|[{}]|=>""",
+    RegexOption.IGNORE_CASE
+)
+private val lasting = Regex("约定|答应|说好|纪念|偏好|喜欢|习惯|决定|计划|打算|记住|我叫|住在|我来自|生日|讨厌|以后请|偏爱|我爱你|我也爱你")
+internal fun AtomCandidate.reviewLane(): AtomLane = when {
+    conflict || action == "update" -> AtomLane.CHECK
+    technical.containsMatchIn(statement) -> AtomLane.QUIET
+    speaker != null || confidence < .7 -> AtomLane.CHECK
+    action == "merge" || lasting.containsMatchIn(statement) || confidence >= .95 -> AtomLane.KEEP
+    else -> AtomLane.CHECK
+}
+
 internal fun atomDigest(value: String) = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
@@ -36,7 +51,7 @@ private val evidence =
         """^(?:请记住|记住|以后请|我(?:的|叫|是|在|爱吃|不爱吃|居住在|目前住在|现在住在|偏爱|住在|来自|喜欢|不喜欢|讨厌|偏好|想要|决定|计划|希望|打算|习惯|最爱|更喜欢)|我们(?:决定|约定|以后|计划)|I (?:prefer|live in|like|love|hate|am|decided)|my \w+ is )""",
         RegexOption.IGNORE_CASE
     )
-private val shared = Regex("咱们|我们|约定|答应|说好|一起|纪念日|最喜欢|以后都|习惯|决定|偏好|记得|打算|希望|喜欢|不爱|讨厌|坚持|偏爱|Aire", RegexOption.IGNORE_CASE)
+private val shared = Regex("^我(?:也)?爱你$|咱们|我们|约定|答应|说好|一起|纪念日|最喜欢|以后都|习惯|决定|偏好|记得|打算|希望|喜欢|不爱|讨厌|坚持|偏爱|Aire", RegexOption.IGNORE_CASE)
 internal fun extractableMemory(text: String) = !secret.containsMatchIn(text) &&
     findForbiddenMemoryContent(text) == null
 
@@ -65,7 +80,6 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 internal class AtomizationPlan(atoms: List<MemoryAtom>) {
     private val indexed = atoms.filter { it.state != MemoryAtomState.TOMBSTONED }.map { meaning(it.statement) to it }
     private val seen = mutableSetOf<String>()
-    private val claimed = mutableSetOf<String>()
     private val features = indexed.map { (key, _) -> key.windowed(2).toSet() }
 
     // Keep fuzzy matches in review. Similar word pairs alone never authorize an edit.
@@ -97,13 +111,13 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
         if (secret.containsMatchIn(text)) return emptyList()
         return text.split('。', '\n', '！', '；').mapNotNull { raw ->
             val value = raw.trim()
-            if (value.length !in 4..240 || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
+            if ((value.length !in 4..240 && value != "我爱你") || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
                 findForbiddenMemoryContent(value) != null) {
                 return@mapNotNull null
             }
             val key = meaning(if (speaker == null) value else "$speaker 说「$value」")
             if (key.isBlank()) return@mapNotNull null
-            if (key.length < 3 || !seen.add(key)) return@mapNotNull AtomCandidate("skip", value, source)
+            if (key.length < 3 || !seen.add("$source\u0000$key")) return@mapNotNull AtomCandidate("skip", value, source)
             val slot = exclusive.firstOrNull { key.startsWith(it) }
             val match = (if (speaker == null) indexed else indexed.filter { it.second.statement.startsWith("$speaker 说「") }).firstOrNull { it.first == key } ?: indexed.firstOrNull {
                 polarity(it.first) == polarity(key) || (slot != null && it.first.startsWith(slot))
@@ -119,10 +133,11 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             val action = when {
                 existing == key && (atom.sourceRef == source || atom.sourceKind == "MARKDOWN") -> "skip"
                 atom.sourceKind == "MARKDOWN" -> "create"
+                existing == key && (atom.event != null || atom.place != null || atom.change != null || atom.people.isNotEmpty() || atom.occurredAt != null) -> "create"
                 existing == key -> "merge"
                 else -> "update"
             }
-            val conflict = existing != key || !claimed.add(atom.id) || atom.pinned
+            val conflict = existing != key || atom.pinned
             AtomCandidate(
                 action,
                 value,

@@ -354,17 +354,37 @@ internal fun AtomQueueSettings(
                                     Text("继续回填 ${cursor.writing.size} 条")
                                 }
                             } else if (cursor.pending.isNotEmpty()) {
-                                val choices = cursor.pending.take(200)
+                                val lanes = remember(cursor.pending) { cursor.pending.groupBy { it.reviewLane() } }
+                                var filter by rememberSaveable(id) { mutableStateOf("") }
+                                val lane = AtomLane.entries.firstOrNull { it.name == filter && it in lanes }
+                                    ?: AtomLane.entries.first { it in lanes }
+                                val choices = lanes.getValue(lane).take(200)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                                    AtomLane.entries.forEach { option ->
+                                        val count = lanes[option]?.size ?: 0
+                                        FilterChip(
+                                            selected = option == lane, enabled = count > 0 && !busy,
+                                            onClick = { filter = option.name; approved = emptySet() },
+                                            label = { Text("${option.label} $count") },
+                                        )
+                                    }
+                                }
+                                Text(when (lane) {
+                                    AtomLane.KEEP -> "明确的偏好、约定或已有记忆的新来源"
+                                    AtomLane.CHECK -> "助手发言、可能的冲突或含义不确定的内容，逐条选择"
+                                    AtomLane.QUIET -> "可能是提示词或技术片段，默认不收录，可逐条保留"
+                                } + if (lanes.getValue(lane).size > 200) " · 当前显示前 200 条" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                                 val batch = choices.filter { it in approved }
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
-                                val unique = updates.size == updates.distinct().size
+                                val unique = updates.all { target -> batch.count { it.target == target } == 1 }
                                 if (!unique) Text("同一条记忆有多个更新，请先跳过不保留的版本。")
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
                                     TextButton({
-                                        approved = if (batch.isEmpty()) choices.filterNot { it.conflict }.toSet() else emptySet()
-                                    }, enabled = !busy) {
-                                        Text(if (batch.isEmpty()) "全选无冲突项" else "取消全选")
+                                        approved = if (batch.isEmpty()) choices.toSet() else emptySet()
+                                    }, enabled = !busy && (lane == AtomLane.KEEP || batch.isNotEmpty())) {
+                                        Text(if (batch.isEmpty()) (if (lane == AtomLane.KEEP) "选本页建议" else "逐条选择") else "取消选择")
                                     }
                                     Button({
                                         change {
@@ -384,7 +404,7 @@ internal fun AtomQueueSettings(
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
                                 androidx.compose.foundation.lazy.LazyColumn(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                                    state = key(id) { androidx.compose.foundation.lazy.rememberLazyListState() },
+                                    state = key(id, lane) { androidx.compose.foundation.lazy.rememberLazyListState() },
                                 ) {
                                     items(choices.size) { index ->
                                         val item = choices[index]

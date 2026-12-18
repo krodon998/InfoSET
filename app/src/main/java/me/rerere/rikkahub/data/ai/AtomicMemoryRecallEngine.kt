@@ -63,8 +63,13 @@ object AtomicMemoryRecallEngine {
         var remaining = (tokenBudget - wrapperTokens).coerceAtLeast(0)
         var selectedCount = 0
         val topics = mutableMapOf<String, Int>()
+        val facts = mutableSetOf<List<Any?>>()
+        val endings = Regex("""[。！!，,\s]+$""")
         val candidates = ranked.mapIndexed { index, scored ->
             val topic = scored.atom.topic?.trim()?.lowercase().orEmpty()
+            val fact = with(scored.atom) {
+                listOf(memoryId, statement.trim().replace(endings, ""), people, place, event, change, reflection, occurredAt)
+            }
             val line = scored.atom.injectionLine()
             val tokens = ContextComposer.estimateTextTokens(line)
             val reason = when {
@@ -75,6 +80,7 @@ object AtomicMemoryRecallEngine {
                 scored.atom.state == MemoryAtomState.DORMANT && !scored.atom.pinned &&
                     !allowNonLexicalMatch && scored.lexical < DORMANT_WAKE_THRESHOLD ->
                     MemoryRecallFilterReason.DORMANT_WEAK_CUE
+                fact in facts -> MemoryRecallFilterReason.DIVERSITY_LIMIT
                 topic.isNotEmpty() && topics.getOrDefault(topic, 0) >= MAX_PER_TOPIC ->
                     MemoryRecallFilterReason.DIVERSITY_LIMIT
                 scored.total < threshold -> MemoryRecallFilterReason.BELOW_THRESHOLD
@@ -84,6 +90,7 @@ object AtomicMemoryRecallEngine {
             }
             val injected = reason == null
             if (injected) {
+                facts.add(fact)
                 selectedCount++
                 remaining -= tokens
                 if (topic.isNotEmpty()) topics[topic] = topics.getOrDefault(topic, 0) + 1

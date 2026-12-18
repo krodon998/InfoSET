@@ -254,7 +254,18 @@ internal class AtomMergeService(
             check(it.action == "memory_atom_batch" && it.targetRef == fingerprint) { "批次键已用于其他操作" }
             return@withTransaction operation.toString()
         }
-        val existing = rows.mapNotNull { it.target }.distinct()
+        // Pending rows can span several worker slices or be approved on different pages.
+        val creates = rows.filter { it.action == "create" }.groupBy { it.fact }
+        val live = if (creates.isEmpty()) emptyMap() else atoms.getAtoms(library)
+            .filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && it.statement in creates &&
+                it.state == MemoryAtomState.ACTIVE && !it.pinned && it.event == null && it.place == null &&
+                it.change == null && it.people.isEmpty() && it.occurredAt == null }
+            .groupBy { it.statement }
+        val joins = live.mapNotNull { (fact, matches) ->
+            val id = matches.singleOrNull()?.id ?: return@mapNotNull null
+            if (atoms.revision(library, id).scope == "library") fact to id else null
+        }.toMap()
+        val existing = (rows.mapNotNull { it.target } + joins.values).distinct()
         val before = capture(library, existing)
         for (row in rows) {
             require(row.statement.isNotBlank() && row.statement.length <= 2000)
@@ -270,40 +281,41 @@ internal class AtomMergeService(
             }
             validate(row)
         }
-        require(
-            rows.filter { it.action == "update" }.map { it.target }.distinct().size ==
-                rows.count { it.action == "update" }
-        )
-        val created = rows.filter { it.action == "create" }
-        require(created.distinctBy { it.fact }.size == created.size)
+        require(rows.filter { it.action == "update" }.all { edit ->
+            edit.target !in joins.values && rows.count { it.target == edit.target } == 1
+        })
         recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
             val now = System.currentTimeMillis()
             val result = existing.toMutableSet()
             for ((index, row) in rows.withIndex()) {
+                val group = if (row.target == null) creates.getValue(row.fact) else listOf(row)
+                if (group.first() !== row) continue
                 val evidence = AtomicMemoryRepository.CHAT_SOURCE to row.source
-                if (row.target == null) {
+                val sources = group.map { AtomicMemoryRepository.CHAT_SOURCE to it.source }.toSet()
+                val target = row.target ?: joins[row.fact]
+                if (target == null) {
                     val id = UUID.nameUUIDFromBytes("$operation/$index".toByteArray()).toString()
                     val atom = me.rerere.rikkahub.data.model.MemoryAtom(
                         id = id,
                         memoryId = library,
                         statement = row.fact,
-                        tags = row.tags,
+                        tags = group.flatMap { it.tags }.distinct(),
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
                         createdAt = now,
                         updatedAt = now,
                     )
-                    atoms.insertRevision(AtomRevision(atom, setOf(evidence)))
+                    atoms.insertRevision(AtomRevision(atom, sources))
                     result += id
                 } else {
-                    val current = atoms.revision(library, row.target)
+                    val current = atoms.revision(library, target)
                     val edited = if (row.action ==
                         "update") {
                         current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct())
                     } else {
                         current.atom
                     }
-                    atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + evidence), current)
+                    atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + sources), current)
                 }
             }
             result
