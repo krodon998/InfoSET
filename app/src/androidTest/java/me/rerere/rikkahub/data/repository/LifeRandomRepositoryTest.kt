@@ -150,6 +150,37 @@ class LifeRandomRepositoryTest {
         assertEquals(LifeRandomPoolIds.ADULT, member.poolId)
     }
 
+    private val sampleBody = "# Fixture\n\n> 写于：2026-12-15 凌晨\n> 当前状态：正式归类仍为待拆信。\n\nSynthetic only"
+    private fun historicalFixture(name: String): me.rerere.rikkahub.data.db.entity.MailboxLetterEntity {
+        val location = """{"bindingId":"aire-memory","repository":"krodon998/Aire-memory","path":"$name.md","blob":"blob-commit-1"}"""
+        val parsed = parseLifeMailboxSource(sampleBody.toByteArray(), name, 1L)
+        val row = me.rerere.rikkahub.data.gifts.HistoricalLetters.Letter(
+            name, location, "fixture", name, sampleBody, parsed.writtenAt, parsed.unlockAt
+        )
+        return me.rerere.rikkahub.data.gifts.HistoricalLetters("github/aire-memory", listOf(row)).toLetters().single()
+    }
+
+    @Test
+    fun sameGitLetterHasOneTargetInEitherOrder() = runBlocking {
+        val actor = java.util.UUID.randomUUID().toString()
+        val history = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$actor"))
+        val first = historicalFixture("one")
+        import("one", "one.md", sampleBody, LifeMigrationTargets.MAILBOX)
+        val ref = life.routeImported("one").targetRef
+        assertEquals(0, history.apply(actor, emptyList(), listOf(first)).inserted)
+        assertEquals(letterRef("source-mailbox:one").stableKey, ref)
+        assertEquals(null, db.mailboxLetterDao().getReferenceAvailability(first.id))
+        assertTrue(runCatching { history.apply(actor, emptyList(), listOf(first.copy(body = "changed"))) }.isFailure)
+
+        val second = historicalFixture("two")
+        val receipt = history.apply(actor, emptyList(), listOf(second))
+        import("two", "two.md", sampleBody, LifeMigrationTargets.MAILBOX)
+        assertEquals(letterRef(second.id).stableKey, life.routeImported("two").targetRef)
+        assertEquals(null, db.mailboxLetterDao().getReferenceAvailability("source-mailbox:two"))
+        assertTrue(runCatching { history.rollback(actor, receipt.operationId) }.isFailure)
+        assertNotNull(db.mailboxLetterDao().getReferenceAvailability(second.id))
+    }
+
     @Test
     fun pendingFutureLetterRemainsUnreadAfterMigration() = runBlocking {
         val raw = """

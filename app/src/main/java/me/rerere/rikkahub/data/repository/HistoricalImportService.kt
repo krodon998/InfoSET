@@ -436,6 +436,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             for (comment in additions) db.dynamicPostDao().insertPublishedComment(comment)
             for (letter in letters) {
                 require(letter.openedAt == null && letter.source != "user_sent")
+                if (db.manualLetterFor(letter) != null) continue
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
                 val exists = if (letter.source == "monthly_life_letters" && hash != null) {
                     alreadyImportedMonthly(letter, hash)
@@ -550,6 +551,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 db.dynamicPostDao().removeUnreferencedImport(post.id) == 1) { "动态已有修改或互动，已保留整批" }
         }
         for (letter in snapshot.letters) {
+            check(!db.sourceMigrationDao().targetsLetter(letterRef(letter.id).stableKey)) { "信箱仍有迁入来源引用" }
             check(!db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, letter.id))
             check(db.mailboxLetterDao().removeUnchangedImport(letter.id, letter.title, letter.summary,
                 letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,

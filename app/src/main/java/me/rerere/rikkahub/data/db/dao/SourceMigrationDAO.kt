@@ -12,6 +12,9 @@ import me.rerere.rikkahub.data.db.entity.SourceObjectEntity
 
 @Dao
 interface SourceMigrationDAO {
+    @Query("SELECT EXISTS(SELECT 1 FROM source_object_registry WHERE target_ref = :ref)")
+    suspend fun targetsLetter(ref: String): Boolean
+
     @Query("SELECT * FROM source_object_registry ORDER BY updated_at DESC, object_id")
     fun observeObjects(): Flow<List<SourceObjectEntity>>
 

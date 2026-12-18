@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import androidx.room.withTransaction
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -298,13 +299,19 @@ class LifeRandomRepository(
         val source = requireNotNull(sourceDao.getObject(objectId)) { "Source object not found" }
         require(source.documentVersion > 0) { "Source object has not been imported" }
         val target = manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
+        if (target == LifeMigrationTargets.MAILBOX) return db.withTransaction {
+            check(sourceDao.getObject(objectId) == source)
+            val ref = materializeMailbox(objectId)
+            check(sourceDao.setTarget(objectId, target, ref, System.currentTimeMillis()) == 1)
+            check(sourceDao.getObject(objectId)?.targetRef == ref)
+            LifeRouteResult(objectId, target, ref, source.documentVersion)
+        }
         val targetRef = when (target) {
             LifeMigrationTargets.READING -> {
                 val readingRepository = requireNotNull(reading) { "Reading service is unavailable" }
                 val item = readingRepository.materializeSourceObject(objectId)
                 readingItemRef(item.readingItemId).stableKey
             }
-            LifeMigrationTargets.MAILBOX -> materializeMailbox(source.objectId)
             LifeMigrationTargets.NOW -> materializeMoment(source.objectId)
             LifeMigrationTargets.NOTE,
             LifeMigrationTargets.LOTTERY,
@@ -376,6 +383,9 @@ class LifeRandomRepository(
         val parsed = parseLifeMailboxSource(version.bytes, fallback, version.createdAt)
         val id = "source-mailbox:" + objectId
         val prior = mailbox.getLetter(id)
+        if (prior == null) {
+            db.historicalFor(source, version.bytes)?.let { return letterRef(it).stableKey }
+        }
         require(prior == null || parsed.unlockAt >= prior.unlockAt) { "新版本会提前解锁，请核对原信" }
         val sourceRef = buildJsonObject {
             put("sourceObjectId", objectId)

@@ -50,8 +50,23 @@ data class LetterReferenceAvailability(
 @kotlinx.serialization.Serializable
 data class HistoricalLetterMetadata(val title: String, val writtenAt: Long, val unlockAt: Long, val sourceRef: String?)
 
+data class ImportedLetterLocation(val id: String, val sourceRef: String?)
+
 @Dao
 interface MailboxLetterDAO {
+    @Query("""SELECT id, source_ref AS sourceRef FROM mailbox_letters WHERE source = 'historical_letter'
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref, '$.collection') END = :collection""")
+    suspend fun historicalLocations(collection: String): List<ImportedLetterLocation>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND source = 'historical_letter'
+        AND CAST(body AS BLOB) = :bytes)""")
+    suspend fun matchesRawLetter(id: String, bytes: ByteArray): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND source = 'import'
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.sourceObjectId') = :objectId
+          AND json_extract(source_ref,'$.contentHash') = :hash AND json_extract(source_ref,'$.documentVersion') = :version END)""")
+    suspend fun matchesManualLetter(id: String, objectId: String, hash: String, version: Int): Boolean
+
     @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id OR
         (source = :source AND unlock_at = :unlockAt AND :hash IS NOT NULL AND
          CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash))""")
