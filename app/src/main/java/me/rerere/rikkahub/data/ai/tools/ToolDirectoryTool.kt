@@ -41,7 +41,7 @@ internal fun toolDirectoryCategory(name: String): String = when {
     name.startsWith("domain_") || name == "infoset_backup_scope" -> "backup_restore"
     name.startsWith("historical_") || name == "discover_history_sources" ||
         name.endsWith("_historical_import") || name == "archive_import_attachment" ||
-        name == "infoset_source_migration" ->
+        name == "infoset_source_migration" || name == "infoset_life_import" ->
         "import_migration"
     name.startsWith("mcp__") -> "mcp"
     else -> "other"
@@ -49,7 +49,14 @@ internal fun toolDirectoryCategory(name: String): String = when {
 
 private const val GITHUB_HISTORY = "historical_import_github"
 
+private fun duplicateLetterRequest(text: String): Boolean {
+    val lower = text.lowercase()
+    return listOf("信件", "信箱", "封信", "生活信", "letter").any { it in lower } &&
+        listOf("重复", "重件", "多了一封", "撤回新件", "恢复新件", "duplicate").any { it in lower }
+}
+
 private fun isLifeLetterMigration(text: String): Boolean {
+    if (duplicateLetterRequest(text)) return false
     if (text.contains("monthly_life_letters", ignoreCase = true)) return true
     if (!text.contains("生活信") && !text.contains("monthly life letters", ignoreCase = true)) return false
     return text.contains("GitHub", ignoreCase = true) || text.contains("manifest", ignoreCase = true) ||
@@ -78,6 +85,7 @@ internal fun rankToolDirectory(
     val cleanCategory = category?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val full = query.trim().lowercase()
     val tokens = normalizedSearchTokens(query)
+    val duplicateLetter = duplicateLetterRequest(full)
     val lifeLetters = full == "生活信" || isLifeLetterMigration(full)
     return entries.asSequence()
         .filter { cleanCategory == null || it.category.lowercase() == cleanCategory }
@@ -87,6 +95,7 @@ internal fun rankToolDirectory(
             val categoryText = entry.category.lowercase()
             var score = when {
                 name == full -> 1000
+                duplicateLetter && name == "infoset_life_import" -> 500
                 lifeLetters && name == GITHUB_HISTORY -> 500
                 else -> 0
             }

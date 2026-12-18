@@ -304,6 +304,86 @@ class LifeRandomRepositoryTest {
     }
 
     @Test
+    fun interruptedScanResumesWithOneReceiptAndNoRepeatedDownloads() = runBlocking {
+        val assistant = Assistant(name = "fixture")
+        val actor = assistant.id.toString()
+        val directory = java.io.File(context.cacheDir, "scan-$actor")
+        val home = DaddyHomeRepository(db.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE, executionSource = "TEST")
+        home.grant(DaddyCapability.GITHUB_REPOSITORY_READ, "REPOSITORY", "fixture/repo", "TEST")
+        val contents = (1..9).associate { "小纸条/$it.md" to "# 小纸条\n\nfixture-$it".toByteArray() }
+        val tree = contents.mapValues { (_, bytes) ->
+            val digest = java.security.MessageDigest.getInstance("SHA-1")
+            digest.update("blob ${bytes.size}\u0000".toByteArray())
+            digest.digest(bytes).joinToString("") { "%02x".format(it) }
+        }
+        var fail = true
+        var revision = "a".repeat(40)
+        var downloads = 0
+        val access = LifeImportAccess(
+            readableArchiveBindings = { listOf(GitHubRepositoryBindingEntity(
+                id = "bound", accountId = 1L, actorId = actor, owner = "fixture",
+                repository = "repo", createdAt = 1L, updatedAt = 1L
+            )) },
+            resolveRevision = { _, _ -> revision },
+            listSyncFiles = { _, _, _ -> tree },
+            readFileBytes = { _, path, _ ->
+                if (fail && path.endsWith("9.md")) error("fixture offline")
+                downloads++
+                GitHubBinaryFile(path, tree.getValue(path), contents.getValue(path))
+            },
+        )
+        suspend fun step(action: String, op: String? = null, hash: String? = null, key: String = "request"):
+            kotlinx.serialization.json.JsonObject {
+            val service = HistoricalImportService(db, directory)
+            val tool = boundLifeTool(assistant, db, access, home, service, ReadingRepository(context, db),
+                RecoverySchedulerRepository(database = db, dao = db.recoveryScheduleDao(),
+                    dynamicPostDao = db.dynamicPostDao(), mailboxLetterDao = db.mailboxLetterDao()))
+            val input = buildJsonObject {
+                put("action", action)
+                put("bindingId", "bound")
+                put("requestId", key)
+                if (op != null) put("operationId", op)
+                if (action == "scan") put("paths", kotlinx.serialization.json.buildJsonArray {
+                    contents.keys.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                })
+                if (hash != null) {
+                    put("revision", "a".repeat(40))
+                    put("scanHash", hash)
+                }
+            }
+            assertEquals(action == "import", tool.needsApproval(input))
+            val response = (tool.execute(input).single() as UIMessagePart.Text).text
+            assertFalse(response.contains("fixture-9"))
+            return Json.parseToJsonElement(response).jsonObject
+        }
+        fun kotlinx.serialization.json.JsonObject.field(key: String) = getValue(key).jsonPrimitive.content
+        val first = step("scan")
+        val op = first.field("operationId")
+        assertEquals("pending", first.field("status"))
+        assertEquals("8", first.field("completed"))
+        assertEquals("interrupted", step("resume", op).field("status"))
+        assertEquals("8", step("status", op).field("completed"))
+        assertEquals(8, downloads)
+        assertTrue(db.sourceMigrationDao().allObjects().isEmpty())
+        fail = false
+        val hash = step("resume", op).field("scanHash")
+        revision = "b".repeat(40)
+        assertEquals("CONFLICT", step("import", op, hash).field("status"))
+        revision = "a".repeat(40)
+        assertEquals("CONFLICT", step("import", op, "wrong").field("status"))
+        val receipt = step("import", op, hash)
+        assertEquals("verified", receipt.field("status"))
+        assertEquals(receipt.field("operationId"), step("import", op, hash).field("operationId"))
+        assertEquals(9, downloads)
+        assertEquals(9, db.sourceMigrationDao().allObjects().size)
+        val other = step("scan", key = "cancel").field("operationId")
+        assertEquals("cancelled", step("cancel", other, key = "cancel").field("status"))
+        assertEquals("cancelled", step("resume", other, key = "cancel").field("status"))
+        assertEquals(9, db.sourceMigrationDao().allObjects().size)
+    }
+
+    @Test
     fun pendingFutureLetterRemainsUnreadAfterMigration() = runBlocking {
         val raw = """
             # 给隐｜在家还漏着风的时候
