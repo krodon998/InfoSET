@@ -50,8 +50,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.provider.supportedReasoningLevels
+import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.ai.provider.Modality
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.BubbleChat
+import me.rerere.hugeicons.stroke.ScanText
+import me.rerere.hugeicons.stroke.Translate
+import me.rerere.hugeicons.stroke.Zap
+import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Search01
@@ -100,16 +109,41 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
             ModelOperation.MEMORY_EMBED),
     )
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item("vault-model") { VaultModelPicker(settings, vm) }
-        for ((title, operations) in groups) item(title) {
-            CardGroup(title = { Text(title) }) {
-                for (op in operations) {
-                    val pool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == op }
-                    val resolved = settings.resolveModelCandidates(op)
-                    val first = resolved.firstOrNull { it.ref == pool?.priority?.firstOrNull() } ?: resolved.firstOrNull()
-                    val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
+        for ((title, operations) in groups) {
+            item(title) {
+                Text(title, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            if (title == "后台任务") item("fast-default") { FastModelDefaults(settings, vm) }
+            for (op in operations) item(op.name) {
+                val pool = settings.modelRoutingPolicy.pools.firstOrNull { it.operation == op }
+                val resolved = settings.resolveModelCandidates(op)
+                val first = resolved.firstOrNull()
+                val name = first?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "未选择"
+                val colors = MaterialTheme.colorScheme
+                val (tint, ink) = when (title) {
+                    "对话" -> colors.primaryContainer to colors.onPrimaryContainer
+                    "记忆" -> colors.secondaryContainer to colors.onSecondaryContainer
+                    else -> colors.tertiaryContainer to colors.onTertiaryContainer
+                }
+                val glyph = when (op) {
+                    ModelOperation.CHAT, ModelOperation.SUGGESTION -> HugeIcons.BubbleChat
+                    ModelOperation.OCR -> HugeIcons.ScanText
+                    ModelOperation.TRANSLATION -> HugeIcons.Translate
+                    ModelOperation.MEMORY, ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE,
+                    ModelOperation.MEMORY_EMBED -> HugeIcons.Brain02
+                    else -> HugeIcons.Zap
+                }
+                val range = settings.modelRoutingPolicy.effort[op]
+                val inherited = when (op) {
+                    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE ->
+                        settings.modelRoutingPolicy.effort[ModelOperation.MEMORY]
+                    else -> null
+                }
+                CardGroup {
                     item(
                         onClick = { editing = op },
+                        leadingContent = { CardGroupIcon(glyph, containerColor = tint, contentColor = ink) },
                         headlineContent = { Text(op.label()) },
                         supportingContent = {
                             Text((if (pool == null) "继承 · " else "") + name +
@@ -117,17 +151,40 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
                                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         },
                         trailingContent = {
-                            if (op != ModelOperation.MEMORY_EMBED) {
-                                val range = settings.modelRoutingPolicy.effort[op]
-                                TextButton({ effort = op }) {
-                                    Text(range?.labelText() ?: "思考 · 跟随")
-                                }
-                            } else Icon(HugeIcons.ArrowRight01, null)
-                        }
+                            if (op == ModelOperation.MEMORY_EMBED) Icon(HugeIcons.ArrowRight01, null)
+                            else TextButton({ effort = op }) {
+                                Text(range?.labelText() ?: inherited?.let { "继承 " + it.labelText() } ?: "思考 · 跟随")
+                            }
+                        },
+                    )
+                    if (op == ModelOperation.TITLE) switchItem(
+                        checked = settings.enableAutoTitle,
+                        onCheckedChange = { value -> vm.updateSettings { it.copy(enableAutoTitle = value) } },
+                        headlineContent = { Text(stringResource(R.string.setting_model_page_enable_auto_title)) },
+                    )
+                    if (op == ModelOperation.SUGGESTION) switchItem(
+                        checked = settings.enableSuggestion,
+                        onCheckedChange = { value -> vm.updateSettings { it.copy(enableSuggestion = value) } },
+                        headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
+                    )
+                    if (op == ModelOperation.MEMORY && first != null && range == null) item(
+                        headlineContent = { Text("默认思考程度") },
+                        trailingContent = {
+                            ReasoningButton(
+                                reasoningLevel = settings.memoryModelReasoningLevel,
+                                levels = first.model.supportedReasoningLevels(),
+                                onUpdateReasoningLevel = { value -> vm.updateSettings { it.copy(memoryModelReasoningLevel = value) } },
+                            )
+                        },
+                    )
+                    if (op == ModelOperation.MEMORY && settings.memoryModelId != null) item(
+                        onClick = { vm.updateSettings { it.withoutOperationModelPool(op).copy(memoryModelId = null) } },
+                        headlineContent = { Text("清除记忆默认值并跟随快速模型") },
                     )
                 }
             }
         }
+        item("vault-model") { VaultModelPicker(settings, vm) }
     }
     effort?.let { op ->
         EffortDialog(op, settings.modelRoutingPolicy.effort[op], { effort = null }) { range ->
@@ -207,7 +264,7 @@ internal fun ModelPoolSheet(
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(
-                "勾选决定本步骤授权候选；已选模型从上到下就是调用优先级，长按右侧拖动排序。",
+                "勾选可用模型，按从上到下的顺序调用。长按右侧手柄排序。",
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -499,14 +556,20 @@ private fun EffortRange.labelText() =
 private fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> Unit, save: (EffortRange?) -> Unit) {
     var low by remember(op) { mutableStateOf(saved?.min ?: ReasoningLevel.OFF) }
     var high by remember(op) { mutableStateOf(saved?.max ?: ReasoningLevel.LOW) }
+    var fixed by remember(op) { mutableStateOf(saved != null && saved.min == saved.max) }
     SoftwareAlertDialog(
         onDismissRequest = close,
         title = { Text(op.label() + " · 思考程度") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("上下限选同一档即可固定。自动请求按上限发送，不支持时选范围内的可用档，无法匹配则请求关闭。实际用量由服务商决定。")
-                for (lower in listOf(false, true)) {
-                    Text(if (lower) "下限" else "上限", style = MaterialTheme.typography.titleSmall,
+                Text("自动请求采用上限。服务商没有范围内的档位时请求关闭思考，实际用量由服务商决定。")
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp,
+                    androidx.compose.ui.Alignment.CenterHorizontally)) {
+                    FilterChip(selected = fixed, onClick = { fixed = true }, label = { Text("固定档位") })
+                    FilterChip(selected = !fixed, onClick = { fixed = false }, label = { Text("限定范围") })
+                }
+                for (lower in if (fixed) listOf(false) else listOf(false, true)) {
+                    if (!fixed) Text(if (lower) "下限" else "上限", style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(top = 12.dp))
                     androidx.compose.foundation.layout.FlowRow(
                         Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp,
@@ -529,7 +592,7 @@ private fun EffortDialog(op: ModelOperation, saved: EffortRange?, close: () -> U
                 }
             }
         },
-        confirmButton = { Button({ save(EffortRange(low, high)) }) { Text("保存") } },
+        confirmButton = { Button({ save(EffortRange(if (fixed) high else low, high)) }) { Text("保存") } },
         dismissButton = { TextButton(close) { Text("取消") } },
     )
 }

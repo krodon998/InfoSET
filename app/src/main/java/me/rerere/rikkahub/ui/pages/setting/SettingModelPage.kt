@@ -1,13 +1,11 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -29,19 +27,9 @@ import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiBrain01
 import me.rerere.hugeicons.stroke.AiEditing
-import me.rerere.hugeicons.stroke.Brain02
-import me.rerere.hugeicons.stroke.BubbleChat
-import me.rerere.hugeicons.stroke.ScanText
-import me.rerere.hugeicons.stroke.Translate
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
-import me.rerere.rikkahub.data.datastore.ModelOperation
-import me.rerere.rikkahub.data.datastore.ModelCandidateRef
-import me.rerere.rikkahub.data.datastore.supportsOperation
-import me.rerere.rikkahub.data.datastore.displayChoice
-import me.rerere.rikkahub.data.datastore.withDefaultChoice
-import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
 import me.rerere.rikkahub.ui.components.ai.ModelField
 import me.rerere.rikkahub.ui.components.ai.ModelListSheet
 import me.rerere.rikkahub.ui.components.ai.ModelListState
@@ -53,7 +41,6 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.PagerTab
 import me.rerere.rikkahub.ui.components.ui.PagerTabs
-import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 
@@ -61,12 +48,11 @@ private enum class ModelSettingTab(
     override val icon: ImageVector,
     @param:StringRes private val labelRes: Int,
 ) : PagerTab {
-    MODEL(HugeIcons.AiBrain01, R.string.setting_model_page_tab_model),
-    ROUTING(HugeIcons.Zap, R.string.setting_model_routing_title),
+    ROUTING(HugeIcons.AiBrain01, R.string.setting_model_routing_title),
     PROMPT(HugeIcons.AiEditing, R.string.setting_model_page_tab_prompt);
 
     override val label: String
-        @Composable get() = stringResource(labelRes)
+        @Composable get() = if (this == ROUTING) "模型配置" else stringResource(labelRes)
 }
 
 @Composable
@@ -114,12 +100,6 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
                     .weight(1f),
             ) { page ->
                 when (ModelSettingTab.entries[page]) {
-                    ModelSettingTab.MODEL -> ModelSettingsPage(
-                        settings = settings,
-                        vm = vm,
-                        contentPadding = contentPadding,
-                    )
-
                     ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding)
                     ModelSettingTab.PROMPT -> PromptSettingsPage(
                         settings = settings,
@@ -133,147 +113,38 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
 }
 
 @Composable
-private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding: PaddingValues) {
-    // CardGroup 里放不了弹窗，各项的选择状态先在这里建好，弹窗统一放在列表后面
-    val chatModel = rememberModelListState(
-        modelId = settings.displayChoice(ModelOperation.CHAT, settings.chatModelId),
-        providers = settings.providers,
-        type = ModelType.CHAT,
-    )
+internal fun FastModelDefaults(settings: Settings, vm: SettingVM) {
     val fastModel = rememberModelListState(
         modelId = settings.fastModelId,
         providers = settings.providers,
         type = ModelType.CHAT,
     )
-    val memoryModel = rememberModelListState(modelId = settings.displayChoice(ModelOperation.MEMORY, settings.memoryModelId), providers = settings.providers, type = ModelType.CHAT)
-    val translateModel = rememberModelListState(
-        modelId = settings.displayChoice(ModelOperation.TRANSLATION, settings.translateModeId),
-        providers = settings.providers,
-        type = ModelType.CHAT,
-    )
-    val ocrModel = rememberModelListState(
-        modelId = settings.displayChoice(ModelOperation.OCR, settings.ocrModelId),
-        providers = settings.providers,
-        type = ModelType.CHAT,
-        allowedCandidates = settings.providers.flatMap { provider ->
-            provider.models.filter { it.supportsOperation(ModelOperation.OCR) }
-                .map { ModelCandidateRef(provider.id, it.id) }
-        }.toSet(),
-    )
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item {
-            val containerColor = MaterialTheme.colorScheme.primaryContainer
-            val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            CardGroup {
-                modelItem(
-                    icon = HugeIcons.BubbleChat,
-                    title = R.string.setting_model_page_chat_model,
-                    description = R.string.setting_model_page_chat_model_desc,
-                    state = chatModel,
-                    iconContainerColor = containerColor,
-                    iconContentColor = contentColor,
-                )
-            }
-        }
-        item {
-            val containerColor = MaterialTheme.colorScheme.tertiaryContainer
-            val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-            // 标题和聊天建议都由快速模型生成，相关的选项跟它放在一组
-            CardGroup {
-                modelItem(
-                    icon = HugeIcons.Zap,
-                    title = R.string.setting_model_page_fast_model,
-                    description = R.string.setting_model_page_fast_model_desc,
-                    state = fastModel,
-                    iconContainerColor = containerColor,
-                    iconContentColor = contentColor,
-                )
-                item(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
-                    trailingContent = {
-                        ReasoningButton(
-                            reasoningLevel = settings.fastModelReasoningLevel,
-                            levels = fastModel.currentModel?.supportedReasoningLevels().orEmpty(),
-                            onUpdateReasoningLevel = {
-                                vm.updateSettings { latest -> latest.copy(fastModelReasoningLevel = it) }
-                            },
-                        )
+    val containerColor = MaterialTheme.colorScheme.tertiaryContainer
+    val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+    CardGroup {
+        modelItem(
+            icon = HugeIcons.Zap,
+            title = R.string.setting_model_page_fast_model,
+            description = R.string.setting_model_page_fast_model_desc,
+            state = fastModel,
+            iconContainerColor = containerColor,
+            iconContentColor = contentColor,
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+            trailingContent = {
+                ReasoningButton(
+                    reasoningLevel = settings.fastModelReasoningLevel,
+                    levels = fastModel.currentModel?.supportedReasoningLevels().orEmpty(),
+                    onUpdateReasoningLevel = {
+                        vm.updateSettings { latest -> latest.copy(fastModelReasoningLevel = it) }
                     },
                 )
-                switchItem(
-                    checked = settings.enableAutoTitle,
-                    onCheckedChange = {
-                        vm.updateSettings { latest -> latest.copy(enableAutoTitle = it) }
-                    },
-                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_auto_title)) },
-                )
-                switchItem(
-                    checked = settings.enableSuggestion,
-                    onCheckedChange = {
-                        vm.updateSettings { latest -> latest.copy(enableSuggestion = it) }
-                    },
-                    headlineContent = { Text(stringResource(R.string.setting_model_page_enable_suggestion)) },
-                )
-            }
-        }
-        item {
-            CardGroup {
-                formItem(headlineContent = { Text("记忆默认模型") }, supportingContent = { Text("提取与整理都优先使用各自的步骤池，其次使用共用记忆池；两者均未设置时使用此模型。") }) {
-                    ModelField(model = memoryModel.currentModel, onClick = { memoryModel.open() },
-                        placeholder = stringResource(R.string.setting_model_page_memory_model_follow_fast),
-                        onClear = { vm.updateSettings { it.withoutOperationModelPool(ModelOperation.MEMORY).copy(memoryModelId = null) } })
-                }
-                if (memoryModel.currentModel != null) item(
-                    headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
-                    trailingContent = {
-                        ReasoningButton(reasoningLevel = settings.memoryModelReasoningLevel,
-                            levels = memoryModel.currentModel?.supportedReasoningLevels().orEmpty(),
-                            onUpdateReasoningLevel = { level -> vm.updateSettings { it.copy(memoryModelReasoningLevel = level) } })
-                    },
-                )
-            }
-        }
-        item {
-            val containerColor = MaterialTheme.colorScheme.secondaryContainer
-            val contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            CardGroup {
-                modelItem(
-                    icon = HugeIcons.Translate,
-                    title = R.string.setting_model_page_translate_model,
-                    description = R.string.setting_model_page_translate_model_desc,
-                    state = translateModel,
-                    iconContainerColor = containerColor,
-                    iconContentColor = contentColor,
-                )
-                modelItem(
-                    icon = HugeIcons.ScanText,
-                    title = R.string.setting_model_page_ocr_model,
-                    description = R.string.setting_model_page_ocr_model_desc,
-                    state = ocrModel,
-                    iconContainerColor = containerColor,
-                    iconContentColor = contentColor,
-                )
-            }
-        }
+            },
+        )
     }
-
-    ModelListSheet(state = chatModel) {
-        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.CHAT, it) }
-    }
-    ModelListSheet(state = memoryModel) { model -> vm.updateSettings { it.withDefaultChoice(ModelOperation.MEMORY, model) } }
     ModelListSheet(state = fastModel) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }
-    }
-    ModelListSheet(state = translateModel) {
-        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.TRANSLATION, it) }
-    }
-    ModelListSheet(state = ocrModel) {
-        vm.updateSettings { latest -> latest.withDefaultChoice(ModelOperation.OCR, it) }
     }
 }
 
