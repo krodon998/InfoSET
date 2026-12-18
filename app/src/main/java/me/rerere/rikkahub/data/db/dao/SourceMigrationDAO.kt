@@ -39,6 +39,10 @@ interface SourceMigrationDAO {
     @Query("SELECT * FROM source_object_registry WHERE source_binding_id = :bindingId AND current_path = :path LIMIT 2")
     suspend fun letterSources(bindingId: String, path: String): List<SourceObjectEntity>
 
+    @Query("""SELECT * FROM source_object_registry WHERE source_binding_id = :bindingId
+        AND blob_sha = :blob AND previous_paths_json != '[]'""")
+    suspend fun movedLetterSources(bindingId: String, blob: String): List<SourceObjectEntity>
+
     @Upsert
     suspend fun upsertObject(entity: SourceObjectEntity)
 

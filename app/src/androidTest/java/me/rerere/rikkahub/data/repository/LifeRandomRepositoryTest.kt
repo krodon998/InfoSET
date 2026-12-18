@@ -180,6 +180,14 @@ class LifeRandomRepositoryTest {
         assertEquals(null, db.mailboxLetterDao().getReferenceAvailability("source-mailbox:two"))
         assertTrue(runCatching { history.rollback(actor, receipt.operationId) }.isFailure)
         assertNotNull(db.mailboxLetterDao().getReferenceAvailability(second.id))
+
+        import("two", "moved/two.md", sampleBody, LifeMigrationTargets.MAILBOX, allowRelocation = true)
+        assertEquals(letterRef(second.id).stableKey, life.routeImported("two").targetRef)
+        assertEquals(null, db.mailboxLetterDao().getReferenceAvailability("source-mailbox:two"))
+        import("one", "moved/one.md", sampleBody, LifeMigrationTargets.MAILBOX, allowRelocation = true)
+        assertEquals(0, history.apply(actor, emptyList(), listOf(first)).inserted)
+        import("other", "one.md", sampleBody, LifeMigrationTargets.MAILBOX)
+        assertTrue(runCatching { history.apply(actor, emptyList(), listOf(first)) }.isFailure)
     }
 
     @Test

@@ -56,10 +56,12 @@ internal class LetterHand(
         if (key.binding != binding || key.repo != repo ||
             (allowedTree != null && allowedTree[key.path] != key.blob)) return@withTransaction unavailable
         val sources = db.sourceMigrationDao()
-        val matches = sources.letterSources(binding, key.path)
+        val matches = db.letterSourcesFor(key)
         if (matches.size > 1) return@withTransaction handIssue("AMBIGUOUS", "同一路径有多个来源，请在搬家中心核对。")
         val source = matches.singleOrNull() ?: return@withTransaction conflict
-        val kept = try { db.manualLetterFor(letter) } catch (_: IllegalStateException) { null }
+        if (allowedTree != null && allowedTree[source.currentPath] != source.blobSha) return@withTransaction unavailable
+        val kept = try { db.manualLetterFor(letter) } catch (failure: kotlinx.coroutines.CancellationException) { throw failure }
+            catch (_: IllegalStateException) { null }
             ?: return@withTransaction conflict
         if (source.updatedAt >= batch.occurredAt ||
             !sources.matchesSnapshot(source.objectId, source.documentVersion, source.contentSha256, letter.body.toByteArray()) ||
@@ -74,7 +76,7 @@ internal class LetterHand(
         if (if (hidden) mailbox.getReferenceAvailability(id) != null else !unchanged()) return@withTransaction conflict
         val ref = letterRef(id)
         fun revision(last: String) = handDigest(actor, binding, repo, batch.id, id, kept, source.contentSha256,
-            source.documentVersion.toString(), source.updatedAt.toString(), last)
+            source.documentVersion.toString(), source.currentPath, source.updatedAt.toString(), last)
         val current = revision(state?.detail.orEmpty())
         val mutation = if (hidden) "letter_restore" else "letter_undo"
         fun response(status: String, removed: Boolean, version: String, receipt: String? = null) = buildJsonObject {

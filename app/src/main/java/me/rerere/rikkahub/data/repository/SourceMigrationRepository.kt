@@ -691,6 +691,16 @@ class SourceMigrationRepository(
         targetKind: String = "document",
     ): SourceImportResult {
         val inspection = inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
+        return importInspected(inspection, expectedContentSha256, objectId, targetKind)
+    }
+
+    internal suspend fun importInspected(
+        inspection: SourceInspection,
+        expectedContentSha256: String?,
+        objectId: String?,
+        targetKind: String,
+    ): SourceImportResult {
+        val bindingId = inspection.bindingId
         val pathRegistration = dao.objectAtPath(bindingId, inspection.path)
         val frontId = inspection.frontmatter?.infosetId?.takeIf(String::isNotBlank)
         val id = frontId ?: objectId?.takeIf(String::isNotBlank)

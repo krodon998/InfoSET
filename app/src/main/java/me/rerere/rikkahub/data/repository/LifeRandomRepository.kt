@@ -263,11 +263,9 @@ class LifeRandomRepository(
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
         val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget)
-        val imported = sourceMigration.importDocument(
-            bindingId = bindingId,
-            path = inspection.path,
-            revisionOrBranch = inspection.revision,
-            expectedBlobSha = inspection.blobSha,
+        val imported = sourceMigration.importInspected(
+            inspection = inspection,
+            objectId = null,
             expectedContentSha256 = inspection.contentSha256,
             targetKind = suggested,
         )
