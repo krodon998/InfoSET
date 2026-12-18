@@ -46,7 +46,7 @@ jobs:
             :app:testGithubDebugUnitTest \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
             --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
-            --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
+            --tests '*MemoryPromptTest' --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
             --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \

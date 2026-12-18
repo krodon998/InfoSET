@@ -96,8 +96,7 @@ private const val TAG = "ChatRequestFactory"
 /**
  * 一轮对话的请求上下文，按会话固定的配置解析一次。
  *
- * 正常对话和压缩用同一份上下文组装请求，系统提示词、工具定义、参数和 sessionId 都相同，
- * 压缩请求的前缀才能和上一轮对话一致，命中提示词缓存。
+ * 仅供交互对话。压缩使用独立任务合同和待压缩原文，不能继承聊天人格。
  */
 class ChatTurnContext(
     val settings: Settings,
@@ -929,32 +928,38 @@ class ChatRequestFactory(
             items = customSlotItems,
         )
 
-        val longTermText = if (assistant.enableMemory) {
-            buildLongTermMemorySummary(turn.memories.filter {
-                assistant.recallPolicy.current.includeSegments ||
-                    !it.isMemorySegment
-            }, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId)
-        } else {
-            ""
+        val overview = if (assistant.enableMemory && activeSlot("memory_summary") != null) {
+            buildLongTermMemorySummary(
+                turn.memories, assistant.id.toString(), turn.conversationId.toString(),
+                turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
+            )
+        } else null
+        val memoryItems = buildList<ContextItem> {
+            fun addSummary(id: String, source: String, prompt: String, primary: Boolean) {
+                if (prompt.isBlank()) return
+                add(ContextComposer.item(
+                    id = "$id:${assistant.id}",
+                    layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+                    contentKind = ContextContentKind.SUMMARY,
+                    source = source,
+                    selectionReason = if (primary) "durable relationship and project descriptions" else "file discovery",
+                    provenance = ContextProvenance("memory_store", assistant.memoryId),
+                    messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
+                    insertionOrder = size,
+                    relevance = if (primary) 1f else 0f,
+                ))
+            }
+            if (overview != null) {
+                addSummary("long-term-summary", "memory_continuity", overview.continuity, true)
+                addSummary("memory-index", "memory_listing", overview.index, false)
+            }
         }
         val longTermSummary = ContextLayer(
             kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
             source = "memory_listing",
-            selectionReason = "auxiliary long-term summary; archive raw has authority on conflicts",
-            enabled = longTermText.isNotBlank(),
-            items = longTermText.takeIf(String::isNotBlank)?.let { prompt ->
-                listOf(
-                    ContextComposer.item(
-                        id = "long-term-summary:${assistant.id}",
-                        layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
-                        contentKind = ContextContentKind.SUMMARY,
-                        source = "memory_listing",
-                        selectionReason = "auxiliary long-term summary",
-                        provenance = ContextProvenance("memory_store", assistant.memoryId),
-                        messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
-                    )
-                )
-            }.orEmpty(),
+            selectionReason = "bounded continuity and file index; prefer original evidence",
+            enabled = memoryItems.isNotEmpty(),
+            items = memoryItems,
         ).configured("memory_summary")
 
         val retrievedItems = buildList {
