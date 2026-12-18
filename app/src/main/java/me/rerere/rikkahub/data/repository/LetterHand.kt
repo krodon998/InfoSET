@@ -121,7 +121,33 @@ internal class LetterHand(
         val sources = db.sourceMigrationDao()
         val matches = db.letterSourcesFor(key)
         if (matches.size > 1) return@withTransaction handIssue("AMBIGUOUS", "同一路径有多个来源，请在搬家中心核对。")
-        val source = matches.singleOrNull() ?: return@withTransaction conflict
+        suspend fun unchanged() = mailbox.unchangedSealed(id, letter.title, letter.summary, letter.salutation,
+            letter.body, letter.signature, letter.unlockAt, letter.writtenAt, letter.source, letter.sourceRef)
+        val ref = letterRef(id)
+        val match = matches.singleOrNull()
+        // A historical import may already be the only target of a later manual import.
+        // Report its identity, but never offer to remove the sole copy.
+        if (match == null || match.targetRef == ref.stableKey) {
+            if (action !in setOf("letter_preview", "letter_resume") || !unchanged() ||
+                (match != null && (match.conflictState != null || match.sourceRepo != repo ||
+                    match.blobSha != key.blob || !sources.matchesSnapshot(match.objectId,
+                        match.documentVersion, match.contentSha256, letter.body.toByteArray())))) {
+                return@withTransaction conflict
+            }
+            val version = handDigest(actor, batch.id, id, key.blob, match?.updatedAt.toString())
+            return@withTransaction buildJsonObject {
+                put("status", "preview")
+                put("object", HandObject(ref, "user:self", actor, "own_import", version,
+                    listOf("letter_preview"), false).describe())
+                put("canonicalObjectRef", ref.stableKey)
+                put("bindingId", binding)
+                put("importOperationId", batch.id)
+                match?.let { put("sourceObjectId", it.objectId) }
+                put("readback", buildJsonObject { put("originalPresent", true); put("duplicatePresent", false) })
+                put("next", "已核对原信，没有可撤回的重复件。")
+            }
+        }
+        val source = match
         if (allowedTree != null && allowedTree[source.currentPath] != source.blobSha) return@withTransaction unavailable
         val kept = try { db.manualLetterFor(letter) } catch (failure: kotlinx.coroutines.CancellationException) { throw failure }
             catch (_: IllegalStateException) { null }
@@ -131,13 +157,10 @@ internal class LetterHand(
             sources.targetsLetter(letterRef(id).stableKey) ||
             db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, id)) return@withTransaction conflict
 
-        suspend fun unchanged() = mailbox.unchangedSealed(id, letter.title, letter.summary, letter.salutation,
-            letter.body, letter.signature, letter.unlockAt, letter.writtenAt, letter.source, letter.sourceRef)
         val stateId = marker(actor, batch.id, id)
         val state = audit.letterOperation(actor, stateId)
         val hidden = state?.action == "letter_undo"
         if (if (hidden) mailbox.getReferenceAvailability(id) != null else !unchanged()) return@withTransaction conflict
-        val ref = letterRef(id)
         fun revision(last: String) = handDigest(actor, binding, repo, batch.id, id, kept, source.contentSha256,
             source.documentVersion.toString(), source.currentPath, source.updatedAt.toString(), last)
         val current = revision(state?.detail.orEmpty())

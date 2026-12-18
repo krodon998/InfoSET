@@ -184,10 +184,15 @@ class LifeRandomRepositoryTest {
         assertTrue(runCatching { history.apply(actor, emptyList(), listOf(first.copy(body = "changed"))) }.isFailure)
 
         val second = historicalFixture("two")
-        val receipt = history.apply(actor, emptyList(), listOf(second))
+        val receipt = history.apply(actor, emptyList(), listOf(second),
+            life = NativeReceipt("fixture", 1, emptyList(), emptyMap(), emptyMap()))
         import("two", "two.md", sampleBody, LifeMigrationTargets.MAILBOX)
         assertEquals(letterRef(second.id).stableKey, life.routeImported("two").targetRef)
         assertEquals(null, db.mailboxLetterDao().getReferenceAvailability("source-mailbox:two"))
+        val canonical = history.letterHand.operate(actor, "aire-memory", "krodon998/Aire-memory",
+            second.id, "letter_preview")
+        assertEquals(letterRef(second.id).stableKey, canonical.getValue("canonicalObjectRef").jsonPrimitive.content)
+        assertFalse("letter_undo" in canonical.toString())
         assertTrue(runCatching { history.rollback(actor, receipt.operationId) }.isFailure)
         assertNotNull(db.mailboxLetterDao().getReferenceAvailability(second.id))
 
