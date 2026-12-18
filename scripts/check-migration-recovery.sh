@@ -17,6 +17,9 @@ run_case() {
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#sameGitLetterHasOneTargetInEitherOrder' both
+run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#exactNewerLetterUndoIsScopedIdempotentAndRestorable' both
+run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource' both
 run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
 run_case me.rerere.rikkahub.service.DeliveryRestartTest write
