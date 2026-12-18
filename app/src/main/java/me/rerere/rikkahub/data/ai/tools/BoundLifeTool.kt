@@ -107,12 +107,12 @@ internal fun boundLifeTool(
     history: HistoricalImportService, reading: ReadingRepository, scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "infoset_life_import",
-    description = "生活内容原生迁入。discover 列绑定，带 bindingId、query、after 分页发现并识别。scan 传 paths 数组预检 1–64 个文件。import 同批传 paths、bindingId、revision、scanHash，一次批准原子写入。verify / rollback 传 operationId。查重复信先 letter_preview 传 bindingId 与 objectId 或单个 path，返回原信及新件可执行动作。letter_undo / letter_restore 传 bindingId、objectId、expectedRevision、稳定 requestId，只撤销或恢复自己迁入的新件并自动读回。旧批次查找返回 searching 时用 bindingId 和 operationId 调 letter_resume 续查、letter_status 查看、letter_cancel 取消。信、延时盒、动态、小说、章节、纸条与抽奖按真实类型路由，不传正文。待接入格式不写入。十二封月信清单用 historical_import_github。",
+    description = "生活内容原生迁入。discover 列绑定，带 bindingId、query、after 分页发现并识别。scan 传 bindingId、稳定 requestId、paths 预检 1–64 个文件，每次至多 8 个。pending 时用 bindingId 和 operationId 调 resume；status 查看，cancel 取消。scanned 后 import 传 bindingId、operationId、revision、scanHash，一次批准原子写入，重试保留原键。verify / rollback 传 operationId。查重复信先 letter_preview 传 bindingId 与 objectId 或单个 path，返回原信及新件可执行动作。letter_undo / letter_restore 传 bindingId、objectId、expectedRevision、稳定 requestId，只撤销或恢复自己迁入的新件并自动读回。旧批次查找返回 searching 时用 bindingId 和 operationId 调 letter_resume 续查、letter_status 查看、letter_cancel 取消。信、延时盒、动态、小说、章节、纸条与抽奖按真实类型路由，不传正文。待接入格式不写入。十二封月信清单用 historical_import_github。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback", "letter_undo", "letter_restore") },
     parameters = { InputSchema.Obj(buildJsonObject {
         putJsonObject("action") {
             put("type", "string")
-            put("enum", JsonArray(listOf("discover", "scan", "import", "verify", "rollback", "letter_preview", "letter_undo", "letter_restore", "letter_resume", "letter_status", "letter_cancel").map(::JsonPrimitive)))
+            put("enum", JsonArray(listOf("discover", "scan", "status", "resume", "cancel", "import", "verify", "rollback", "letter_preview", "letter_undo", "letter_restore", "letter_resume", "letter_status", "letter_cancel").map(::JsonPrimitive)))
         }
         for (k in listOf("bindingId", "revision", "query", "after", "scanHash", "operationId", "path", "objectId", "expectedRevision", "requestId")) {
             putJsonObject(k) { put("type", "string") }
@@ -163,9 +163,13 @@ internal fun boundLifeTool(
                 history.rollback(actor, id)
                 return@withContext output(history.verifyLife(actor, id).withSchedule(scheduler))
             }
-            require(action in setOf("discover", "scan", "import"))
+            if (action != null && action in setOf("scan", "status", "resume", "cancel", "import")) {
+                val result = runLifeScan(args, action, assistant, db, github, home, history, reading, scheduler)
+                return@withContext output(JsonObject(result + ("bindingId" to JsonPrimitive(arg("bindingId")))))
+            }
+            require(action == "discover")
             val bindings = github.readableArchiveBindings()
-            if (action == "discover" && arg("bindingId") == null) return@withContext output(buildJsonObject {
+            if (arg("bindingId") == null) return@withContext output(buildJsonObject {
                 put("bindings", JsonArray(bindings.map {
                     buildJsonObject { put("bindingId", it.id); put("repository", "${it.owner}/${it.repository}") }
                 }))
@@ -180,10 +184,7 @@ internal fun boundLifeTool(
                 path > arg("after").orEmpty() && path.contains(arg("query").orEmpty(), ignoreCase = true) &&
                     path.substringAfterLast('.').lowercase() in setOf("json", "txt", "text", "md", "markdown")
             }.sorted()
-            val paths = if (action == "discover") found.take(12)
-                else args.getValue("paths").jsonArray.map { it.jsonPrimitive.content }.sorted().also {
-                    require(it.size in 1..64 && it.distinct().size == it.size && it.all { path -> path in tree })
-                }
+            val paths = found.take(12)
             var total = 0L
             val issues = mutableMapOf<String, String>()
             val files = paths.mapNotNull { path ->
@@ -196,11 +197,7 @@ internal fun boundLifeTool(
                         return@mapNotNull null
                     }
                     total += data.bytes.size
-                    val file = SourceInspection(binding.id, repo, ref, path, data.sha, sourceSha256(data.bytes),
-                        data.bytes.size.toLong(), sourceKindForPath(path), parseSourceFrontmatter(data.bytes), data.bytes)
-                    val item = if (file.sourceKind in setOf("text", "markdown") || path.endsWith(".json", true)) {
-                        nativeFile(file, assistant)
-                    } else NativeFile(file, LifeDescription(UNCLASSIFIED))
+                    val item = inspectLifeFile(assistant, binding.id, repo, ref, path, data.sha, data.bytes)
                     if (item.description.target == UNCLASSIFIED) {
                         issues[path] = "请核对类型、作者、写作时间与开启时间，或改用对应的专用导入"
                     }
@@ -214,18 +211,11 @@ internal fun boundLifeTool(
                     null
                 }
             }
-            val hash = sourceSha256(buildJsonArray {
-                listOf(actor, binding.id, binding.accountId.toString(), repo, binding.pathPrefix.orEmpty(), branch, ref)
-                    .forEach { add(it) }
-                files.forEach { add(it.file.path); add(it.file.contentSha256); add(it.description.target) }
-            }.toString().toByteArray())
-            val blocked = issues.isNotEmpty() || files.size != paths.size || files.any { it.description.target == UNCLASSIFIED }
-            if (action != "import" || blocked) return@withContext output(buildJsonObject {
-                put("status", if (action == "discover") "discovered" else if (blocked) "pending_surface" else "scanned")
+            output(buildJsonObject {
+                put("status", "discovered")
                 put("revision", ref)
                 put("bindingId", binding.id)
-                if (!blocked && action == "scan") put("scanHash", hash)
-                if (action == "discover" && found.size > paths.size) put("after", paths.last())
+                if (found.size > paths.size) put("after", paths.last())
                 val byPath = files.associateBy { it.file.path }
                 put("files", JsonArray(paths.map { path ->
                     buildJsonObject {
@@ -235,12 +225,6 @@ internal fun boundLifeTool(
                     }
                 }))
             })
-            check(arg("scanHash") == hash && arg("revision") == ref)
-            check(binding in github.readableArchiveBindings() && github.resolveRevision(binding.id, branch) == ref)
-            home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, repo)
-            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            val receipt = applyLifeFiles(actor, files, tree, hash, db, reading, history)
-            output(receipt.withSchedule(scheduler))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
