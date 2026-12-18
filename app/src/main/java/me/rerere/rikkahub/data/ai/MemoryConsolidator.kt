@@ -175,10 +175,15 @@ class MemoryConsolidator(
         }
     }
 
+    override suspend fun organizeDrifters(memoryId: String) = withContext(Dispatchers.IO) {
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true)
+    }
+
     private suspend fun consolidateStore(
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        driftOnly: Boolean = false,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter { it.enableMemory && it.memoryId == memoryId }
@@ -195,7 +200,7 @@ class MemoryConsolidator(
                 if (pending.turns.isEmpty()) null else Batch(conversation, pending)
             }
             .withinTranscriptBudget()
-        val files = memoryRepository.getFiles(memoryId)
+        val files = if (driftOnly) emptyList() else memoryRepository.getFiles(memoryId)
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
         if (batches.isEmpty() && !fullReview) return null
 
@@ -251,7 +256,7 @@ class MemoryConsolidator(
             "${batch.conversation.id}:${batch.pending.consolidatedThrough ?: 0L}"
         }
         val runtimeRunKey =
-            "memory:$memoryId:${progressSignature.hashCode()}:${if (fullReview) 1 else 0}"
+            "memory:$memoryId:${progressSignature.hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
         val runtimeSessionId = Uuid.random()
         val usageTag = UsageTag(
             source = UsageSource.MEMORY,
@@ -352,25 +357,32 @@ class MemoryConsolidator(
             ).message.getTools()
         }
         val changed = extracted.mapNotNull { it.memoryAtomWriteId() }.toSet()
+        memoryGalaxyService.ensureUniverseBootstrap(memoryId)
+        val placedBefore = memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds }
         val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
+            .filter { !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
                     it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
                         it.sourceRef in chatSourcesByMessageId.values)
             }
+        val drifting = atoms.map { it.id }.toSet() - placedBefore
+        if (driftOnly && drifting.isEmpty()) return MemoryConsolidationRun(
+            memoryId, System.currentTimeMillis(), fullReview = false, driftOnly = true
+        )
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
         val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
-        memoryGalaxyService.ensureUniverseBootstrap(memoryId)
-        val organizationTools =
+        fun organizationTools(ids: Set<String>) =
             (
-                buildMemoryTools(memoryRepository, memoryId) +
+                (if (driftOnly) emptyList() else buildMemoryTools(memoryRepository, memoryId)) +
                     buildMemoryGalaxyTools(
                         assistant = assistants.first(),
                         repository = memoryGalaxyRepository,
                         service = memoryGalaxyService,
                         organizeOnly = true,
+                        allowedAtoms = ids,
                     )
                 ).also { tools ->
                 check(tools.none { it.name == MEMORY_UNIVERSE_PROPOSALS_TOOL }) {
@@ -378,7 +390,7 @@ class MemoryConsolidator(
                 }
             }
         val organized = groups.flatMapIndexed { index, group ->
-            val currentFiles = if (index == 0) files else memoryRepository.getFiles(memoryId)
+            val currentFiles = if (driftOnly || index == 0) files else memoryRepository.getFiles(memoryId)
             val clocks = conversationRepo.sourceClocks(group.filter {
                 it.sourceKind ==
                     AtomicMemoryRepository.CHAT_SOURCE
@@ -386,13 +398,13 @@ class MemoryConsolidator(
             val evidence = group.joinToString(
                 "\n"
             ) {
-                "${it.id} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}"
+                "${it.id} drifting=${it.id in drifting} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}"
             }
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
-                buildMemoryOrganizationPrompt(fullReview),
-                buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
-                organizationTools,
+                if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview),
+                if (driftOnly) evidence else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
+                organizationTools(group.mapTo(hashSetOf()) { it.id }),
                 batchIndex = index,
             ).message.getTools()
         }
@@ -406,20 +418,25 @@ class MemoryConsolidator(
         val touched = steps.mapNotNull { it.memoryWritePath() }
             .map { MemoryFile.normalizePath(it) ?: it }
             .distinct()
-        val changedAtomIds = (changed + organized.flatMap { it.assignedAtomIds() }).toList()
-        val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
+        val placedAfter = memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds }
+        val placed = drifting.intersect(placedAfter)
+        val changedAtomIds = (changed + placed + organized.flatMap { it.assignedAtomIds() }.filter { it in placedAfter }).toList()
+        val remaining = (if (driftOnly) emptyList() else memoryRepository.getFiles(memoryId)).associateBy { it.path }
         val consolidation =
             MemoryConsolidationRun(
                 memoryId = memoryId,
                 finishedAt = System.currentTimeMillis(),
-                fullReview = fullReview,
+                fullReview = fullReview && !driftOnly,
+                driftOnly = driftOnly,
+                reviewedDrifters = drifting.size,
+                placedDrifters = placed.size,
                 changedPaths = touched.filter { it in remaining },
                 deletedPaths = touched.filterNot { it in remaining },
                 titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
                 changedAtomIds = changedAtomIds,
                 advancedConversations = advanced.map { it.conversation.id }.toSet(),
             )
-        runCatching {
+        if (!driftOnly) runCatching {
             universeAnalysisRunner.run(memoryId)
         }.onFailure { failure ->
             Logging.log(TAG, "universe analysis after consolidation failed for $memoryId: $failure")

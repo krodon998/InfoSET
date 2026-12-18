@@ -39,6 +39,7 @@ fun buildMemoryGalaxyTools(
     service: MemoryGalaxyService,
     organizeOnly: Boolean = false,
     home: DaddyHomeRepository? = null,
+    allowedAtoms: Set<String>? = null,
 ): List<Tool> {
     val actor: UniverseActor =
         if (organizeOnly) {
@@ -48,7 +49,7 @@ fun buildMemoryGalaxyTools(
         }
     return listOf(
         manageTool(assistant, repository, service, actor, organizeOnly, home),
-        assignTool(assistant, service, actor, organizeOnly, home),
+        assignTool(assistant, service, actor, organizeOnly, home, allowedAtoms),
     )
 }
 
@@ -294,6 +295,7 @@ private fun assignTool(
     actor: UniverseActor,
     organizeOnly: Boolean,
     home: DaddyHomeRepository?,
+    allowedAtoms: Set<String>?,
 ) =
     Tool(
         name = MemoryGalaxyToolNames.ASSIGN,
@@ -325,6 +327,7 @@ private fun assignTool(
                 (args.stringListOrEmpty("atom_ids") + listOfNotNull(args.optionalString("atom_id")))
                     .distinct()
             require(atomIds.isNotEmpty() && atomIds.size <= 500) { "atom_ids must contain 1..500 ids" }
+            require(allowedAtoms == null || allowedAtoms.containsAll(atomIds)) { "只能整理当前批次的原子" }
             val galaxyIds = args.stringListOrEmpty("galaxy_ids").distinct()
             val mode = args.optionalString("mode") ?: if (organizeOnly) "add" else "replace"
             if (organizeOnly) require(mode == "add") { "background organization may only add memberships" }

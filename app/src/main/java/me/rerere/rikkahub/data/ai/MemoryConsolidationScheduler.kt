@@ -52,6 +52,9 @@ data class MemoryConsolidationRun(
     /** 这次整理花了多久，由调度器填 */
     val duration: Duration = Duration.ZERO,
     val error: String? = null,
+    val reviewedDrifters: Int = 0,
+    val placedDrifters: Int = 0,
+    val driftOnly: Boolean = false,
 ) {
     val hasChanges: Boolean
         get() = changedAtomIds.isNotEmpty() || changedPaths.isNotEmpty() || deletedPaths.isNotEmpty()
@@ -68,6 +71,8 @@ internal operator fun MemoryConsolidationRun.plus(next: MemoryConsolidationRun):
         changedAtomIds = (changedAtomIds + next.changedAtomIds).distinct(),
         advancedConversations = advancedConversations + next.advancedConversations,
         duration = duration + next.duration,
+        reviewedDrifters = reviewedDrifters + next.reviewedDrifters,
+        placedDrifters = placedDrifters + next.placedDrifters,
     )
 }
 
@@ -79,6 +84,8 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun organizeDrifters(memoryId: String): MemoryConsolidationRun? = error("未配置星系整理")
+
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
     suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation?
 
@@ -191,20 +198,20 @@ class MemoryConsolidationScheduler(
     }
 
     /** 用户手动整理整个记忆库：先处理所有待整理的对话，再把记忆库清理一遍 */
-    fun organize(memoryId: String) {
+    fun organize(memoryId: String, driftOnly: Boolean = false) {
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
         synchronized(lock) {
             if (status.value[memoryId]?.running == true) return
             updateStatus(memoryId) { it.copy(running = true) }
         }
-        cancelTimer(memoryId)
+        if (!driftOnly) cancelTimer(memoryId)
         scope.launch {
             var started = false
             try {
                 // 进程重启后内存里的待整理列表可能是空的，把数据库里的也算上
-                mergePending(memoryId, worker.findPending(memoryId))
+                if (!driftOnly) mergePending(memoryId, worker.findPending(memoryId))
                 started = true
-                run(memoryId, manual = true)
+                run(memoryId, manual = true, driftOnly = driftOnly)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -242,6 +249,7 @@ class MemoryConsolidationScheduler(
     private suspend fun run(
         memoryId: String,
         manual: Boolean,
+        driftOnly: Boolean = false,
     ): MemoryConsolidationRun? = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
@@ -255,10 +263,10 @@ class MemoryConsolidationScheduler(
         try {
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, pendingOf(memoryId, manual).keys, fullReview)
+                val pass = runOnce(memoryId, if (driftOnly) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly)
                 reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
-                if (pass?.error != null) break
+                if (driftOnly || pass?.error != null) break
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
                 val automaticLeft = mergePending(memoryId, worker.findPending(memoryId))
                 // 一批没推进任何对话（进度写不进数据库）就停下，否则同一批会一直被交给模型
@@ -285,10 +293,11 @@ class MemoryConsolidationScheduler(
         memoryId: String,
         ids: Set<Uuid>,
         fullReview: Boolean,
+        driftOnly: Boolean,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
-            worker.consolidate(memoryId, ids, fullReview)
+            if (driftOnly) worker.organizeDrifters(memoryId) else worker.consolidate(memoryId, ids, fullReview)
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeExecutionWaitingException) {
@@ -314,7 +323,8 @@ class MemoryConsolidationScheduler(
                 fullReview = fullReview,
                 error = e.message ?: e.toString(),
             )
-        }?.copy(duration = started.elapsedNow())
+        }?.copy(duration = started.elapsedNow(), driftOnly = driftOnly)
+        if (driftOnly) return result
         synchronized(lock) {
             if (result?.error != null) {
                 failed += memoryId

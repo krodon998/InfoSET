@@ -25,6 +25,9 @@ class MemoryConsolidationSchedulerTest {
 
     /** 扮演数据库和模型：[pending] 是还没整理的轮数，整理成功后清掉 */
     private inner class FakeWorker : MemoryConsolidationWorker {
+        override suspend fun organizeDrifters(memoryId: String) = MemoryConsolidationRun(
+            memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37
+        )
         val pending = mutableMapOf<Uuid, Int>()
 
         // 不在这里的对话都属于 memoryId
@@ -118,6 +121,21 @@ class MemoryConsolidationSchedulerTest {
     private fun MemoryConsolidationScheduler.finishTurn(conversation: Conversation, pendingTurns: Int) {
         worker.pending[conversation.id] = pendingTurns
         onTurnFinished(conversation)
+    }
+
+    @Test
+    fun driftReviewLeavesPendingChatAndItsTimerAlone() = runTest {
+        val scheduler = scheduler()
+        scheduler.finishTurn(chat, pendingTurns = 1)
+        advanceTimeBy(1.seconds)
+        scheduler.organize(memoryId, driftOnly = true)
+        advanceTimeBy(1.seconds)
+        val state = scheduler.statusOf(memoryId).first()
+        assertTrue(worker.calls.isEmpty())
+        assertEquals(1, state.pendingTurns)
+        assertEquals(37, requireNotNull(state.lastRun).placedDrifters)
+        advanceTimeBy(2.minutes)
+        assertEquals(setOf(chat.id), worker.calls.single().conversationIds)
     }
 
     @Test

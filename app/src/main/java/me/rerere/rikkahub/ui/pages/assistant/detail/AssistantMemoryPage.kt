@@ -402,6 +402,7 @@ fun AssistantMemoryPage(
                             if (assistant.enableMemory) MemoryConsolidationSection(
                                 status = consolidation,
                                 onOrganize = vm::organizeMemory,
+                                onDrifters = vm::organizeDrifters,
                             ) else Text("在「基础与共享」开启记忆后即可整理。")
                             OrganizationSwitches(panel) { panel = it }
                             if (panel == OrganizationPanel.TAGS) {
@@ -1099,6 +1100,7 @@ private fun MemoryFilesTab(
 private fun MemoryConsolidationSection(
     status: MemoryConsolidationStatus,
     onOrganize: () -> Unit,
+    onDrifters: (() -> Unit)? = null,
 ) {
     val lastRun = status.lastRun
     CardGroup {
@@ -1112,7 +1114,7 @@ private fun MemoryConsolidationSection(
                     FilledTonalButton(onClick = onOrganize) {
                         Text(
                             stringResource(
-                                if (lastRun?.error != null) {
+                                if (lastRun?.error != null && !lastRun.driftOnly) {
                                     R.string.assistant_page_memory_dream_retry
                                 } else {
                                     R.string.assistant_page_memory_dream_now
@@ -1120,6 +1122,15 @@ private fun MemoryConsolidationSection(
                             )
                         )
                     }
+                }
+            },
+        )
+        if (onDrifters != null) item(
+            headlineContent = { Text("只整理漂流星") },
+            supportingContent = { Text("模型按已有星系分类，不读取新聊天或改写长期摘要") },
+            trailingContent = {
+                TextButton(onClick = onDrifters, enabled = !status.running) {
+                    Text(if (lastRun?.error != null && lastRun.driftOnly) "重试" else "归类")
                 }
             },
         )

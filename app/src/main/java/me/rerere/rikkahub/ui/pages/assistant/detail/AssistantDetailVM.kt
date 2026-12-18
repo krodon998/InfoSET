@@ -276,6 +276,11 @@ class AssistantDetailVM internal constructor(
     val memoryId: String get() = memoryIdOf(assistant.value)
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */
+    fun organizeDrifters() {
+        runCatching { memoryConsolidationScheduler.organize(memoryId, driftOnly = true) }
+            .onFailure { diagnosticCenter.report(it, title = "漂流星整理启动失败") }
+    }
+
     fun organizeMemory() {
         runCatching { memoryConsolidationScheduler.organize(memoryId) }
             .onFailure { diagnosticCenter.report(it, title = "记忆整理启动失败") }
