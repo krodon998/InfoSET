@@ -282,7 +282,9 @@ internal class AtomMergeService(
             validate(row)
         }
         require(rows.filter { it.action == "update" }.all { edit ->
-            edit.target !in joins.values && rows.count { it.target == edit.target } == 1
+            val same = rows.filter { it.target == edit.target }
+            edit.target !in joins.values && same.count { it.action == "update" } == 1 &&
+                same.all { it.fact == edit.fact }
         })
         recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
             val now = System.currentTimeMillis()
