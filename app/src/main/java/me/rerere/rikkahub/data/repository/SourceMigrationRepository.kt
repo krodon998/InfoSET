@@ -412,6 +412,26 @@ class SourceMigrationRepository(
             )
         }
 
+    /** One pinned Git tree for the picker. Tool paging limits still apply to listSourceTree. */
+    internal suspend fun browseSources(bindingId: String, revision: String? = null): SourceTreePage {
+        val binding = requireBinding(bindingId)
+        val ref = github.resolveRevision(bindingId, revision ?: binding.defaultBranch ?: "main")
+        val files = github.listSyncFiles(bindingId, "", ref)
+        val byPath = dao.objectsForBinding(bindingId).groupBy { it.currentPath }
+        return SourceTreePage(ref, files.map { (path, blob) ->
+            val candidates = byPath[path].orEmpty()
+            val row = candidates.singleOrNull()
+            val state = when {
+                candidates.size > 1 -> SourceObjectStates.CONFLICT
+                row == null -> null
+                row.conflictState != null -> SourceObjectStates.CONFLICT
+                row.documentVersion > 0 && row.blobSha != blob -> SourceObjectStates.UPDATE_AVAILABLE
+                else -> row.state
+            }
+            SourceTreeEntry(path, blob, row?.objectId, state, row?.targetKind)
+        })
+    }
+
     suspend fun listSourceTree(
         bindingId: String,
         revisionOrBranch: String? = null,
