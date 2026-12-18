@@ -94,7 +94,7 @@ class ChatTimelineJourneyTest {
             .updateCurrentMessages(listOf(UIMessage.assistant("风把海面吹成了细碎的星光。")))
         val capture = InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true"
         withPrimaryChat(chat) {
-            val draft = "InfoSET 软件 73 · 把今晚的星光留在这里"
+            val draft = "InfoSET 软件 74 · 把今晚的星光留在这里"
             val input = hasTestTag("chat_input")
             awaitNode(input)
             val editor = compose.onNode(input, useUnmergedTree = true)
@@ -104,7 +104,7 @@ class ChatTimelineJourneyTest {
             val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
             val lens = hasTestTag("chat.cursor.lens")
             fun frame(name: String) {
-                if (capture) captureJourneyWindow("software73-$name.png")
+                if (capture) captureJourneyWindow("software74-$name.png")
             }
             frame("1-editor")
             track.performTouchInput {

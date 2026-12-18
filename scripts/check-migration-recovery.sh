@@ -8,10 +8,16 @@ bash scripts/capture-software72.sh
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
 run_case() {
     local result
-    result=$(adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner")
+    printf 'Running %s (%s)\n' "$1" "$2"
+    result=$(adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || {
+        printf '%s\n' "$result"
+        adb logcat -d -t 120 -s AndroidRuntime:E TestRunner:E ActivityManager:W || true
+        return 1
+    }
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource' both
 run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
 run_case me.rerere.rikkahub.service.DeliveryRestartTest write
 adb shell am force-stop com.infoset.app.debug

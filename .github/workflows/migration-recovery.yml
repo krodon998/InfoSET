@@ -46,7 +46,7 @@ jobs:
             :app:testGithubDebugUnitTest \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
             --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
-            --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
+            --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
             --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
@@ -81,10 +81,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: InfoSET-software73-preview-${{ github.run_attempt }}
+          name: InfoSET-software74-preview-${{ github.run_attempt }}
           path: |
-            build/software73-preview/software73-*.png
-            build/software73-preview/InfoSET-cursor-73.mp4
+            build/software74-preview/software74-*.png
+            build/software74-preview/InfoSET-cursor-74.mp4
           if-no-files-found: warn
           retention-days: 7
 
