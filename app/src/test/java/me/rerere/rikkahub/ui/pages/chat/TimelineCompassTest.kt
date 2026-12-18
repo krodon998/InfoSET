@@ -66,7 +66,9 @@ class TimelineCompassTest {
     @Test
     fun bothChevronStatesStayLegibleEvenOverOppositeColorMessages() {
         for (p in listOf(DayPalette, NightPalette)) {
-            // Bounds of the existing hairlineGlass gradient.
+            assertTrue(p.railTint < .32f)
+            assertEquals(p.jumpTint, p.railTint + (1f - p.railTint) * p.arrowBacking, .001f)
+            // Worst-case bounds of the glass directly beneath the arrows.
             val top = if (p.night) Color(0xFF16203A) else Color.White
             val foot = if (p.night) Color(0xFF0B1124) else Color(0xFFF2F5FC)
             val rail = listOf(top.copy(alpha = p.jumpTint + .08f), foot.copy(alpha = p.jumpTint))

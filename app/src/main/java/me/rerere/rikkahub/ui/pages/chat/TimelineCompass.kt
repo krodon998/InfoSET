@@ -10,6 +10,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import dev.chrisbanes.haze.HazeState
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
@@ -18,7 +21,6 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -72,6 +74,27 @@ internal fun chatJumpPalette() = jumpPalette(LocalDarkMode.current, MaterialThem
 
 internal val InfosetPalette.jumpTint get() = if (night) .76f else .70f
 
+internal val InfosetPalette.railTint get() = if (night) .29f else .23f
+internal val InfosetPalette.arrowBacking get() = (jumpTint - railTint) / (1f - railTint)
+
+@Composable
+internal fun Modifier.jumpGlass(p: InfosetPalette, backdrop: HazeState, pressed: Boolean): Modifier {
+    val shape = RoundedCornerShape(50)
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val pane = if (still) this else clip(shape).chatSurfaceGlass(
+        backdrop, p.sheet, shape, GlassSurface.Lens, lensPressed = pressed,
+    )
+    return pane.hairlineGlass(shape, p, p.railTint, if (still) 4.dp else 0.dp).drawWithContent {
+        drawContent()
+        val glow = Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(
+            if (pressed) .92f else if (p.night) .48f else .78f), Color.Transparent))
+        for (y in listOf(2.dp.toPx(), size.height - 2.dp.toPx())) {
+            drawLine(glow, Offset(size.width * .12f, y), Offset(size.width * .88f, y),
+                1.2.dp.toPx(), StrokeCap.Round)
+        }
+    }
+}
+
 // Keep a custom Material surface if the arrows stay readable even over a contrasting bubble.
 internal fun InfosetPalette.jumpButton(elevated: Color): Color {
     val button = elevated.copy(alpha = jumpTint)
@@ -100,13 +123,14 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
         enter = fadeIn(specs) + scaleIn(specs, initialScale = .91f),
         exit = fadeOut(specs) + scaleOut(specs, targetScale = .94f),
     ) {
-        val shape = RoundedCornerShape(50)
-        val surface = if (still) Modifier.hairlineGlass(CircleShape, p, p.jumpTint, 5.dp)
-            else Modifier.clip(shape).chatSurfaceGlass(backdrop, p.sheet, shape, GlassSurface.Lens)
-                .hairlineGlass(CircleShape, p, p.jumpTint, 0.dp)
+        val up = remember { MutableInteractionSource() }
+        val down = remember { MutableInteractionSource() }
+        val upHeld = up.collectIsPressedAsState()
+        val downHeld = down.collectIsPressedAsState()
+        val surface = Modifier.jumpGlass(p, backdrop, upHeld.value || downHeld.value)
         Column(surface.padding(vertical = 3.dp)) {
             listOf("最上方", "最下方").forEachIndexed { i, label ->
-                val press = remember { MutableInteractionSource() }
+                val press = if (i == 0) up else down
                 val dir = if (i == 0) -1f else 1f
                 val available = if (i == 0) state.canScrollBackward else state.canScrollForward
                 Box(
@@ -122,6 +146,12 @@ internal fun BoxScope.TimelineCompass(show: Boolean, onLeft: Boolean, state: Laz
                     Canvas(Modifier.size(36.dp).indication(press, GlassPress(still, p.accent))) {
                         val ink = p.jumpArrow(available)
                         val d = 6.dp.toPx()
+                        // Reserve contrast behind the glyphs only. Keep the surrounding glass clear.
+                        val base = if (p.night) Color(0xFF0B1124) else Color(0xFFF2F5FC)
+                        drawCircle(Brush.radialGradient(
+                            0f to base.copy(p.arrowBacking), .72f to base.copy(p.arrowBacking),
+                            1f to base.copy(0f), radius = size.minDimension / 2f,
+                        ))
                         drawCircle(ink.copy(alpha = if (available) .075f else .035f))
                         val apex = center + Offset(0f, dir * d * .45f)
                         for (side in listOf(-1f, 1f)) {

@@ -950,7 +950,7 @@ private fun ChatListNormal(
             if (LocalSoftwareSurface.current) {
                 TimelineCompass(showJump, onLeft, state, hazeState)
             } else {
-                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
+                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state, backdrop = hazeState)
             }
 
             // Suggestion

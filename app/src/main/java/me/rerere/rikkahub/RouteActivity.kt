@@ -1,7 +1,6 @@
 package me.rerere.rikkahub
 
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.sharedBackdrop
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import me.rerere.rikkahub.ui.pages.software.pageTravel
@@ -952,9 +951,9 @@ class RouteActivity : ComponentActivity() {
                             // 此刻 detail: the source page stays under while the panel and photo fly
                             // (shared objects); back / predictive back reverses the same transition.
                             entry<Screen.SoftwareMoment>(
-                                metadata = NavDisplay.transitionSpec { sharedBackdrop(back = false, still = still || systemReducedMotion()) } +
-                                    NavDisplay.popTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) } +
-                                    NavDisplay.predictivePopTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) }
+                                metadata = NavDisplay.transitionSpec { softwareTransition(back = false) } +
+                                    NavDisplay.popTransitionSpec { softwareTransition(back = true) } +
+                                    NavDisplay.predictivePopTransitionSpec { softwareTransition(back = true) }
                             ) { key ->
                                 NavObjectContinuity {
                                     MomentDetailPage(
@@ -1295,14 +1294,13 @@ class RouteActivity : ComponentActivity() {
                                 MediaCreationSessionsPage()
                             }
 
-                            // 从会话列表展开（容器变换），页面本身只做淡入淡出，避免和平移打架
                             entry<Screen.MediaCreation>(
                                 metadata = NavDisplay.transitionSpec {
-                                    if (inSet) sharedBackdrop(back = false, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = false) else fadeIn() togetherWith fadeOut()
                                 } + NavDisplay.popTransitionSpec {
-                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = true) else fadeIn() togetherWith fadeOut()
                                 } + NavDisplay.predictivePopTransitionSpec {
-                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = true) else fadeIn() togetherWith fadeOut()
                                 }
                             ) { key ->
                                 MediaCreationPage(key.id)
