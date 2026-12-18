@@ -92,14 +92,14 @@ internal fun boundLifeTool(
     history: HistoricalImportService, reading: ReadingRepository, scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "infoset_life_import",
-    description = "生活内容原生迁入。discover 列绑定，带 bindingId、query、after 分页发现并识别。scan 传 paths 数组预检 1–64 个文件。import 同批传 paths、bindingId、revision、scanHash，一次批准原子写入。verify / rollback 传 operationId。信、延时盒、动态、小说、章节、纸条与抽奖按真实类型路由，不传正文。待接入格式不写入。十二封月信清单用 historical_import_github。",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback") },
+    description = "生活内容原生迁入。discover 列绑定，带 bindingId、query、after 分页发现并识别。scan 传 paths 数组预检 1–64 个文件。import 同批传 paths、bindingId、revision、scanHash，一次批准原子写入。verify / rollback 传 operationId。查重复信先 letter_preview 传 bindingId 与 objectId 或单个 path，返回原信及新件可执行动作。letter_undo / letter_restore 传 bindingId、objectId、expectedRevision、稳定 requestId，只撤销或恢复自己迁入的新件并自动读回。信、延时盒、动态、小说、章节、纸条与抽奖按真实类型路由，不传正文。待接入格式不写入。十二封月信清单用 historical_import_github。",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("import", "rollback", "letter_undo", "letter_restore") },
     parameters = { InputSchema.Obj(buildJsonObject {
         putJsonObject("action") {
             put("type", "string")
-            put("enum", JsonArray(listOf("discover", "scan", "import", "verify", "rollback").map(::JsonPrimitive)))
+            put("enum", JsonArray(listOf("discover", "scan", "import", "verify", "rollback", "letter_preview", "letter_undo", "letter_restore").map(::JsonPrimitive)))
         }
-        for (k in listOf("bindingId", "revision", "query", "after", "scanHash", "operationId")) {
+        for (k in listOf("bindingId", "revision", "query", "after", "scanHash", "operationId", "path", "objectId", "expectedRevision", "requestId")) {
             putJsonObject(k) { put("type", "string") }
         }
         putJsonObject("paths") {
@@ -115,6 +115,29 @@ internal fun boundLifeTool(
         val action = arg("action")
         home.requireCapability(DaddyCapability.TOOL_EXECUTE)
         try {
+            if (action != null && action in setOf("letter_preview", "letter_undo", "letter_restore")) {
+                val binding = github.readableArchiveBindings().singleOrNull { it.id == arg("bindingId") }
+                    ?: return@withContext output(handIssue("NOT_AVAILABLE", "请先在星核核对当前仓库绑定与读取授权。"))
+                val repo = "${binding.owner}/${binding.repository}"
+                home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, repo)
+                val tree = if (binding.pathPrefix.isNullOrBlank()) null else github.listSyncFiles(
+                    binding.id, "", github.resolveRevision(binding.id, binding.defaultBranch ?: "main")
+                )
+                val id = arg("objectId") ?: if (action == "letter_preview" && arg("path") != null) {
+                    val found = db.mailboxLetterDao().historicalLocations("github/" + binding.id)
+                        .filter { row -> GitLetterKey.parse(row.sourceRef)?.let { key ->
+                            key.path == arg("path") && key.repo == repo && (tree == null || tree[key.path] == key.blob)
+                        } == true }
+                    found.singleOrNull()?.id
+                } else null
+                if (id == null) return@withContext output(handIssue("AMBIGUOUS", "指定唯一迁入信件的 objectId 或准确来源路径。"))
+                home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+                home.requireCapability(DaddyCapability.GITHUB_REPOSITORY_READ, repo)
+                val answer = history.letterHand.operate(actor, binding.id, repo, id, action,
+                    arg("expectedRevision"), arg("requestId"), tree)
+                return@withContext output(if (answer["status"]?.jsonPrimitive?.content == "changed")
+                    answer.withSchedule(scheduler) else answer)
+            }
             if (action == "verify" || action == "rollback") {
                 val id = requireNotNull(arg("operationId"))
                 val receipt = history.verifyLife(actor, id)

@@ -11,6 +11,16 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT a.* FROM actor_audit_event a
+        WHERE a.actor_id = :actor AND a.action = 'historical_import' AND a.result = 'SUCCEEDED'
+        AND NOT EXISTS(SELECT 1 FROM actor_audit_event u WHERE u.id = 'undo/' || a.id)
+        ORDER BY a.occurred_at DESC, a.id LIMIT 32""")
+    suspend fun recentLetterImports(actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND id = :id
+        AND result = 'SUCCEEDED' AND action IN ('letter_index','letter_undo','letter_restore')""")
+    suspend fun letterOperation(actor: String, id: String): ActorAuditEventEntity?
+
     @Query(
         "SELECT * FROM actor_capability_grant WHERE actor_id = :actorId " +
             "ORDER BY capability, created_at DESC"

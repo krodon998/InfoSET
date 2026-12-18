@@ -11,7 +11,9 @@ internal fun SourceObjectEntity.letterKey() = GitLetterKey(sourceBindingId, sour
 internal suspend fun AppDatabase.manualLetterFor(letter: MailboxLetterEntity): String? {
     if (letter.source != "historical_letter") return null
     val key = GitLetterKey.parse(letter.sourceRef) ?: return null
-    val source = sourceMigrationDao().objectAtPath(key.binding, key.path) ?: return null
+    val sources = sourceMigrationDao().letterSources(key.binding, key.path)
+    check(sources.size <= 1) { "同路径来源不唯一" }
+    val source = sources.singleOrNull() ?: return null
     val id = "source-mailbox:" + source.objectId
     if (source.targetRef != letterRef(id).stableKey) return null
     check(source.letterKey() == key && source.state == SourceObjectStates.IMPORTED &&

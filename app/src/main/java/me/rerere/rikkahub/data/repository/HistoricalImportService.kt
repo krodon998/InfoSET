@@ -92,6 +92,7 @@ internal data class MailboxDraftRollbackResult(
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
 
+    internal val letterHand = LetterHand(db, snapshots)
     private val corrections = EncryptedSnapshotStore(File(directory, "letter-revisions"), LetterCorrection.serializer())
 
     suspend fun listImportedLetters(actor: String, batch: String): List<String> {
@@ -445,6 +446,9 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 }
                 if (!exists) {
                     db.mailboxLetterDao().insert(letter)
+                    if (life != null && GitLetterKey.parse(letter.sourceRef) != null) {
+                        letterHand.link(actor, operation.toString(), letter.id)
+                    }
                     newLetters += letter
                 } else if (letter.source == "historical_letter") {
                     val author = Json.parseToJsonElement(requireNotNull(letter.sourceRef)).jsonObject.getValue("author").jsonPrimitive.content
@@ -499,6 +503,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         check(saved.actor == actor)
         val receipt = checkNotNull(saved.life)
         val undone = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        val archived = saved.letters.filter { letterHand.archived(actor, id.toString(), it.id) }.map { it.id }.toSet()
         if (!undone) {
             receipt.verifyNative(db)
             for (post in saved.posts) {
@@ -507,6 +512,10 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             }
             for (item in saved.comments) check(db.dynamicPostDao().getInteraction(item.id) == item)
             for (letter in saved.letters) {
+                if (letter.id in archived) {
+                    check(db.mailboxLetterDao().getReferenceAvailability(letter.id) == null)
+                    continue
+                }
                 check(db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, null))
             }
         }
@@ -514,6 +523,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             put("operationId", operation)
             put("status", if (undone) "rolled_back" else "verified")
             put("files", receipt.files)
+            put("individuallyArchived", archived.size)
             put("scanHash", receipt.hash)
             put("inserted", saved.posts.size + saved.letters.size + saved.comments.size + receipt.inserted)
         }
@@ -550,14 +560,15 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.NOW_APP, post.id) &&
                 db.dynamicPostDao().removeUnreferencedImport(post.id) == 1) { "动态已有修改或互动，已保留整批" }
         }
-        for (letter in snapshot.letters) {
+        val removable = snapshot.letters.filterNot { letterHand.archived(actor, id.toString(), it.id) }
+        for (letter in removable) {
             check(!db.sourceMigrationDao().targetsLetter(letterRef(letter.id).stableKey)) { "信箱仍有迁入来源引用" }
             check(!db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, letter.id))
             check(db.mailboxLetterDao().removeUnchangedImport(letter.id, letter.title, letter.summary,
                 letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,
                 letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
         }
-        val removed = snapshot.posts.size + snapshot.letters.size + snapshot.comments.size + (snapshot.life?.inserted ?: 0)
+        val removed = snapshot.posts.size + removable.size + snapshot.comments.size + (snapshot.life?.inserted ?: 0)
         record(undo, actor, "historical_rollback", operation,
             "removed=$removed sourceRestored=" + sourceRestored)
         removed

@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.ai.tools.planLifeZip
 import me.rerere.rikkahub.data.ai.tools.applyLifeFiles
 import me.rerere.rikkahub.data.model.Assistant
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -179,6 +180,43 @@ class LifeRandomRepositoryTest {
         assertEquals(null, db.mailboxLetterDao().getReferenceAvailability("source-mailbox:two"))
         assertTrue(runCatching { history.rollback(actor, receipt.operationId) }.isFailure)
         assertNotNull(db.mailboxLetterDao().getReferenceAvailability(second.id))
+    }
+
+    @Test
+    fun exactNewerLetterUndoIsScopedIdempotentAndRestorable() = runBlocking {
+        val actor = java.util.UUID.randomUUID().toString()
+        val history = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$actor"))
+        val source = db.sourceMigrationDao()
+        val mail = db.mailboxLetterDao()
+        val target = historicalFixture("old")
+        val sibling = historicalFixture("sibling")
+        import("old", "old.md", sampleBody, LifeMigrationTargets.MAILBOX)
+        val original = life.routeImported("old")
+        // Simulate the former two independent writers without changing a user's database.
+        source.setTarget("old", LifeMigrationTargets.MAILBOX, null, 1L)
+        val batch = history.apply(actor, emptyList(), listOf(target, sibling),
+            life = NativeReceipt("fixture", 2, emptyList(), emptyMap(), emptyMap()))
+        source.setTarget("old", LifeMigrationTargets.MAILBOX, original.targetRef, 1L)
+        suspend fun call(action: String, version: String? = null, request: String? = null, by: String = actor) =
+            history.letterHand.operate(by, "aire-memory", "krodon998/Aire-memory", target.id, action, version, request)
+        fun kotlinx.serialization.json.JsonObject.value(key: String) = getValue(key).jsonPrimitive.content
+        assertEquals("NOT_AVAILABLE", call("letter_preview", by = "other").value("status"))
+        val preview = call("letter_preview")
+        assertEquals("preview", preview.value("status"))
+        assertFalse(preview.toString().contains("Synthetic only"))
+        val token = preview.getValue("object").jsonObject.value("currentRevision")
+        assertEquals("CONFLICT", call("letter_undo", "old", "stale").value("status"))
+        val changed = call("letter_undo", token, "request")
+        assertEquals("changed", changed.value("status"))
+        assertEquals("no-op", call("letter_undo", token, "request").value("status"))
+        assertEquals(null, mail.getReferenceAvailability(target.id))
+        assertNotNull(mail.getReferenceAvailability("source-mailbox:old"))
+        assertNotNull(mail.getReferenceAvailability(sibling.id))
+        assertEquals("1", history.verifyLife(actor, batch.operationId).value("individuallyArchived"))
+        assertEquals("CONFLICT", call("letter_restore", changed.value("after"), "request").value("status"))
+        assertEquals("changed", call("letter_restore", changed.value("after"), "restore").value("status"))
+        assertTrue(mail.matchesRawLetter(target.id, sampleBody.toByteArray()))
+        assertEquals("0", history.verifyLife(actor, batch.operationId).value("individuallyArchived"))
     }
 
     @Test
