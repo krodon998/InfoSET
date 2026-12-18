@@ -11,6 +11,10 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
+        AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")
+    suspend fun committedLifeImport(actor: String, id: String): ActorAuditEventEntity?
+
     @Query("""SELECT a.* FROM actor_audit_event a
         WHERE a.actor_id = :actor AND a.action = 'historical_import' AND a.result = 'SUCCEEDED'
         AND NOT EXISTS(SELECT 1 FROM actor_audit_event u WHERE u.id = 'undo/' || a.id)

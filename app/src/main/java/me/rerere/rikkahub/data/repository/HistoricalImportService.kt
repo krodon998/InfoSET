@@ -92,6 +92,25 @@ internal data class MailboxDraftRollbackResult(
 
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
+    val lifeScans = LifeScanStore(directory)
+
+    suspend fun committedScan(scan: LifeScan): JsonObject? {
+        val row = db.daddyHomeDao().committedLifeImport(scan.actor, "life-commit/" + scan.operationId) ?: return null
+        check(row.detail == scan.scanHash)
+        return verifyLife(scan.actor, requireNotNull(row.targetRef))
+    }
+
+    /** Store the scan to batch link in the same transaction as every target and its original receipt. */
+    suspend fun commitScan(scan: LifeScan, write: suspend () -> JsonObject): JsonObject = db.withTransaction {
+        check(scan.ready)
+        committedScan(scan)?.let { return@withTransaction it }
+        val receipt = write()
+        check(receipt.getValue("scanHash").jsonPrimitive.content == scan.scanHash)
+        record("life-commit/" + scan.operationId, scan.actor, "life_import_commit",
+            receipt.getValue("operationId").jsonPrimitive.content, scan.scanHash)
+        requireNotNull(committedScan(scan))
+    }
+
 
     internal val letterHand = LetterHand(db, snapshots)
     private val corrections = EncryptedSnapshotStore(File(directory, "letter-revisions"), LetterCorrection.serializer())
