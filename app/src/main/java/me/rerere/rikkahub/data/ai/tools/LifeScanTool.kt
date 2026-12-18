@@ -69,6 +69,7 @@ internal suspend fun runLifeScan(
     val conflict = handIssue("CONFLICT", "来源范围、请求键或版本不一致。请用新 requestId 重新预检。")
     if (id.toString() != key || (supplied != null && supplied != key)) return conflict
     val store = history.lifeScans
+    if (action == "scan") store.expireAbandoned(System.currentTimeMillis())
     val lock = store.lock(id)
     if (!lock.tryLock()) return buildJsonObject {
         put("status", "busy")
@@ -83,7 +84,7 @@ internal suspend fun runLifeScan(
         var scan = prior ?: LifeScan(actor, scope, requireNotNull(revision), requireNotNull(paths), key, System.currentTimeMillis())
         if (scan.actor != actor || scan.scope != scope || (paths != null && paths != scan.paths) ||
             (revision != null && revision != scan.revision)) return conflict
-        if (action == "import" && (revision != scan.revision || !scan.ready || arg("scanHash") != scan.scanHash)) return conflict
+        if (action == "import" && (revision != scan.revision || arg("scanHash") != scan.scanHash)) return conflict
         history.committedScan(scan)?.let {
             store.clear(scan)
             return JsonObject(it + ("scanId" to JsonPrimitive(key)) + ("replayed" to JsonPrimitive(true)))
@@ -94,6 +95,7 @@ internal suspend fun runLifeScan(
             store.clear(stopped)
             return stopped.report("cancelled", "预检已取消或过期，没有写入。重新预检请换新 requestId。")
         }
+        if (action == "import" && !scan.ready) return handIssue("NEEDS_PREVIEW", "继续预检至 scanned 再提交。")
         fun report() = if (scan.ready) scan.report("scanned", "确认落点后用 import 提交本次预检。")
             else scan.report("pending", "用 bindingId 与 operationId 调 resume，也可 status 或 cancel。")
         if (action == "status" || (action == "scan" && prior != null)) return report()

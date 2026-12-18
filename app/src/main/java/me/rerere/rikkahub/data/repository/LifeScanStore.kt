@@ -8,7 +8,8 @@ import kotlinx.serialization.builtins.serializer
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 
 internal class LifeScanStore(directory: File) {
-    private val plans = EncryptedSnapshotStore(File(directory, "life-scans"), LifeScan.serializer())
+    private val folder = File(directory, "life-scans")
+    private val plans = EncryptedSnapshotStore(folder, LifeScan.serializer())
     private val content = EncryptedSnapshotStore(File(directory, "life-staging"), String.serializer())
 
     // Serialise requests for one operation, including after the UI has rebuilt the tool.
@@ -37,6 +38,29 @@ internal class LifeScanStore(directory: File) {
         val item = plan.items[index]
         return content.read(key(plan, index)).toByteArray().also {
             check(it.size.toLong() == item.size && sourceSha256(it) == item.digest)
+        }
+    }
+
+    /** Reclaim abandoned encrypted bodies on subsequent scans, not just on explicit cancellation. */
+    fun expireAbandoned(now: Long) {
+        val cutoff = now - 24L * 60 * 60 * 1000
+        val candidates = folder.listFiles().orEmpty().asSequence()
+            .filter { it.name.endsWith(".snapshot") && it.lastModified() <= cutoff }
+            .sortedBy { it.lastModified() }.take(8)
+        for (file in candidates) {
+            val id = runCatching { UUID.fromString(file.name.removeSuffix(".snapshot")) }.getOrNull() ?: continue
+            val guard = lock(id)
+            if (!guard.tryLock()) continue
+            try {
+                val plan = runCatching { load(id) }.getOrNull() ?: continue
+                if (plan.expired(now)) {
+                    clear(plan)
+                    // Keep request identity and hashes for committed replay. Drop staged bodies only.
+                    save(plan.copy(cancelled = true))
+                }
+            } finally {
+                guard.unlock()
+            }
         }
     }
 
