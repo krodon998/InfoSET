@@ -6,6 +6,16 @@ import me.rerere.rikkahub.data.ai.tools.applyLifeFiles
 import me.rerere.rikkahub.data.model.Assistant
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.LifeImportAccess
+import me.rerere.rikkahub.data.ai.tools.boundLifeTool
+import me.rerere.rikkahub.data.ai.tools.toolDirectoryTool
+import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -192,7 +202,8 @@ class LifeRandomRepositoryTest {
 
     @Test
     fun exactNewerLetterUndoIsScopedIdempotentAndRestorable() = runBlocking {
-        val actor = java.util.UUID.randomUUID().toString()
+        val assistant = Assistant(name = "Fixture")
+        val actor = assistant.id.toString()
         val history = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$actor"))
         val source = db.sourceMigrationDao()
         val mail = db.mailboxLetterDao()
@@ -232,7 +243,47 @@ class LifeRandomRepositoryTest {
         assertFalse(preview.toString().contains("Synthetic only"))
         val token = preview.getValue("object").jsonObject.value("currentRevision")
         assertEquals("CONFLICT", call("letter_undo", "old", "stale").value("status"))
-        val changed = call("letter_undo", token, "request")
+        val home = DaddyHomeRepository(db.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE, executionSource = "TEST")
+        home.grant(DaddyCapability.GITHUB_REPOSITORY_READ, "REPOSITORY", "krodon998/Aire-memory", "TEST")
+        val access = LifeImportAccess(
+            readableArchiveBindings = { listOf(GitHubRepositoryBindingEntity(
+                id = "aire-memory", accountId = 1L, actorId = actor, owner = "krodon998",
+                repository = "Aire-memory", createdAt = 1L, updatedAt = 1L
+            )) },
+            resolveRevision = { _, _ -> error("unnecessary revision lookup") },
+            listSyncFiles = { _, _, _ -> error("unnecessary scan") },
+            readFileBytes = { _, _, _ -> error("unexpected body fetch") },
+        )
+        val tool = boundLifeTool(assistant, db, access, home, history, ReadingRepository(context, db),
+            RecoverySchedulerRepository(database = db, dao = db.recoveryScheduleDao(),
+                dynamicPostDao = db.dynamicPostDao(), mailboxLetterDao = mail))
+        val directory = toolDirectoryTool(listOf(tool), Model(modelId = "fixture", abilities = listOf(ModelAbility.TOOL)))
+        var count = 0
+        suspend fun invoke(action: String, revision: String? = null): kotlinx.serialization.json.JsonObject {
+            val payload = buildJsonObject {
+                put("action", "execute")
+                put("tool_name", tool.name)
+                put("arguments", buildJsonObject {
+                    put("action", action)
+                    put("bindingId", "aire-memory")
+                    if (revision == null) put("path", "old.md") else {
+                        put("objectId", target.id)
+                        put("expectedRevision", revision)
+                        put("requestId", "request")
+                    }
+                })
+            }
+            assertEquals(revision != null, directory.needsApproval(payload))
+            count++
+            val answer = (directory.execute(payload).single() as UIMessagePart.Text).text
+            assertFalse(answer.contains("Synthetic only"))
+            return Json.parseToJsonElement(answer).jsonObject
+        }
+        val located = invoke("letter_preview").getValue("object").jsonObject
+        assertEquals(target.id, located.value("objectId"))
+        val changed = invoke("letter_undo", located.value("currentRevision"))
+        assertEquals(2, count)
         assertEquals("changed", changed.value("status"))
         assertEquals("no-op", call("letter_undo", token, "request").value("status"))
         assertEquals(null, mail.getReferenceAvailability(target.id))

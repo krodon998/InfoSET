@@ -30,6 +30,7 @@ internal data class HistoricalAdditions(
     val monthlyPin: String? = null,
     val monthlyVersions: List<MonthlyVersion> = emptyList(),
     val life: NativeReceipt? = null,
+    val reusedLetters: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -404,6 +405,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             val additions = planComments(posts, comments)
             val newPosts = mutableListOf<DynamicPostEntity>()
             val newLetters = mutableListOf<MailboxLetterEntity>()
+            val reused = mutableMapOf<String, String>()
             val addedObjects = mutableMapOf<String, List<DynamicPostObjectEntity>>()
             val sourceUpdatesBefore = mutableListOf<DynamicPostEntity>()
             val sourceUpdatesAfter = mutableListOf<DynamicPostEntity>()
@@ -437,7 +439,11 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             for (comment in additions) db.dynamicPostDao().insertPublishedComment(comment)
             for (letter in letters) {
                 require(letter.openedAt == null && letter.source != "user_sent")
-                if (db.manualLetterFor(letter) != null) continue
+                val original = db.manualLetterFor(letter)
+                if (original != null) {
+                    reused[letter.id] = original
+                    continue
+                }
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
                 val exists = if (letter.source == "monthly_life_letters" && hash != null) {
                     alreadyImportedMonthly(letter, hash)
@@ -466,6 +472,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 life = life,
                 monthlyVersions = versions,
                 letters = newLetters,
+                reusedLetters = reused,
                 objects = addedObjects,
                 postSourceUpdatesBefore = sourceUpdatesBefore,
                 postSourceUpdatesAfter = sourceUpdatesAfter,
@@ -506,6 +513,9 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         val archived = saved.letters.filter { letterHand.archived(actor, id.toString(), it.id) }.map { it.id }.toSet()
         if (!undone) {
             receipt.verifyNative(db)
+            for (original in saved.reusedLetters.values) {
+                check(db.mailboxLetterDao().getReferenceAvailability(original) != null) { "原信已变化，请核对迁入记录" }
+            }
             for (post in saved.posts) {
                 check(db.dynamicPostDao().getPost(post.id) == post)
                 check(db.dynamicPostDao().getObjects(post.id) == saved.objects[post.id].orEmpty())
@@ -524,6 +534,20 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             put("status", if (undone) "rolled_back" else "verified")
             put("files", receipt.files)
             put("individuallyArchived", archived.size)
+            if (!undone) put("letterTargets", buildJsonArray {
+                for (letter in saved.letters.filter { GitLetterKey.parse(it.sourceRef) != null }) add(buildJsonObject {
+                    put("objectId", letter.id)
+                    put("objectRef", letterRef(letter.id).stableKey)
+                    put("archived", letter.id in archived)
+                    put("action", "letter_preview")
+                })
+                for ((alias, original) in saved.reusedLetters) add(buildJsonObject {
+                    put("sourceAlias", alias)
+                    put("objectId", original)
+                    put("objectRef", letterRef(original).stableKey)
+                    put("status", "existing")
+                })
+            })
             put("scanHash", receipt.hash)
             put("inserted", saved.posts.size + saved.letters.size + saved.comments.size + receipt.inserted)
         }

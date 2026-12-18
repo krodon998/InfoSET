@@ -87,8 +87,23 @@ internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: St
     return NativeFile(file, desc, data)
 }
 
+internal class LifeImportAccess(
+    val readableArchiveBindings: suspend () -> List<GitHubRepositoryBindingEntity>,
+    val resolveRevision: suspend (String, String) -> String,
+    val listSyncFiles: suspend (String, String, String) -> Map<String, String>,
+    val readFileBytes: suspend (String, String, String) -> GitHubBinaryFile,
+)
+
 internal fun boundLifeTool(
     assistant: Assistant, db: AppDatabase, github: GitHubHomeGateway, home: DaddyHomeRepository,
+    history: HistoricalImportService, reading: ReadingRepository, scheduler: RecoverySchedulerRepository,
+): Tool = boundLifeTool(assistant, db, LifeImportAccess(
+    github::readableArchiveBindings, github::resolveRevision, github::listSyncFiles,
+    { binding, path, ref -> github.readFileBytes(binding, path, ref) },
+), home, history, reading, scheduler)
+
+internal fun boundLifeTool(
+    assistant: Assistant, db: AppDatabase, github: LifeImportAccess, home: DaddyHomeRepository,
     history: HistoricalImportService, reading: ReadingRepository, scheduler: RecoverySchedulerRepository,
 ) = Tool(
     name = "infoset_life_import",
