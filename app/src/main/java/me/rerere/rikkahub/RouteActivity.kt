@@ -473,7 +473,7 @@ class RouteActivity : ComponentActivity() {
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
-        var axisMotionOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
+        var axisMotionOrigin by remember(inSet) { mutableStateOf<SetAxis?>(null) }
         fun travelToAxis(target: SetAxis, returnTo: SetAxis? = null) {
             if (target == axis) {
                 axisOrigin = returnTo
@@ -524,6 +524,8 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        // A dock can reopen a nested stack. Only its first destination belongs to the dock switch.
+        val axisDestination = remember(axis, axisMotionOrigin) { backStack.lastOrNull() }
         val narrationDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
             viewModelStoreOwner = this@RouteActivity,
         )
@@ -582,8 +584,8 @@ class RouteActivity : ComponentActivity() {
             if (atRoot) returnFromAxis()
             return atRoot
         }
-        LaunchedEffect(axis, backStack.size) {
-            if (backStack.size > 2) axisMotionOrigin = null
+        LaunchedEffect(axis, backStack.size, backStack.lastOrNull()) {
+            if (backStack.lastOrNull() != axisDestination) axisMotionOrigin = null
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(
                     when (axis) {
@@ -646,7 +648,7 @@ class RouteActivity : ComponentActivity() {
             val environment = Infoset.env
             val still = environment.lowGpu || environment.reducedMotion || environment.thermalSevere
             val axisSwitchBack = axisMotionOrigin
-                ?.takeIf { it != axis && backStack.size <= 2 }
+                ?.takeIf { it != axis && backStack.lastOrNull() == axisDestination }
                 ?.let { setAxisTravelBack(it, axis) }
             fun softwareTransition(back: Boolean) = pageTravel(
                 axisSwitchBack ?: back,
@@ -848,9 +850,7 @@ class RouteActivity : ComponentActivity() {
                                 )
                             }
 
-                            entry<Screen.SoftwareHome>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                            ) {
+                            entry<Screen.SoftwareHome> {
                                 NavObjectContinuity {
                                     SoftwareHomePage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
@@ -1026,25 +1026,15 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Chat>(
                                 metadata = mapOf(CHAT_SURFACE to true) + NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) != true) {
+                                    val fromChat = initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true
+                                    if (fromChat && (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (inSet) {
                                         softwareTransition(back = false)
-                                    } else if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
-                                        androidx.compose.animation.EnterTransition.None togetherWith
-                                            androidx.compose.animation.ExitTransition.None
                                     } else {
                                         fadeIn() togetherWith fadeOut()
                                     }
-                                } +
-                                    NavDisplay.popTransitionSpec {
-                                        if (inSet &&
-                                            targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true) {
-                                            softwareTransition(back = true)
-                                        } else {
-                                            fadeIn() togetherWith fadeOut()
-                                        }
-                                    }
+                                }
                             ) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
                                 var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
@@ -1160,25 +1150,7 @@ class RouteActivity : ComponentActivity() {
                                 AssistantPromptPage(key.id)
                             }
 
-                            entry<Screen.AssistantMemory>(
-                                metadata = NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) == true) {
-                                        softwareTransition(back = false)
-                                    } else {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                } + NavDisplay.popTransitionSpec {
-                                    if (inSet && targetState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) == true) {
-                                        softwareTransition(back = true)
-                                    } else {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                }
-                            ) { key ->
+                            entry<Screen.AssistantMemory> { key ->
                                 if (axis != SetAxis.MEMORY ||
                                     (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
                                     AssistantMemoryPage(

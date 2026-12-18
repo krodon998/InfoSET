@@ -340,7 +340,8 @@ private fun ChatListNormal(
     }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
-    val branchStart = LocalChatBranchUi.current.slidingFrom
+    val branchUi = LocalChatBranchUi.current
+    val branchStart = branchUi.slidingFrom
     val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
         if (branchStart == null) 0 else {
             val history = loadedArchiveNodes.indexOfFirst { it.id == branchStart && it.sourceConversationId == conversation.id }
@@ -360,8 +361,24 @@ private fun ChatListNormal(
         // return to the tail. A long reply can fill the viewport within a single list item.
         val dragging by state.interactionSource.collectIsDraggedAsState()
         var readingHistory by remember(conversation.id) { mutableStateOf(restoreHistory) }
-        LaunchedEffect(state, dragging, focusMessageId, archive) {
-            if (dragging || focusMessageId != null) {
+        // A short new branch lacks the trailing content needed to hold the fork in place.
+        // Reserve one viewport during the switch, then retain only the visible gap until
+        // the reader takes over or the conversation grows.
+        var forkGap by remember(state, branchStart) { mutableStateOf(0.dp) }
+        LaunchedEffect(state, branchUi.aligning, dragging, conversation.messageNodes.size, loading) {
+            if (branchUi.aligning) {
+                snapshotFlow { state.layoutInfo }.collect { layout ->
+                    val footer = layout.visibleItemsInfo.lastOrNull { it.key == ScrollBottomKey }
+                    val visible = if (footer == null) 0 else layout.viewportEndOffset -
+                        layout.afterContentPadding - footer.offset
+                    forkGap = with(density) { visible.coerceAtLeast(0).toDp() }
+                }
+            } else if (dragging || loading) {
+                forkGap = 0.dp
+            }
+        }
+        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap) {
+            if (dragging || focusMessageId != null || branchUi.aligning || forkGap > 5.dp) {
                 readingHistory = true
                 return@LaunchedEffect
             }
@@ -471,6 +488,7 @@ private fun ChatListNormal(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = if (branchUi.awaitingLayout) 0f else 1f }
                     .nestedScroll(compass)
                     .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
@@ -863,7 +881,10 @@ private fun ChatListNormal(
                     Spacer(
                         Modifier
                             .fillMaxWidth()
-                            .height(5.dp)
+                            .then(
+                                if (branchUi.aligning) Modifier.fillParentMaxHeight()
+                                else Modifier.height(maxOf(5.dp, forkGap))
+                            )
                     )
                 }
             }

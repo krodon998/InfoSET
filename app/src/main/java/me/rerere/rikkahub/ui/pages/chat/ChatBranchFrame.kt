@@ -77,6 +77,8 @@ internal class ChatBranchUi(
     val joined: List<me.rerere.rikkahub.data.model.BranchMetadata> = emptyList(),
     val archivedInto: Uuid? = null,
     val slidingFrom: Uuid? = null,
+    val aligning: Boolean = false,
+    val awaitingLayout: Boolean = false,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 

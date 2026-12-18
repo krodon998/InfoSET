@@ -310,6 +310,7 @@ fun ChatPage(
         }
     }
     var arrived by rememberSaveable(id.toString()) { mutableStateOf(branchOffset == null) }
+    var positioned by remember(id, nodeId) { mutableStateOf(arrived || nodeId == null) }
     val slide = remember(id) { Animatable(if (arrived) 0f else 1f) }
     var leaving by remember(id) { mutableStateOf(false) }
     var rename by rememberSaveable(id.toString()) { mutableStateOf<String?>(null) }
@@ -356,6 +357,8 @@ fun ChatPage(
         { slide.value },
         { branchActions = it },
         slidingFrom = slidingFrom,
+        aligning = nodeId != null && !arrived,
+        awaitingLayout = !positioned && !arrived,
         joined = routes.filter { it.join?.mainId == id }.sortedBy { it.join?.createdAt },
         archivedInto = currentBranch?.join?.let { liveMain ?: it.mainId },
     ) { node, next ->
@@ -366,7 +369,7 @@ fun ChatPage(
                 try {
                     if (repository.hasBranchTarget(conversation.assistantId, next)) {
                         val offset =
-                            chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node }?.offset ?: 0
+                            chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node || it.key == "archive-$id-$node" }?.offset ?: 0
                         slidingFrom = node
                         slide.animateTo(1f, tween(180))
                         switched = navController.switchChatBranch(id.toString(), Screen.Chat(
@@ -659,6 +662,13 @@ fun ChatPage(
                     }
                 }
                 if (position != null) {
+                    if (branchOffset != null) {
+                        // Paging may publish rows before LazyColumn has measured the matching items.
+                        kotlinx.coroutines.withTimeoutOrNull(800) {
+                            androidx.compose.runtime.snapshotFlow { chatListState.layoutInfo.totalItemsCount }
+                                .first { it > position + 1 }
+                        }
+                    }
                     chatListState.scrollToItem(position, -(branchOffset ?: 0))
                     if (branchOffset != null) {
                         vm.readingPosition.message = node.currentMessage.id.toString()
@@ -669,6 +679,7 @@ fun ChatPage(
             }
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
+                positioned = true
                 slide.animateTo(0f, tween(220))
                 arrived = true
             }
