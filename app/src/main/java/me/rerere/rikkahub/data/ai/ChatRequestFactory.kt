@@ -34,6 +34,7 @@ import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
+import me.rerere.rikkahub.data.ai.prompts.MemoryOverview
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolRegistry
 import me.rerere.rikkahub.data.ai.tools.ContextWorkbenchToolNames
@@ -934,33 +935,8 @@ class ChatRequestFactory(
                 turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
             )
         } else null
-        val memoryItems = buildList<ContextItem> {
-            fun addSummary(id: String, source: String, prompt: String, primary: Boolean) {
-                if (prompt.isBlank()) return
-                add(ContextComposer.item(
-                    id = "$id:${assistant.id}",
-                    layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
-                    contentKind = ContextContentKind.SUMMARY,
-                    source = source,
-                    selectionReason = if (primary) "durable relationship and project descriptions" else "file discovery",
-                    provenance = ContextProvenance("memory_store", assistant.memoryId),
-                    messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
-                    insertionOrder = size,
-                    relevance = if (primary) 1f else 0f,
-                ))
-            }
-            if (overview != null) {
-                addSummary("long-term-summary", "memory_continuity", overview.continuity, true)
-                addSummary("memory-index", "memory_listing", overview.index, false)
-            }
-        }
-        val longTermSummary = ContextLayer(
-            kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
-            source = "memory_listing",
-            selectionReason = "bounded continuity and file index; prefer original evidence",
-            enabled = memoryItems.isNotEmpty(),
-            items = memoryItems,
-        ).configured("memory_summary")
+        val longTermSummary = memoryOverviewLayer(overview, assistant.id.toString(), assistant.memoryId)
+            .configured("memory_summary")
 
         val retrievedItems = buildList {
             addAll(turn.archiveRecall)
@@ -1438,6 +1414,37 @@ internal fun ProjectContext.projectItems(conversationId: String, offset: Int = 0
             )
         )
     }
+}
+
+/** Let a short continuity summary survive even when the full directory does not fit. */
+internal fun memoryOverviewLayer(overview: MemoryOverview?, assistantId: String, memoryId: String): ContextLayer {
+    val memoryItems = buildList<ContextItem> {
+        fun addSummary(id: String, source: String, prompt: String, primary: Boolean) {
+            if (prompt.isBlank()) return
+            add(ContextComposer.item(
+                id = "$id:$assistantId",
+                layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+                contentKind = ContextContentKind.SUMMARY,
+                source = source,
+                selectionReason = if (primary) "durable relationship and project descriptions" else "file discovery",
+                provenance = ContextProvenance("memory_store", memoryId),
+                messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
+                insertionOrder = size,
+                relevance = if (primary) 1f else 0f,
+            ))
+        }
+        if (overview != null) {
+            addSummary("long-term-summary", "memory_continuity", overview.continuity, true)
+            addSummary("memory-index", "memory_listing", overview.index, false)
+        }
+    }
+    return ContextLayer(
+        kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+        source = "memory_listing",
+        selectionReason = "bounded continuity and file index; prefer original evidence",
+        enabled = memoryItems.isNotEmpty(),
+        items = memoryItems,
+    )
 }
 
 internal fun ContextLayer.withSlot(slot: ContextSlot?): ContextLayer {

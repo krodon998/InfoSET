@@ -325,6 +325,27 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun continuitySurvivesDirectoryPressureAndCannotOverrideChatAuthority() {
+        val summary = "continuity facts"
+        val index = "topic file details ".repeat(120)
+        val source = memoryOverviewLayer(me.rerere.rikkahub.data.ai.prompts.MemoryOverview(summary, index),
+            "assistant", "library")
+        val slot = defaultContextSlots().single { it.id == "memory_summary" }
+        val full = ContextComposer.compile(listOf(source.withSlot(slot)), 4000)
+        assertEquals(listOf("memory_continuity", "memory_listing"), full.selectedItems.map { it.source })
+        val bound = slot.copy(tokenBudget = full.selectedItems.first().estimatedTokens,
+            role = ContextSlotRole.DEVELOPER)
+        val tight = ContextComposer.compile(listOf(source.withSlot(bound)), 4000)
+        assertEquals("memory_listing", tight.droppedCandidates.single().item.source)
+        val payload = ContextProviderAdapter.project(tight, ProviderSetting.OpenAI(useResponseApi = true))
+            .messages.single()
+        assertEquals(summary, payload.toText())
+        assertEquals(MessageRole.USER, payload.role)
+        assertFalse(payload.developerInstruction)
+        assertFalse(memoryOverviewLayer(null, "assistant", "library").enabled)
+        assertTrue(ContextComposer.compile(listOf(source.withSlot(null)), 4000).selectedItems.isEmpty())
+    }
+
     @Test fun legacyDefaultsMoveWithTheWorkbenchButCustomPositionsStayPut() {
         val legacy = defaultContextSlots().map { slot ->
             if (slot.id in setOf("retrieved_memory", "runtime_state")) slot.copy(
