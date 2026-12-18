@@ -388,7 +388,8 @@ fun ChatPage(
     }
     val sessionReady by vm.sessionReady.collectAsStateWithLifecycle()
     val reachedStart by vm.reachedStart.collectAsStateWithLifecycle()
-    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty()
+    // A promoted branch might have been hidden before it became the writable timeline.
+    val hiddenWindows = setting.timelineHiddenWindows[conversation.assistantId.toString()].orEmpty() - id.toString()
     val hideCurrentFromTimeline = pagedTimeline && messageId == null && nodeId == null && id.toString() in hiddenWindows
     // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
     // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
@@ -997,7 +998,7 @@ private fun ChatPageContent(
                             onClick = {
                                 navController.switchChatBranch(
                                     conversation.id.toString(),
-                                    Screen.Chat(id = archivedInto.toString())
+                                    Screen.Chat(id = archivedInto.toString(), unifiedTimeline = true)
                                 )
                             }
                         ) {

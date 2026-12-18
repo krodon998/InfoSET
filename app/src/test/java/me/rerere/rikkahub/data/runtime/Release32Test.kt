@@ -10,6 +10,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.rikkahub.data.model.BranchMetadata
 import me.rerere.rikkahub.data.model.BranchJoin
 import me.rerere.rikkahub.data.model.writableBranch
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -76,6 +78,20 @@ class Release32Test {
         assertEquals(c, writableBranch(a, links + row(c, null)))
         assertEquals(null, writableBranch(a, links))
         assertEquals(null, writableBranch(a, links + row(c, a)))
+    }
+
+    @Test fun promotedBranchIsTheSinglePinnedDestinationEvenAfterPreferencesAreLost() {
+        val owner = Uuid.random()
+        val root = softwarePrimaryConversationId(owner)
+        val promoted = Uuid.random()
+        val later = Uuid.random()
+        fun row(id: Uuid, main: Uuid?) = BranchMetadata(id, "", null,
+            main?.let { BranchJoin(it, id, null, "self", 0L, "") })
+        val rows = listOf(row(root, promoted), row(promoted, later), row(later, null))
+        for (binding in listOf(null, root, promoted, later, Uuid.random())) {
+            assertEquals(later, narrationMain(owner, binding, rows))
+        }
+        assertEquals(root, narrationMain(owner, null, emptyList()))
     }
 
     @Test fun effortStaysWithinTaskAndModelLimits() {

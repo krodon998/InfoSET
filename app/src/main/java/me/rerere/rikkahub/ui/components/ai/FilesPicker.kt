@@ -83,6 +83,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.CustomColors
@@ -128,6 +129,12 @@ internal fun FilesPicker(
     onStartVoiceMode: (() -> Unit)? = null,
 ) {
     val settings = LocalSettings.current
+    val host = androidx.compose.ui.platform.LocalContext.current
+    val isMain = remember(assistant.id, conversation.id, conversation.config?.branchJoin) {
+        val saved = host.readStringPreference("infoset.primaryConversationIdV2.${assistant.id}")
+        conversation.config?.branchJoin == null && conversation.id.toString() ==
+            (saved ?: me.rerere.rikkahub.data.model.softwarePrimaryConversationId(assistant.id).toString())
+    }
     val provider = chatModel?.findProvider(providers = settings.providers)
     val navController = LocalNavController.current
     val workspaceRepository: WorkspaceRepository = koinInject()
@@ -251,7 +258,7 @@ internal fun FilesPicker(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    conversation.title.ifBlank { "主时间线总窗口" },
+                                    if (isMain) "主时间线" else conversation.title.ifBlank { "未命名窗口" },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

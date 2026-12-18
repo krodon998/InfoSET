@@ -105,7 +105,8 @@ import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
-import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
+import me.rerere.rikkahub.data.model.narrationWindow
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.orderedWindows
@@ -167,12 +168,11 @@ internal fun WindowBrowser(
     assistantId: String,
     currentConversationId: String? = null,
     onBack: () -> Unit,
-    onSelect: ((String) -> Unit)? = null,
+    onSelect: ((String, Boolean) -> Unit)? = null,
     vm: HistoryVM = koinViewModel(),
     openArchive: (() -> Unit)? = null,
 ) {
     val picker = onSelect != null
-    val primary = remember(assistantId) { softwarePrimaryConversationId(Uuid.parse(assistantId)) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var searching by rememberSaveable(assistantId) { mutableStateOf(false) }
@@ -196,6 +196,11 @@ internal fun WindowBrowser(
     val hidden = settings.timelineHiddenWindows[assistantId].orEmpty()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val primary = remember(owner, windows) {
+        val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$owner")
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+        windows.narrationWindow(owner, trusted)
+    }
 
     var folderFilter by rememberSaveable(assistantId) { mutableStateOf(WINDOW_FOLDER_ALL) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -348,7 +353,7 @@ internal fun WindowBrowser(
                             creating = false
                             newName = ""
                             if (onSelect != null) {
-                                onSelect(id.toString())
+                                onSelect(id.toString(), false)
                             } else {
                                 nav.openChatSurface(Screen.Chat(id.toString()))
                             }
@@ -579,7 +584,7 @@ internal fun WindowBrowser(
                     onClick = {
                         when {
                             selecting -> toggle(id)
-                            onSelect != null -> onSelect(id)
+                            onSelect != null -> onSelect(id, false)
                             else -> nav.navigate(Screen.HistoryReader(id, title))
                         }
                     },
@@ -606,7 +611,7 @@ internal fun WindowBrowser(
                 }
             }
             val main = windows.find { it.id == primary }
-            if (!selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
+            if (loadedWindows != null && !selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
                 item(key = "primary-window") {
                     WindowChoiceRow(
                         title = primaryTitle,
@@ -616,7 +621,7 @@ internal fun WindowBrowser(
                         onMode = { editingBudget = primary },
                         onClick = {
                             if (onSelect != null) {
-                                onSelect(primary.toString())
+                                onSelect(primary.toString(), true)
                             } else {
                                 nav.openChatSurface(Screen.Chat(primary.toString(), unifiedTimeline = true))
                             }
@@ -714,7 +719,7 @@ internal fun WindowBrowser(
                             try {
                                 chatService.deleteSelectedWindows(owner, ids, java.util.UUID.randomUUID(), "UI")
                                 leaveSelection()
-                                if (removingCurrent) onSelect?.invoke(primary.toString())
+                                if (removingCurrent) onSelect?.invoke(primary.toString(), true)
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (error: Exception) {

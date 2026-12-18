@@ -86,7 +86,7 @@ private fun ArchiveHeading(title: String, detail: String, focused: Boolean) {
         color = if (focused) colors.primary else colors.onSurfaceVariant,
         modifier = Modifier.padding(top = 14.dp, bottom = 3.dp),
     )
-    Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -133,7 +133,7 @@ internal fun WindowArchive(
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
-            Text("窗口与档案", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("窗口与档案", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (route.currentId != null) TextButton({ local = !local }) { Text(if (local) "当前窗口" else "全部窗口") }
         }
         ArchiveTabs(false, active, {})
@@ -192,8 +192,8 @@ internal fun WindowArchive(
                     join?.mainId?.toString() == filter || row.origin?.parentId?.toString() == filter
                 related && when (section) {
                     "joins" -> join != null
-                    "branches" -> join != null || (row.origin != null && row.id.toString() in hidden)
-                    else -> join == null && row.origin == null && row.id.toString() in hidden
+                    "branches" -> row.origin != null && (join != null || row.id.toString() in hidden)
+                    else -> row.origin == null && (join != null || row.id.toString() in hidden)
                 }
             }.sortedByDescending { it.id.toString() == target }
             if (records.isEmpty()) ArchiveEmpty(
@@ -219,7 +219,7 @@ internal fun WindowArchive(
                         ArchiveHeading(title, detail, row.id.toString() == target)
                         if (join != null) {
                             val summary by remember(repo, join) { repo.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)
-                            Text(summary, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+                            Text(summary, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
                             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                                 TextButton({
                                     nav.navigate(Screen.HistoryReader(join.mainId.toString(), "主线", join.afterNode?.toString()))

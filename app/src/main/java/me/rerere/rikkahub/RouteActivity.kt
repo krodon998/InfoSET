@@ -90,7 +90,7 @@ import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.model.ApprovalAddress
 import kotlinx.coroutines.flow.first
-import me.rerere.rikkahub.data.model.writableBranch
+import me.rerere.rikkahub.data.model.narrationMain
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
@@ -979,12 +979,10 @@ class RouteActivity : ComponentActivity() {
                                     val owner = settings.assistantId
                                     // V1 曾把“最近窗口”直接写成 primary，历史导入窗因此可能被误当成可写宿主。
                                     // V2 只信任自己写过的绑定；第一次升级统一切到每个助手的专用稳定宿主。
-                                    val canonical = softwarePrimaryConversationId(owner)
                                     val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
                                         ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
                                     val owned = conversations.observeBranchMetadata(owner).first()
-                                    val primary = trusted?.let { writableBranch(it, owned) }
-                                        ?: writableBranch(canonical, owned) ?: canonical
+                                    val primary = narrationMain(owner, trusted, owned)
                                     val id = primary.toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
                                         writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
@@ -1113,12 +1111,13 @@ class RouteActivity : ComponentActivity() {
                                     assistantId = key.assistantId,
                                     currentConversationId = key.currentConversationId,
                                     onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
-                                    onSelect = { id ->
-                                        if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
-                                        if (backStack.lastOrNull() is Screen.Chat) {
-                                            backStack[backStack.lastIndex] = Screen.Chat(id)
-                                        } else {
-                                            backStack.add(Screen.Chat(id))
+                                    onSelect = { id, main ->
+                                        if (backStack.lastOrNull() == key) {
+                                            backStack.removeLastOrNull()
+                                            val destination = Screen.Chat(id, unifiedTimeline = main)
+                                            if (backStack.lastOrNull() is Screen.Chat) {
+                                                backStack[backStack.lastIndex] = destination
+                                            } else backStack.add(destination)
                                         }
                                     },
                                 )
