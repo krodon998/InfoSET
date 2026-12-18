@@ -120,16 +120,10 @@ internal class ZipMigration(
                     (it.sourceBindingId == snapshot.binding || it.sourceBindingId.startsWith("${snapshot.binding}:copy:"))
             }
             val overlap = ZipOverlap(data)
-            var compared = 0L
             for (old in previous) {
                 ensureActive()
-                if (compared >= 64L * 1024 * 1024) {
-                    overlap.limited = true
-                    break
-                }
                 val bytes = dao.getVersion(old.objectId, old.documentVersion)?.bytes ?: continue
-                compared += bytes.size
-                overlap.compare(old.currentPath, bytes)
+                if (!overlap.compare(old.currentPath, bytes)) break
             }
             planLifeZip(snapshot, data, actor, overrides, previous, overlap)
         }

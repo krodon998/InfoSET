@@ -47,6 +47,16 @@ class LifeZipTest {
         assertEquals(431, read(bytes, null, *paths).second.size)
     }
 
+    @Test fun comparisonLimitIsEnforcedBeforeReadingAnOversizedPassage() {
+        val text = "同一篇完整旧文只能在预算允许时参与重叠比对".toByteArray()
+        val index = ZipOverlap(mapOf("新版.md" to text), previousBytesLeft = text.size.toLong())
+        assertTrue(index.compare("刚好.md", text))
+        assertFalse(index.limited)
+        assertFalse(index.compare("超限.md", text))
+        assertTrue(index.limited)
+        assertEquals(setOf("刚好.md"), index.matches("新版.md"))
+    }
+
     @Test fun mergedEditedAndSplitMarkdownOnlySuggestPriorSources() {
         val a = "合成甲段保留足够长的独立文字以便再次识别。"
         val b = "另一份完全不同的合成文档也有一段完整内容。"

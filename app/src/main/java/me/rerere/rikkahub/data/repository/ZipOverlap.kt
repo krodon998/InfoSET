@@ -3,7 +3,10 @@ package me.rerere.rikkahub.data.repository
 import java.security.MessageDigest
 
 /** Candidate evidence only. Matching passages never authorize a move or replacement. */
-internal class ZipOverlap(incoming: Map<String, ByteArray>) {
+internal class ZipOverlap(
+    incoming: Map<String, ByteArray>,
+    private var previousBytesLeft: Long = 64L * 1024 * 1024,
+) {
     private val digest = MessageDigest.getInstance("SHA-256")
     private val owners = mutableMapOf<String, MutableSet<String>>()
     private val related = mutableMapOf<String, MutableSet<String>>()
@@ -23,7 +26,13 @@ internal class ZipOverlap(incoming: Map<String, ByteArray>) {
         }
     }
 
-    fun compare(oldPath: String, bytes: ByteArray) {
+    /** Stop before the first document that cannot be compared in full. */
+    fun compare(oldPath: String, bytes: ByteArray): Boolean {
+        if (bytes.size > previousBytesLeft) {
+            limited = true
+            return false
+        }
+        previousBytesLeft -= bytes.size
         passages(bytes) { key ->
             val hits = owners[key].orEmpty()
             if (hits.size <= 12) for (path in hits) {
@@ -31,6 +40,7 @@ internal class ZipOverlap(incoming: Map<String, ByteArray>) {
                 if (paths.size < 12) paths.add(oldPath)
             }
         }
+        return true
     }
 
     fun matches(path: String): Set<String> = related[path].orEmpty()
