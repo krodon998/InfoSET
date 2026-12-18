@@ -88,11 +88,17 @@ data class SourceMigrationUiState(
     val message: String? = null,
 )
 
-class SourceMigrationVM(
+class SourceMigrationVM internal constructor(
     private val repository: SourceMigrationRepository,
     private val life: LifeRandomRepository,
     private val context: Context,
+    db: me.rerere.rikkahub.data.db.AppDatabase,
+    settings: me.rerere.rikkahub.data.datastore.SettingsStore,
+    history: me.rerere.rikkahub.data.repository.HistoricalImportService,
+    reading: me.rerere.rikkahub.data.repository.ReadingRepository,
+    scheduler: me.rerere.rikkahub.data.repository.RecoverySchedulerRepository,
 ) : ViewModel() {
+    internal val zip = ZipMigration(viewModelScope, context, db, settings, history, reading, scheduler)
     private val _state = MutableStateFlow(SourceMigrationUiState())
     val state: StateFlow<SourceMigrationUiState> = _state.asStateFlow()
 
@@ -303,11 +309,15 @@ fun SourceMigrationPage(
             it.state == SourceObjectStates.SOURCE_UNAVAILABLE
     }
     val conflictCount = selectedRegistry.count { it.state == SourceObjectStates.CONFLICT }
+    var zipOpen by rememberSaveable { mutableStateOf(false) }
+    if (zipOpen) LifeZipDialog(vm.zip) { zipOpen = false }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             Column {
-                TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() })
+                TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() }, actions = {
+                    TextButton(onClick = { zipOpen = true }, enabled = !state.busy) { Text("导入 ZIP") }
+                })
                 Text(
                     "待迁 $pendingCount   ·   已同步 $syncedCount   ·   变化 $changedCount   ·   冲突 $conflictCount",
                     Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
