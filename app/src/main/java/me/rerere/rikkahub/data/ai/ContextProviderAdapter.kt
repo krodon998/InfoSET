@@ -43,7 +43,17 @@ object ContextProviderAdapter {
             ContextInsertionPoint.BEFORE_CURRENT_USER,
             ContextInsertionPoint.BEFORE_MESSAGE_DEPTH,
         )
-        val injectedDialogueItems = selected.filter { it.layer !in dialogueKinds && it.insertionPoint in dialogueInsertionPoints }
+        // A runtime anchor follows its block when the block is moved behind the transcript.
+        // A missing or disabled runtime must not silently relocate independent custom slots.
+        val runtimeAnchor = selected.firstOrNull { it.layer == ContextLayerKind.RUNTIME_STATE &&
+            it.insertionPoint in dialogueInsertionPoints }
+        fun dialogueAnchor(item: ContextItem): ContextItem = when (item.insertionPoint) {
+            ContextInsertionPoint.BEFORE_RUNTIME, ContextInsertionPoint.AFTER_RUNTIME -> runtimeAnchor ?: item
+            else -> item
+        }
+        val injectedDialogueItems = selected.filter {
+            it.layer !in dialogueKinds && dialogueAnchor(it).insertionPoint in dialogueInsertionPoints
+        }
         val baseSystemItems = selected.filter { it.layer !in dialogueKinds && it !in injectedDialogueItems }
         // Rank the prefix only once. Anchored slots must travel with the actual contract or
         // runtime block, even when their role differs from the block's role.
@@ -81,12 +91,22 @@ object ContextProviderAdapter {
             .takeIf { it >= 0 } ?: dialogue.size
         val recentIndex = dialogue.indexOfFirst { it.layer == ContextLayerKind.RECENT_RAW }
             .takeIf { it >= 0 } ?: currentIndex
-        val slots = injectedDialogueItems.sortedBy(ContextItem::insertionOrder).groupBy { item ->
-            when (item.insertionPoint) {
+        val slots = injectedDialogueItems.sortedWith(
+            compareBy<ContextItem> { item ->
+                when {
+                    item.insertionPoint == ContextInsertionPoint.BEFORE_RUNTIME -> 1
+                    item.layer == ContextLayerKind.RUNTIME_STATE -> 2
+                    item.insertionPoint == ContextInsertionPoint.AFTER_RUNTIME -> 3
+                    else -> 0
+                }
+            }.thenBy { it.insertionOrder }
+        ).groupBy { item ->
+            val anchor = dialogueAnchor(item)
+            when (anchor.insertionPoint) {
                 ContextInsertionPoint.BEFORE_RECENT -> recentIndex
                 ContextInsertionPoint.BEFORE_MESSAGE_DEPTH -> {
                     var index = dialogue.size
-                    var remaining = item.depth.coerceAtLeast(0)
+                    var remaining = anchor.depth.coerceAtLeast(0)
                     while (index > 0 && remaining > 0) {
                         index--
                         remaining -= dialogue[index].messages.size

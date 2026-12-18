@@ -325,6 +325,95 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun legacyDefaultsMoveWithTheWorkbenchButCustomPositionsStayPut() {
+        val legacy = defaultContextSlots().map { slot ->
+            if (slot.id in setOf("retrieved_memory", "runtime_state")) slot.copy(
+                insertionPoint = ContextInsertionPoint.SYSTEM_END, tokenBudget = 710,
+            ) else slot
+        }
+        val upgraded = ContextConfiguration(slots = legacy).withRequiredDefaults()
+        val slots = upgraded.previewSlots().associateBy { it.id }
+        assertEquals(ContextInsertionPoint.AFTER_RECENT, slots.getValue("retrieved_memory").insertionPoint)
+        assertEquals(ContextInsertionPoint.BEFORE_CURRENT_USER, slots.getValue("runtime_state").insertionPoint)
+        assertEquals(710, slots.getValue("runtime_state").tokenBudget)
+        assertEquals(upgraded, upgraded.withRequiredDefaults())
+        for (point in listOf(ContextInsertionPoint.SYSTEM_END, ContextInsertionPoint.BEFORE_RECENT,
+                ContextInsertionPoint.BEFORE_MESSAGE_DEPTH)) {
+            val edited = slots.getValue("retrieved_memory").copy(version = 2, insertionPoint = point, depth = 4)
+            val merged = ContextConfiguration(slots = listOf(edited)).withRequiredDefaults()
+            assertEquals(edited, merged.slots.single { it.id == edited.id })
+        }
+    }
+
+    @Test fun changingRecallAndMoodPreservesEverySharedRawTurnBeforeTheLiveQuestion() {
+        val slots = defaultContextSlots().associateBy { it.id }
+        val earlier = (1..10).flatMap { listOf(UIMessage.user("question $it"), UIMessage.assistant("reply $it")) }
+        val checkpoint = UIMessage.user("checkpoint").copy(isContextCheckpoint = true)
+        val question = UIMessage.user("outbound trip")
+        val follow = UIMessage.user("return journey")
+        val providers = listOf(
+            ProviderSetting.OpenAI(useResponseApi = true),
+            ProviderSetting.OpenAI(baseUrl = "https://api.deepseek.com/v1"),
+            ProviderSetting.Claude(), ProviderSetting.Google(),
+        )
+        for (provider in providers) for (budget in listOf(48_000, 124_000)) {
+            fun project(second: Boolean): List<UIMessage> {
+                val raw = listOf(checkpoint) + earlier + question +
+                    if (second) listOf(UIMessage.assistant("train"), follow) else emptyList()
+                val history = ContextComposer.historyLayers(raw, 6)
+                fun layer(key: String, kind: ContextLayerKind, value: String) =
+                    ContextLayer(kind, "test", selectionReason = "test",
+                        items = listOf(systemItem(key, kind, value))).withSlot(slots[key])
+                val layers = listOf(
+                    layer("core_identity", ContextLayerKind.CORE_IDENTITY, "stable identity"),
+                    layer("core_bond", ContextLayerKind.CORE_BOND, "stable bond"),
+                    layer("memory_summary", ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, "long summary"),
+                    layer("retrieved_memory", ContextLayerKind.RETRIEVED_EVIDENCE, if (second) "ticket" else "notes"),
+                    layer("runtime_state", ContextLayerKind.RUNTIME_STATE, if (second) "evening" else "morning"),
+                    history.checkpoint, history.recentRaw, history.currentUserMessage,
+                )
+                val compiled = ContextComposer.compile(layers, budget)
+                val projected = ContextProviderAdapter.project(compiled, provider)
+                val snapshots = compiled.toSnapshots(projected.mappings).flatMap { it.items }
+                assertEquals("AFTER_RECENT", snapshots.single { it.id == "retrieved_memory" }.insertionPoint)
+                assertEquals("BEFORE_CURRENT_USER", snapshots.single { it.id == "runtime_state" }.insertionPoint)
+                return projected.messages
+            }
+            val a = project(false)
+            val b = project(true)
+            val common = a.zip(b).takeWhile { (x, y) ->
+                x.role == y.role && x.developerInstruction == y.developerInstruction && x.toText() == y.toText()
+            }
+            assertEquals((listOf(checkpoint) + earlier).map { it.id }, common.takeLast(21).map { it.first.id })
+            assertEquals(listOf("notes", "morning", "outbound trip"), a.takeLast(3).map { it.toText() })
+            assertEquals(listOf("outbound trip", "train", "ticket", "evening", "return journey"),
+                b.takeLast(5).map { it.toText() })
+            assertTrue(b.takeLast(3).all { it.role == MessageRole.USER && !it.developerInstruction })
+            assertEquals(follow.id, b.last().id)
+        }
+    }
+
+    @Test fun runtimeAnchorsAreNotLeftBehindWhenTheStateMoves() {
+        val raw = ContextComposer.historyLayers(listOf(UIMessage.user("earlier"), UIMessage.assistant("answer"),
+            UIMessage.user("question"), UIMessage.assistant("continuation")), 2)
+        val state = systemItem("live", ContextLayerKind.RUNTIME_STATE, "state")
+        fun anchor(text: String, point: ContextInsertionPoint) =
+            systemItem(text, ContextLayerKind.CUSTOM_PROMPT, text).copy(
+                mappedRole = ContextSlotRole.DEVELOPER, insertionPoint = point)
+        val layers = listOf(
+            ContextLayer(ContextLayerKind.RUNTIME_STATE, "test", selectionReason = "test", items = listOf(state))
+                .withSlot(defaultContextSlots().single { it.id == "runtime_state" }),
+            ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "test", selectionReason = "test", items = listOf(
+                anchor("after", ContextInsertionPoint.AFTER_RUNTIME),
+                anchor("before", ContextInsertionPoint.BEFORE_RUNTIME))),
+            raw.recentRaw, raw.currentUserMessage,
+        )
+        val result = ContextProviderAdapter.project(ContextComposer.compile(layers, 4000),
+            ProviderSetting.OpenAI(useResponseApi = true))
+        assertEquals(listOf("earlier", "answer", "before", "state", "after", "question", "continuation"),
+            result.messages.map { it.toText() })
+    }
+
     @Test fun workbenchProjectAndRequestUseTheSameSplitPayloadAndTightestBudget() {
         val project = me.rerere.rikkahub.data.model.ProjectContext(
             projectId = "p", instructions = "fixture instructions", currentTask = "fixture task"

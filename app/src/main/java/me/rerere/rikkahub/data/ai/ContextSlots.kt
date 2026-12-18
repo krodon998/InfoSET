@@ -199,6 +199,12 @@ fun ContextConfiguration.withRequiredDefaults(): ContextConfiguration {
                 updatedAt = stored.updatedAt,
                 version = stored.version,
             )
+        } else if (stored.managedBy == ContextSlotManager.SYSTEM && stored.sourceType == default.sourceType &&
+            stored.version == 1 && stored.insertionPoint == ContextInsertionPoint.SYSTEM_END &&
+            default.id in setOf("retrieved_memory", "runtime_state")) {
+            // Older built-ins used SYSTEM_END for their implicit position. Preserve edits,
+            // including an explicitly re-selected prefix, as well as budgets and switches.
+            stored.copy(insertionPoint = default.insertionPoint)
         } else {
             stored
         }
@@ -395,11 +401,13 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
     systemSlot("memory_summary", "Memory Summary", ContextSlotSourceType.MEMORY_SUMMARY, 50, editable = false, now = now),
-    systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now),
+    systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now)
+        .copy(insertionPoint = ContextInsertionPoint.AFTER_RECENT),
     systemSlot("checkpoint", "Checkpoint", ContextSlotSourceType.CHECKPOINT, 70, editable = false, now = now),
     systemSlot("recent_raw", "Recent Raw", ContextSlotSourceType.RECENT_RAW, 80, editable = false, now = now),
     systemSlot("tool_contract", "Tool Contract", ContextSlotSourceType.TOOL_CONTRACT, 90, editable = false, now = now),
-    systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now),
+    systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now)
+        .copy(insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER),
     systemSlot(
         "current_user_message",
         "Current User Message",
