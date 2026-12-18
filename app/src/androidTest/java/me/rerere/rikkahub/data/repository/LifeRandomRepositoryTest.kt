@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.repository
 
 import android.content.Context
+import me.rerere.rikkahub.data.ai.tools.planLifeZip
+import me.rerere.rikkahub.data.ai.tools.applyLifeFiles
+import me.rerere.rikkahub.data.model.Assistant
+import kotlinx.serialization.json.jsonPrimitive
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +29,36 @@ class LifeRandomRepositoryTest {
     private lateinit var life: LifeRandomRepository
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource() = runBlocking {
+        val actor = Assistant(name = "fixture")
+        val owner = actor.id.toString()
+        val history = HistoricalImportService(db, java.io.File(context.cacheDir, "fixture-$owner"))
+        val reading = ReadingRepository(context, db)
+        val body = "# 小纸条\n\n synthetic ".toByteArray()
+        fun plan(path: String) = planLifeZip(
+            LifeZipIndex(sourceSha256(path.toByteArray()), "fixture", mapOf(path to body.size.toLong()), 0),
+            mapOf(path to body), actor, emptyMap(),
+        )
+        suspend fun write(path: String): String {
+            val p = plan(path)
+            assertEquals(LifeMigrationTargets.NOTE, p.destinations.single().target)
+            return applyLifeFiles(owner, p.files, p.tree, p.fingerprint, db, reading, history)
+                .getValue("operationId").jsonPrimitive.content
+        }
+        val first = write("抽奖/小纸条.md")
+        val copy = write("抽奖/小纸条.md")
+        assertEquals("0", history.verifyLife(owner, copy).getValue("inserted").jsonPrimitive.content)
+        val moved = write("新目录/改名.txt")
+        val id = db.lifeRandomDao().allMembers().single().sourceObjectId
+        assertEquals("新目录/改名.txt", db.sourceMigrationDao().getObject(id)?.currentPath)
+        assertTrue(body.contentEquals(db.sourceMigrationDao().getVersion(id, 1)!!.bytes))
+        history.rollback(owner, moved)
+        assertEquals("抽奖/小纸条.md", db.sourceMigrationDao().getObject(id)?.currentPath)
+        history.rollback(owner, first)
+        assertTrue(db.lifeRandomDao().allMembers().isEmpty())
+    }
 
     @Before
     fun setUp() {
