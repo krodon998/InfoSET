@@ -70,7 +70,8 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
-            "AND action = :action AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1"
+            "AND action = :action AND result = 'SUCCEEDED' AND (execution_source = 'CHAT_TOOL' " +
+            "OR (action = 'window_restore' AND execution_source = 'ARCHIVE_UI')) LIMIT 1"
     )
     suspend fun purgeUndo(owner: String, actor: String, reference: String, action: String): String?
 
@@ -78,6 +79,18 @@ interface DaddyHomeDAO {
         "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND action = 'window_selection' ORDER BY occurred_at DESC LIMIT 100"
     )
     suspend fun windowRemovalReceipts(owner: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT r.* FROM actor_audit_event r
+        WHERE r.source_ref = :owner AND r.actor_id = :actor AND r.execution_source = 'ARCHIVE_UI'
+          AND r.action = 'window_remove' AND r.result = 'SUCCEEDED'
+          AND NOT EXISTS (
+              SELECT 1 FROM actor_audit_event a WHERE a.source_ref = r.source_ref
+                AND a.actor_id = r.actor_id AND a.result = 'SUCCEEDED'
+                AND ((a.action = 'window_restore' AND a.detail = r.detail)
+                  OR (a.action = 'window_finalize' AND a.target_ref = r.detail))
+          )
+        ORDER BY r.occurred_at DESC""")
+    fun archivedRemovalReceipts(owner: String, actor: String): Flow<List<ActorAuditEventEntity>>
 
     @Query(
         "SELECT detail FROM actor_audit_event WHERE id = :id AND action = 'window_selection' AND source_ref = :owner"

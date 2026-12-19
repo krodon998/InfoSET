@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 
 package me.rerere.rikkahub.ui.pages.chat
 
@@ -45,6 +45,11 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.history.HistoryVM
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.RoundSearch
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
+import me.rerere.rikkahub.ui.pages.software.visual.SearchTopBar
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 
 @Composable
 internal fun ArchiveTabs(active: Boolean, current: () -> Unit, archive: () -> Unit) {
@@ -128,17 +133,55 @@ internal fun WindowArchive(
             }
         }
     }
-    fun back() { if (route.targetId != null) nav.popBackStack() else active() }
+    var searching by rememberSaveable(route) { mutableStateOf(false) }
+    var query by rememberSaveable(route) { mutableStateOf("") }
+    var removing by remember(owner) { mutableStateOf<Uuid?>(null) }
+    val receipts by remember(owner) { repo.archivedRemovals(owner) }.collectAsStateWithLifecycle(emptyList())
+    fun back() {
+        if (searching) {
+            searching = false
+            query = ""
+        } else if (route.targetId != null) nav.popBackStack() else active()
+    }
+    removing?.let { id ->
+        AlertDialog(onDismissRequest = { removing = null },
+            title = { Text("移除归档分支和合流记录？") },
+            text = { Text("保留主线和已执行的操作。可在「已移除」中一起恢复。") },
+            confirmButton = { TextButton(onClick = {
+                removing = null
+                perform {
+                    check(windows.any { it.id == id && it.join?.archiveId == id })
+                    service.deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
+                }
+            }) { Text("移除") } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
+    }
     BackHandler { back() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
-            Text("窗口与档案", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (route.currentId != null) TextButton({ local = !local }) { Text(if (local) "当前窗口" else "全部窗口") }
+        SearchHeader(searching) { expanded ->
+            if (expanded) {
+                SearchTopBar {
+                    SearchCapsule(query, { query = it }, "搜索档案", ::back, active = searching,
+                        submit = { nav.navigate(Screen.MessageSearch) })
+                }
+            } else {
+                TopAppBar(
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                    navigationIcon = { IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") } },
+                    title = { Text("窗口与档案", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    actions = {
+                        if (route.currentId != null && section != "removed") TextButton({ local = !local }) {
+                            Text(if (local) "当前" else "全部")
+                        }
+                        if (section != "removed") SoftwareVisualHost { RoundSearch("搜索档案") { searching = true } }
+                    },
+                )
+            }
         }
         ArchiveTabs(false, active, {})
         val categories = listOf("windows" to "已归档窗口", "branches" to "已归档分支",
-            "hidden" to "已隐藏消息", "joins" to "合流记录")
+            "hidden" to "已隐藏消息", "joins" to "合流记录") +
+            if (receipts.isNotEmpty() || section == "removed") listOf("removed" to "已移除") else emptyList()
         for (pair in categories.chunked(2)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
@@ -150,13 +193,31 @@ internal fun WindowArchive(
         if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val target = route.targetId.takeIf { section == route.section }
-        if (section == "hidden") {
+        if (section == "removed") {
+            if (receipts.isEmpty()) Text("没有待恢复的分支")
+            LazyColumn(Modifier.weight(1f)) {
+                items(receipts, key = { it.id }) { receipt ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val whenRemoved = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(receipt.occurredAt))
+                        Text("$whenRemoved · ${receipt.targetRef.orEmpty().take(8)}", Modifier.weight(1f))
+                        TextButton(enabled = !busy, onClick = {
+                            perform { service.restoreSelectedWindows(owner, java.util.UUID.fromString(requireNotNull(receipt.detail))) }
+                        }) { Text("恢复分支与合流") }
+                    }
+                }
+            }
+        } else if (section == "hidden") {
             key(filter) {
                 val rows by remember(owner, filter) { repo.hiddenArchive(owner, filter) }
                     .collectAsStateWithLifecycle(initialValue = null)
                 fun focused(source: Uuid?, id: Uuid) =
                     id.toString() == target && source?.toString() == route.currentId
-                val ordered = rows.orEmpty().sortedByDescending { focused(it.sourceConversationId, it.currentMessage.id) }
+                val ordered = rows.orEmpty().filter { node ->
+                    val needle = query.trim()
+                    needle.isEmpty() || windows.any { it.id == node.sourceConversationId && it.title.contains(needle, true) } ||
+                        node.currentMessage.forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
+                            .any { it.text.contains(needle, true) }
+                }.sortedByDescending { focused(it.sourceConversationId, it.currentMessage.id) }
                 if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else if (ordered.isEmpty()) ArchiveEmpty("没有已隐藏消息", local) { local = false }
                 else if (target != null && ordered.none { focused(it.sourceConversationId, it.currentMessage.id) }) Text("此消息已恢复或移除")
@@ -190,7 +251,9 @@ internal fun WindowArchive(
                 val join = row.join
                 val related = filter == null || row.id.toString() == filter ||
                     join?.mainId?.toString() == filter || row.origin?.parentId?.toString() == filter
-                related && when (section) {
+                val matches = query.isBlank() || row.title.contains(query.trim(), true) ||
+                    join?.label?.contains(query.trim(), true) == true || join?.summary?.contains(query.trim(), true) == true
+                related && matches && when (section) {
                     "joins" -> join != null
                     "branches" -> row.origin != null && (join != null || row.id.toString() in hidden)
                     else -> row.origin == null && (join != null || row.id.toString() in hidden)
@@ -236,6 +299,9 @@ internal fun WindowArchive(
                                         nav.openChatSurface(Screen.Chat(fork.id.toString()))
                                     }
                                 }, enabled = !busy) { Text("另开分支续聊") }
+                                if (windows.none { it.join?.mainId == row.id }) {
+                                    TextButton(enabled = !busy, onClick = { removing = row.id }) { Text("移除") }
+                                }
                             }
                         } else {
                             Row(Modifier.fillMaxWidth().testTag("archive.window.${row.id}"), horizontalArrangement = Arrangement.Center) {

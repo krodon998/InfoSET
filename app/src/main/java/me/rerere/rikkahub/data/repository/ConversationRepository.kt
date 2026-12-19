@@ -1504,6 +1504,9 @@ class ConversationRepository(
             }
         }
 
+    internal fun archivedRemovals(owner: Uuid) =
+        database.daddyHomeDao().archivedRemovalReceipts(owner.toString(), DADDY_ACTOR_ID)
+
     internal suspend fun removedWindows(owner: Uuid, batch: java.util.UUID) =
         database.daddyHomeDao().removedWindows(owner.toString(), DADDY_ACTOR_ID, batch.toString())
 
@@ -1517,6 +1520,11 @@ class ConversationRepository(
         val current = requireNotNull(getConversationById(id))
         require(current.assistantId == owner)
         val key = id.toString()
+        if (executionSource == "ARCHIVE_UI") {
+            val join = requireNotNull(current.config?.branchJoin)
+            require(join.archiveId == id && join.mainId != id)
+            require(observeBranchMetadata(owner).first().none { it.join?.mainId == id })
+        }
         val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
             current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }),
             favoriteDAO.favoritesInWindow(key),
@@ -1565,7 +1573,9 @@ class ConversationRepository(
         }
         audit.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
             id = java.util.UUID.randomUUID().toString(), actorId = DADDY_ACTOR_ID, action = "window_restore",
-            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL", sourceRef = owner.toString(),
+            capability = DaddyCapability.ARCHIVE_PURGE.name,
+            executionSource = if (records.all { it.executionSource == "ARCHIVE_UI" }) "ARCHIVE_UI" else "CHAT_TOOL",
+            sourceRef = owner.toString(),
             targetRef = owner.toString(), result = "SUCCEEDED", detail = batch.toString(), occurredAt = System.currentTimeMillis(),
         ))
         records.size
