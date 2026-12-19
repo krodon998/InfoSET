@@ -183,6 +183,41 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce() {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val main = Conversation.ofId(Uuid.random(), assistantId = owner)
+                .updateCurrentMessages(listOf(UIMessage.assistant("主线保留")))
+            val id = Uuid.random()
+            val join = me.rerere.rikkahub.data.model.BranchJoin(
+                main.id, id, null, "user:self", 1L, "fixture", label = "合流测试"
+            )
+            val side = Conversation.ofId(id, assistantId = owner)
+                .copy(config = ConversationConfig(branchJoin = join))
+                .updateCurrentMessages(listOf(UIMessage.assistant("旁支恢复")))
+            val batch = java.util.UUID.randomUUID()
+            repo.insertConversation(main)
+            try {
+                repo.insertConversation(side)
+                assertEquals(1, service.deleteSelectedWindows(owner, listOf(id), batch, "ARCHIVE_UI"))
+                assertEquals(null, repo.getConversationById(id))
+                assertTrue(repo.getConversationById(main.id) != null)
+                assertTrue(repo.archivedRemovals(owner).first().any { it.detail == batch.toString() })
+                assertEquals(1, service.restoreSelectedWindows(owner, batch))
+                assertEquals(join, repo.getConversationById(id)?.config?.branchJoin)
+                assertTrue(repo.archivedRemovals(owner).first().none { it.detail == batch.toString() })
+                assertEquals(0, service.restoreSelectedWindows(owner, batch))
+            } finally {
+                service.deleteConversation(id)
+                service.deleteConversation(main.id)
+            }
+        }
+    }
+
+    @Test
     fun cancellingAttachmentsReturnsToTheSameFullScreenDraft() {
         val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded() }.assistantId
         val chat = Conversation.ofId(Uuid.random(), assistantId = owner)

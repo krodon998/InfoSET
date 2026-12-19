@@ -114,6 +114,7 @@ import androidx.compose.ui.window.PopupProperties
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
@@ -1252,6 +1253,7 @@ private fun TextInputRow(
             val editorScroll = androidx.compose.foundation.rememberScrollState()
             var sliding by remember(state, isFocused) { mutableStateOf(false) }
             var handle by remember(state, isFocused) { mutableStateOf<Int?>(null) }
+            var fingerDown by remember(state) { mutableStateOf(false) }
             val lensVisible = sliding || handle != null
             val lensOffset = if (sliding) state.textContent.selection.end else handle ?: state.textContent.selection.end
             LaunchedEffect(state.textContent, isFocused, sliding) {
@@ -1268,12 +1270,18 @@ private fun TextInputRow(
                     val now = android.os.SystemClock.uptimeMillis()
                     val stable = text == before && text.isNotEmpty() && !composing
                     handle = if (stable) movingCursorEnd(previous.start, previous.end, selection.start,
-                        selection.end, now - lastMove < 175L) else null
+                        selection.end, now - lastMove < 175L || (fingerDown && handle != null)) else null
                     lastMove = if (stable && selection != previous) now else -1000L
                     previous = selection
                     before = text
                     if (handle != null) {
-                        kotlinx.coroutines.delay(390)
+                        // A long press can stop on one glyph for an arbitrary time.
+                        // Observe the ending touch without consuming native selection.
+                        if (fingerDown) {
+                            snapshotFlow { fingerDown }.first { !it }
+                        } else {
+                            kotlinx.coroutines.delay(390)
+                        }
                         handle = null
                     }
                 }
@@ -1299,6 +1307,21 @@ private fun TextInputRow(
                             Modifier.weight(1f).padding(horizontal = 2.dp, vertical = 6.dp)
                                 .captureOrigin(LocalBubbleMotion.current, text = true)
                                 .testTag("chat.cursor.track")
+                                .pointerInput(state) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false,
+                                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                        fingerDown = down.type == androidx.compose.ui.input.pointer.PointerType.Touch
+                                        try {
+                                            while (awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                                    .changes.any { it.id == down.id && it.pressed }) {
+                                                // Only observe. cursorSlide and the editor own the gesture.
+                                            }
+                                        } finally {
+                                            fingerDown = false
+                                        }
+                                    }
+                                }
                                 .drawWithCache {
                                     val caret = if (lensVisible && isFocused) selectionLayout?.let {
                                         it.getCursorRect(lensOffset.coerceIn(0, it.layoutInput.text.length))
