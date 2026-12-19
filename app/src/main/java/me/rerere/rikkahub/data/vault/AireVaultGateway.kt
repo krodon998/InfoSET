@@ -38,7 +38,7 @@ internal object AireVaultGateway {
         .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
     private val oauth = OAuthHttpClient(http)
     private val callback =
-        OAuthLoopbackCallbackServer(port = 52135, callbackPath = "/infoset/vault", redirectHost = "127.0.0.1")
+        OAuthLoopbackCallbackServer(port = 52135, callbackPath = "/infoset/vault", redirectHost = "127.0.0.1", showVaultReturn = true)
 
     // No credential or decrypted record is restored by backups or persisted to disk.
     private class Grant(
@@ -218,7 +218,13 @@ internal object AireVaultGateway {
         ))
         val state = oauth.generateState()
         val pkce = oauth.generatePkce()
-        val session = callback.openSession(context, state)
+        val session = try {
+            callback.openSession(context, state)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw VaultReturnIssue("手机未能启动授权回调，请回到前台后重试。")
+        }
         try {
             check(session.redirectUri == CALLBACK)
             val url = oauth.buildAuthorizationUrl(OAuthHttpClient.AuthorizationRequest(
@@ -236,12 +242,20 @@ internal object AireVaultGateway {
                 },
             ))
             withContext(Dispatchers.Main) { CustomTabsOAuthAuthorizationLauncher.launch(context, url) }
-            val response = checkNotNull(session.awaitCallback(5.minutes))
-            check(response.state == state && response.error == null)
+            val response = session.awaitCallback(5.minutes)
+                ?: throw VaultReturnIssue("五分钟内未收到回调，请重新申请并在浏览器完成授权。")
+            check(response.state == state)
+            if (response.error != null) throw VaultReturnIssue("本次授权未获准，可以重新申请。")
             val form = FormBody.Builder().add("grant_type", "authorization_code")
                 .add("code", checkNotNull(response.code)).add("code_verifier", pkce.verifier)
                 .add("redirect_uri", CALLBACK).add("client_id", client.clientId).add("resource", resource).build()
-            val token = requestJson(Request.Builder().url("$BASE/token").post(form).build())
+            val token = try {
+                requestJson(Request.Builder().url("$BASE/token").post(form).build())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                throw VaultReturnIssue("已收到回调，但换取授权失败，请重新申请。")
+            }
             check(token.string("scope") == scope && token.string("token_type").equals("bearer", true))
             return token
         } finally {
@@ -258,3 +272,5 @@ internal object AireVaultGateway {
 
     private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.also { check(it.isString) }.content
 }
+
+internal class VaultReturnIssue(val hint: String) : IllegalStateException()

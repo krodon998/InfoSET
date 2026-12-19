@@ -379,6 +379,7 @@ class RouteActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        if (intent.data?.scheme == "infoset" && intent.data?.host == "vault-return") return
         if (!shellUnlocked) {
             if (intent.action == ACTION_FLOATING_CONVERSATION) floatingEntryRequested = true
             pendingIntents.addLast(intent)
