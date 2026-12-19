@@ -13,6 +13,7 @@ import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.db.dao.RuntimeModelMetric
@@ -71,6 +72,28 @@ class ModelRoutingEngine(
     private val daddyHome: DaddyHomeRepository,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = runtimeStore.state
+
+    internal fun limitEffort(
+        operation: ModelOperation,
+        params: me.rerere.ai.provider.TextGenerationParams,
+    ): me.rerere.ai.provider.TextGenerationParams {
+        val limits = settingsStore.settingsFlow.value.modelRoutingPolicy.effort
+        val range = limits[operation] ?: when (operation) {
+            ModelOperation.MEMORY_ORGANIZE, ModelOperation.MEMORY_EXTRACT -> limits[ModelOperation.MEMORY]
+            else -> null
+        } ?: return params
+        val supported = params.model.supportedReasoningLevels().filterNot {
+            params.model.modelId.contains("deepseek", ignoreCase = true) &&
+                it in setOf(me.rerere.ai.core.ReasoningLevel.MEDIUM, me.rerere.ai.core.ReasoningLevel.XHIGH)
+        }
+        return params.copy(
+            reasoningLevel = range.resolve(params.reasoningLevel, supported),
+            customBody = params.customBody.filterNot {
+                it.key.lowercase() in setOf("thinking", "reasoning", "reasoning_effort", "enable_thinking",
+                    "thinking_budget", "thinking_mode", "thinkingconfig", "thinking_config")
+            },
+        )
+    }
 
     fun activeTask(operation: ModelOperation, checkpointRef: String): RuntimeTaskExecution? =
         runtimeStore.state.value.tasks.asSequence()
@@ -135,7 +158,7 @@ class ModelRoutingEngine(
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
                 candidates = candidates,
-                priority = explicitPool?.priority.orEmpty().filter { it in candidates },
+                priority = taskPriority(operation, candidates, explicitPool?.priority.orEmpty(), preferredCandidate),
                 createdAt = now,
                 preferredCandidate = preferredCandidate?.takeIf { it in candidates },
                 requiredAbilities = requiredAbilities.toList(),
@@ -288,6 +311,8 @@ class ModelRoutingEngine(
             val alreadyRunning = current.currentAttemptId?.let { id ->
                 state.attempts.any { it.id == id && it.status == ModelAttemptStatus.RUNNING }
             } == true
+            if (current.status in TERMINAL_STATUSES || current.activeToolKey != null)
+                throw kotlinx.coroutines.CancellationException("Model step no longer owns the turn")
             if (alreadyRunning || current.currentStepKey != initial.currentStepKey) return@update state
             accepted = true
             state.copy(
@@ -303,6 +328,7 @@ class ModelRoutingEngine(
                         toolAutoRetryAllowed = false,
                         activeToolKey = null,
                         activeToolName = null,
+                        activeToolLease = null,
                         updatedAt = now,
                     ) else it
                 },
@@ -404,6 +430,7 @@ class ModelRoutingEngine(
                     toolAutoRetryAllowed = false,
                     activeToolKey = null,
                     activeToolName = null,
+                    activeToolLease = null,
                     attemptEpoch = if (nextStepKey == null) task.attemptEpoch else task.attemptEpoch + 1,
                     completedStepKeys = if (task.currentStepKey in task.completedStepKeys) {
                         task.completedStepKeys
@@ -422,40 +449,12 @@ class ModelRoutingEngine(
         toolName: String,
         toolKey: String,
         autoRetryAllowed: Boolean,
-    ): RuntimeTaskExecution {
-        val now = System.currentTimeMillis()
-        val state = runtimeStore.update { current ->
-            current.copy(tasks = current.tasks.map { task ->
-                if (task.taskId != taskId || task.status in TERMINAL_STATUSES) task else task.copy(
-                    status = RuntimeExecutionStatus.RUNNING,
-                    activeToolKey = toolKey,
-                    activeToolName = toolName,
-                    toolAutoRetryAllowed = autoRetryAllowed,
-                    waitingToolKey = null,
-                    waitingToolName = null,
-                    waitingReason = null,
-                    updatedAt = now,
-                )
-            })
-        }
-        return state.tasks.firstOrNull { it.taskId == taskId && it.status == RuntimeExecutionStatus.RUNNING &&
-            it.activeToolKey == toolKey } ?: throw kotlinx.coroutines.CancellationException("Tool turn expired")
-    }
+        conversationId: kotlin.uuid.Uuid? = null,
+    ): RuntimeTaskExecution =
+        runtimeStore.startTool(taskId, toolName, toolKey, autoRetryAllowed, conversationId)
 
-    suspend fun markToolFinished(taskId: String, toolKey: String): RuntimeTaskExecution {
-        val now = System.currentTimeMillis()
-        val state = runtimeStore.update { current ->
-            current.copy(tasks = current.tasks.map { task ->
-                if (task.taskId != taskId || task.activeToolKey != toolKey) task else task.copy(
-                    activeToolKey = null,
-                    activeToolName = null,
-                    toolAutoRetryAllowed = false,
-                    updatedAt = now,
-                )
-            })
-        }
-        return requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
-    }
+    suspend fun markToolFinished(taskId: String, toolKey: String, lease: String): RuntimeTaskExecution =
+        runtimeStore.finishTool(taskId, toolKey, lease)
 
     suspend fun waitForModel(
         taskId: String,
@@ -474,6 +473,10 @@ class ModelRoutingEngine(
     ): RuntimeTaskExecution {
         val now = System.currentTimeMillis()
         val state = runtimeStore.update { current ->
+            val owner = current.tasks.singleOrNull { it.taskId == taskId }
+            if (owner == null || owner.status != RuntimeExecutionStatus.RUNNING ||
+                (owner.activeToolKey != null && owner.activeToolKey != toolKey)
+            ) throw kotlinx.coroutines.CancellationException("Tool wait no longer owns the turn")
             current.copy(tasks = current.tasks.map { task ->
                 if (task.taskId != taskId) task else task.copy(
                     status = RuntimeExecutionStatus.WAITING_TOOL,
@@ -486,11 +489,13 @@ class ModelRoutingEngine(
                     toolAutoRetryAllowed = autoRetryAllowed,
                     activeToolKey = null,
                     activeToolName = null,
+                    activeToolLease = null,
                     updatedAt = now,
                 )
             })
         }
-        val task = requireNotNull(state.tasks.firstOrNull { it.taskId == taskId })
+        val task = state.tasks.firstOrNull { it.taskId == taskId }
+            ?: throw kotlinx.coroutines.CancellationException("Tool wait expired")
         daddyHome.recordAudit(
             action = "TOOL_UNAVAILABLE",
             sourceRef = "task:$taskId",
@@ -573,6 +578,7 @@ class ModelRoutingEngine(
                     toolAutoRetryAllowed = false,
                     activeToolKey = null,
                     activeToolName = null,
+                    activeToolLease = null,
                     updatedAt = now,
                 )
             }, attempts = current.attempts.map { attempt ->
@@ -607,6 +613,7 @@ class ModelRoutingEngine(
                     toolAutoRetryAllowed = false,
                     activeToolKey = null,
                     activeToolName = null,
+                    activeToolLease = null,
                     updatedAt = now,
                 )
             })
@@ -693,6 +700,7 @@ class ModelRoutingEngine(
                         waitingToolName = null,
                         activeToolKey = null,
                         activeToolName = null,
+                        activeToolLease = null,
                         toolAutoRetryAllowed = false,
                         resumeClaimId = null,
                         attemptEpoch = task.attemptEpoch + 1,
@@ -705,11 +713,12 @@ class ModelRoutingEngine(
     }
 
     private suspend fun recoverInterruptedRunning() {
-        val interrupted = runtimeStore.state.value.tasks.filter { it.status == RuntimeExecutionStatus.RUNNING }
-        if (interrupted.isEmpty()) return
+        var interrupted = emptyList<RuntimeTaskExecution>()
         val now = System.currentTimeMillis()
-        val attemptIds = interrupted.mapNotNull { it.currentAttemptId }.toSet()
         runtimeStore.update { state ->
+            interrupted = state.tasks.filter(runtimeStore::interruptedAtStartup)
+            if (interrupted.isEmpty()) return@update state
+            val attemptIds = interrupted.mapNotNull { it.currentAttemptId }.toSet()
             state.copy(
                 attempts = state.attempts.map { attempt ->
                     if (attempt.id in attemptIds && attempt.status == ModelAttemptStatus.RUNNING) {
@@ -721,7 +730,7 @@ class ModelRoutingEngine(
                     } else attempt
                 },
                 tasks = state.tasks.map { task ->
-                    if (task.status != RuntimeExecutionStatus.RUNNING) return@map task
+                    if (!runtimeStore.interruptedAtStartup(task)) return@map task
                     when {
                         task.currentAttemptId != null -> task.copy(
                             status = RuntimeExecutionStatus.WAITING_MODEL,
@@ -738,6 +747,7 @@ class ModelRoutingEngine(
                             waitingToolName = null,
                             activeToolKey = null,
                             activeToolName = null,
+                            activeToolLease = null,
                             resumeClaimId = null,
                             attemptEpoch = task.attemptEpoch + 1,
                             updatedAt = now,
@@ -749,6 +759,7 @@ class ModelRoutingEngine(
                             waitingToolName = task.activeToolName,
                             activeToolKey = null,
                             activeToolName = null,
+                            activeToolLease = null,
                             resumeClaimId = null,
                             updatedAt = now,
                         )
@@ -762,7 +773,7 @@ class ModelRoutingEngine(
                 },
             )
         }
-        attemptIds.forEach { attemptId ->
+        interrupted.mapNotNull { it.currentAttemptId }.toSet().forEach { attemptId ->
             runtimeFacts.finishAttempt(
                 attemptId = attemptId,
                 status = ModelAttemptStatus.CANCELLED,
@@ -855,6 +866,7 @@ class ModelRoutingEngine(
             toolAutoRetryAllowed = false,
             activeToolKey = null,
             activeToolName = null,
+            activeToolLease = null,
             updatedAt = System.currentTimeMillis(),
         )
         runtimeStore.upsertTask(waiting)
@@ -930,4 +942,16 @@ class ModelRoutingEngine(
         )
         private const val ROUTING_HISTORY_MS = 30L * 24L * 60L * 60L * 1000L
     }
+}
+
+// Freeze a window's allowed selection first. Eligibility and failure checks still run on every attempt.
+internal fun taskPriority(
+    operation: ModelOperation,
+    candidates: List<ModelCandidateRef>,
+    priority: List<ModelCandidateRef>,
+    preferred: ModelCandidateRef?,
+): List<ModelCandidateRef> {
+    val allowed = priority.filter { it in candidates }
+    if (operation != ModelOperation.CHAT || preferred == null || preferred !in candidates) return allowed
+    return listOf(preferred) + allowed.filterNot { it == preferred }
 }

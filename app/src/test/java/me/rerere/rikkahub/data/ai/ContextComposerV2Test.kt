@@ -325,6 +325,214 @@ class ContextComposerV2Test {
 }
 
 class ContextProviderAdapterTest {
+    @Test fun continuitySurvivesDirectoryPressureAndCannotOverrideChatAuthority() {
+        val summary = "continuity facts"
+        val index = "topic file details ".repeat(120)
+        val source = memoryOverviewLayer(me.rerere.rikkahub.data.ai.prompts.MemoryOverview(summary, index),
+            "assistant", "library")
+        val slot = defaultContextSlots().single { it.id == "memory_summary" }
+        val full = ContextComposer.compile(listOf(source.withSlot(slot)), 4000)
+        assertEquals(listOf("memory_continuity", "memory_listing"), full.selectedItems.map { it.source })
+        val bound = slot.copy(tokenBudget = full.selectedItems.first().estimatedTokens,
+            role = ContextSlotRole.DEVELOPER)
+        val tight = ContextComposer.compile(listOf(source.withSlot(bound)), 4000)
+        assertEquals("memory_listing", tight.droppedCandidates.single().item.source)
+        val payload = ContextProviderAdapter.project(tight, ProviderSetting.OpenAI(useResponseApi = true))
+            .messages.single()
+        assertEquals(summary, payload.toText())
+        assertEquals(MessageRole.USER, payload.role)
+        assertFalse(payload.developerInstruction)
+        assertFalse(memoryOverviewLayer(null, "assistant", "library").enabled)
+        assertTrue(ContextComposer.compile(listOf(source.withSlot(null)), 4000).selectedItems.isEmpty())
+    }
+
+    @Test fun legacyDefaultsMoveWithTheWorkbenchButCustomPositionsStayPut() {
+        val legacy = defaultContextSlots().map { slot ->
+            if (slot.id in setOf("retrieved_memory", "runtime_state")) slot.copy(
+                insertionPoint = ContextInsertionPoint.SYSTEM_END, tokenBudget = 710,
+            ) else slot
+        }
+        val upgraded = ContextConfiguration(slots = legacy).withRequiredDefaults()
+        val slots = upgraded.previewSlots().associateBy { it.id }
+        assertEquals(ContextInsertionPoint.AFTER_RECENT, slots.getValue("retrieved_memory").insertionPoint)
+        assertEquals(ContextInsertionPoint.BEFORE_CURRENT_USER, slots.getValue("runtime_state").insertionPoint)
+        assertEquals(710, slots.getValue("runtime_state").tokenBudget)
+        assertEquals(upgraded, upgraded.withRequiredDefaults())
+        for (point in listOf(ContextInsertionPoint.SYSTEM_END, ContextInsertionPoint.BEFORE_RECENT,
+                ContextInsertionPoint.BEFORE_MESSAGE_DEPTH)) {
+            val edited = slots.getValue("retrieved_memory").copy(version = 2, insertionPoint = point, depth = 4)
+            val merged = ContextConfiguration(slots = listOf(edited)).withRequiredDefaults()
+            assertEquals(edited, merged.slots.single { it.id == edited.id })
+        }
+    }
+
+    @Test fun changingRecallAndMoodPreservesEverySharedRawTurnBeforeTheLiveQuestion() {
+        val slots = defaultContextSlots().associateBy { it.id }
+        val earlier = (1..10).flatMap { listOf(UIMessage.user("question $it"), UIMessage.assistant("reply $it")) }
+        val checkpoint = UIMessage.user("checkpoint").copy(isContextCheckpoint = true)
+        val question = UIMessage.user("outbound trip")
+        val follow = UIMessage.user("return journey")
+        val providers = listOf(
+            ProviderSetting.OpenAI(useResponseApi = true),
+            ProviderSetting.OpenAI(baseUrl = "https://api.deepseek.com/v1"),
+            ProviderSetting.Claude(), ProviderSetting.Google(),
+        )
+        for (provider in providers) for (budget in listOf(48_000, 124_000)) {
+            fun project(second: Boolean): List<UIMessage> {
+                val raw = listOf(checkpoint) + earlier + question +
+                    if (second) listOf(UIMessage.assistant("train"), follow) else emptyList()
+                val history = ContextComposer.historyLayers(raw, 6)
+                fun layer(key: String, kind: ContextLayerKind, value: String) =
+                    ContextLayer(kind, "test", selectionReason = "test",
+                        items = listOf(systemItem(key, kind, value))).withSlot(slots[key])
+                val layers = listOf(
+                    layer("core_identity", ContextLayerKind.CORE_IDENTITY, "stable identity"),
+                    layer("core_bond", ContextLayerKind.CORE_BOND, "stable bond"),
+                    layer("memory_summary", ContextLayerKind.LONG_TERM_MEMORY_SUMMARY, "long summary"),
+                    layer("retrieved_memory", ContextLayerKind.RETRIEVED_EVIDENCE, if (second) "ticket" else "notes"),
+                    layer("runtime_state", ContextLayerKind.RUNTIME_STATE, if (second) "evening" else "morning"),
+                    history.checkpoint, history.recentRaw, history.currentUserMessage,
+                )
+                val compiled = ContextComposer.compile(layers, budget)
+                val projected = ContextProviderAdapter.project(compiled, provider)
+                val snapshots = compiled.toSnapshots(projected.mappings).flatMap { it.items }
+                assertEquals("AFTER_RECENT", snapshots.single { it.id == "retrieved_memory" }.insertionPoint)
+                assertEquals("BEFORE_CURRENT_USER", snapshots.single { it.id == "runtime_state" }.insertionPoint)
+                return projected.messages
+            }
+            val a = project(false)
+            val b = project(true)
+            val common = a.zip(b).takeWhile { (x, y) ->
+                x.role == y.role && x.developerInstruction == y.developerInstruction && x.toText() == y.toText()
+            }
+            assertEquals((listOf(checkpoint) + earlier).map { it.id }, common.takeLast(21).map { it.first.id })
+            assertEquals(listOf("notes", "morning", "outbound trip"), a.takeLast(3).map { it.toText() })
+            assertEquals(listOf("outbound trip", "train", "ticket", "evening", "return journey"),
+                b.takeLast(5).map { it.toText() })
+            assertTrue(b.takeLast(3).all { it.role == MessageRole.USER && !it.developerInstruction })
+            assertEquals(follow.id, b.last().id)
+        }
+    }
+
+    @Test fun runtimeAnchorsAreNotLeftBehindWhenTheStateMoves() {
+        val raw = ContextComposer.historyLayers(listOf(UIMessage.user("earlier"), UIMessage.assistant("answer"),
+            UIMessage.user("question"), UIMessage.assistant("continuation")), 2)
+        val state = systemItem("live", ContextLayerKind.RUNTIME_STATE, "state")
+        fun anchor(text: String, point: ContextInsertionPoint) =
+            systemItem(text, ContextLayerKind.CUSTOM_PROMPT, text).copy(
+                mappedRole = ContextSlotRole.DEVELOPER, insertionPoint = point)
+        val layers = listOf(
+            ContextLayer(ContextLayerKind.RUNTIME_STATE, "test", selectionReason = "test", items = listOf(state))
+                .withSlot(defaultContextSlots().single { it.id == "runtime_state" }),
+            ContextLayer(ContextLayerKind.CUSTOM_PROMPT, "test", selectionReason = "test", items = listOf(
+                anchor("after", ContextInsertionPoint.AFTER_RUNTIME),
+                anchor("before", ContextInsertionPoint.BEFORE_RUNTIME))),
+            raw.recentRaw, raw.currentUserMessage,
+        )
+        val result = ContextProviderAdapter.project(ContextComposer.compile(layers, 4000),
+            ProviderSetting.OpenAI(useResponseApi = true))
+        assertEquals(listOf("earlier", "answer", "before", "state", "after", "question", "continuation"),
+            result.messages.map { it.toText() })
+    }
+
+    @Test fun workbenchProjectAndRequestUseTheSameSplitPayloadAndTightestBudget() {
+        val project = me.rerere.rikkahub.data.model.ProjectContext(
+            projectId = "p", instructions = "fixture instructions", currentTask = "fixture task"
+        )
+        val source = project.projectItems("conversation")
+        val slot = defaultContextSlots().single { it.id == "project_context" }
+        val base = ContextLayer(ContextLayerKind.PROJECT_CONTEXT, "conversation", selectionReason = "test",
+            tokenBudget = 4000, items = source)
+        val layer = base.withSlot(slot.copy(maxTokens = 3000, tokenBudget = 2000))
+        assertEquals(2000, layer.tokenBudget)
+        assertFalse(base.withSlot(null).enabled)
+        val compiled = ContextComposer.compile(listOf(layer), 4000)
+        val native = ContextProviderAdapter.project(compiled, ProviderSetting.OpenAI(useResponseApi = true))
+        val preview = source.single { it.source.endsWith(".instructions") }
+        assertEquals(preview.messages.single().toText(), native.messages.single { it.developerInstruction }.toText())
+        assertEquals("input · developer", native.mappings[preview.id])
+        assertTrue(native.messages.single { !it.developerInstruction }.toText().contains("fixture task"))
+        val legacy = ContextProviderAdapter.project(compiled, ProviderSetting.Google())
+        assertTrue(legacy.mappings.getValue(preview.id).contains("degraded"))
+        assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), legacy.messages.map { it.role })
+        val actual = compiled.toSnapshots(native.mappings).single().items.single { it.id == preview.id }
+        assertEquals(project.instructions, actual.content)
+        assertEquals(native.mappings[preview.id], actual.providerTarget)
+        assertEquals(slot.id, actual.slotId)
+        val screen = ContextPreview(kotlin.uuid.Uuid.random(), project, compiled.toSnapshots(native.mappings))
+        assertTrue(screen.projectText.contains(native.messages.single { it.developerInstruction }.toText()))
+        assertTrue(screen.report(slot, true).contains("input · developer"))
+        val edited = screen.copy(project = project.copy(instructions = "new instructions"))
+        assertTrue(edited.projectText.contains("new instructions"))
+        assertTrue(edited.report(slot, true).contains("fixture instructions"))
+        assertFalse(edited.report(slot, true).contains("new instructions"))
+        assertTrue(ContextComposer.compile(listOf(base.withSlot(slot.copy(tokenBudget = 1))), 4000)
+            .selectedItems.isEmpty())
+    }
+
+    @Test fun bindingRuntimeStatePreservesItsNoCacheDirective() {
+        val runtime = defaultContextSlots().single { it.id == "runtime_state" }
+        val source = systemItem("live", ContextLayerKind.RUNTIME_STATE, "sample")
+            .copy(slotId = runtime.id, cachePolicy = ContextCachePolicy.NO_CACHE)
+        val layer = ContextLayer(ContextLayerKind.RUNTIME_STATE, "test", selectionReason = "state", items = listOf(source))
+        assertEquals(ContextCachePolicy.NO_CACHE, layer.withSlot(runtime).items.single().cachePolicy)
+    }
+
+    @Test fun summaryReferencesOnlyExactRepeatedToolResultsAcrossMessages() {
+        val block = "sample ".repeat(80)
+        fun reply(id: String, output: String) = UIMessage.assistant("done").copy(parts = listOf(
+            me.rerere.ai.ui.UIMessagePart.Tool(id, "fixture", "{}",
+                output = listOf(me.rerere.ai.ui.UIMessagePart.Text(output)))
+        ))
+        val text = summaryRequest(listOf(reply("a", block), UIMessage.user("retry"), reply("b", block),
+            reply("c", block + "updated")), "compress").last().toText()
+        assertTrue("identical result to tool #1" in text)
+        assertTrue("updated" in text && "retry" in text)
+        assertEquals(2, text.split(block).size - 1)
+    }
+
+    @Test fun summaryRunsOutsideTheCharacterAndRejectsOrdinaryChat() {
+        val prompt = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh")
+        val request = summaryRequest(listOf(
+            UIMessage.system("secret persona"),
+            UIMessage.user("secret bond").copy(developerInstruction = true),
+            UIMessage.user("secret recall").copy(isSynthetic = true),
+            UIMessage.user("question"), UIMessage.assistant("response")
+        ), prompt)
+        assertFalse(request.any { it.toText().contains("secret") })
+        assertEquals(prompt, request.first().toText())
+        assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), request.map { it.role })
+        assertTrue(request.last().toText().indexOf("question") < request.last().toText().indexOf("response"))
+        assertFalse(request.last().toText().contains(prompt))
+        assertFalse(isStructuredSummary("I won't summarize the chat"))
+        assertFalse(isStructuredSummary("[Summary of previous conversation]\n## User Goals\npartial"))
+        val example = prompt.substringAfter("empty section.").trim()
+        assertTrue(isStructuredSummary(example))
+        assertFalse(isStructuredSummary(example.replaceFirst(Regex("## User Goals[\\s\\S]*?## Key Context"),
+            "## User Goals\n## Key Context")))
+        val mid = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh", midTurn = true)
+        assertTrue(mid.contains("separate assistant"))
+        assertFalse(mid.contains("you will continue"))
+    }
+
+    @Test fun reorderedPresetCannotPlaceAnOldTurnAfterTheLiveQuestion() {
+        val messages = listOf(
+            UIMessage.user("summary").copy(isContextCheckpoint = true),
+            UIMessage.user("one"), UIMessage.assistant("first answer"),
+            UIMessage.user("two"), UIMessage.user("three"),
+        )
+        val history = ContextComposer.historyLayers(messages, 4)
+        val compiled = ContextComposer.compile(
+            listOf(history.currentUserMessage.copy(insertionOrder = 110),
+                history.recentRaw.copy(insertionOrder = 180), history.checkpoint.copy(insertionOrder = 200)),
+            totalTokenBudget = 2000,
+        )
+        for (provider in listOf(ProviderSetting.OpenAI(), ProviderSetting.Google(), ProviderSetting.Claude())) {
+            val projected = ContextProviderAdapter.project(compiled, provider).messages
+            assertEquals(messages.map { it.id }, projected.map { it.id })
+        }
+    }
+
     @Test
     fun `all providers receive one identical compiled system prefix`() {
         val compiled = ContextComposer.compile(

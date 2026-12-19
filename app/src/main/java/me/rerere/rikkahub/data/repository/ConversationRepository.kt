@@ -10,6 +10,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -212,6 +213,16 @@ class ConversationRepository(
             }
     }
 
+    internal fun hiddenArchive(owner: Uuid, window: String?) =
+        messageNodeDAO.hiddenCandidates(owner.toString(), window).map { rows ->
+            rows.mapNotNull { row ->
+                val node = row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId))
+                val message = node.currentMessage
+                node.takeIf { !message.isPermanentlyDeleted &&
+                    (message.isHiddenFromTimeline || message.hiddenSegments.isNotEmpty()) }
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+
     fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
             rows.map { row ->
@@ -225,7 +236,7 @@ class ConversationRepository(
     fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
         observeBranchMetadata(assistantId).map { branchSwitches(current, it) }
 
-    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = ""): BranchJoin =
+    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = "", label: String = ""): BranchJoin =
         database.withTransaction {
             val rows = observeBranchMetadata(assistantId).first()
             val side = rows.firstOrNull { it.id == sideId } ?: error("找不到旁支")
@@ -262,7 +273,8 @@ class ConversationRepository(
                 System.currentTimeMillis(),
                 summary,
                 topicNode?.id,
-                topicNode?.currentMessage?.id
+                topicNode?.currentMessage?.id,
+                label.trim().take(64),
             )
             val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
             conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))
@@ -577,6 +589,15 @@ class ConversationRepository(
                 ).forEach { put(AtomicMemoryRepository.chatSourceRef(window, it.messageId), it.clock) }
             }
         }
+    }
+
+    suspend fun readerTitle(window: String) = conversationDAO.getConversationById(window)?.title
+
+    suspend fun sourceNode(window: String, ref: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val target = Uuid.parse(ref)
+        messageNodeDAO.sourceCandidates(window, target.toString()).asSequence()
+            .map { it.toMessageNode(false) }
+            .firstOrNull { it.id == target || it.messages.any { m -> m.id == target } }
     }
 
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
@@ -1483,6 +1504,9 @@ class ConversationRepository(
             }
         }
 
+    internal fun archivedRemovals(owner: Uuid) =
+        database.daddyHomeDao().archivedRemovalReceipts(owner.toString(), DADDY_ACTOR_ID)
+
     internal suspend fun removedWindows(owner: Uuid, batch: java.util.UUID) =
         database.daddyHomeDao().removedWindows(owner.toString(), DADDY_ACTOR_ID, batch.toString())
 
@@ -1496,6 +1520,11 @@ class ConversationRepository(
         val current = requireNotNull(getConversationById(id))
         require(current.assistantId == owner)
         val key = id.toString()
+        if (executionSource == "ARCHIVE_UI") {
+            val join = requireNotNull(current.config?.branchJoin)
+            require(join.archiveId == id && join.mainId != id)
+            require(observeBranchMetadata(owner).first().none { it.join?.mainId == id })
+        }
         val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
             current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }),
             favoriteDAO.favoritesInWindow(key),
@@ -1544,7 +1573,9 @@ class ConversationRepository(
         }
         audit.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
             id = java.util.UUID.randomUUID().toString(), actorId = DADDY_ACTOR_ID, action = "window_restore",
-            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL", sourceRef = owner.toString(),
+            capability = DaddyCapability.ARCHIVE_PURGE.name,
+            executionSource = if (records.all { it.executionSource == "ARCHIVE_UI" }) "ARCHIVE_UI" else "CHAT_TOOL",
+            sourceRef = owner.toString(),
             targetRef = owner.toString(), result = "SUCCEEDED", detail = batch.toString(), occurredAt = System.currentTimeMillis(),
         ))
         records.size
@@ -1737,11 +1768,16 @@ class ConversationRepository(
     /**
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
+    internal fun observeProjectContext(id: Uuid, actor: Uuid) =
+        conversationDAO.observeConfigForActor(id.toString(), actor.toString()).map { value ->
+            value?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        }
+
     internal suspend fun projectContext(id: Uuid, actor: Uuid) =
         conversationDAO.configForActor(
             id.toString(),
             actor.toString()
-        )?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        )?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
 
     suspend fun conversationContextMode(id: Uuid, actor: Uuid): ConversationContextMode =
         conversationDAO.configForActor(id.toString(), actor.toString())

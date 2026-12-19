@@ -11,6 +11,18 @@ private const val TIMELINE_PAGE_SIZE = 64
 
 @Dao
 interface MessageNodeDAO {
+    @Query("""SELECT * FROM message_node WHERE conversation_id = :window
+        AND (id = :ref OR instr(messages, :ref) > 0) ORDER BY (id = :ref) DESC, node_index""")
+    suspend fun sourceCandidates(window: String, ref: String): List<MessageNodeEntity>
+
+    // The payload has two historical encodings. This is only a prefilter. Decode and
+    // check lifecycle, owner and selected version before returning any archive content.
+    @Query("""SELECT n.* FROM message_node n JOIN conversationentity c ON c.id = n.conversation_id
+        WHERE c.assistant_id = :owner AND (:window IS NULL OR c.id = :window)
+          AND (instr(n.messages, 'HIDDEN') > 0 OR instr(n.messages, '"hiddenSegments":["') > 0)
+        ORDER BY c.update_at DESC, n.conversation_id, n.node_index DESC, n.id""")
+    fun hiddenCandidates(owner: String, window: String?): kotlinx.coroutines.flow.Flow<List<MessageNodeEntity>>
+
     @androidx.room.RawQuery(observedEntities = [MessageNodeEntity::class, me.rerere.rikkahub.data.db.entity.ConversationEntity::class])
     fun observeActivityClocks(query: androidx.sqlite.db.SupportSQLiteQuery): kotlinx.coroutines.flow.Flow<List<me.rerere.rikkahub.data.archive.ChatMessageTime>>
 

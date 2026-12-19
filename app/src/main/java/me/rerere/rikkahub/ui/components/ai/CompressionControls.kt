@@ -52,6 +52,7 @@ internal fun CompressionControls(
     onFraction: (Float) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (String, Int) -> Unit,
+    tokenLabel: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val ink = colors.onSurface
@@ -59,23 +60,22 @@ internal fun CompressionControls(
     val env = Infoset.env
     val still = env.reducedMotion || env.lowGpu || env.thermalSevere || !env.active
     val soft = ink.copy(.74f)
-    val minKeep = window.plan(window.requiredTail).kept
-    val maxKeep = (window.count - 1).coerceAtLeast(0)
-    var text by rememberSaveable(minKeep, maxKeep) { mutableStateOf(minKeep.toString()) }
+    val maxCount = window.plan(window.requiredTail).summarized
+    var text by rememberSaveable(maxCount) { mutableStateOf(maxCount.toString()) }
     var note by rememberSaveable { mutableStateOf("") }
     var more by rememberSaveable { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
-    val keep = text.toIntOrNull() ?: minKeep
-    val tail = window.rawTail(keep)
+    val count = text.toIntOrNull() ?: 0
+    val tail = window.rawTail((window.count - count).coerceAtLeast(0))
     val plan = window.plan(tail)
     val warning =
         when {
             busy -> "本轮结束后可以压缩"
-            text.isEmpty() -> "填入保留条数"
+            text.isEmpty() -> "填入压缩条数"
             window.count == 0 -> "还没有新消息可压缩"
             !window.ready -> "先处理等待确认的工具"
-            keep < minKeep -> "至少保留最近 ${minKeep} 条，包含待处理的工具"
-            !plan.enabled || keep > maxKeep -> "至少留一条消息用于摘要"
+            count > maxCount -> "最多压缩 $maxCount 条，待处理工具保留原文"
+            !plan.enabled || count < 1 -> "至少压缩一条消息"
             else -> null
         }
     val fraction = plan.kept.toFloat() / window.count.coerceAtLeast(1)
@@ -139,11 +139,6 @@ internal fun CompressionControls(
                 fontScale *
                     (190 + 5 * (plan.kept.toString().length + plan.summarized.toString().length)) +
                     44
-        val tiny =
-            barWidth.value <
-                fontScale *
-                    (73 + 7 * (plan.kept.toString().length + plan.summarized.toString().length)) +
-                    38
         val rail = rememberScrollState()
         val wash = if (night) Color(0xff202632) else Color(0xfff9fafc)
         if (backdrop != null && !still) {
@@ -274,20 +269,11 @@ internal fun CompressionControls(
                         )
                     }
                 }
-                if (!stacked) Amount(plan, ink, soft)
+                if (!stacked) Amount(plan, ink, soft, tokenLabel)
             }
-            if (tiny) {
-                Column(Modifier.padding(horizontal = 12.dp)) {
-                    Text(
-                        "摘要 ${plan.summarized} 条",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = soft,
-                    )
-                    Text("保留 ${plan.kept} 条", fontSize = 12.sp, lineHeight = 17.sp, color = ink)
-                }
-            } else if (stacked)
-                Box(Modifier.padding(horizontal = 12.dp)) { Amount(plan, ink, soft) }
+            if (stacked) Box(Modifier.padding(horizontal = 12.dp)) {
+                Amount(plan, ink, soft, tokenLabel)
+            }
             if (more)
                 BasicTextField(
                     value = note,
@@ -311,9 +297,8 @@ internal fun CompressionControls(
                         }
                     },
                 )
-            val hint = warning ?: if (window.requiredTail > 0) "待处理的工具保留原文" else null
-            if (hint != null)
-                Text(
+            val hint = warning ?: "压缩 ${plan.summarized} 条 · 保留原文 ${plan.kept} 条"
+            Text(
                     hint,
                     Modifier.padding(horizontal = 12.dp, vertical = 2.dp).semantics {
                         liveRegion = LiveRegionMode.Polite
@@ -330,8 +315,9 @@ internal fun CompressionControls(
                 if (split > 0f) drawLine(soft, cut, end, 1.1.dp.toPx(), StrokeCap.Round)
                 drawCircle(ink, 1.7.dp.toPx(), cut)
             }
-            val step = ((barWidth - 14.dp - 39.dp) / 5).coerceIn(41.dp, 48.dp)
-            val wrap = barWidth < 258.dp
+            val totalWidth = ((window.count.toString().length + 1) * 8 * fontScale).dp
+            val step = ((barWidth - 14.dp - 39.dp - totalWidth) / 5).coerceIn(44.dp, 48.dp)
+            val wrap = barWidth < 273.dp + totalWidth || fontScale > 1.15f || window.count > 999
             @Composable
             fun navigation() {
                 GlassAction(ControlGlyph.Close, ink, step) {
@@ -350,8 +336,8 @@ internal fun CompressionControls(
             }
             @Composable
             fun number() {
-                GlassAction(ControlGlyph.Minus, ink, step, keep > minKeep) {
-                    text = (keep - 1).coerceAtLeast(minKeep).toString()
+                GlassAction(ControlGlyph.Minus, ink, step, count > 1) {
+                    text = (count - 1).coerceAtLeast(1).toString()
                 }
                 BasicTextField(
                     value = text,
@@ -362,10 +348,10 @@ internal fun CompressionControls(
                     modifier =
                         Modifier.width(
                                 if (wrap) 70.dp
-                                else (barWidth - 14.dp - step * 5).coerceIn(39.dp, 62.dp)
+                                else (barWidth - 14.dp - step * 5 - totalWidth).coerceIn(39.dp, 62.dp)
                             )
                             .padding(vertical = 10.dp)
-                            .semantics { contentDescription = "原样保留的消息条数" },
+                            .semantics { contentDescription = "要压缩的消息条数" },
                     textStyle =
                         MaterialTheme.typography.titleMedium.copy(
                             textAlign = TextAlign.Center,
@@ -381,8 +367,9 @@ internal fun CompressionControls(
                         ),
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
                 )
-                GlassAction(ControlGlyph.Plus, ink, step, keep < maxKeep) {
-                    text = (keep + 1).coerceAtMost(maxKeep).toString()
+                Text("/${window.count}", color = soft, style = MaterialTheme.typography.labelMedium)
+                GlassAction(ControlGlyph.Plus, ink, step, count < maxCount) {
+                    text = (count + 1).coerceAtMost(maxCount).toString()
                 }
             }
             @Composable
@@ -423,7 +410,12 @@ internal fun CompressionControls(
 }
 
 @Composable
-private fun Amount(plan: CompressionPlan, ink: Color, soft: Color) {
+private fun Amount(plan: CompressionPlan, ink: Color, soft: Color, tokenLabel: String?) {
+    if (tokenLabel != null) {
+        Text(tokenLabel, fontSize = 12.sp, lineHeight = 17.sp, color = soft,
+            modifier = Modifier.semantics { contentDescription = "上下文用量与上限 $tokenLabel" })
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("摘要 ${plan.summarized}", fontSize = 12.sp, lineHeight = 17.sp, color = soft)
         Text("  ·  ", fontSize = 11.sp, lineHeight = 16.sp, color = soft)
@@ -432,10 +424,10 @@ private fun Amount(plan: CompressionPlan, ink: Color, soft: Color) {
 }
 
 private enum class ControlGlyph(val label: String) {
-    Close("收起压缩历史"),
+    Close("取消压缩"),
     Note("附加说明"),
-    Minus("减少保留条数"),
-    Plus("增加保留条数"),
+    Minus("减少压缩条数"),
+    Plus("增加压缩条数"),
     Check("开始压缩"),
 }
 
@@ -453,6 +445,16 @@ private fun GlassAction(
         if (confirm) MaterialTheme.colorScheme.surface else ink.copy(if (enabled) 1f else .32f)
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val latestClick by rememberUpdatedState(onClick)
+    val canRepeat = glyph == ControlGlyph.Minus || glyph == ControlGlyph.Plus
+    var repeating by remember(glyph) { mutableStateOf(false) }
+    LaunchedEffect(pressed, enabled, repeating) {
+        if (!pressed || !enabled) repeating = false
+        else if (repeating) while (true) {
+            kotlinx.coroutines.delay(76)
+            latestClick()
+        }
+    }
     val depth by
         animateFloatAsState(if (pressed) 1f else 0f, spring(.77f, 650f), label = "Glass key")
     Box(
@@ -460,10 +462,14 @@ private fun GlassAction(
         modifier =
             Modifier.size(step)
                 .clip(CircleShape)
-                .clickable(
+                .combinedClickable(
                     enabled = enabled,
                     role = Role.Button,
                     onClick = onClick,
+                    onLongClick = if (canRepeat) ({
+                        latestClick()
+                        repeating = true
+                    }) else null,
                     interactionSource = source,
                     indication = null,
                 )
@@ -498,8 +504,8 @@ private fun GlassAction(
             }
             when (glyph) {
                 ControlGlyph.Close -> {
-                    line(13f, 17f, 20f, 24f)
-                    line(20f, 24f, 27f, 17f)
+                    line(13f, 13f, 27f, 27f)
+                    line(13f, 27f, 27f, 13f)
                 }
                 ControlGlyph.Note -> {
                     rotate(39f, center) {

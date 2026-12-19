@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.vault.vaultDispatch
+
 import android.content.Context
 import android.util.Log
 import kotlinx.serialization.json.jsonObject
@@ -102,6 +104,8 @@ class ChatToolFactory internal constructor(
     private val settingsStore: SettingsStore,
     private val sourceHttpClient: io.ktor.client.HttpClient,
     backupManager: me.rerere.rikkahub.data.sync.BackupManager,
+    private val vaultProviders: me.rerere.ai.provider.ProviderManager,
+    private val vaultAvailability: me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository,
     private val runtimeModels: me.rerere.rikkahub.data.runtime.RuntimeModelExecutor,
     private val lazyChatService: Lazy<me.rerere.rikkahub.service.ChatService>,
     private val github: me.rerere.rikkahub.data.repository.GitHubHomeGateway,
@@ -379,6 +383,7 @@ class ChatToolFactory internal constructor(
                 repository = objectReferenceRepository,
                 home = daddyHome,
             ))
+            add(boundLifeTool(assistant, database, github, daddyHome, historicalImports, readingRepository, recoverySchedulerRepository))
             add(sourceMigrationTool(sourceMigrationRepository, daddyHome))
             add(readingTool(readingRepository, daddyHome, assistant.id.toString()))
             addAll(buildCrossAppOperationTools(
@@ -403,7 +408,12 @@ class ChatToolFactory internal constructor(
                 home = daddyHome,
             ))
             addAll(buildAppLocalSearchTools(assistant = assistant, runtime = appLocalSearchRuntime))
-            val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(settings, model, assistant.id, conversationId)
+            val vaultBrain = me.rerere.rikkahub.data.vault.privateBrain(
+                settings, assistant.id, conversationId, vaultProviders.vaultDispatch(),
+                accountReady = { vaultAvailability.status(it).ready },
+            ) {
+                settingsStore.settingsFlow.value
+            }
             add(vaultMetadataSearchTool(
                 daddyHome,
                 vaultBrain,
@@ -554,7 +564,16 @@ class ChatToolFactory internal constructor(
             ).mapTo(linkedSetOf()) { it.name }
         val directTools = authorizedTools.filter { it.name in directNames }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }
-        val directory = toolDirectoryTool(hiddenTools, model)
+        val schemas = DirectorySchemas.session(
+            conversation = conversationId.toString(),
+            actor = assistant.id.toString(),
+            project = projectId,
+            library = assistant.memoryId,
+            workspace = assistant.workspaceId?.toString(),
+            model = model.id.toString(),
+            names = hiddenTools.mapTo(hashSetOf()) { it.name },
+        )
+        val directory = toolDirectoryTool(hiddenTools, model, schemas)
         return ChatToolRegistry(
             tools = listOf(directory) + directTools,
             alwaysAvailable = directNames + directory.name,

@@ -7,6 +7,9 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| MAIL-015/016、MIG-005 | 搬家中心与 historical_import_github、infoset_source_migration，类型发现、扫描、预检、导入回读和按操作号撤销 | 共用 HistoricalImportService、SourceMigrationRepository、Room 和消息回执。助手和绑定限定，执行时重验范围，拒绝版本变化。旧版、已打开或已修改内容受保护 | ce622ac8，MonthlyLetterGitHubTest、SourcePreflightTest，设备事务待验 |
+| CHAT-024/028/032/034、RUN-020/021、DADDY-007/018/036 | 通知定位、目录缓存、授权、审批与插话。决定只归用户 | ChatService、RuntimeExecutionStore、ToolGrants、原会话与加密待发，按回合和调用认领。重验撤权，迟到结果仅审计，跨模式刷新同一分支 | ce622ac8、a87e0520，RuntimeToolDispatchTest、ChatRecoveryTest、ScopedGrantTest。进程强停及设备待验 |
+| MEM-010/011/012/013、CHAT-029/037、NOW-010 | 做梦重试、原子打标、摘要阅读、单段恢复与状态历史 | 复用原子服务、记忆工具、上下文编排、消息、状态可见性和原审核流程。查看位置和审批动画不提供代用户操作 | a35376cc、a87e0520、612efa8f，[逐项核对](software-71-32-audit.md)，设备与跨模式待验 |
 | MEM-002/003/009/010/019 | 记忆管理 → 窗口与审阅。目录 memory_atom_commit 的 commit / undo | 用户控制本地 WorkManager。工具检查执行、记忆写及提交时的归档读权限。AtomMergeService 使用原库、来源、版本、批次键与单一回执。跨模式观察原表 | [软件 63](software-63-complete.md) · Software63PolicyTest 和 MessageFtsManagerTest。设备回放待验 |
 | MAIL-015/016 | GitHub 绑定选择清单，`historical_import_github` 的 discover、scan、import、verify、rollback | 与 ZIP 共用解析和 HistoricalImportService。按 actor、绑定、库、分支、版本、路径、blob、批次指纹复验。按来源、上海零点与内容散列查重，撤销只针对本次新增和仍可撤销的行 | 12a98b40。MonthlyLetterGitHubTest 与 MonthlyLetterTransactionTest。真实绑定、设备加密与 Room 待验 |
 | CHAT-024/028/032、RUN-021 | 工具审批、定位、打断、消息待发与恢复 | 共用选中分支的会话、回合、调用与 part 身份。批准复用同一回合的投影，权限与原文可见性仍实时核对。审批动作不作为聊天消息。待发恢复后要本人点继续 | c3bbb7bf。ToolLifecycleTest、ApprovalContinuationTest、DeliveryRestartTest、PendingRequestsTest。Android 进程与跨模式待验 |

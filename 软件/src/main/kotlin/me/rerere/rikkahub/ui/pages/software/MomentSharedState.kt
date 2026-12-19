@@ -4,8 +4,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
@@ -285,6 +284,16 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
 private fun sharedStateHistoryTime(value: Long): String =
     java.text.SimpleDateFormat("MM.dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(value))
 
+// Draw against the taller column's measured bounds. A spacer measured from the other
+// column's intrinsic text height can end mid-group with narrow screens or large fonts.
+@Composable
+private fun Modifier.stateDivider(): Modifier {
+    val color = Infoset.palette.accent.copy(alpha = .6f)
+    return fillMaxWidth().drawBehind {
+        drawLine(color, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+    }
+}
+
 @Composable
 internal fun MomentSharedStateSummary(
     userLabel: String,
@@ -329,8 +338,8 @@ internal fun MomentSharedStateSummary(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.stateDivider(),
+            horizontalArrangement = Arrangement.spacedBy(29.dp),
         ) {
             SharedStateSummaryActor(
                 label = assistantLabel.ifBlank { "你" },
@@ -338,9 +347,6 @@ internal fun MomentSharedStateSummary(
                 mood = aireMood,
                 moment = aireMoment,
                 modifier = Modifier.weight(1f),
-            )
-            androidx.compose.foundation.layout.Box(
-                Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)),
             )
             SharedStateSummaryActor(
                 label = userLabel.ifBlank { "我" },
@@ -466,7 +472,7 @@ private fun SharedStateOverviewDialog(
     }
     val today = stateDate(now, zone)
     val overviewScroll = rememberScrollState()
-    val calendarScroll = rememberScrollState()
+    val calendarScroll = key(calendar) { rememberScrollState() }
     val dayScroll = key(selectedDay) { rememberScrollState() }
     val scroll = when {
         selectedDay != null -> dayScroll
@@ -483,9 +489,11 @@ private fun SharedStateOverviewDialog(
     }
     SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
-        onDismissRequest = { back() },
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Mono(if (calendar) "ARCHIVE   /   记录" else "NOW   /   此刻", micro = true) },
         text = {
+            // Outside tap always closes. System Back follows day → calendar → overview.
+            BackHandler(enabled = calendar) { back() }
             Column(
                 Modifier.heightIn(max = 520.dp).fadingScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -588,9 +596,8 @@ private fun SharedStateOverviewDialog(
                         }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf("你 · $assistantLabel" to assistantRows, "我 · $authorLabel" to userRows).forEachIndexed { index, (label, rows) ->
-                            if (index == 1) Box(Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)))
+                    Row(Modifier.stateDivider(), horizontalArrangement = Arrangement.spacedBy(25.dp)) {
+                        listOf("你 · $assistantLabel" to assistantRows, "我 · $authorLabel" to userRows).forEach { (label, rows) ->
                             val recent = remember(rows, now, selectedDay, zone) {
                                 rows.filter { stateInRange(it.startedAt, now, selectedDay, zone) }.groupBy { it.startedAt }
                             }

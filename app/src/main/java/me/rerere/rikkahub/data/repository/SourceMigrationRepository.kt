@@ -219,8 +219,11 @@ internal class SourceMigrationStore(
                     "Resolve source identity conflict before import"
                 }
                 if (prior.documentVersion > 0) {
-                    val latest = requireNotNull(dao.getVersion(input.objectId, prior.documentVersion))
-                    if (latest.contentSha256.equals(hash, ignoreCase = true)) {
+                    val latestHash = requireNotNull(dao.versionHash(input.objectId, prior.documentVersion))
+                    if (latestHash.equals(hash, ignoreCase = true)) {
+                        check(dao.matchesSnapshot(input.objectId, prior.documentVersion, hash, input.bytes)) {
+                            "Stored document differs from its fingerprint"
+                        }
                         val moved = prior.currentPath != input.sourcePath
                         dao.upsertObject(
                             prior.copy(
@@ -315,6 +318,9 @@ internal class SourceMigrationStore(
                     createdAt = now,
                 )
             )
+            check(dao.matchesSnapshot(input.objectId, version, hash, input.bytes)) {
+                "Snapshot verification failed"
+            }
             SourceImportResult(
                 operationId = operationId,
                 objectId = input.objectId,
@@ -405,6 +411,26 @@ class SourceMigrationRepository(
                 pathPrefix = binding.pathPrefix,
             )
         }
+
+    /** One pinned Git tree for the picker. Tool paging limits still apply to listSourceTree. */
+    internal suspend fun browseSources(bindingId: String, revision: String? = null): SourceTreePage {
+        val binding = requireBinding(bindingId)
+        val ref = github.resolveRevision(bindingId, revision ?: binding.defaultBranch ?: "main")
+        val files = github.listSyncFiles(bindingId, "", ref)
+        val byPath = dao.objectsForBinding(bindingId).groupBy { it.currentPath }
+        return SourceTreePage(ref, files.map { (path, blob) ->
+            val candidates = byPath[path].orEmpty()
+            val row = candidates.singleOrNull()
+            val state = when {
+                candidates.size > 1 -> SourceObjectStates.CONFLICT
+                row == null -> null
+                row.conflictState != null -> SourceObjectStates.CONFLICT
+                row.documentVersion > 0 && row.blobSha != blob -> SourceObjectStates.UPDATE_AVAILABLE
+                else -> row.state
+            }
+            SourceTreeEntry(path, blob, row?.objectId, state, row?.targetKind)
+        })
+    }
 
     suspend fun listSourceTree(
         bindingId: String,
@@ -685,6 +711,16 @@ class SourceMigrationRepository(
         targetKind: String = "document",
     ): SourceImportResult {
         val inspection = inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
+        return importInspected(inspection, expectedContentSha256, objectId, targetKind)
+    }
+
+    internal suspend fun importInspected(
+        inspection: SourceInspection,
+        expectedContentSha256: String?,
+        objectId: String?,
+        targetKind: String,
+    ): SourceImportResult {
+        val bindingId = inspection.bindingId
         val pathRegistration = dao.objectAtPath(bindingId, inspection.path)
         val frontId = inspection.frontmatter?.infosetId?.takeIf(String::isNotBlank)
         val id = frontId ?: objectId?.takeIf(String::isNotBlank)

@@ -1,10 +1,10 @@
 package me.rerere.rikkahub
 
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.sharedBackdrop
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import me.rerere.rikkahub.ui.pages.software.pageTravel
+import me.rerere.rikkahub.ui.pages.software.setAxisTravelBack
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -87,6 +87,9 @@ import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
 import me.rerere.rikkahub.data.db.MigrationState
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.model.ApprovalAddress
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.model.narrationMain
 import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
 import me.rerere.rikkahub.data.opening.OpeningDestination
 import me.rerere.rikkahub.data.opening.OpeningDisplayFrequency
@@ -157,7 +160,6 @@ import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.memory.MemoryFilePage
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorPage
 import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingBookPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingSettingsPage
 import me.rerere.rikkahub.ui.pages.reading.ReadingShelfPage
@@ -246,15 +248,25 @@ internal fun floatingConversationIntent(
     context: Context,
     conversationId: String,
     request: FloatingApproval? = null,
-): Intent = conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION).apply {
-    if (request != null) {
-        putExtra(EXTRA_REQUEST_NODE, request.nodeId.toString())
-        putExtra(EXTRA_REQUEST_MESSAGE, request.messageId.toString())
-        putExtra(EXTRA_REQUEST_PART, request.partId.toString())
-    }
+): Intent = if (request == null) {
+    conversationIntent(context, conversationId).setAction(ACTION_FLOATING_CONVERSATION)
+} else {
+    approvalIntent(context, ApprovalAddress(Uuid.parse(conversationId), request.nodeId, request.messageId, request.partId))
 }
 
-private fun Intent.chatDestination(): Screen.Chat? {
+internal fun approvalIntent(context: Context, target: ApprovalAddress): Intent =
+    conversationIntent(context, target.conversation.toString()).apply {
+        action = ACTION_FLOATING_CONVERSATION
+        // PendingIntent equality ignores extras. Prevent collisions between windows or siblings.
+        data = android.net.Uri.Builder().scheme("infoset").authority("approval")
+            .appendPath(target.conversation.toString()).appendPath(target.node.toString())
+            .appendPath(target.message.toString()).appendPath(target.part.toString()).build()
+        putExtra(EXTRA_REQUEST_NODE, target.node.toString())
+        putExtra(EXTRA_REQUEST_MESSAGE, target.message.toString())
+        putExtra(EXTRA_REQUEST_PART, target.part.toString())
+    }
+
+internal fun Intent.chatDestination(): Screen.Chat? {
     fun uuid(extra: String): String? = getStringExtra(extra)?.let { raw -> runCatching { Uuid.parse(raw).toString() }.getOrNull() }
     val chat = uuid(EXTRA_CONVERSATION_ID) ?: return null
     if (action != ACTION_FLOATING_CONVERSATION || !hasExtra(EXTRA_REQUEST_PART)) return Screen.Chat(chat)
@@ -367,6 +379,7 @@ class RouteActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        if (intent.data?.scheme == "infoset" && intent.data?.host == "vault-return") return
         if (!shellUnlocked) {
             if (intent.action == ACTION_FLOATING_CONVERSATION) floatingEntryRequested = true
             pendingIntents.addLast(intent)
@@ -460,9 +473,18 @@ class RouteActivity : ComponentActivity() {
         val inSet = shellStack.contains(Screen.SoftwareHome)
         var axis by rememberSaveable(inSet) { mutableStateOf(SetAxis.HOME) }
         var axisOrigin by rememberSaveable(inSet) { mutableStateOf<SetAxis?>(null) }
+        var axisMotionOrigin by remember(inSet) { mutableStateOf<SetAxis?>(null) }
+        fun travelToAxis(target: SetAxis, returnTo: SetAxis? = null) {
+            if (target == axis) {
+                axisOrigin = returnTo
+                return
+            }
+            axisMotionOrigin = axis
+            axisOrigin = returnTo
+            axis = target
+        }
         fun returnFromAxis() {
-            axis = axisOrigin ?: SetAxis.HOME
-            axisOrigin = null
+            travelToAxis(axisOrigin ?: SetAxis.HOME)
         }
         val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
         val stacks = buildMap {
@@ -502,6 +524,8 @@ class RouteActivity : ComponentActivity() {
             }
         }
         val backStack = stacks.getValue(axis)
+        // A dock can reopen a nested stack. Only its first destination belongs to the dock switch.
+        val axisDestination = remember(axis, axisMotionOrigin) { backStack.lastOrNull() }
         val narrationDrafts = androidx.lifecycle.viewmodel.compose.viewModel<ChatBranchDrafts>(
             viewModelStoreOwner = this@RouteActivity,
         )
@@ -528,19 +552,19 @@ class RouteActivity : ComponentActivity() {
             if (previous != null && previous != chatStack.lastOrNull()) {
                 narrationDrafts.keepDisplacedDraft(previous.id)
             }
-            axisOrigin = null
-            axis = SetAxis.CHAT
+            travelToAxis(SetAxis.CHAT)
         }
         fun selectSoftwareChat(chat: Screen.Chat) {
             val chatStack = stacks.getValue(SetAxis.CHAT)
+            val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
+            if (previous != null && previous != chat) narrationDrafts.keepDisplacedDraft(previous.id)
             while (chatStack.size > 2) chatStack.removeLastOrNull()
             if (chatStack.size == 1) {
                 chatStack.add(chat)
             } else if (chatStack[1] != chat) {
                 chatStack[1] = chat
             }
-            if (axis != SetAxis.CHAT) axisOrigin = axis
-            axis = SetAxis.CHAT
+            if (axis != SetAxis.CHAT) travelToAxis(SetAxis.CHAT, returnTo = axis)
         }
         fun returnFromAxisRoot(): Boolean {
             if (axis == SetAxis.HOME &&
@@ -560,7 +584,11 @@ class RouteActivity : ComponentActivity() {
             if (atRoot) returnFromAxis()
             return atRoot
         }
-        LaunchedEffect(axis, backStack.size) {
+        val onAxisDestination = backStack.lastOrNull() == axisDestination ||
+            (axisDestination == Screen.SetChatStart && axis == SetAxis.CHAT &&
+                backStack.size == 2 && backStack.lastOrNull() is Screen.Chat)
+        LaunchedEffect(axis, backStack.size, backStack.lastOrNull()) {
+            if (!onAxisDestination) axisMotionOrigin = null
             if (axis != SetAxis.HOME && backStack.size == 1) {
                 backStack.add(
                     when (axis) {
@@ -622,7 +650,15 @@ class RouteActivity : ComponentActivity() {
         SoftwareRouteTheme(inSet, observation, settings.infoOsSettings.boldText, lowerFloor = lowerFloor) {
             val environment = Infoset.env
             val still = environment.lowGpu || environment.reducedMotion || environment.thermalSevere
-            fun softwareTransition(back: Boolean) = pageTravel(back, rtl, still || systemReducedMotion())
+            val axisSwitchBack = axisMotionOrigin
+                ?.takeIf { it != axis && onAxisDestination }
+                ?.let { setAxisTravelBack(it, axis) }
+            fun softwareTransition(back: Boolean) = pageTravel(
+                axisSwitchBack ?: back,
+                rtl,
+                still || systemReducedMotion(),
+                dockSwitch = axisSwitchBack != null,
+            )
             SharedTransitionLayout {
                 CompositionLocalProvider(
                     LocalHabitatNight provides habitatNight,
@@ -818,16 +854,13 @@ class RouteActivity : ComponentActivity() {
                                 )
                             }
 
-                            entry<Screen.SoftwareHome>(
-                                metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
-                            ) {
+                            entry<Screen.SoftwareHome> {
                                 NavObjectContinuity {
                                     SoftwareHomePage(
                                         authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
                                         onOpenHabitat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CORE
+                                                travelToAxis(SetAxis.CORE, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenMailbox = {
@@ -879,14 +912,12 @@ class RouteActivity : ComponentActivity() {
                                         },
                                         onOpenChat = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.CHAT
+                                                travelToAxis(SetAxis.CHAT, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenMemory = {
                                             if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                                axisOrigin = SetAxis.HOME
-                                                axis = SetAxis.MEMORY
+                                                travelToAxis(SetAxis.MEMORY, returnTo = SetAxis.HOME)
                                             }
                                         },
                                         onOpenDaddyHome = {
@@ -925,9 +956,9 @@ class RouteActivity : ComponentActivity() {
                             // 此刻 detail: the source page stays under while the panel and photo fly
                             // (shared objects); back / predictive back reverses the same transition.
                             entry<Screen.SoftwareMoment>(
-                                metadata = NavDisplay.transitionSpec { sharedBackdrop(back = false, still = still || systemReducedMotion()) } +
-                                    NavDisplay.popTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) } +
-                                    NavDisplay.predictivePopTransitionSpec { sharedBackdrop(back = true, still = still || systemReducedMotion()) }
+                                metadata = NavDisplay.transitionSpec { softwareTransition(back = false) } +
+                                    NavDisplay.popTransitionSpec { softwareTransition(back = true) } +
+                                    NavDisplay.predictivePopTransitionSpec { softwareTransition(back = true) }
                             ) { key ->
                                 NavObjectContinuity {
                                     MomentDetailPage(
@@ -952,14 +983,10 @@ class RouteActivity : ComponentActivity() {
                                     val owner = settings.assistantId
                                     // V1 曾把“最近窗口”直接写成 primary，历史导入窗因此可能被误当成可写宿主。
                                     // V2 只信任自己写过的绑定；第一次升级统一切到每个助手的专用稳定宿主。
-                                    val canonical = softwarePrimaryConversationId(owner)
                                     val trusted = readStringPreference("infoset.primaryConversationIdV2.$owner")
                                         ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
-                                    val primary = when {
-                                        trusted == canonical -> canonical
-                                        trusted != null && conversations.belongsToAssistant(trusted, owner) -> trusted
-                                        else -> canonical
-                                    }
+                                    val owned = conversations.observeBranchMetadata(owner).first()
+                                    val primary = narrationMain(owner, trusted, owned)
                                     val id = primary.toString()
                                     if (backStack.lastOrNull() == Screen.SetChatStart) {
                                         writeStringPreference("infoset.primaryConversationIdV2.$owner", id)
@@ -974,8 +1001,7 @@ class RouteActivity : ComponentActivity() {
                             }
                             entry<Screen.SetArmillary> {
                                 SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
-                                    axisOrigin = SetAxis.ARMILLARY
-                                    axis = it
+                                    travelToAxis(it, returnTo = SetAxis.ARMILLARY)
                                 })
                             }
                             entry<Screen.Habitat> {
@@ -1002,28 +1028,7 @@ class RouteActivity : ComponentActivity() {
                                 MailboxSettingsPage(section = key.section)
                             }
 
-                            entry<Screen.Chat>(
-                                metadata = mapOf(CHAT_SURFACE to true) + NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) != true) {
-                                        softwareTransition(back = false)
-                                    } else if ((backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
-                                        androidx.compose.animation.EnterTransition.None togetherWith
-                                            androidx.compose.animation.ExitTransition.None
-                                    } else {
-                                        fadeIn() togetherWith fadeOut()
-                                    }
-                                } +
-                                    NavDisplay.popTransitionSpec {
-                                        if (inSet &&
-                                            targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) != true) {
-                                            softwareTransition(back = true)
-                                        } else {
-                                            fadeIn() togetherWith fadeOut()
-                                        }
-                                    }
-                            ) { key ->
+                            entry<Screen.Chat>(metadata = mapOf(CHAT_SURFACE to true)) { key ->
                                 var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
                                 var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
                                 val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in
@@ -1049,7 +1054,11 @@ class RouteActivity : ComponentActivity() {
                                         requestToken = key.requestToken,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
-                                        pagedTimeline = Screen.SoftwareHome in backStack &&
+                                        // Direct request links always address the owner, even if the unified
+                                        // timeline hides that window or has loaded a different archive page.
+                                        resumeMain = key.unifiedTimeline && key.requestToken == null &&
+                                            key.nodeId == null && key.messageId == null && key.branchOffset == null,
+                                        pagedTimeline = key.requestToken == null && Screen.SoftwareHome in backStack &&
                                             (key.unifiedTimeline ||
                                                 Uuid.parse(key.id) ==
                                                 softwarePrimaryConversationId(settings.assistantId)),
@@ -1078,19 +1087,20 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.WindowPreview> { key ->
-                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId)
+                                me.rerere.rikkahub.ui.pages.chat.WindowPreviewPage(key.assistantId, route = key)
                             }
                             entry<Screen.ChatWindowPicker> { key ->
                                 me.rerere.rikkahub.ui.pages.chat.ChatWindowPickerPage(
                                     assistantId = key.assistantId,
                                     currentConversationId = key.currentConversationId,
                                     onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
-                                    onSelect = { id ->
-                                        if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
-                                        if (backStack.lastOrNull() is Screen.Chat) {
-                                            backStack[backStack.lastIndex] = Screen.Chat(id)
-                                        } else {
-                                            backStack.add(Screen.Chat(id))
+                                    onSelect = { id, main ->
+                                        if (backStack.lastOrNull() == key) {
+                                            backStack.removeLastOrNull()
+                                            val destination = Screen.Chat(id, unifiedTimeline = main)
+                                            if (backStack.lastOrNull() is Screen.Chat) {
+                                                backStack[backStack.lastIndex] = destination
+                                            } else backStack.add(destination)
                                         }
                                     },
                                 )
@@ -1099,7 +1109,7 @@ class RouteActivity : ComponentActivity() {
                                 me.rerere.rikkahub.ui.pages.chat.HistoryReaderPage(key)
                             }
                             entry<Screen.ChatSettings> { key ->
-                                ChatSettingsPage(assistantId = key.assistantId)
+                                ChatSettingsPage(assistantId = key.assistantId, currentId = key.currentId)
                             }
 
                             entry<Screen.ShareHandler> { key ->
@@ -1133,25 +1143,7 @@ class RouteActivity : ComponentActivity() {
                                 AssistantPromptPage(key.id)
                             }
 
-                            entry<Screen.AssistantMemory>(
-                                metadata = NavDisplay.transitionSpec {
-                                    if (inSet && initialState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) == true) {
-                                        softwareTransition(back = false)
-                                    } else {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                } + NavDisplay.popTransitionSpec {
-                                    if (inSet && targetState.entries.lastOrNull()?.metadata?.get(
-                                            CHAT_SURFACE
-                                        ) == true) {
-                                        softwareTransition(back = true)
-                                    } else {
-                                        EnterTransition.None togetherWith ExitTransition.None
-                                    }
-                                }
-                            ) { key ->
+                            entry<Screen.AssistantMemory> { key ->
                                 if (axis != SetAxis.MEMORY ||
                                     (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
                                     AssistantMemoryPage(
@@ -1217,7 +1209,9 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.ContextWorkbench> {
-                                ContextWorkbenchPage()
+                                ContextWorkbenchPage(
+                                    activeChat = backStack.filterIsInstance<Screen.Chat>().lastOrNull()?.id
+                                )
                             }
 
                             entry<Screen.ActivityJournal> {
@@ -1294,14 +1288,13 @@ class RouteActivity : ComponentActivity() {
                                 MediaCreationSessionsPage()
                             }
 
-                            // 从会话列表展开（容器变换），页面本身只做淡入淡出，避免和平移打架
                             entry<Screen.MediaCreation>(
                                 metadata = NavDisplay.transitionSpec {
-                                    if (inSet) sharedBackdrop(back = false, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = false) else fadeIn() togetherWith fadeOut()
                                 } + NavDisplay.popTransitionSpec {
-                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = true) else fadeIn() togetherWith fadeOut()
                                 } + NavDisplay.predictivePopTransitionSpec {
-                                    if (inSet) sharedBackdrop(back = true, still = still || systemReducedMotion()) else fadeIn() togetherWith fadeOut()
+                                    if (inSet) softwareTransition(back = true) else fadeIn() togetherWith fadeOut()
                                 }
                             ) { key ->
                                 MediaCreationPage(key.id)
@@ -1394,7 +1387,7 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.QuickStart> {
-                                QuickStartPage()
+                                SettingProviderPage() // Compatibility with a saved pre-73 navigation stack.
                             }
 
                             entry<Screen.SettingFiles> {
@@ -1503,8 +1496,7 @@ class RouteActivity : ComponentActivity() {
                             SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
                         }
                         SetAxisFrame(axis, primaryVisible, { target ->
-                            axisOrigin = null
-                            axis = target
+                            travelToAxis(target)
                         }) {
                             NavDisplay(
                                 entries = visibleEntries,
@@ -1527,7 +1519,13 @@ class RouteActivity : ComponentActivity() {
                                     }
                                 },
                                 transitionSpec = {
-                                    if (inSet) {
+                                    // Resolve motion on the current stack, not in cached chat entry metadata.
+                                    val chatSwap = initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true
+                                    if (axisSwitchBack == null && chatSwap &&
+                                        (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (inSet) {
                                         softwareTransition(back = false)
                                     } else if (backStack.size == 1) {
                                         fadeIn() togetherWith fadeOut()
@@ -1686,10 +1684,15 @@ sealed interface Screen : NavKey {
     ) : Screen
 
     @Serializable
-    data class ChatSettings(val assistantId: String) : Screen
+    data class ChatSettings(val assistantId: String, val currentId: String? = null) : Screen
 
     @Serializable
-    data class WindowPreview(val assistantId: String) : Screen
+    data class WindowPreview(
+        val assistantId: String,
+        val currentId: String? = null,
+        val section: String? = null,
+        val targetId: String? = null,
+    ) : Screen
 
     @Serializable
     data class ChatWindowPicker(

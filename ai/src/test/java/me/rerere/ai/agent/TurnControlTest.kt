@@ -37,6 +37,10 @@ class TurnControlTest {
             """{"committed":"true","ok":true}""" to "工具报告成功",
             """{"ok":false}""" to "工具报告失败",
             """{"error":"payload"}""" to "工具报告失败",
+            """{"status":"cancel_requested","ok":true}""" to "结果已返回，请核对",
+            """{"status":"CANCELLED","ok":true}""" to "结果已返回，请核对",
+            """{"status":"failed","ok":true}""" to "工具报告失败",
+            """{"outcome":"unknown","error":"tool_unavailable"}""" to "结果已返回，请核对",
             "payload" to "结果已返回，请核对",
         )) {
             val audit = mutableListOf<Pair<String, String>>()
@@ -47,6 +51,16 @@ class TurnControlTest {
             control.interrupt()
             assertEquals(listOf(control.generationId to label), audit)
         }
+    }
+
+    @Test fun aLateBatchRequiresProofOfANewVerifiedWrite() {
+        val batch = """{"status":"committed","operationId":"batch","total":12,"inserted":1,"existing":11,"verified":12,"failed":0}"""
+        assertEquals(ToolReceipt.COMMITTED, ToolReceipt.fromOutput(batch))
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(batch.replace("\"verified\":12", "\"verified\":11")))
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(batch.replace("batch", "")))
+        val repeat = batch.replace("\"inserted\":1", "\"inserted\":0").replace("\"existing\":11", "\"existing\":12")
+        assertEquals(ToolReceipt.UNKNOWN, ToolReceipt.fromOutput(repeat))
+        assertEquals(ToolReceipt.FAILED, ToolReceipt.fromOutput(batch.dropLast(1) + ""","ok":false}"""))
     }
 
     @Test fun completedReadNeverAppearsAsALateWrite() {

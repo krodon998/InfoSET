@@ -58,7 +58,7 @@ internal fun ChatMessageLayout(
             if (showIdentity && message.role == MessageRole.ASSISTANT &&
                 (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))) {
                 ChatMessageAssistantAvatar(
-                    message,
+                    message.role,
                     loading,
                     model,
                     assistant,
@@ -85,7 +85,7 @@ internal fun ChatMessageLayout(
                 if (user) {
                     userAvatar()
                 } else {
-                    ChatMessageAssistantAvatar(message, loading, model, assistant, onDoubleTap = onTapAssistant)
+                    ChatMessageAssistantAvatar(message.role, loading, model, assistant, onDoubleTap = onTapAssistant)
                 }
             }
             content()
@@ -94,8 +94,8 @@ internal fun ChatMessageLayout(
 }
 
 @Composable
-private fun ChatMessageAssistantAvatar(
-    message: UIMessage,
+internal fun ChatMessageAssistantAvatar(
+    role: MessageRole,
     loading: Boolean,
     model: Model?,
     assistant: Assistant?,
@@ -106,7 +106,7 @@ private fun ChatMessageAssistantAvatar(
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = assistant?.useAssistantAvatar == true
-    if (message.role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar)) {
+    if (role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,

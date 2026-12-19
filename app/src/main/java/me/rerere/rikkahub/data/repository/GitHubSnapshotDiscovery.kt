@@ -4,7 +4,8 @@ package me.rerere.rikkahub.data.repository
 internal data class GitHubScanPage(val paths: List<String>, val next: String?)
 
 internal fun githubScanPage(paths: Collection<String>, after: String, filter: String, limit: Int): GitHubScanPage {
-    require(limit in 1..100)
+    // Source previews request 300 rows. Reading and life sync consume up to 500 per page.
+    require(limit in 1..500)
     val candidates = paths.asSequence().filter { it > after && it.contains(filter, ignoreCase = true) }
         .sorted().take(limit + 1).toList()
     val page = candidates.take(limit)

@@ -1,17 +1,23 @@
-name: Verify mailbox migration and chat recovery
+name: InfoSET ARM64 preview and migration checks
 on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
+  push:
+    branches: [fix/tool-efficiency-reliability]
 permissions:
   contents: read
 concurrency:
-  group: migration-recovery-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: migration-recovery-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
-    if: github.head_ref == 'fix/monthly-letters-and-tool-recovery'
+    if: >-
+      (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
+      (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+       github.event.before != 'c68170677e766f2cae00db8ae6d3c9b55eeef074')
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -32,10 +38,27 @@ jobs:
       - name: Verify tool completion, delivery, routing and the two import paths
         run: |
           chmod +x gradlew
-          ./gradlew :ai:testDebugUnitTest \
-            --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
+          bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
+            :ai:testDebugUnitTest \
+            --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
+            --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
+            --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
+            --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
+            --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
+            --tests '*MemoryFeedbackTest' --tests '*GitLetterKeyTest' --tests '*Software63PolicyTest' \
+            --tests '*MemoryPromptTest' --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
+            --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
+            --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
+            --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
+            --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*SetAxisTest' \
+            --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
+            --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
+            --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
+            --tests '*SourceMigrationToolDirectoryTest' --tests '*SourceMigrationCoreTest' --tests '*ChatMessageDetailSnapshotTest' \
             --tests '*ApprovalBoundaryTest' --tests '*ApprovalContinuationTest' \
             --tests '*ConversationToolCallsTest' --tests '*ConversationMessagesTest' \
             --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
@@ -57,3 +80,179 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash scripts/check-migration-recovery.sh
+      - name: Collect synthetic cursor and archive previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-software74-preview-${{ github.run_attempt }}
+          path: |
+            build/software74-preview/software74-*.png
+            build/software74-preview/InfoSET-cursor-74.mp4
+          if-no-files-found: warn
+          retention-days: 7
+
+
+  # Single approved 1207 preview. Normal pushes still run the migration suite.
+  sign:
+    name: Build signed ARM64 preview 1207
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      github.event.before == 'c68170677e766f2cae00db8ae6d3c9b55eeef074'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    env:
+      INFOSET_VERSION_NAME: 0.1.0-preview.1207-rc.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check preview scope
+        run: |
+          case "$(git rev-parse HEAD^)" in
+            c68170677e766f2cae00db8ae6d3c9b55eeef074) ;;
+            *) exit 1 ;;
+          esac
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
+          echo "INFOSET_VERSION_CODE=$(( $(git show -s --format=%ct) / 2 ))" >> "$GITHUB_ENV"
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+
+      - name: Install web dependencies
+        working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore release keystore
+        env:
+          INFOSET_KEYSTORE_BASE64: ${{ secrets.INFOSET_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$INFOSET_KEYSTORE_BASE64"
+          printf '%s' "$INFOSET_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/infoset-release.p12"
+          chmod 600 "$RUNNER_TEMP/infoset-release.p12"
+          echo "INFOSET_KEYSTORE_PATH=$RUNNER_TEMP/infoset-release.p12" >> "$GITHUB_ENV"
+
+      - name: Build signed release APKs
+        env:
+          INFOSET_KEY_ALIAS: ${{ secrets.INFOSET_KEY_ALIAS }}
+          INFOSET_KEY_PASSWORD: ${{ secrets.INFOSET_KEY_PASSWORD }}
+          INFOSET_STORE_PASSWORD: ${{ secrets.INFOSET_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          build_release() {
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              bash scripts/verify-tool-recovery.sh assembleGithubRelease
+            else
+              ./gradlew assembleGithubRelease
+            fi
+          }
+          for attempt in 1 2 3; do
+            if build_release; then
+              exit 0
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            echo "::warning::Release build attempt $attempt failed. Removing partial NDK 28.2.13676358 and retrying once the SDK download can be fetched cleanly."
+            rm -rf "$ANDROID_HOME/ndk/28.2.13676358" "$ANDROID_HOME/.temp"/* 2>/dev/null || true
+            sleep $((attempt * 15))
+          done
+
+      - name: Check ARM64 signature, package and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          cert() {
+            "$tools/apksigner" verify --print-certs "$1" |
+              sed -nE 's/^(Signer #[0-9]+|V[0-9.]+ Signer:) certificate SHA-256 digest: ([[:xdigit:]]{64})$/\2/p' | sort -u
+          }
+          signing=$(cert "$apk")
+          [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
+          old=v0.1.0-preview.1206-rc.1
+          baseline_sha=6986afec211933ec9e9cf3b85f5e03b3ae98d862bc6ac48406b714b860de96a4
+          gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
+          for prior in baseline/*.apk; do
+            [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
+            [[ "$(cert "$prior")" == "$signing" ]]
+            prior_code=$("$tools/aapt" dump badging "$prior" | sed -nE "s/^package: .*versionCode='([0-9]+)'.*/\\1/p")
+            [[ "$prior_code" =~ ^[0-9]+$ && "$INFOSET_VERSION_CODE" -gt "$prior_code" ]]
+          done
+          badge=$("$tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.infoset.app' versionCode='$INFOSET_VERSION_CODE' versionName='$INFOSET_VERSION_NAME'" <<< "$badge"
+          grep -Fx "native-code: 'arm64-v8a'" <<< "$badge"
+          cat > release-verification.txt <<EOF
+          verification_state=signature_and_package_only
+          source_head=$GITHUB_SHA
+          workflow_run_id=$GITHUB_RUN_ID
+          version_name=$INFOSET_VERSION_NAME
+          version_code=$INFOSET_VERSION_CODE
+          arm64_sha256=$(sha256sum "$apk" | cut -d' ' -f1)
+          signing_certificate_sha256=$signing
+          certificate_baseline=$old
+          baseline_arm64_sha256=$baseline_sha
+          check_run=50522727473
+          check_head=34b9d1d9a650fc2585f2771e48f19a1cf609f7b3
+          check_result=targeted_unit_and_debug_builds_passed
+          synthetic_emulator=pending_when_direct_preview_requested
+          emulator_rerun_for_signing=not_run
+          live_astra_and_vault=not_run
+          emulator_upgrade=not_run
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: |
+            app/build/outputs/apk/github/release/app-github-arm64-v8a-release.apk
+            release-verification.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: true
+
+  preview:
+    needs: sign
+    if: >-
+      github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
+      github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+      needs.sign.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: InfoSET-arm64-release-candidate
+          path: candidate
+      - name: Publish the verified build and check all three downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-tool-preview.sh

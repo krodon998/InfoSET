@@ -3,10 +3,9 @@ package me.rerere.rikkahub.ui.pages.chat
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
-import me.rerere.ai.ui.partIndexOf
 import me.rerere.rikkahub.data.ai.tools.GrantTarget
 import me.rerere.rikkahub.data.ai.tools.grantTarget
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
@@ -16,21 +15,7 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.ui.components.message.displayName
 import me.rerere.rikkahub.ui.components.message.forToolDisplay
 
-internal data class RequestTarget(
-    val conversation: Uuid,
-    val node: Uuid,
-    val message: Uuid,
-    val part: Uuid,
-) {
-    fun resolve(chat: Conversation): MessageNode? {
-        if (chat.id != conversation) return null
-        val owner = chat.messageNodes.firstOrNull { it.id == node } ?: return null
-        val reply = owner.currentMessage
-        if (reply.id != message || reply.isPermanentlyDeleted) return null
-        val tool = reply.parts[reply.partIndexOf(part) ?: return null] as? UIMessagePart.Tool
-        return owner.takeIf { tool?.isPending == true }
-    }
-}
+internal typealias RequestTarget = me.rerere.rikkahub.data.model.ApprovalAddress
 
 internal class PendingReply(
     val id: Uuid,
@@ -61,12 +46,13 @@ internal fun pendingReplies(chat: Conversation, activeOnly: Boolean = false): Li
             )
                 continue
             val latest = index == nodes.lastIndex
-            val active = if (latest) message.activeApprovalTools(chat.id) else emptyList()
+            val active = if (latest) chat.pendingToolCalls else emptyList()
+            if (activeOnly && active.isEmpty()) break
             val safe =
                 runCatching { message.forOrdinaryChat(keepPendingApproval = true) }.getOrNull()
             val calls =
                 message.parts.mapIndexedNotNull { i, part ->
-                    if (part !is UIMessagePart.Tool || !part.isPending)
+                    if (part !is UIMessagePart.Tool || !part.isPending || (activeOnly && part !in active))
                         return@mapIndexedNotNull null
                     val targetId =
                         RequestTarget(

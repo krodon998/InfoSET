@@ -359,7 +359,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             text = {
                 Column {
                     Text(grant.tool + " · " + grant.action)
-                    Text("仅当前助手和项目 · " + grant.scope)
+                    Text("仅当前助手和项目 · " + grant.label)
                     listOf("仅本次" to "", "本会话" to "session", "始终允许" to "always").forEach {
                         (label, duration) ->
                         TextButton(

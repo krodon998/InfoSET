@@ -122,6 +122,13 @@ object DelayedBoxArchiveParser {
         )
     }
 
+    internal fun parseBoundEntry(path: String, bytes: ByteArray): MailboxLetterEntity? {
+        val content = bytes.decodeToString(throwOnInvalidSequence = true)
+        val relative = delayedBoxRelativePath(path) ?: path
+        val date = resolveUnlockDate(relative, content) ?: return null
+        return buildLetter(relative, content, bytes, date, 0L, System.currentTimeMillis())
+    }
+
     private fun buildLetter(
         relativePath: String,
         content: String,
@@ -130,7 +137,8 @@ object DelayedBoxArchiveParser {
         sourceModifiedAt: Long,
         importedAt: Long,
     ): MailboxLetterEntity {
-        val kind = if (relativePath.substringAfterLast('/').contains("月份信")) {
+        val kind = if (relativePath.substringAfterLast('/').contains("月份信") ||
+            heading.find(content)?.groupValues?.get(1)?.contains("月份信") == true) {
             DailyGiftKind.MONTH_LETTER
         } else {
             DailyGiftKind.DATE_ENTRY

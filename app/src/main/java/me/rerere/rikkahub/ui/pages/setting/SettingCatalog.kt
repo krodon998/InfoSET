@@ -49,7 +49,9 @@ enum class SettingDestination {
     BACKUP,
     STORAGE,
     ABOUT,
-    QUICK_START,
+    DATA_MANAGEMENT,
+    REFERENCES,
+    MOVE_CENTER,
     REQUEST_LOGS,
 }
 
@@ -249,7 +251,7 @@ object SettingCatalog {
             R.string.infoos_settings_mailbox,
             SettingDestination.MAILBOX_SETTINGS,
             R.string.infoos_settings_apps_services,
-            aliases = setOf("信箱", "未来信", "信箱设置", "数据管理", "信件生命周期", "到期提醒", "mailbox")
+            aliases = setOf("信箱", "未来信", "信箱设置", "信箱数据管理", "信件生命周期", "到期提醒", "mailbox")
         ),
         entry(
             "mailbox.data",
@@ -649,7 +651,7 @@ object SettingCatalog {
             R.string.memory_settings_title,
             SettingDestination.MEMORY,
             aire,
-            aliases = setOf("记忆设置", "记忆之宇", "忆脉", "memory")
+            aliases = setOf("记忆设置", "记忆管理", "Aire记忆", "记忆之宇", "忆脉", "memory")
         ),
         entry("memory.base", R.string.memory_group_base, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, aliases = setOf("基础与共享", "记忆开关", "全局记忆", "共享记忆", "引用最近聊天", "自动做梦", "近期聊天", "参考历史聊天记录")),
@@ -659,36 +661,36 @@ object SettingCatalog {
             R.string.memory_settings_title, R.string.memory_group_atoms,
             aliases = setOf("最近窗口", "窗口与审阅", "窗口记忆", "暂停", "提取新消息", "待审", "提交记录", "冲突", "回滚批次")),
         entry("memory.grants", R.string.memory_group_grants, SettingDestination.MEMORY, aire,
-            R.string.memory_settings_title, aliases = setOf("工具授权与记录", "永久批准", "永久授权", "始终允许", "批量授权", "撤销授权", "工具权限")),
+            R.string.memory_settings_title, aliases = setOf("工具授权与记录", "永久批准", "永久授权", "持久授权", "会话授权", "撤销工具授权", "始终允许", "批量授权", "撤销授权", "工具权限")),
         entry("memory.recall", R.string.memory_group_recall, SettingDestination.MEMORY, aire,
-            R.string.memory_settings_title, aliases = setOf("召回与上下文预算", "召回", "记忆召回", "召回设置", "撤销上次召回设置", "recall")),
+            R.string.memory_settings_title, aliases = setOf("召回与上下文预算", "召回", "记忆召回", "召回记忆", "召回设置", "记忆召回设置", "召回记忆设置", "memory recall", "撤销上次召回设置", "recall")),
         entry("memory.recall.request", R.string.memory_recall_request_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
             aliases = setOf("请求上下文总预算", "请求上下文", "上下文总预算")),
         entry("memory.recall.atoms", R.string.memory_recall_atoms_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("召回原子记忆", "原子召回")),
+            aliases = setOf("召回原子记忆", "原子召回", "召回原子", "原子记忆召回")),
         entry("memory.recall.messages", R.string.memory_recall_messages_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("召回聊天原文", "原文召回", "聊天召回")),
+            aliases = setOf("召回聊天原文", "原文召回", "聊天召回", "召回原文", "历史消息召回")),
         entry("memory.recall.count", R.string.memory_recall_count_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("召回条数", "topk", "top k")),
+            aliases = setOf("召回条数", "召回数量", "召回条数上限", "topk", "top k")),
         entry("memory.recall.time", R.string.memory_recall_time_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("事件时间对排序的影响", "时间排序", "事件时间", "近期的事", "更早的往事")),
+            aliases = setOf("事件时间对排序的影响", "时间排序", "事件时间", "召回时间", "召回权重", "时间权重", "近期的事", "更早的往事")),
         entry("memory.recall.score", R.string.memory_recall_score_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("原子记忆最低匹配分", "最低匹配分", "匹配度", "召回分数")),
+            aliases = setOf("原子记忆最低匹配分", "最低匹配分", "匹配度", "召回分数", "召回阈值", "记忆召回阈值", "最低召回分数")),
         entry("memory.recall.budget", R.string.memory_recall_budget_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("召回默认预算", "默认预算")),
+            aliases = setOf("召回默认预算", "默认预算", "默认召回预算", "记忆召回预算")),
         entry("memory.recall.limit", R.string.memory_recall_limit_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("召回预算上限", "预算上限")),
+            aliases = setOf("召回预算上限", "预算上限", "记忆召回预算上限", "主动召回")),
         entry("memory.recall.turns", R.string.memory_recall_turns_control, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
-            aliases = setOf("至少保留最近轮次", "最近轮次", "保留轮次")),
+            aliases = setOf("至少保留最近轮次", "最近轮次", "保留轮次", "保留最近轮次", "召回保留轮次")),
         entry("memory.recall.inspector", R.string.memory_recall_inspector, SettingDestination.MEMORY, aire,
             R.string.memory_settings_title, R.string.memory_group_recall,
             aliases = setOf("召回检查器", "检查器", "recall inspector")),
@@ -1338,6 +1340,7 @@ object SettingCatalog {
             R.string.setting_page_data_backup,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             aliases = setOf("备份恢复", "整屋备份", "backup", "restore")
         ),
         entry(
@@ -1345,6 +1348,7 @@ object SettingCatalog {
             R.string.backup_page_local_backup_export,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("导出备份", "本地导出", "export backup")
         ),
@@ -1353,6 +1357,7 @@ object SettingCatalog {
             R.string.backup_page_local_backup_import,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("导入备份", "本地导入", "import backup")
         ),
@@ -1361,6 +1366,7 @@ object SettingCatalog {
             R.string.backup_page_import_from_chatgpt,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("聊天记录", "数据管理", "ChatGPT ZIP", "conversations.json", "原文档案")
         ),
@@ -1369,6 +1375,7 @@ object SettingCatalog {
             R.string.backup_page_webdav_backup,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("WebDAV")
         ),
@@ -1377,6 +1384,7 @@ object SettingCatalog {
             R.string.backup_page_s3_backup,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("S3")
         ),
@@ -1385,6 +1393,7 @@ object SettingCatalog {
             R.string.backup_page_reminder,
             SettingDestination.BACKUP,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_data_backup,
             aliases = setOf("备份提醒", "backup reminder")
         ),
@@ -1393,6 +1402,7 @@ object SettingCatalog {
             R.string.setting_page_chat_storage,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             aliases = setOf("文件管理", "缓存", "storage")
         ),
         entry(
@@ -1400,6 +1410,7 @@ object SettingCatalog {
             R.string.setting_files_page_clean_all,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("清理全部", "clean all")
         ),
@@ -1408,6 +1419,7 @@ object SettingCatalog {
             R.string.setting_files_page_clean_title,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("清理旧文件", "older files")
         ),
@@ -1416,6 +1428,7 @@ object SettingCatalog {
             R.string.setting_files_page_source_avatars,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("曾用头像", "avatar files")
         ),
@@ -1424,6 +1437,7 @@ object SettingCatalog {
             R.string.setting_files_page_source_wallpapers,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("桌面壁纸", "锁屏壁纸")
         ),
@@ -1432,6 +1446,7 @@ object SettingCatalog {
             R.string.setting_files_page_source_uploads,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("上传", "upload files")
         ),
@@ -1440,6 +1455,7 @@ object SettingCatalog {
             R.string.setting_files_page_source_machine_outputs,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("AI产出", "图片生成", "media creation")
         ),
@@ -1448,6 +1464,7 @@ object SettingCatalog {
             R.string.setting_files_page_source_stickers,
             SettingDestination.STORAGE,
             general,
+            R.string.infoset_data_management,
             R.string.setting_page_chat_storage,
             aliases = setOf("表情包", "sticker")
         ),
@@ -1491,13 +1508,12 @@ object SettingCatalog {
             R.string.setting_page_about,
             aliases = setOf("系统信息", "system")
         ),
-        entry(
-            "support.quick_start",
-            R.string.setting_page_quick_start,
-            SettingDestination.QUICK_START,
-            general,
-            aliases = setOf("快速开始", "配置向导", "quick start")
-        ),
+        entry("data.page", R.string.infoset_data_management, SettingDestination.DATA_MANAGEMENT, general,
+            aliases = setOf("数据管理", "数据中心")),
+        entry("data.references", R.string.object_reference_page_title, SettingDestination.REFERENCES, general,
+            R.string.infoset_data_management, aliases = setOf("数据引用", "引用管理")),
+        entry("data.migration", R.string.infoset_move_center, SettingDestination.MOVE_CENTER, general,
+            R.string.infoset_data_management, aliases = setOf("搬家", "迁移", "生活内容迁入")),
         entry(
             "support.logs",
             R.string.setting_page_request_logs,

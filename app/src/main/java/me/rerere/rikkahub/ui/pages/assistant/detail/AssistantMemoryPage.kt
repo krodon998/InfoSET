@@ -5,7 +5,6 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.key
-import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import android.text.format.DateUtils
 import android.util.Log
 import android.widget.Toast
@@ -33,7 +32,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -43,7 +41,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -170,13 +166,17 @@ fun AssistantMemoryPage(
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
     val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
         mutableStateOf(initialSection?.substringBefore('/'))
     }
+    val sourceWindow = initialSection?.takeIf { it.startsWith("organize/tags/") }?.substringAfterLast('/')
+    var panel by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
+        mutableStateOf(if (sourceWindow == null) null else OrganizationPanel.TAGS)
+    }
     val returnToMap: () -> Unit = {
-        if (selectedSection != null && management) selectedSection = null else navController.popBackStack()
+        if (selectedSection != null && management && sourceWindow == null) selectedSection = null
+        else navController.popBackStack()
     }
 
     // Use the same paged, read-only destination as archive search. Keep the selected branch intact.
@@ -184,17 +184,13 @@ fun AssistantMemoryPage(
         scope.launch {
             try {
                 val id = Uuid.parse(conversationId.trim())
-                val window = conversationRepository.getConversationById(id)
+                val window = conversationRepository.readerTitle(id.toString())
                 if (window == null) {
                     Toast.makeText(context, "找不到来源窗口", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
                 val target = messageId?.trim()?.takeIf { it.isNotEmpty() }
-                val node = target?.let { ref ->
-                    window.messageNodes.firstOrNull { row ->
-                        row.messages.any { it.id.toString() == ref } || row.id.toString() == ref
-                    }
-                }
+                val node = target?.let { conversationRepository.sourceNode(id.toString(), it) }
                 val message = node?.let { row ->
                     row.messages.firstOrNull { it.id.toString() == target } ?: row.messages.getOrNull(row.selectIndex)
                 }
@@ -205,7 +201,7 @@ fun AssistantMemoryPage(
                 }
                 navController.navigate(Screen.HistoryReader(
                     conversationId = id.toString(),
-                    title = window.title.ifBlank { "来源聊天" },
+                    title = window.ifBlank { "来源聊天" },
                     nodeId = node?.id?.toString(),
                     messageId = message?.id?.toString(),
                 ))
@@ -233,7 +229,14 @@ fun AssistantMemoryPage(
     }
 
     if (management && initialSection in listOf("windows", "grants")) {
-        AtomQueueSettings(assistant, initialSection.orEmpty(), { navController.popBackStack() }) { vm.update(it) }
+        AtomQueueSettings(
+            assistant, initialSection.orEmpty(), { navController.popBackStack() },
+            onOrganize = { window ->
+                navController.navigate(Screen.AssistantMemory(id, true, "organize/tags/$window")) {
+                    launchSingleTop = true
+                }
+            },
+        ) { vm.update(it) }
         return
     }
     if (management && galaxySettingsDestination != null) {
@@ -282,7 +285,7 @@ fun AssistantMemoryPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
-                    Text("提取模型给原文打标并生成原子。整理模型把相关原子写成段落、建立星系并添加归属。星图展示这些归属。")
+                    Text("从窗口提取原子时会带上初始标签。提交后可在「整理与打标」改标签、整理段落或查看星系归属。星系提议由你确认。")
                     Text("召回检查器", style = MaterialTheme.typography.titleSmall)
                     Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
@@ -297,7 +300,7 @@ fun AssistantMemoryPage(
     Scaffold(
         topBar = {
             if (management) {
-                LargeFlexibleTopAppBar(
+                androidx.compose.material3.TopAppBar(
                     title = {
                         Text(stringResource(selectedSection?.let { memoryGroups[it] } ?: R.string.memory_settings_title))
                     },
@@ -315,14 +318,10 @@ fun AssistantMemoryPage(
                             Icon(HugeIcons.InformationCircle, "关于忆脉")
                         }
                     },
-                    scrollBehavior = scrollBehavior,
                     colors = CustomColors.topBarColors,
                 )
             }
         },
-        // Only the settings host measures a collapsing app bar. A detached connection
-        // would consume vertical pre-scroll before the archive or the reader sees it.
-        modifier = if (management) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
         // The V2 surface paints the current sky / paper all the way through the system bars.
         contentWindowInsets = when {
             !management && settings.memoryUniverseV2 -> WindowInsets(0, 0, 0, 0)
@@ -388,7 +387,8 @@ fun AssistantMemoryPage(
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
                     focus = initialSection?.substringAfter('/', ""),
                     group = selectedSection, select = { next ->
-                        if (next == "grants") navController.navigate(Screen.AssistantMemory(id, true, "grants"))
+                        if (next == null && sourceWindow != null) returnToMap()
+                        else if (next == "grants") navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         else selectedSection = next
                     },
                     management = { group ->
@@ -402,13 +402,17 @@ fun AssistantMemoryPage(
                             if (assistant.enableMemory) MemoryConsolidationSection(
                                 status = consolidation,
                                 onOrganize = vm::organizeMemory,
+                                onDrifters = vm::organizeDrifters,
                             ) else Text("在「基础与共享」开启记忆后即可整理。")
-                            AtomTagEditor(visibleMemoryAtoms, vm::updateMemoryAtom)
+                            OrganizationSwitches(panel) { panel = it }
+                            if (panel == OrganizationPanel.TAGS) {
+                                AtomTagEditor(visibleMemoryAtoms, sourceWindow, vm::updateMemoryAtom)
+                            }
                         }
                         if (group == "sync") SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
                         }
-                        if (group == "organize") SoftwareVisualHost {
+                        if (group == "organize" && panel == OrganizationPanel.GALAXIES) SoftwareVisualHost {
                             MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms)
                         }
                         if (group == "recall") CardGroup {
@@ -420,7 +424,7 @@ fun AssistantMemoryPage(
                                 trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
                             )
                         }
-                        if (group == "organize") GalaxyOrganizationSettingsCard(
+                        if (group == "organize" && panel == OrganizationPanel.GALAXIES) GalaxyOrganizationSettingsCard(
                             memoryId = vm.memoryId,
                             settings = settings,
                             reviewCount = memoryGalaxies.count { it.status == "REVIEW" },
@@ -1096,6 +1100,7 @@ private fun MemoryFilesTab(
 private fun MemoryConsolidationSection(
     status: MemoryConsolidationStatus,
     onOrganize: () -> Unit,
+    onDrifters: (() -> Unit)? = null,
 ) {
     val lastRun = status.lastRun
     CardGroup {
@@ -1109,7 +1114,7 @@ private fun MemoryConsolidationSection(
                     FilledTonalButton(onClick = onOrganize) {
                         Text(
                             stringResource(
-                                if (lastRun?.error != null) {
+                                if (lastRun?.error != null && !lastRun.driftOnly) {
                                     R.string.assistant_page_memory_dream_retry
                                 } else {
                                     R.string.assistant_page_memory_dream_now
@@ -1117,6 +1122,15 @@ private fun MemoryConsolidationSection(
                             )
                         )
                     }
+                }
+            },
+        )
+        if (onDrifters != null) item(
+            headlineContent = { Text("只整理漂流星") },
+            supportingContent = { Text("模型按已有星系分类，不读取新聊天或改写长期摘要") },
+            trailingContent = {
+                TextButton(onClick = onDrifters, enabled = !status.running) {
+                    Text(if (lastRun?.error != null && lastRun.driftOnly) "重试" else "归类")
                 }
             },
         )
@@ -1158,47 +1172,3 @@ private fun relativeTimeOf(time: Long): String = DateUtils.getRelativeTimeSpanSt
     DateUtils.MINUTE_IN_MILLIS,
     DateUtils.FORMAT_ABBREV_MONTH,
 ).toString()
-
-@Composable
-private fun AtomTagEditor(atoms: List<MemoryAtom>, save: (MemoryAtom) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var limit by remember(query) { mutableIntStateOf(6) }
-    val matches = remember(query, atoms) {
-        val term = query.trim().removePrefix("#").trim()
-        atoms.filter { atom ->
-            atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
-                (atom.statement.contains(term, true) || atom.tags.any { tag -> tag.contains(term, true) })
-        }
-    }
-    TextField(query, { query = it }, label = { Text("按原话或标签找原子") }, modifier = Modifier.fillMaxWidth())
-    if (matches.isEmpty()) {
-        Text(if (query.isBlank()) "还没有可打标的原子记忆" else "找不到符合条件的原子记忆",
-            style = MaterialTheme.typography.bodySmall)
-    } else CardGroup {
-        matches.take(limit).forEach { atom ->
-            item(
-                onClick = { editing = atom.id },
-                headlineContent = { Text(atom.statement, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                supportingContent = {
-                    Text(atom.tags.joinToString("  ") { "#$it" }.ifEmpty { "添加标签" },
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
-                },
-                trailingContent = { Text("›") },
-            )
-        }
-    }
-    if (limit < matches.size) TextButton(onClick = { limit += 12 }) { Text("更多原子") }
-    atoms.find { it.id == editing }?.let { atom ->
-        var value by remember(atom) { mutableStateOf(atom.tags.joinToString("，")) }
-        SoftwareAlertDialog(onDismissRequest = { editing = null }, title = { Text("编辑标签") },
-            text = { Column {
-                Text(atom.statement, maxLines = 4)
-                TextField(value, { value = it }, label = { Text("用逗号分隔标签") })
-            } }, confirmButton = { TextButton(onClick = {
-                save(atom.copy(tags = value.split(',', '，').map { it.trim().removePrefix("#") }
-                    .filter { it.isNotBlank() }.distinct()))
-                editing = null
-            }) { Text("保存") } })
-    }
-}

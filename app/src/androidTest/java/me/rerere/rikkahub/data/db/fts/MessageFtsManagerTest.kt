@@ -1102,6 +1102,7 @@ class MessageFtsManagerTest {
         val base = atoms.create(library, "initial", sourceKind = "CHAT", sourceRef = refs.first())
         val rows = listOf(
             AtomCandidate("create", "a new fact", refs.first()),
+            AtomCandidate("create", "a new fact", refs.last()),
             AtomCandidate("update", "edited fact", refs.first(), base.id, base.updatedAt),
             AtomCandidate("merge", "edited fact", refs.last(), base.id, base.updatedAt),
         )
@@ -1114,6 +1115,8 @@ class MessageFtsManagerTest {
         assertEquals(receipt, service.commitCandidates(library, rows, "first-batch") { error("replayed") })
         assertTrue(runCatching { service.commitCandidates(library, rows.take(1), "first-batch") {} }.isFailure)
         assertEquals(before.size + 1, atoms.getAtoms(library).size)
+        val repeated = atoms.getAtoms(library).single { it.statement == "a new fact" }
+        assertEquals(refs.toSet(), atoms.sourcesOf(library, repeated.id).map { it.second }.toSet())
         assertEquals("edited fact", atoms.getAtom(library, base.id)?.statement)
         assertEquals(refs.toSet(), atoms.sourcesOf(library, base.id).map { it.second }.toSet())
         val undo = service.undo(library, receipt, "memory_atom_batch")

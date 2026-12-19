@@ -84,6 +84,10 @@ import kotlin.uuid.Uuid
 
 private const val TAG = "GoogleProvider"
 
+// Share the transport choice with the context inspector, including Vertex's fallback.
+fun ProviderSetting.Google.usesInteractionsApi(): Boolean = useInteractionsApi &&
+    (!vertexAI || (useServiceAccount && location in VERTEX_INTERACTIONS_LOCATIONS))
+
 class GoogleProvider(private val client: OkHttpClient, context: Context? = null) : Provider<ProviderSetting.Google> {
     private val keyRoulette = if (context != null) KeyRoulette.lru(context) else KeyRoulette.default()
     private val serviceAccountTokenProvider by lazy {
@@ -95,10 +99,6 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         client.runQuotaQuery(providerSetting) {
             keyRoulette.next(providerSetting.apiKey, providerSetting.id.toString())
         }
-
-    // Vertex AI 只有服务账号走 Interactions，且区域须为 global/us/eu，否则仍走 generateContent
-    private fun ProviderSetting.Google.usesInteractionsApi() = useInteractionsApi &&
-        (!vertexAI || (useServiceAccount && location in VERTEX_INTERACTIONS_LOCATIONS))
 
     private fun buildUrl(providerSetting: ProviderSetting.Google, path: String): HttpUrl {
         return if (!providerSetting.vertexAI) {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,7 @@ import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.expandNotices
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.isProtectedVaultInvocation
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Modality
@@ -31,6 +34,7 @@ import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
+import me.rerere.rikkahub.data.ai.prompts.MemoryOverview
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolRegistry
 import me.rerere.rikkahub.data.ai.tools.ContextWorkbenchToolNames
@@ -93,8 +97,7 @@ private const val TAG = "ChatRequestFactory"
 /**
  * 一轮对话的请求上下文，按会话固定的配置解析一次。
  *
- * 正常对话和压缩用同一份上下文组装请求，系统提示词、工具定义、参数和 sessionId 都相同，
- * 压缩请求的前缀才能和上一轮对话一致，命中提示词缓存。
+ * 仅供交互对话。压缩使用独立任务合同和待压缩原文，不能继承聊天人格。
  */
 class ChatTurnContext(
     val settings: Settings,
@@ -116,6 +119,7 @@ class ChatTurnContext(
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     val windowTokenBudget: Int? = null,
+    val liveSharedState: String = "",
 ) {
     internal val continuation = ApprovalContinuation<TextGenerationParams>()
 }
@@ -254,19 +258,20 @@ class ChatRequestFactory(
             atomicMemoryActive = atoms.isNotEmpty(),
             passiveSurface = passiveSurface,
             archiveRecall = archiveRecall + joinReferences,
-            toolRegistry = chatToolFactory.createTools(
-                settings = settings,
-                assistant = assistant,
-                model = model,
-                conversationId = conversation.id,
-                runtimeTaskId = runtimeTaskId,
-                projectId = projectContext?.projectId,
-                hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
-                workspaceCwd = conversation.workspaceCwd,
-            ),
-            currentSharedState = listOf(configuredSharedState, sharedState)
-                .filter { it.isNotBlank() }
-                .joinToString("\n\n"),
+            toolRegistry = timedToolStage(ToolTiming.Stage.DISCOVERY) {
+                chatToolFactory.createTools(
+                    settings = settings,
+                    assistant = assistant,
+                    model = model,
+                    conversationId = conversation.id,
+                    runtimeTaskId = runtimeTaskId,
+                    projectId = projectContext?.projectId,
+                    hasRelatedBranches = joinCandidates(conversation.id, branchMetadata).isNotEmpty(),
+                    workspaceCwd = conversation.workspaceCwd,
+                )
+            },
+            currentSharedState = configuredSharedState,
+            liveSharedState = sharedState,
             projectContext = projectContext,
             resolvedStyleProfile = resolvedStyleProfile,
             recallQuery = recallQuery?.toText().orEmpty(),
@@ -364,6 +369,7 @@ class ChatRequestFactory(
                         turn.continuation.retain(key, messages, projected, params)
                     }
                 } else {
+                    kotlinx.coroutines.currentCoroutineContext()[ToolTiming]?.reusedProjection()
                     val (projected, params) = restored
                     StepRequest(transformProjection(projected, activeTurn, processingStatus), params, toolSelectionApplied = true)
                 }
@@ -438,13 +444,19 @@ class ChatRequestFactory(
                 routedAttemptId = null
             }
 
+            // The loop serializes dispatches inside one agent. Each resumed agent has
+            // its own lease, even when the tool name and runtime task are identical.
+            private var toolLease: String? = null
+
             override suspend fun onToolExecutionStarted(
                 toolName: String,
                 toolKey: String,
                 autoRetryAllowed: Boolean,
             ) {
                 val taskId = runtimeTaskId ?: return
-                runtimeModelExecutor.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+                toolLease = runtimeModelExecutor.markToolStarted(
+                    taskId, toolName, toolKey, autoRetryAllowed, turn.conversationId,
+                ).activeToolLease
             }
 
             override suspend fun onToolExecutionCommitted(
@@ -453,8 +465,10 @@ class ChatRequestFactory(
                 toolKey: String,
             ) {
                 val taskId = runtimeTaskId ?: return
+                val lease = toolLease ?: throw kotlinx.coroutines.CancellationException("Tool turn expired")
                 commitRuntimeState(message)
-                runtimeModelExecutor.markToolFinished(taskId, toolKey)
+                runtimeModelExecutor.markToolFinished(taskId, toolKey, lease)
+                toolLease = null
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -500,26 +514,25 @@ class ChatRequestFactory(
         return request to hooks
     }
 
-    /**
-     * 生成压缩摘要。
-     *
-     * 请求按正常对话组装（系统提示词、工具定义、参数和 sessionId 都相同），只在末尾追加压缩指令，
-     * 前缀与上一轮对话一致，可以命中提示词缓存，模型也能看到工具调用和结果。
-     * 工具定义必须保留：它属于请求前缀，去掉或改动 tool_choice 都会让缓存失效。
-     */
+    /** Summarize the exact requested prefix separately from the interactive agent. */
     suspend fun generateCompressionSummary(
-        turn: ChatTurnContext,
+        conversation: Conversation,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
-        // 组装请求要把全部历史过一遍输入转换器，长对话要算好几秒：不能放在调用方的主线程上，
-        // 这段纯计算里也检查不到取消。放进独立的协程，调用方取消时 await 立刻返回、不用等它算完；
-        // 没算完的那份同时被取消，在下一个挂起点停下，最迟在发出请求之前。
+        // Resolve routing only. Never load Chat memory, relationship, modes or tools for a summary.
+        val settings = settingsStore.awaitLoaded()
+        val preferred = settings.getChatModelOf(conversation)?.let { model ->
+            model.findProvider(settings.providers)?.let { ModelCandidateRef(it.id, model.id) }
+        }
         val work = CoroutineScope(Dispatchers.IO).async {
             requestCompressionSummary(
-                turn = turn,
+                assistantId = conversation.assistantId,
+                conversationId = conversation.id,
+                preferred = preferred,
+                reasoningLevel = settings.fastModelReasoningLevel,
                 messages = messages,
                 compressPrompt = compressPrompt,
                 runtimeCheckpointRef = runtimeCheckpointRef,
@@ -534,46 +547,70 @@ class ChatRequestFactory(
     }
 
     private suspend fun requestCompressionSummary(
-        turn: ChatTurnContext,
+        assistantId: Uuid,
+        conversationId: Uuid,
+        preferred: ModelCandidateRef?,
+        reasoningLevel: ReasoningLevel,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
-        val preferred = ModelCandidateRef(turn.providerSetting.id, turn.model.id)
-        val compressionMessages = messages + UIMessage.user(compressPrompt).copy(isSynthetic = true)
+        val start = System.nanoTime()
+        val compressionMessages = summaryRequest(messages, compressPrompt)
+        val assembled = System.nanoTime()
+        var waitingSince = assembled
         return runtimeModelExecutor.executeSingleStep(
             taskId = runtimeCheckpointRef,
             operation = ModelOperation.COMPRESSION,
             checkpointRef = runtimeCheckpointRef,
-            usageTag = UsageTag(UsageSource.COMPRESSION, turn.assistant.id, turn.conversationId),
+            usageTag = UsageTag(UsageSource.COMPRESSION, assistantId, conversationId),
             preferredCandidate = preferred,
             // Compression is a summary-only request and explicitly forbids tool calls.
             // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
             requiredAbilities = emptySet(),
             request = { prepared ->
-                val activeTurn = turn.withModel(prepared.model, prepared.providerSetting)
-                val (requestMessages, params) = buildStep(
-                    turn = activeTurn,
-                    messages = compressionMessages,
+                val requestParams = TextGenerationParams(
+                    model = prepared.model,
+                    reasoningLevel = prepared.model.coerceReasoningLevel(reasoningLevel),
+                    customHeaders = prepared.model.customHeaders,
+                    providerId = prepared.providerSetting.id,
+                    providerName = prepared.providerSetting.name,
+                    tools = emptyList(),
                 )
-                val requestParams = params.copy(maxTokens = null)
                 runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
-                // 压缩指令作为 synthetic current-task item 进入同一 Composer；模板转换器会跳过它。
-                val result = prepared.provider.generateText(
-                    providerSetting = prepared.providerSetting,
-                    messages = requestMessages,
-                    params = requestParams,
-                )
+                val dispatched = System.nanoTime()
+                val result = try {
+                    prepared.provider.generateText(
+                        providerSetting = prepared.providerSetting,
+                        messages = compressionMessages,
+                        params = requestParams,
+                    )
+                } finally {
+                    // This provider API returns a whole response. Do not mislabel it as first-token latency.
+                    val finished = System.nanoTime()
+                    Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
+                        "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
+                        "providerMs=${(finished - dispatched) / 1_000_000}")
+                    waitingSince = finished
+                }
                 val summary = result.message.compressionSummaryOrNull()
                     ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
-                summary.ifBlank { error("Failed to generate compressed summary") }
+                check(isStructuredSummary(summary)) { "模型未返回结构化摘要，已保留原上下文。请检查压缩模型后重试。" }
+                summary
             },
-            commit = commit,
+            commit = { summary ->
+                val saving = System.nanoTime()
+                try {
+                    commit(summary)
+                } finally {
+                    Log.d(TAG, "compression checkpointMs=${(System.nanoTime() - saving) / 1_000_000}")
+                }
+            },
         )
     }
 
-    /** 一步请求实际发出的消息和参数；正常对话和压缩共用，二者的请求前缀必须一致才能命中提示词缓存 */
+    /** Assemble the interactive turn, including the selected tools and role configuration. */
     private suspend fun buildStep(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
@@ -604,7 +641,7 @@ class ChatRequestFactory(
             minOf(hardBudget, profile?.contextTokens ?: hardBudget)
         }
         val modelHistory = messages
-            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope() }
+            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults() }
             .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
@@ -617,29 +654,16 @@ class ChatRequestFactory(
             modelId = turn.model.modelId,
             activeToolNames = activeToolNames,
             memoryRecallHappened =
-            turn.archiveRecall.isNotEmpty() || turn.passiveSurface?.injectedContent?.isNotBlank() == true,
+                turn.archiveRecall.any { it.source != "branch_join" } ||
+                    turn.passiveSurface?.injectedContent?.isNotBlank() == true ||
+                    turn.passiveSurface?.candidates?.any { it.injected } == true,
         )
         val latest = settingsStore.awaitLoaded().contextConfiguration
         val configuration = turn.settings.contextConfiguration.forRequest(latest)
         val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
-        fun ContextLayer.configured(id: String): ContextLayer {
-            val slot = activeSlot(id) ?: return copy(enabled = false)
-            return copy(
-                priority = slot.priority,
-                insertionOrder = slot.order,
-                tokenBudget = slot.maxTokens ?: slot.tokenBudget ?: tokenBudget,
-                enabled = enabled && slot.enabled,
-                items = items.map { item -> item.copy(
-                    priority = if (item.slotId != null) item.priority else slot.dropPriority,
-                    slotId = item.slotId ?: slot.id,
-                    mappedRole = item.mappedRole ?: slot.role,
-                    cachePolicy = if (item.slotId != null) item.cachePolicy else slot.cachePolicy,
-                    scope = item.scope ?: slot.scope.toString()
-                ) },
-            )
-        }
+        fun ContextLayer.configured(id: String) = withSlot(activeSlot(id))
         val history = ContextComposer.historyLayers(
             messages = modelHistory,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
@@ -791,6 +815,7 @@ class ChatRequestFactory(
         ).configured("style_profile")
 
         val activeProjectContext = turn.projectContext
+        var activeAdultMode = false
         val projectItems = buildList {
             if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
                 add(
@@ -810,50 +835,8 @@ class ChatRequestFactory(
                     )
                 )
             }
-            activeProjectContext?.copy(
-                instructions = ""
-            )?.asContextText()?.takeIf(String::isNotBlank)?.let { projectPrompt ->
-                add(
-                    ContextComposer.item(
-                        id = "project:${activeProjectContext.projectId}",
-                        layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RAW,
-                        source = "conversation.projectContext",
-                        selectionReason = "active conversation project scope",
-                        provenance = ContextProvenance(
-                            sourceType = "project",
-                            sourceId = activeProjectContext.projectId,
-                            conversationId = turn.conversationId.toString(),
-                        ),
-                        messages = listOf(UIMessage.system(projectPrompt).copy(isSynthetic = true)),
-                        insertionOrder = size,
-                    )
-                )
-            }
-            activeProjectContext?.instructions?.takeIf(String::isNotBlank)?.let { instructions ->
-                add(
-                    ContextComposer.item(
-                        id = "project-instructions:${activeProjectContext.projectId}",
-                        layer = ContextLayerKind.PROJECT_CONTEXT,
-                        contentKind = ContextContentKind.RULE,
-                        source = "conversation.projectContext.instructions",
-                        scope = "project:" + activeProjectContext.projectId,
-                        mappedRole = ContextSlotRole.DEVELOPER,
-                        selectionReason = "active project instructions",
-                        provenance = ContextProvenance(
-                            "project_instructions",
-                            activeProjectContext.projectId,
-                            conversationId = turn.conversationId.toString()
-                        ),
-                        content = instructions,
-                        messages = listOf(
-                            UIMessage.system(
-                                "<project_instructions>\n$instructions\n</project_instructions>"
-                            ).copy(isSynthetic = true)
-                        ),
-                        insertionOrder = size,
-                    )
-                )
+            if (activeProjectContext != null) {
+                addAll(activeProjectContext.projectItems(turn.conversationId.toString(), size))
             }
             collectInjections(
                 messages = modelHistory,
@@ -871,6 +854,8 @@ class ChatRequestFactory(
                 // A legacy source without a stored Slot keeps its existing behaviour until the user saves it.
                 val configuredEnabled = if (hasStoredSlot) storedSlot?.enabled == true else true
                 if (configuredEnabled && configuredContent.isNotBlank()) {
+                    if (injection is me.rerere.rikkahub.data.model.PromptInjection.ModeInjection &&
+                        isAdultFictionMode(injection.name, configuredContent)) activeAdultMode = true
                     add(
                         ContextComposer.item(
                             id = "project-injection:${injection.id}",
@@ -967,33 +952,14 @@ class ChatRequestFactory(
             items = customSlotItems,
         )
 
-        val longTermText = if (assistant.enableMemory) {
-            buildLongTermMemorySummary(turn.memories.filter {
-                assistant.recallPolicy.current.includeSegments ||
-                    !it.isMemorySegment
-            }, assistant.id.toString(), turn.conversationId.toString(), turn.projectContext?.projectId)
-        } else {
-            ""
-        }
-        val longTermSummary = ContextLayer(
-            kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
-            source = "memory_listing",
-            selectionReason = "auxiliary long-term summary; archive raw has authority on conflicts",
-            enabled = longTermText.isNotBlank(),
-            items = longTermText.takeIf(String::isNotBlank)?.let { prompt ->
-                listOf(
-                    ContextComposer.item(
-                        id = "long-term-summary:${assistant.id}",
-                        layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
-                        contentKind = ContextContentKind.SUMMARY,
-                        source = "memory_listing",
-                        selectionReason = "auxiliary long-term summary",
-                        provenance = ContextProvenance("memory_store", assistant.memoryId),
-                        messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
-                    )
-                )
-            }.orEmpty(),
-        ).configured("memory_summary")
+        val overview = if (assistant.enableMemory && activeSlot("memory_summary") != null) {
+            buildLongTermMemorySummary(
+                turn.memories, assistant.id.toString(), turn.conversationId.toString(),
+                turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
+            )
+        } else null
+        val longTermSummary = memoryOverviewLayer(overview, assistant.id.toString(), assistant.memoryId)
+            .configured("memory_summary")
 
         val retrievedItems = buildList {
             addAll(turn.archiveRecall)
@@ -1176,7 +1142,8 @@ class ChatRequestFactory(
             kind = ContextLayerKind.RUNTIME_STATE,
             source = "request_runtime",
             selectionReason = "ephemeral request state; excluded from durable memory",
-            items = listOf(
+            items = listOfNotNull(
+                liveSharedStateItem(coreBondSlot, turn.liveSharedState, turn.contextSegmentId),
                 ContextComposer.item(
                     id = "runtime:${turn.contextSegmentId}:${turn.model.id}",
                     layer = ContextLayerKind.RUNTIME_STATE,
@@ -1193,24 +1160,28 @@ class ChatRequestFactory(
         val recentRaw = history.recentRaw.configured("recent_raw")
         val currentUserMessage = history.currentUserMessage.configured("current_user_message")
 
-        val compiled = ContextComposer.compile(
-            layers = listOf(
-                coreIdentity,
-                coreBond,
-                userProfile,
-                styleProfile,
-                customPrompts,
-                projectContext,
-                longTermSummary,
-                retrievedEvidence,
-                checkpoint,
-                recentRaw,
-                toolContract,
-                runtimeState,
-                currentUserMessage,
-            ),
-            totalTokenBudget = totalBudget,
-        )
+        val compiled = timedToolStage(ToolTiming.Stage.COMPILE) {
+            ContextComposer.compile(
+                layers = listOf(
+                    coreIdentity,
+                    coreBond,
+                    userProfile,
+                    styleProfile,
+                    permissionLayer(me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
+                        activeProjectContext, activeAdultMode, activeSlot(PERMISSION_SLOT), activeSlot("project_context") != null),
+                    customPrompts,
+                    projectContext,
+                    longTermSummary,
+                    retrievedEvidence,
+                    checkpoint,
+                    recentRaw,
+                    toolContract,
+                    runtimeState,
+                    currentUserMessage,
+                ),
+                totalTokenBudget = totalBudget,
+            )
+        }
         val selectedToolNames = compiled.selectedItems
             .filter { it.layer == ContextLayerKind.TOOL_CONTRACT }
             .mapTo(linkedSetOf()) { it.provenance.sourceId }
@@ -1339,11 +1310,39 @@ class ChatRequestFactory(
     }
 }
 
+/** Mood and activity are observations, never part of the stable developer prefix.
+ * Respect the original bond switch, explicit override and the runtime layer's own budget. */
+internal fun liveSharedStateItem(slot: ContextSlot?, state: String, segment: String): ContextItem? {
+    if (slot == null || !slot.enabled || slot.content.isNotBlank()) return null
+    val live = state.limitContextSlot(slot.contentLimitTokens()).takeIf(String::isNotBlank) ?: return null
+    return ContextComposer.item(
+        id = "shared-state:$segment",
+        layer = ContextLayerKind.RUNTIME_STATE,
+        contentKind = ContextContentKind.RAW,
+        source = "live_shared_state",
+        selectionReason = "current visible mood and activity",
+        provenance = ContextProvenance("live_shared_state", segment),
+        slotId = "runtime_state",
+        mappedRole = ContextSlotRole.USER,
+        cachePolicy = ContextCachePolicy.NO_CACHE,
+        messages = listOf(UIMessage.user(live).copy(isSynthetic = true)),
+    )
+}
+
 private fun String.limitContextSlot(maxTokens: Int?): String {
     val limit = maxTokens?.coerceAtLeast(0) ?: return this
     if (limit == 0) return ""
-    val maxChars = limit * 4
-    return if (length <= maxChars) this else take(maxChars).trimEnd() + "\n[slot truncated by token limit]"
+    if (ContextComposer.estimateTextTokens(this) <= limit) return this
+    // Match the compiler's mixed-language estimate and never split a surrogate pair.
+    val suffix = "…"
+    var low = 0
+    var high = length
+    while (low < high) {
+        val mid = (low + high + 1) / 2
+        if (ContextComposer.estimateTextTokens(take(mid) + suffix) <= limit) low = mid else high = mid - 1
+    }
+    if (low > 0 && this[low - 1].isHighSurrogate()) low--
+    return take(low).trimEnd().takeIf { it.isNotEmpty() }?.plus(suffix).orEmpty()
 }
 
 private fun ContextSlot.contentLimitTokens(): Int? = listOfNotNull(maxTokens, tokenBudget).minOrNull()
@@ -1377,6 +1376,7 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     archiveRecall = archiveRecall,
     toolRegistry = if (ModelAbility.TOOL in model.abilities) toolRegistry else ChatToolRegistry(),
     currentSharedState = currentSharedState,
+    liveSharedState = liveSharedState,
     projectContext = projectContext,
     resolvedStyleProfile = if (projectContext == this.projectContext) resolvedStyleProfile else {
         StyleProfileResolver.resolve(
@@ -1391,6 +1391,113 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     contextMode = contextMode,
     windowTokenBudget = windowTokenBudget,
 )
+
+/** Both the workbench and request assembly use the same project body and authorities. */
+internal fun ProjectContext.projectItems(conversationId: String, offset: Int = 0): List<ContextItem> = buildList {
+    this@projectItems.copy(
+        instructions = ""
+    ).asContextText().takeIf(String::isNotBlank)?.let { projectPrompt ->
+        add(
+            ContextComposer.item(
+                id = "project:${this@projectItems.projectId}",
+                layer = ContextLayerKind.PROJECT_CONTEXT,
+                contentKind = ContextContentKind.RAW,
+                source = "conversation.projectContext",
+                selectionReason = "active conversation project scope",
+                provenance = ContextProvenance(
+                    sourceType = "project",
+                    sourceId = this@projectItems.projectId,
+                    conversationId = conversationId,
+                ),
+                messages = listOf(UIMessage.system(projectPrompt).copy(isSynthetic = true)),
+                insertionOrder = offset + size,
+            )
+        )
+    }
+    this@projectItems.instructions.takeIf(String::isNotBlank)?.let { instructions ->
+        add(
+            ContextComposer.item(
+                id = "project-instructions:${this@projectItems.projectId}",
+                layer = ContextLayerKind.PROJECT_CONTEXT,
+                contentKind = ContextContentKind.RULE,
+                source = "conversation.projectContext.instructions",
+                scope = "project:" + this@projectItems.projectId,
+                mappedRole = ContextSlotRole.DEVELOPER,
+                selectionReason = "active project instructions",
+                provenance = ContextProvenance(
+                    "project_instructions",
+                    this@projectItems.projectId,
+                    conversationId = conversationId
+                ),
+                content = instructions,
+                messages = listOf(
+                    UIMessage.system(
+                        "<project_instructions>\n$instructions\n</project_instructions>"
+                    ).copy(isSynthetic = true)
+                ),
+                insertionOrder = offset + size,
+            )
+        )
+    }
+}
+
+/** Let a short continuity summary survive even when the full directory does not fit. */
+internal fun memoryOverviewLayer(overview: MemoryOverview?, assistantId: String, memoryId: String): ContextLayer {
+    val memoryItems = buildList<ContextItem> {
+        fun addSummary(id: String, source: String, prompt: String, primary: Boolean) {
+            if (prompt.isBlank()) return
+            add(ContextComposer.item(
+                id = "$id:$assistantId",
+                layer = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+                contentKind = ContextContentKind.SUMMARY,
+                source = source,
+                selectionReason = if (primary) "durable relationship and project descriptions" else "file discovery",
+                provenance = ContextProvenance("memory_store", memoryId),
+                messages = listOf(UIMessage.system(prompt).copy(isSynthetic = true)),
+                insertionOrder = size,
+                relevance = if (primary) 1f else 0f,
+            ))
+        }
+        if (overview != null) {
+            addSummary("long-term-summary", "memory_continuity", overview.continuity, true)
+            addSummary("memory-index", "memory_listing", overview.index, false)
+        }
+    }
+    return ContextLayer(
+        kind = ContextLayerKind.LONG_TERM_MEMORY_SUMMARY,
+        source = "memory_listing",
+        selectionReason = "bounded continuity and file index; prefer original evidence",
+        enabled = memoryItems.isNotEmpty(),
+        items = memoryItems,
+    )
+}
+
+internal fun ContextLayer.withSlot(slot: ContextSlot?): ContextLayer {
+    if (slot == null) return copy(enabled = false)
+    val fixedOrder = kind in setOf(ContextLayerKind.CHECKPOINT, ContextLayerKind.RECENT_RAW,
+        ContextLayerKind.CURRENT_USER_MESSAGE)
+    return copy(
+        priority = slot.priority,
+        insertionOrder = slot.order,
+        tokenBudget = listOfNotNull(slot.maxTokens, slot.tokenBudget, tokenBudget).minOrNull(),
+        enabled = enabled && slot.enabled,
+        items = items.map { item ->
+            // Child mode/lore slots own their placement. SYSTEM_END is also the historical
+            // default of built-in slots, whose transport anchors must remain intact.
+            if (item.slotId != null && item.slotId != slot.id) item else item.copy(
+                priority = slot.dropPriority,
+                slotId = slot.id,
+                mappedRole = item.mappedRole ?: slot.role,
+                insertionPoint = item.insertionPoint ?: slot.insertionPoint.takeUnless {
+                    fixedOrder || it == ContextInsertionPoint.SYSTEM_END
+                },
+                depth = if (fixedOrder) item.depth else slot.depth,
+                cachePolicy = if (item.cachePolicy == ContextCachePolicy.NO_CACHE) item.cachePolicy else slot.cachePolicy,
+                scope = item.scope ?: slot.scope.toString(),
+            )
+        },
+    )
+}
 
 private fun ProjectContext.asContextText(): String = buildString {
     val hasContext = listOf(
@@ -1663,3 +1770,67 @@ internal fun backgroundTextGenerationParams(
 
 internal fun Settings.retryPolicy() =
     if (networkSetting.enableAutoRetry) RetryPolicy.NETWORK else RetryPolicy.NONE
+
+internal fun summaryRequest(messages: List<UIMessage>, instructions: String): List<UIMessage> {
+    // Only the summary transcript shares references across turns. Never reuse a result
+    // outside this request, across tools, or after a change in arguments or output.
+    val firstResults = hashMapOf<Triple<String, String, String>, Int>()
+    var toolNumber = 0
+    val transcript = buildString {
+        for (source in messages) {
+            if (source.developerInstruction || (!source.isContextCheckpoint &&
+                    (source.isSynthetic || source.role == MessageRole.SYSTEM))) continue
+            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope()
+            val label = if (message.isContextCheckpoint) "previous summary" else message.role.name.lowercase()
+            appendLine("[$label]")
+            for (part in message.parts) when (part) {
+                is UIMessagePart.Text -> appendLine(part.text)
+                is UIMessagePart.Tool -> {
+                    if (part.isProtectedVaultInvocation()) {
+                        appendLine("[private operation omitted]")
+                    } else {
+                        val number = ++toolNumber
+                        appendLine("[tool ${part.toolName} #$number]")
+                        val only = part.output.singleOrNull() as? UIMessagePart.Text
+                        val first = if (only != null && only.metadata == null && only.text.length >= 384) {
+                            firstResults.getOrPut(Triple(part.toolName, part.input, only.text)) { number }
+                        } else number
+                        if (first != number) {
+                            appendLine("[identical result to tool #$first]")
+                        } else {
+                            for (output in part.output) if (output is UIMessagePart.Text) appendLine(output.text)
+                        }
+                    }
+                }
+                is UIMessagePart.Reasoning -> Unit
+                else -> appendLine("[non-text part]")
+            }
+        }
+    }
+    return listOf(
+        UIMessage.system(instructions).copy(isSynthetic = true),
+        UIMessage.user(transcript).copy(isSynthetic = true),
+    )
+}
+
+internal fun isStructuredSummary(value: String): Boolean {
+    val headings = listOf("User Goals", "Key Context", "Decisions and Conclusions", "Tool Results and Artifacts",
+        "Errors and Resolutions", "Open Items", "Current State")
+    val lines = value.trim().lines()
+    if (lines.firstOrNull()?.trim() != "[Summary of previous conversation]") return false
+    var heading = 0
+    var body = false
+    for (line in lines.drop(1)) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+        if (trimmed.startsWith("## ") && trimmed.removePrefix("## ") in headings) {
+            if (heading >= headings.size || trimmed != "## " + headings[heading] || (heading > 0 && !body)) return false
+            heading++
+            body = false
+        } else {
+            if (heading == 0) return false
+            body = true
+        }
+    }
+    return heading == headings.size && body
+}

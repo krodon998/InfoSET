@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
+import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import java.io.File
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -267,15 +269,17 @@ fun buildNowTools(
     ),
     Tool(
         name = "infoset_now_manage",
-        description = "Read, search and batch-maintain your own InfoSET Now posts. read returns one owned post; list filters by status/query. bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids, save an encrypted before/after receipt, and rollback restores the entire post/object/comment state only when no later changes exist. bulk_delete is destructive and requires approval.",
+        description = "Read, search and batch-maintain your own InfoSET Now posts. read/list include discussion previews. thread returns comments and replies of one owned post. interactions pages across your posts or one post. Pass next_cursor unchanged as cursor, keeping kind and post_id fixed. Time is epoch milliseconds. Read actions do not mark as read. bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids, save an encrypted before/after receipt, and rollback restores the entire post/object/comment state only when no later changes exist. bulk_delete is destructive and requires approval.",
         needsApproval = {
             (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "bulk_delete"
         },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("read", "list", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
-                    put("post_id", stringSchema("One owned post id."))
+                    put("action", enumSchema("read", "list", "thread", "interactions", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
+                    put("post_id", stringSchema("Owned post id. Required by read and thread."))
+                    put("cursor", stringSchema("Opaque continuation for thread or interactions."))
+                    put("kind", enumSchema("all", "comments", "reactions"))
                     put("receipt", stringSchema("Rollback receipt from a bulk lifecycle mutation."))
                     put("post_ids", buildJsonObject {
                         put("type", "array")
@@ -298,7 +302,30 @@ fun buildNowTools(
                 "read" -> {
                     val post = requireNotNull(repository.getPost(obj.string("post_id"))) { "post not found" }
                     require(post.authorId == actorId) { "post belongs to another actor" }
-                    postDetails(post)
+                    val snapshot = repository.snapshotOwned(listOf(post.id), actorId).single()
+                    postDetails(snapshot, 20)
+                }
+                "thread", "interactions" -> {
+                    val postId = if (action == "thread") obj.string("post_id") else obj.optionalString("post_id")
+                    val kind = if (action == "thread") "comments" else obj.optionalString("kind") ?: "all"
+                    val limit = (obj["limit"]?.jsonPrimitive?.intOrNull ?: 50).also { require(it in 1..100) }
+                    val cursor = obj.optionalString("cursor")
+                    val stamp = cursor?.substringBefore(':')?.toLongOrNull()
+                    val after = cursor?.substringAfter(':', "").orEmpty()
+                    require(cursor == null || (stamp != null && after.isNotBlank())) { "Invalid cursor" }
+                    if (postId != null) {
+                        val post = repository.getPost(postId)
+                        require(post != null && post.authorId == actorId && post.deletedAt == null) { "Post unavailable" }
+                    }
+                    val rows = repository.ownedInteractionPage(actorId, postId, kind, stamp, after, limit + 1)
+                    val page = rows.take(limit)
+                    val threads = page.filter { it.parentInteractionId != null }.map { it.postId }.distinct()
+                        .associateWith { id -> repository.snapshotOwned(listOf(id), actorId).single().interactions.associateBy { it.id } }
+                    buildJsonObject {
+                        put("items", JsonArray(page.map { interactionDetails(it, actorId, threads[it.postId].orEmpty()) }))
+                        put("count", page.size)
+                        if (rows.size > limit) put("next_cursor", page.last().let { "${it.createdAt}:${it.id}" })
+                    }
                 }
                 "list" -> {
                     val limit = (obj["limit"] as? JsonPrimitive)?.intOrNull ?: 50
@@ -311,7 +338,9 @@ fun buildNowTools(
                     )
                     buildJsonObject {
                         put("count", rows.size)
-                        put("posts", JsonArray(rows.map(::postDetails)))
+                        put("posts", JsonArray(rows.map { row ->
+                            postDetails(repository.snapshotOwned(listOf(row.id), actorId).single(), 3)
+                        }))
                     }
                 }
                 "bulk_archive", "bulk_restore", "bulk_delete" -> {
@@ -385,7 +414,45 @@ fun buildNowTools(
 
 )
 
-private fun postDetails(post: me.rerere.rikkahub.data.db.entity.DynamicPostEntity) = buildJsonObject {
+internal fun interactionDetails(
+    row: DynamicPostInteractionEntity,
+    author: String,
+    index: Map<String, DynamicPostInteractionEntity>,
+) = buildJsonObject {
+    put("id", row.id)
+    put("post_id", row.postId)
+    put("type", row.type)
+    put("actor_id", row.actorId)
+    put("actor", row.actorLabel)
+    put("is_author", row.actorId == author)
+    put("created_at", row.createdAt)
+    put("deleted", row.deletedAt != null)
+    if (row.deletedAt == null) row.value?.let { put("value", it) }
+    row.parentInteractionId?.let { put("parent_id", it) }
+    var current = row
+    val visited = mutableSetOf(row.id)
+    while (true) {
+        val parent = index[current.parentInteractionId ?: break] ?: break
+        if (parent.postId != row.postId || !visited.add(parent.id)) break
+        current = parent
+    }
+    put("depth", visited.size - 1)
+    put("root_id", current.id)
+}
+
+private fun postDetails(snapshot: DynamicPostSnapshotState, preview: Int) = buildJsonObject {
+    val post = snapshot.post
+    val rows = snapshot.interactions.filter { it.type in setOf(
+        DynamicPostInteractionTypes.COMMENT, DynamicPostInteractionTypes.REPLY, DynamicPostInteractionTypes.REACTION,
+    ) }
+    val index = rows.associateBy { it.id }
+    val active = rows.filter { it.deletedAt == null }
+    put("comments", active.count { it.type == DynamicPostInteractionTypes.COMMENT })
+    put("replies", active.count { it.type == DynamicPostInteractionTypes.REPLY })
+    put("reactions", active.count { it.type == DynamicPostInteractionTypes.REACTION })
+    put("interactions", JsonArray(rows.takeLast(preview).map { interactionDetails(it, post.authorId, index) }))
+    put("has_more", rows.size > preview)
+    put("is_author", true)
     put("post_id", post.id)
     put("author_id", post.authorId)
     put("author", post.authorLabel)

@@ -99,6 +99,9 @@ internal fun setAxisMotion(from: SetAxis, to: SetAxis, reducedMotion: Boolean): 
     else -> SetAxisMotion.SWITCH
 }
 
+internal fun setAxisTravelBack(from: SetAxis, to: SetAxis): Boolean =
+    to.ordinal < from.ordinal
+
 @Composable
 internal fun SetAxisFrame(
     selected: SetAxis,
@@ -187,7 +190,7 @@ internal fun SetDirectoryPage(tab: SetAxis, open: (Screen) -> Unit, switch: (Set
         ).union(WindowInsets.ime)
         var shakeOpen by remember(tab) { mutableStateOf(false) }
         if (shakeOpen) {
-            Box(Modifier.fillMaxSize().background(observatoryPaper).windowInsetsPadding(clearance)) {
+            Box(Modifier.fillMaxSize().background(if (palette.night) palette.base else observatoryPaper).windowInsetsPadding(clearance)) {
                 ShakeLifeSurface(
                     onDismiss = { shakeOpen = false },
                     onImport = {
@@ -443,7 +446,7 @@ private fun armillaryDestinations(
     ArmillaryDestination("moment", "此刻", listOf("动态", "moment", "now")) { open(Screen.SetMoments) },
     ArmillaryDestination("mailbox", "信箱", listOf("未来信", "mailbox")) { open(Screen.Mailbox) },
     ArmillaryDestination("reading", "书架", listOf("共读", "阅读", "作品", "reading")) { open(Screen.Reading) },
-    ArmillaryDestination("shake", "摇一摇", listOf("纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
+    ArmillaryDestination("shake", "天象台", listOf("摇一摇", "纸条", "随机池", "小奖励", "抽奖", "shake"), shake),
     ArmillaryDestination("nudge", "自主活动 / 街机", listOf("后台", "唤醒", "nudge")) { open(Screen.AutonomousActivity) },
     ArmillaryDestination("habitat", "栖所", listOf("房间", "收藏室", "栖所收藏", "activity", "habitat")) { switch(SetAxis.CORE) },
     ArmillaryDestination("core", "星核 / Daddy Home", listOf("星核", "daddy", "core")) { open(Screen.DaddyHome) },
@@ -543,7 +546,7 @@ private fun ArmillaryInstrument(
             OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
             OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
             OrbitNode("书架", 3, -48) { open(Screen.Reading) },
-            OrbitNode("摇一摇", 3, 40) { shake() },
+            OrbitNode("天象台", 3, 40) { shake() },
             OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
         )
         val groups = nodes.groupBy { it.ring }
@@ -814,7 +817,7 @@ private fun ArmillaryInstrument(
                         )
                     }.size(40.dp).then(when (node.name) {
                         "书架" -> Modifier.testTag("software.armillary.reading")
-                        "摇一摇" -> Modifier.testTag("software.armillary.shake")
+                        "天象台" -> Modifier.testTag("software.armillary.shake")
                         else -> Modifier
                     }).clickable(role = Role.Button, onClick = node.activate)
                         .semantics { contentDescription = node.name + "节点" }

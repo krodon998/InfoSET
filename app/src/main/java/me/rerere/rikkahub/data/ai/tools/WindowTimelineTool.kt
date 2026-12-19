@@ -8,6 +8,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.*
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.model.narrationWindow
 
 internal fun windowTimelineTool(owner: Uuid, store: SettingsStore, repo: ConversationRepository, home: DaddyHomeRepository) = Tool(
     name = "window_timeline_visibility",
@@ -44,9 +45,9 @@ internal fun windowTimelineTool(owner: Uuid, store: SettingsStore, repo: Convers
                     val hidden = settings.timelineHiddenWindows[owner.toString()].orEmpty()
                     val hits = if (query.isEmpty()) emptySet() else repo.matchingTimelineWindows(query, owner)
                     val windows = repo.getConversationsOfAssistant(owner).first()
-                    val primary = me.rerere.rikkahub.data.model.softwarePrimaryConversationId(owner)
+                    val primary = windows.narrationWindow(owner)
                     val ranks = orderedWindows(
-                        windows.filterNot { it.id == primary },
+                        windows.filterNot { it.id == primary || it.config?.branchJoin != null },
                         settings.windowOrder[owner.toString()].orEmpty()
                     )
                         .groupBy { it.isPinned }.values.flatMap { group ->
@@ -67,6 +68,7 @@ internal fun windowTimelineTool(owner: Uuid, store: SettingsStore, repo: Convers
                                 put("id", id)
                                 put("title", window.title)
                                 put("timelineHidden", id in hidden)
+                                put("primary", window.id == primary)
                                 put("pinned", window.isPinned)
                                 ranks[window.id]?.let { put("position", it) }
                                 put("titleMatch", query.isNotEmpty() && window.title.contains(query, ignoreCase = true))

@@ -111,6 +111,7 @@ internal fun projectContextTool(
             fun field(key: String, fallback: String) = obj[key]?.jsonPrimitive?.content ?: fallback
             return base.copy(
                 projectId = field("projectId", base.projectId),
+                adultFiction = base.adultFiction && field("projectId", base.projectId) == base.projectId,
                 instructions = field("instructions", base.instructions),
                 activeDocumentRefs = obj["activeDocumentRefs"]?.jsonArray
                     ?.map { it.jsonPrimitive.content }?.distinct() ?: base.activeDocumentRefs,

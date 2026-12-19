@@ -12,6 +12,10 @@ import me.rerere.rikkahub.data.db.entity.LifeRandomPoolMemberEntity
 
 @Dao
 interface LifeRandomDAO {
+    @Query("""DELETE FROM life_random_pool_member WHERE pool_id = :pool AND source_object_id = :id
+        AND NOT EXISTS (SELECT 1 FROM life_random_draw WHERE source_object_id = :id)""")
+    suspend fun removeUndrawnImport(pool: String, id: String): Int
+
     @Query("SELECT * FROM life_random_pool ORDER BY adult_only, created_at, pool_id")
     fun observePools(): Flow<List<LifeRandomPoolEntity>>
 

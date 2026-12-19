@@ -144,10 +144,11 @@ private class GlassPressNode(
         val room = if (row) minOf(size.minDimension * .10f, 2.dp.toPx()) else 0f
         val pressX = (light.x / size.width - .5f) * 2f
         val pressY = (light.y / size.height - .5f) * 2f
-        val shiftX = if (row) dx * .22f else dx + pressX * 1.8.dp.toPx() * lift
-        val shiftY = if (row) dy * .19f else dy + pressY * 1.4.dp.toPx() * lift
-        val insetX = room + if (row) abs(shiftX) else 0f
-        val insetY = room + if (row) abs(shiftY) else 0f
+        val shiftX = if (row) (dx * .22f).coerceIn(-room * .35f, room * .35f) else dx + pressX * 1.8.dp.toPx() * lift
+        val shiftY = if (row) (dy * .19f).coerceIn(-room * .35f, room * .35f) else dy + pressY * 1.4.dp.toPx() * lift
+        // Translate the rim with the content. A second inset by the drag distance cuts into the labels.
+        val insetX = room
+        val insetY = room
         val face = Size(size.width - 2f * insetX, size.height - 2f * insetY)
         withTransform({
             translate(shiftX, shiftY)
@@ -162,7 +163,7 @@ private class GlassPressNode(
                     pivot,
                 )
             } else {
-                scale(1f - .009f * lift, 1f - .035f * lift, light)
+                scale(1f - .006f * lift, 1f - .012f * lift, center)
             }
         }) {
             this@draw.drawContent()

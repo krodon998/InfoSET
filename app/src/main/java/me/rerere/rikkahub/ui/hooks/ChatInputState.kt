@@ -6,11 +6,49 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
 import kotlin.uuid.Uuid
 
+/**
+ * Owned by one input, on the main thread. A double tap shares the in-flight save. A different
+ * message can be handed to the journal immediately, even while Android is still saving the first.
+ */
+internal class InputReceipts<T> {
+    private val pending = mutableListOf<T>()
+
+    fun submit(scope: CoroutineScope, draft: T, send: () -> Deferred<Boolean>, saved: () -> Unit) {
+        if (draft in pending) return
+        val receipt = send()
+        pending.add(draft)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (receipt.await()) saved()
+            } finally {
+                pending.remove(draft)
+            }
+        }
+    }
+}
+
 class ChatInputState {
+    private data class Draft(val parts: List<UIMessagePart>, val references: List<UIMessageAnnotation>)
+    private val receipts = InputReceipts<Draft>()
+
+    internal fun submitInput(scope: CoroutineScope, send: () -> Deferred<Boolean>) {
+        if (isEditing() || isEmpty()) return
+        val draft = Draft(getContents(), outgoingAnnotations())
+        receipts.submit(scope, draft, send) {
+            if (!isEditing() && draft.parts == getContents() && draft.references == outgoingAnnotations()) {
+                clearInput()
+            }
+        }
+    }
+
     val textContent = TextFieldState()
     internal var composerFocused = false
     internal var resumeTypingOnAttach = false

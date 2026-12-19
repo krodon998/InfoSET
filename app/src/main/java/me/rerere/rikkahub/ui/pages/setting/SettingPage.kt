@@ -322,14 +322,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             }
 
             if (!searchActive) {
-                if (settings.isNotConfigured()) {
-                    item {
-                        ProviderConfigWarningCard(
-                            onClick = { navController.navigate(Screen.QuickStart) }
-                        )
-                    }
-                }
-
                 if (localNetworkPermission?.allRequiredPermissionsGranted == false) {
                     item("localNetworkPermission") {
                         LocalNetworkPermissionCard(permissionState = localNetworkPermission)
@@ -607,9 +599,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                     }
 
                     item("aboutSettings") {
-                        val shareText = stringResource(R.string.setting_page_share_text)
-                        val share = stringResource(R.string.setting_page_share)
-                        val noShareApp = stringResource(R.string.setting_page_no_share_app)
                         val containerColor = MaterialTheme.colorScheme.primaryContainer
                         val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                         CardGroup(
@@ -628,18 +617,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                             )
                             item(
-                                onClick = { navController.navigate(Screen.QuickStart) },
-                                leadingContent = {
-                                    CardGroupIcon(
-                                        HugeIcons.Rocket01,
-                                        containerColor = containerColor,
-                                        contentColor = contentColor
-                                    )
-                                },
-                                supportingContent = { Text(stringResource(R.string.setting_page_quick_start_desc)) },
-                                headlineContent = { Text(stringResource(R.string.setting_page_quick_start)) },
-                            )
-                            item(
                                 onClick = { navController.navigate(Screen.Log) },
                                 leadingContent = {
                                     CardGroupIcon(
@@ -650,27 +627,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 },
                                 supportingContent = { Text(stringResource(R.string.setting_page_request_logs_desc)) },
                                 headlineContent = { Text(stringResource(R.string.setting_page_request_logs)) },
-                            )
-                            item(
-                                onClick = {
-                                    val intent = Intent(Intent.ACTION_SEND)
-                                    intent.type = "text/plain"
-                                    intent.putExtra(Intent.EXTRA_TEXT, shareText)
-                                    try {
-                                        context.startActivity(Intent.createChooser(intent, share))
-                                    } catch (e: ActivityNotFoundException) {
-                                        Toast.makeText(context, noShareApp, Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                leadingContent = {
-                                    CardGroupIcon(
-                                        HugeIcons.Share04,
-                                        containerColor = containerColor,
-                                        contentColor = contentColor
-                                    )
-                                },
-                                supportingContent = { Text(stringResource(R.string.setting_page_share_desc)) },
-                                headlineContent = { Text(stringResource(R.string.setting_page_share)) },
                             )
                         }
                     }
@@ -759,7 +715,9 @@ private fun SettingDestination.screen(owner: String): Screen = when (this) {
     SettingDestination.BACKUP -> Screen.Backup
     SettingDestination.STORAGE -> Screen.SettingFiles
     SettingDestination.ABOUT -> Screen.SettingAbout
-    SettingDestination.QUICK_START -> Screen.QuickStart
+    SettingDestination.DATA_MANAGEMENT -> Screen.InfoOsSetting(InfoOsSettingSection.DATA_MANAGEMENT.name)
+    SettingDestination.REFERENCES -> Screen.ObjectReferences()
+    SettingDestination.MOVE_CENTER -> Screen.SourceMigration
     SettingDestination.REQUEST_LOGS -> Screen.Log
 }
 

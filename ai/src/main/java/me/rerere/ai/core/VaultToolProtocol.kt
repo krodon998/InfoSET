@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.ui.argumentsComplete
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
@@ -23,6 +24,7 @@ private val successStatuses = mapOf(
 private const val VAULT_SOURCES = "infoset_vault_sources"
 private const val VAULT_SEARCH = "infoset_vault_search"
 private const val TOOL_DIRECTORY = "infoset_tool_directory"
+private val directoryVersion = Regex("[0-9a-f]{32}")
 private val sourceActions = setOf("match", "sources", "check", "link", "unlink")
 private val safeSourceStatuses = setOf("已匹配获准的记录", "获准的记录未匹配", "已关联来源", "未关联来源", "已解除关联", "私密操作暂不可用")
 private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -164,13 +166,17 @@ private fun UIMessagePart.Tool.validControlInput(): JsonObject? {
     val obj = runCatching { Json.parseToJsonElement(input.ifBlank { "{}" }) }.getOrNull() as? JsonObject ?: return null
     if (toolName != TOOL_DIRECTORY) return validVaultControlInput(toolName, obj)
     val target = directoryPrivateTarget() ?: return null
-    if (obj.keys.any { it !in setOf("action", "tool_name", "arguments") }) return null
+    if (obj.keys.any { it !in setOf("action", "tool_name", "arguments", "schema_version") }) return null
+    val version = obj["schema_version"]?.let {
+        (it as? JsonPrimitive)?.takeIf { v -> v.isString && directoryVersion.matches(v.content) } ?: return null
+    }
     val arguments = if ("arguments" in obj) obj["arguments"] as? JsonObject ?: return null else JsonObject(emptyMap())
     val safeArguments = validVaultControlInput(target, arguments) ?: return null
     return buildJsonObject {
         put("action", "execute")
         put("tool_name", target)
         put("arguments", safeArguments)
+        if (version != null) put("schema_version", version)
     }
 }
 
@@ -244,19 +250,8 @@ fun UIMessage.discardUnfinishedTools(
         if (index >= streamingFrom) return@filterIndexed false
         // Preserve existing local receipts, but never send malformed arguments back
         // over the wire just because a provider already attached an output.
-        if (part.isExecuted) return@filterIndexed !checkReceipts || part.directoryInput() != null
-        if (counts[part.toolCallId] != 1) return@filterIndexed false
-        val obj = part.directoryInput()
-        when {
-            part.toolCallId.isBlank() || part.toolName.isBlank() || obj == null -> false
-            part.toolName != TOOL_DIRECTORY -> true
-            else -> when ((obj["action"] as? JsonPrimitive)?.content) {
-                "execute" -> (obj["tool_name"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() } == true &&
-                    ("arguments" !in obj || obj["arguments"] is JsonObject)
-                "catalog", "search", "describe" -> true
-                else -> false
-            }
-        }
+        if (part.isExecuted) return@filterIndexed !checkReceipts || part.argumentsComplete()
+        counts[part.toolCallId] == 1 && part.argumentsComplete()
     }
     return if (safe.size == parts.size) this else copy(
         parts = safe,

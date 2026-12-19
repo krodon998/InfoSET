@@ -64,6 +64,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
@@ -84,6 +85,195 @@ class ChatTimelineJourneyTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(25_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun scrubDraftWithGlassAndVisitArchive() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("风把海面吹成了细碎的星光。")))
+        val capture = InstrumentationRegistry.getArguments().getString("captureSoftwareHome") == "true"
+        withPrimaryChat(chat) {
+            val draft = "InfoSET 软件 74 · 把今晚的星光留在这里"
+            val input = hasTestTag("chat_input")
+            awaitNode(input)
+            val editor = compose.onNode(input, useUnmergedTree = true)
+            editor.performTouchInput { click() }
+            editor.performTextReplacement(draft)
+            compose.waitForIdle()
+            val track = compose.onNode(hasTestTag("chat.cursor.track"), useUnmergedTree = true)
+            val lens = hasTestTag("chat.cursor.lens")
+            fun frame(name: String) {
+                if (capture) captureJourneyWindow("software74-$name.png")
+            }
+            frame("1-editor")
+            track.performTouchInput {
+                down(Offset(center.x * .46f, center.y))
+                moveTo(Offset(center.x * .81f, center.y), 90)
+            }
+            try {
+                compose.waitUntil(5_000) {
+                    compose.onAllNodes(lens, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+                }
+                compose.onNode(lens, useUnmergedTree = true).assertIsDisplayed()
+                frame("2-lens")
+                val first = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+                for (step in 1..10) {
+                    track.performTouchInput { moveTo(Offset(center.x * (.81f + step * .05f), center.y), 30) }
+                    if (capture) SystemClock.sleep(55)
+                }
+                compose.waitForIdle()
+                val second = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+                assertTrue(first.collapsed && second.collapsed && first.start < second.start)
+                frame("3-caret")
+            } finally {
+                track.performTouchInput { up() }
+            }
+            compose.waitForIdle()
+            compose.onNode(lens, useUnmergedTree = true).assertDoesNotExist()
+            assertEquals(draft, editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            editor.performTextReplacement("")
+            fun visit(matcher: SemanticsMatcher) {
+                awaitNode(matcher)
+                compose.onNode(matcher).performClick()
+                if (capture) SystemClock.sleep(530)
+            }
+            visit(hasContentDescription("聊天设置"))
+            visit(hasText("窗口与档案"))
+            awaitNode(hasText("档案馆"))
+            frame("4-windows")
+            visit(hasText("档案馆"))
+            for (label in listOf("已归档窗口", "已归档分支", "已隐藏消息", "合流记录")) {
+                awaitNode(hasText(label))
+                compose.onNode(hasText(label)).assertIsDisplayed()
+            }
+            frame("5-archive")
+        }
+    }
+
+    @Test
+    fun projectSurvivesProcessRestart() {
+        val phase = InstrumentationRegistry.getArguments().getString("deliveryPhase")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("test-project-restart", android.content.Context.MODE_PRIVATE)
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val project = me.rerere.rikkahub.data.model.ProjectContext(
+                projectId = "fixture", instructions = "saved after restart", adultFiction = true,
+            )
+            if (phase == "write") {
+                val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+                    .updateCurrentMessages(listOf(UIMessage.assistant("重启测试")))
+                repo.insertConversation(chat)
+                service.replaceProjectContext(chat.id, owner, null, project)
+                check(prefs.edit().putString("id", chat.id.toString()).commit())
+            } else if (phase == "read") {
+                val id = Uuid.parse(requireNotNull(prefs.getString("id", null)))
+                try {
+                    assertEquals(project, repo.projectContext(id, owner))
+                    assertEquals(project, repo.getConversationById(id)?.config?.projectContext)
+                } finally {
+                    service.deleteConversation(id)
+                    prefs.edit().clear().commit()
+                }
+            }
+            Unit
+        }
+    }
+
+    @Test
+    fun savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt() {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+                .updateCurrentMessages(listOf(UIMessage.assistant("项目回读")))
+            repo.insertConversation(chat)
+            try {
+                val first = me.rerere.rikkahub.data.model.ProjectContext("fixture", "first", listOf("doc"))
+                service.replaceProjectContext(chat.id, owner, null, first)
+                val draft = first.copy(instructions = "updated")
+                assertEquals(first, repo.projectContext(chat.id, owner))
+                service.replaceProjectContext(chat.id, owner, first, draft)
+                assertEquals(draft, repo.getConversationById(chat.id)?.config?.projectContext)
+                assertTrue(runCatching { service.replaceProjectContext(chat.id, owner, first, null) }.isFailure)
+                assertEquals(draft, repo.projectContext(chat.id, owner))
+                assertEquals(null, repo.projectContext(chat.id, Uuid.random()))
+            } finally {
+                service.deleteConversation(chat.id)
+            }
+        }
+    }
+
+    @Test
+    fun archivedPrimaryRestartsOnWritableMain() {
+        val koin = GlobalContext.get()
+        val owner = runBlocking { koin.get<SettingsStore>().awaitLoaded() }.assistantId
+        val main = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages(listOf(UIMessage.assistant("主线恢复测试")))
+        val archivedId = Uuid.random()
+        val archived = Conversation.ofId(archivedId, assistantId = owner)
+            .copy(config = ConversationConfig(branchJoin = me.rerere.rikkahub.data.model.BranchJoin(
+                main.id, archivedId, null, "user:self", 1L, "fixture"
+            )))
+            .updateCurrentMessages(listOf(UIMessage.assistant("已归档的测试窗口")))
+        runBlocking { koin.get<ConversationRepository>().insertConversation(main) }
+        try {
+            withPrimaryChat(archived) {
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val field = hasTestTag("chat_input")
+                awaitNode(field)
+                compose.onNode(hasText("已归档 · 查看主线")).assertDoesNotExist()
+                assertEquals(main.id.toString(), context.readStringPreference("infoset.primaryConversationIdV2.$owner"))
+                val editor = compose.onNode(field, useUnmergedTree = true)
+                editor.performTextReplacement("可编辑")
+                compose.waitForIdle()
+                assertEquals("可编辑", editor.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                editor.performTextReplacement("")
+            }
+        } finally {
+            runBlocking { koin.get<ChatService>().deleteConversation(main.id) }
+        }
+    }
+
+    @Test
+    fun removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce() {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val main = Conversation.ofId(Uuid.random(), assistantId = owner)
+                .updateCurrentMessages(listOf(UIMessage.assistant("主线保留")))
+            val id = Uuid.random()
+            val join = me.rerere.rikkahub.data.model.BranchJoin(
+                main.id, id, null, "user:self", 1L, "fixture", label = "合流测试"
+            )
+            val side = Conversation.ofId(id, assistantId = owner)
+                .copy(config = ConversationConfig(branchJoin = join))
+                .updateCurrentMessages(listOf(UIMessage.assistant("旁支恢复")))
+            val batch = java.util.UUID.randomUUID()
+            repo.insertConversation(main)
+            try {
+                repo.insertConversation(side)
+                assertEquals(1, service.deleteSelectedWindows(owner, listOf(id), batch, "ARCHIVE_UI"))
+                assertEquals(null, repo.getConversationById(id))
+                assertTrue(repo.getConversationById(main.id) != null)
+                assertTrue(repo.archivedRemovals(owner).first().any { it.detail == batch.toString() })
+                assertEquals(1, service.restoreSelectedWindows(owner, batch))
+                assertEquals(join, repo.getConversationById(id)?.config?.branchJoin)
+                assertTrue(repo.archivedRemovals(owner).first().none { it.detail == batch.toString() })
+                assertEquals(0, service.restoreSelectedWindows(owner, batch))
+            } finally {
+                service.deleteConversation(id)
+                service.deleteConversation(main.id)
+            }
+        }
     }
 
     @Test
@@ -545,7 +735,7 @@ class ChatTimelineJourneyTest {
         }
         fun openWindows() {
             click(settingsButton)
-            click(hasText("所有窗口"))
+            click(hasText("窗口与档案"))
         }
         fun closeWindowsToChat() {
             click(back)
@@ -559,6 +749,9 @@ class ChatTimelineJourneyTest {
                         assistants = it.assistants + assistant,
                         assistantId = assistant.id,
                         chatModelId = model.model.id,
+                        // This loopback provider models exactly one CHAT turn, including approval resumption.
+                        enableAutoTitle = false,
+                        enableSuggestion = false,
                         providers = listOf(model.provider)
                     ).withOrderedPool(
                         me.rerere.rikkahub.data.datastore.ModelOperation.CHAT,
@@ -582,6 +775,8 @@ class ChatTimelineJourneyTest {
             withPrimaryChat(primary) {
                 val input = hasTestTag("chat_input")
                 awaitNode(input)
+                val chatService = koin.get<ChatService>()
+                val live = chatService.getConversationFlow(primary.id)
                 compose.onNode(input).performTextInput(model.prompt)
                 compose.onNode(hasTestTag("chat_send_button")).performTouchInput { click() }
                 val timelineTag = hasTestTag("chat.timeline")
@@ -596,19 +791,73 @@ class ChatTimelineJourneyTest {
                     }
                     timeline.performScrollToKey(key)
                 }
-                fun finalReplyNode() = runBlocking { repository.getConversationById(primary.id) }
-                    ?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
+                // ARCHIVE_READ authorizes the capability. Reading a different window still
+                // requires a decision scoped to that particular conversation.
+                val expectedRead = buildJsonObject {
+                    put("action", "execute")
+                    put("tool_name", "conversation_read")
+                    put("arguments", buildJsonObject {
+                        put("conversation_id", extra.id.toString())
+                        put("offset", 0)
+                        put("limit", 20)
+                    })
+                }
+                fun matchesRead(chat: Conversation): Boolean {
+                    if (chat.id != primary.id || chat.assistantId != assistant.id) return false
+                    val call = chat.pendingToolCalls.singleOrNull() ?: return false
+                    return call.toolName == "infoset_tool_directory" &&
+                        call.toolCallId == "fixture-directory-11" && Json.parseToJsonElement(call.input) == expectedRead
+                }
                 compose.waitUntil(60_000) {
                     model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
-                    finalReplyNode() != null
+                    val chat = live.value
+                    check(chat.messageNodes.lastOrNull()?.currentMessage?.toText()?.trim() != model.finalText) {
+                        "跨窗口读取未经过审批"
+                    }
+                    chat.pendingToolCalls.isNotEmpty()
                 }
-                val finalReply = requireNotNull(finalReplyNode())
+                val pending = live.value
+                assertTrue("只允许读本次样本窗口的前 20 条", matchesRead(pending))
+                val replyId = pending.messageNodes.last().currentMessage.id
+                val readCall = pending.pendingToolCalls.single()
+                assertTrue(chatService.handleToolApproval(
+                    conversationId = primary.id,
+                    toolCallId = readCall.toolCallId,
+                    approved = true,
+                    expectedMessage = replyId,
+                    expectedRequest = ::matchesRead,
+                ))
+                // Wait on session updates. Do not decode the growing transcript from Room on every frame.
+                compose.waitUntil(60_000) {
+                    model.failure?.let { throw AssertionError("本地测试供应商失败", it) }
+                    val chat = live.value
+                    check(chat.pendingToolCalls.all { it.toolCallId == readCall.toolCallId }) {
+                        "窗口操作出现非预期审批"
+                    }
+                    chat.messageNodes.lastOrNull()?.currentMessage?.toText()?.trim() == model.finalText
+                }
+                val finalReply = runBlocking {
+                    kotlinx.coroutines.withTimeout(15_000) {
+                        chatService.getGenerationJobStateFlow(primary.id).first { it == null || it.isCompleted }
+                    }
+                    repository.getConversationById(primary.id)
+                }?.messageNodes?.lastOrNull { it.currentMessage.toText().trim() == model.finalText }
+                    ?: error("最终回复未写入原会话")
+                assertEquals(replyId, finalReply.currentMessage.id)
+                assertEquals(1, finalReply.currentMessage.getTools().count { it.toolCallId == readCall.toolCallId && it.isExecuted })
                 scrollWhenIndexed(finalReply.id)
                 val finalReplyFrame = hasTestTag("chat.node.${finalReply.id}")
                 awaitNode(finalReplyFrame)
                 compose.onNode(hasText(model.finalText) and hasAnyAncestor(finalReplyFrame)).assertIsDisplayed()
                 assertEquals(0, projectedWork())
                 openWindows()
+                click(hasText("档案馆"))
+                fun archiveAction(window: Conversation, label: String) =
+                    hasText(label) and hasAnyAncestor(hasTestTag("archive.window.${window.id}"))
+                click(archiveAction(extra, "恢复窗口"))
+                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasText("进行中"))
+                awaitNode(hasText(extra.title))
                 compose.onNode(hasText(extra.title)).performTouchInput { longClick() }
                 click(hasContentDescription("更多操作"))
                 click(hasText("快速排序"))
@@ -616,8 +865,7 @@ class ChatTimelineJourneyTest {
                 compose.onNode(hasText("取消") and hasAnyAncestor(androidx.compose.ui.test.isDialog())).performClick()
                 awaitNode(hasContentDescription("更多操作"))
                 awaitNode(hasContentDescription("重命名"))
-                click(hasContentDescription("恢复"))
-                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasContentDescription(ctx.getString(R.string.back)))
                 closeWindowsToChat()
                 val restoredWork = extra.messageNodes.single()
                 val restoredWorkTimelineKey = "archive-${extra.id}-${restoredWork.id}"
@@ -652,17 +900,22 @@ class ChatTimelineJourneyTest {
                 awaitNode(hasText("已选 2"))
                 assertEquals(1, projectedWork())
                 click(hasContentDescription("隐藏"))
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().size == 2 }
-                assertEquals(0, projectedWork())
+                compose.waitUntil(10_000) { projectedWork() == 0 }
+                awaitNode(hasText("档案馆"))
                 closeWindowsToChat()
                 openWindows()
-                click(hasText(extra.title))
+                click(hasText("档案馆"))
+                click(archiveAction(extra, "查看原文"))
                 awaitNode(hasText("fixtureworklog"))
                 click(back)
-                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
-                click(hasText(extra.title))
-                click(hasContentDescription("恢复"))
-                compose.waitUntil(10_000) { compose.onAllNodes(hasText("已从时间线隐藏")).fetchSemanticsNodes().isEmpty() }
+                click(archiveAction(old, "恢复窗口"))
+                compose.waitUntil(10_000) {
+                    compose.onAllNodes(archiveAction(old, "恢复窗口")).fetchSemanticsNodes().isEmpty()
+                }
+                click(archiveAction(extra, "恢复窗口"))
+                compose.waitUntil(10_000) { projectedWork() == 1 }
+                click(hasText("进行中"))
+                awaitNode(hasText(old.title))
                 assertEquals(1, projectedWork())
                 runBlocking {
                     val home = koin.get<DaddyHomeRepository>()
@@ -775,8 +1028,8 @@ class ChatTimelineJourneyTest {
             assertEquals(-1, indexForKey(target.id))
 
             compose.onNode(hasContentDescription("聊天设置")).performClick()
-            awaitNode(hasText("所有窗口"))
-            compose.onNode(hasText("所有窗口")).performClick()
+            awaitNode(hasText("窗口与档案"))
+            compose.onNode(hasText("窗口与档案")).performClick()
             awaitNode(hasText(chat.title))
             compose.onNode(hasText(chat.title)).performClick()
             val firstBubble = hasText("历史消息 0") and hasAnyAncestor(hasTestTag("chat.bubble"))

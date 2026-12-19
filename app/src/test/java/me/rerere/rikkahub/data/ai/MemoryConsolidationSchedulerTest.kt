@@ -25,6 +25,9 @@ class MemoryConsolidationSchedulerTest {
 
     /** 扮演数据库和模型：[pending] 是还没整理的轮数，整理成功后清掉 */
     private inner class FakeWorker : MemoryConsolidationWorker {
+        override suspend fun organizeDrifters(memoryId: String) = MemoryConsolidationRun(
+            memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37
+        )
         val pending = mutableMapOf<Uuid, Int>()
 
         // 不在这里的对话都属于 memoryId
@@ -34,6 +37,8 @@ class MemoryConsolidationSchedulerTest {
         val manual = mutableSetOf<Uuid>()
         val calls = mutableListOf<Call>()
         var failure: Exception? = null
+        var scanFailure: Exception? = null
+        var noWork = false
         var gate: CompletableDeferred<Unit>? = null
 
         // 查完数据库、结果还没返回时停在这里
@@ -58,6 +63,7 @@ class MemoryConsolidationSchedulerTest {
             pending.map { (id, turns) -> item(id, turns).memoryId }.distinct()
 
         override suspend fun findPending(memoryId: String): List<PendingMemoryConversation> {
+            scanFailure?.let { throw it }
             val found = pending.map { (id, turns) -> item(id, turns) }.filter { it.memoryId == memoryId }
             scanGate?.await()
             return found
@@ -75,6 +81,7 @@ class MemoryConsolidationSchedulerTest {
             calls += Call(conversationIds, fullReview)
             gate?.await()
             failure?.let { throw it }
+            if (noWork) return null
             val batch = conversationIds.take(perRun)
             if (batch.isEmpty() && !fullReview) return null
             if (!stuck) {
@@ -114,6 +121,21 @@ class MemoryConsolidationSchedulerTest {
     private fun MemoryConsolidationScheduler.finishTurn(conversation: Conversation, pendingTurns: Int) {
         worker.pending[conversation.id] = pendingTurns
         onTurnFinished(conversation)
+    }
+
+    @Test
+    fun driftReviewLeavesPendingChatAndItsTimerAlone() = runTest {
+        val scheduler = scheduler()
+        scheduler.finishTurn(chat, pendingTurns = 1)
+        advanceTimeBy(1.seconds)
+        scheduler.organize(memoryId, driftOnly = true)
+        advanceTimeBy(1.seconds)
+        val state = scheduler.statusOf(memoryId).first()
+        assertTrue(worker.calls.isEmpty())
+        assertEquals(1, state.pendingTurns)
+        assertEquals(37, requireNotNull(state.lastRun).placedDrifters)
+        advanceTimeBy(2.minutes)
+        assertEquals(setOf(chat.id), worker.calls.single().conversationIds)
     }
 
     @Test
@@ -507,5 +529,25 @@ class MemoryConsolidationSchedulerTest {
 
         assertEquals(1, worker.calls.size)
         assertEquals("model unavailable", scheduler.statusOf(memoryId).first().lastRun?.error)
+    }
+
+    @Test
+    fun scanFailureOffersRetryAndEmptySuccessfulReviewClearsTheOldError() = runTest {
+        val scheduler = scheduler()
+        worker.scanFailure = IllegalStateException("private details")
+        scheduler.organize(memoryId)
+        runCurrent()
+        val failed = scheduler.statusOf(memoryId).first()
+        assertFalse(failed.running)
+        assertEquals("读取待整理内容失败，请重试", failed.lastRun?.error)
+        assertTrue(worker.calls.isEmpty())
+        worker.scanFailure = null
+        worker.noWork = true
+        scheduler.organize(memoryId)
+        scheduler.organize(memoryId)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        assertNull(scheduler.statusOf(memoryId).first().lastRun?.error)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
     }
 }

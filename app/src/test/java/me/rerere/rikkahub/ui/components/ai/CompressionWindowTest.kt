@@ -4,6 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CompressionWindowTest {
+    @Test fun fullRangeCompressesAllVisibleRowsWithoutPendingCalls() {
+        val w = CompressionWindow(105, -1, intArrayOf())
+        assertEquals(CompressionPlan(105, 0, true), w.plan(w.rawTail(0)))
+    }
+
     @Test
     fun noNewMessagesAfterCheckpoint() {
         assertFalse(CompressionWindow(0, -1, intArrayOf()).plan(0).enabled)

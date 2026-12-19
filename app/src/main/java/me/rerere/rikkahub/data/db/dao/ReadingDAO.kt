@@ -9,6 +9,20 @@ import me.rerere.rikkahub.data.repository.REMOVED_READING_PREFIX
 
 @Dao
 interface ReadingDAO {
+    @Query("""DELETE FROM reading_item WHERE reading_item_id = :id
+        AND last_opened_at IS NULL AND favorite = 0
+        AND NOT EXISTS (SELECT 1 FROM reading_annotation WHERE reading_item_id = :id)
+        AND NOT EXISTS (SELECT 1 FROM reading_progress WHERE reading_item_id = :id)
+        AND NOT EXISTS (SELECT 1 FROM reading_group_membership WHERE reading_item_id = :id)""")
+    suspend fun removeUnusedImport(id: String): Int
+
+    @Query("DELETE FROM reading_series_member WHERE series_id = :series AND reading_item_id = :id")
+    suspend fun removeImportMember(series: String, id: String): Int
+
+    @Query("""DELETE FROM reading_series WHERE series_id = :series
+        AND NOT EXISTS (SELECT 1 FROM reading_series_member WHERE series_id = :series)""")
+    suspend fun removeEmptyImportSeries(series: String): Int
+
     @Query("SELECT * FROM reading_item ORDER BY CASE WHEN last_opened_at IS NULL THEN 1 ELSE 0 END, last_opened_at DESC, updated_at DESC")
     fun observeItems(): Flow<List<ReadingItemEntity>>
     @Query("SELECT * FROM reading_item ORDER BY updated_at DESC") suspend fun allItems(): List<ReadingItemEntity>
@@ -17,6 +31,9 @@ interface ReadingDAO {
     @Upsert suspend fun upsertItem(item: ReadingItemEntity)
     @Query("UPDATE reading_item SET favorite = :favorite, updated_at = :updatedAt WHERE reading_item_id = :id") suspend fun setFavorite(id: String, favorite: Boolean, updatedAt: Long): Int
     @Query("UPDATE reading_item SET last_opened_at = :openedAt WHERE reading_item_id = :id") suspend fun markOpened(id: String, openedAt: Long): Int
+
+    @Query("SELECT * FROM reading_series")
+    suspend fun importSeriesSnapshot(): List<ReadingSeriesEntity>
 
     @Query("SELECT * FROM reading_series ORDER BY updated_at DESC, title") fun observeSeries(): Flow<List<ReadingSeriesEntity>>
     @Query("SELECT * FROM reading_series WHERE series_id = :id") suspend fun getSeries(id: String): ReadingSeriesEntity?

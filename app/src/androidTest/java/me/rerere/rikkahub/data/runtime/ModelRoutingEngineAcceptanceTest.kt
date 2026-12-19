@@ -339,6 +339,30 @@ class ModelRoutingEngineAcceptanceTest {
 
     @Test
     fun toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork() = runBlocking {
+        // A tool at the start of an approved continuation can precede the first
+        // model request. A late process-start observer must not seize that live turn.
+        val chatId = Uuid.random()
+        val id = "approval-before-model"
+        val missing = runCatching {
+            engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        }.exceptionOrNull()
+        assertTrue(missing is kotlinx.coroutines.CancellationException)
+        engine.startTask(id, ModelOperation.CHAT, "model:0", conversationId = chatId)
+        val started = engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        val first = checkNotNull(started.activeToolLease)
+        engine.reconcile(RuntimeReconcileTrigger.PROCESS_START)
+        assertEquals(started, engine.state.value.tasks.single { it.taskId == id })
+        engine.markToolFinished(id, "mcp:fixture:read", first)
+        val repeated = engine.markToolStarted(id, "infoset_tool_directory", "mcp:fixture:read", true, chatId)
+        val late = runCatching { engine.markToolFinished(id, "mcp:fixture:read", first) }.exceptionOrNull()
+        assertTrue(late is kotlinx.coroutines.CancellationException)
+        assertEquals(repeated, engine.state.value.tasks.single { it.taskId == id })
+        engine.markToolFinished(id, "mcp:fixture:read", checkNotNull(repeated.activeToolLease))
+        engine.finishTask(id)
+        val staleWait = runCatching { engine.waitForTool(id, "mcp:fixture:read", "offline", true) }
+        assertTrue(staleWait.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(RuntimeExecutionStatus.COMPLETED, engine.state.value.tasks.single { it.taskId == id }.status)
+
         val safeTaskId = "tool-safe"
         engine.startTask(safeTaskId, ModelOperation.TOOL_REASONING, "tool:0")
         val safeWaiting = engine.waitForTool(

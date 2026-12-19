@@ -105,7 +105,8 @@ import me.rerere.rikkahub.data.model.Folder
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.conversationDisplayTitle
 import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
-import me.rerere.rikkahub.data.model.softwarePrimaryConversationId
+import me.rerere.rikkahub.data.model.narrationWindow
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.orderedWindows
@@ -148,9 +149,18 @@ private fun ReaderBar(title: String, actions: @Composable () -> Unit = {}) {
 }
 
 @Composable
-fun WindowPreviewPage(assistantId: String, vm: HistoryVM = koinViewModel()) {
+fun WindowPreviewPage(
+    assistantId: String,
+    vm: HistoryVM = koinViewModel(),
+    route: Screen.WindowPreview = Screen.WindowPreview(assistantId),
+) {
     val nav = LocalNavController.current
-    WindowBrowser(assistantId, onBack = nav::popBackStack, vm = vm)
+    var section by rememberSaveable(route) { mutableStateOf(route.section) }
+    if (section != null) {
+        WindowArchive(route, section.orEmpty(), vm, { section = it }, { section = null })
+    } else {
+        WindowBrowser(assistantId, route.currentId, nav::popBackStack, vm = vm, openArchive = { section = "windows" })
+    }
 }
 
 @Composable
@@ -158,11 +168,11 @@ internal fun WindowBrowser(
     assistantId: String,
     currentConversationId: String? = null,
     onBack: () -> Unit,
-    onSelect: ((String) -> Unit)? = null,
+    onSelect: ((String, Boolean) -> Unit)? = null,
     vm: HistoryVM = koinViewModel(),
+    openArchive: (() -> Unit)? = null,
 ) {
     val picker = onSelect != null
-    val primary = remember(assistantId) { softwarePrimaryConversationId(Uuid.parse(assistantId)) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var searching by rememberSaveable(assistantId) { mutableStateOf(false) }
@@ -186,6 +196,11 @@ internal fun WindowBrowser(
     val hidden = settings.timelineHiddenWindows[assistantId].orEmpty()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val primary = remember(owner, windows) {
+        val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$owner")
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+        windows.narrationWindow(owner, trusted)
+    }
 
     var folderFilter by rememberSaveable(assistantId) { mutableStateOf(WINDOW_FOLDER_ALL) }
     var creatingFolder by remember { mutableStateOf(false) }
@@ -201,8 +216,10 @@ internal fun WindowBrowser(
     var renameTitle by rememberSaveable { mutableStateOf("") }
 
     val saved = settings.windowOrder[assistantId].orEmpty()
-    val folderWindows = remember(windows, folderFilter, saved, primary) {
-        filterWindowsByFolder(orderedWindows(windows.filterNot { it.id == primary }, saved), folderFilter)
+    val folderWindows = remember(windows, folderFilter, saved, primary, hidden, picker) {
+        filterWindowsByFolder(orderedWindows(windows.filterNot {
+            it.id == primary || it.config?.branchJoin != null || (!picker && it.id.toString() in hidden)
+        }, saved), folderFilter)
     }
     val visibleWindows = remember(folderWindows, query, assistantName) {
         folderWindows.filter {
@@ -336,7 +353,7 @@ internal fun WindowBrowser(
                             creating = false
                             newName = ""
                             if (onSelect != null) {
-                                onSelect(id.toString())
+                                onSelect(id.toString(), false)
                             } else {
                                 nav.openChatSurface(Screen.Chat(id.toString()))
                             }
@@ -400,45 +417,50 @@ internal fun WindowBrowser(
     }
     Scaffold(
         topBar = {
-            SearchHeader(searching && !selecting) { expanded ->
-                if (expanded) {
-                    SearchTopBar {
-                        SearchCapsule(
-                            query,
-                            { query = it },
-                            "搜索窗口",
-                            ::back,
-                            active = searching && !selecting,
-                            submit = { nav.navigate(Screen.MessageSearch) },
+            Column {
+                SearchHeader(searching && !selecting) { expanded ->
+                    if (expanded) {
+                        SearchTopBar {
+                            SearchCapsule(
+                                query,
+                                { query = it },
+                                "搜索窗口",
+                                ::back,
+                                active = searching && !selecting,
+                                submit = { nav.navigate(Screen.MessageSearch) },
+                            )
+                        }
+                    } else {
+                        TopAppBar(
+                            navigationIcon = {
+                                IconButton(onClick = { back() }) {
+                                    Icon(
+                                        if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
+                                        stringResource(R.string.back)
+                                    )
+                                }
+                            },
+                            title = {
+                                when {
+                                    selecting -> Text("已选 " + selected.size, maxLines = 1)
+                                    else -> Text(if (picker) "选择窗口" else "窗口与档案", maxLines = 1)
+                                }
+                            },
+                            actions = {
+                                if (selecting) {
+                                    TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
+                                        Text(if (allSelected) "取消全选" else "全选")
+                                    }
+                                } else {
+                                    SoftwareVisualHost { RoundSearch("搜索窗口") { searching = true } }
+                                    WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
+                                }
+                            },
                         )
                     }
-                } else {
-                    TopAppBar(
-                        navigationIcon = {
-                            IconButton(onClick = { back() }) {
-                                Icon(
-                                    if (selecting) HugeIcons.Cancel01 else HugeIcons.ArrowLeft01,
-                                    stringResource(R.string.back)
-                                )
-                            }
-                        },
-                        title = {
-                            when {
-                                selecting -> Text("已选 " + selected.size, maxLines = 1)
-                                else -> Text(if (picker) "选择窗口" else "所有窗口", maxLines = 1)
-                            }
-                        },
-                        actions = {
-                            if (selecting) {
-                                TextButton(onClick = { selected = toggledWindowSelection(selected, windowIds) }) {
-                                    Text(if (allSelected) "取消全选" else "全选")
-                                }
-                            } else {
-                                SoftwareVisualHost { RoundSearch("搜索窗口") { searching = true } }
-                                WindowAction("创建新窗口", HugeIcons.Add01) { creating = true }
-                            }
-                        },
-                    )
+                }
+                if (openArchive != null && !selecting && !searching) {
+                    ArchiveTabs(active = true, current = {}, archive = openArchive)
                 }
             }
         },
@@ -562,7 +584,7 @@ internal fun WindowBrowser(
                     onClick = {
                         when {
                             selecting -> toggle(id)
-                            onSelect != null -> onSelect(id)
+                            onSelect != null -> onSelect(id, false)
                             else -> nav.navigate(Screen.HistoryReader(id, title))
                         }
                     },
@@ -589,7 +611,7 @@ internal fun WindowBrowser(
                 }
             }
             val main = windows.find { it.id == primary }
-            if (!selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
+            if (loadedWindows != null && !selecting && (primaryTitle + " 主时间线").contains(query.trim(), ignoreCase = true)) {
                 item(key = "primary-window") {
                     WindowChoiceRow(
                         title = primaryTitle,
@@ -599,7 +621,7 @@ internal fun WindowBrowser(
                         onMode = { editingBudget = primary },
                         onClick = {
                             if (onSelect != null) {
-                                onSelect(primary.toString())
+                                onSelect(primary.toString(), true)
                             } else {
                                 nav.openChatSurface(Screen.Chat(primary.toString(), unifiedTimeline = true))
                             }
@@ -697,7 +719,7 @@ internal fun WindowBrowser(
                             try {
                                 chatService.deleteSelectedWindows(owner, ids, java.util.UUID.randomUUID(), "UI")
                                 leaveSelection()
-                                if (removingCurrent) onSelect?.invoke(primary.toString())
+                                if (removingCurrent) onSelect?.invoke(primary.toString(), true)
                             } catch (cancel: CancellationException) {
                                 throw cancel
                             } catch (error: Exception) {
@@ -941,7 +963,26 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         }
-                        if (message.parts[index] is UIMessagePart.Text) {
+                        if (content.length > 6000 && message.parts[index] is UIMessagePart.Text) {
+                            val pages = remember(content) {
+                                buildList<String> {
+                                    var start = 0
+                                    while (start < content.length) {
+                                        var end = minOf(start + 1800, content.length)
+                                        if (end < content.length && content[end - 1].isHighSurrogate()) end--
+                                        add(content.substring(start, end))
+                                        start = end
+                                    }
+                                }
+                            }
+                            var page by remember(raw.id, index, content) { mutableStateOf(0) }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton({ page-- }, enabled = page > 0) { Text("上一段") }
+                                Text("${page + 1} / ${pages.size}")
+                                TextButton({ page++ }, enabled = page < pages.lastIndex) { Text("下一段") }
+                            }
+                            Text(pages[page], color = color)
+                        } else if (message.parts[index] is UIMessagePart.Text) {
                             ChatBubbleText(
                                 content,
                                 onClickCitation = {},

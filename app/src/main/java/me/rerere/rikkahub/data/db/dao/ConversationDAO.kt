@@ -141,6 +141,9 @@ interface ConversationDAO {
     @Query("SELECT config FROM conversationentity WHERE id = :id AND assistant_id = :actor")
     suspend fun configForActor(id: String, actor: String): String?
 
+    @Query("SELECT config FROM conversationentity WHERE id = :id AND assistant_id = :actor")
+    fun observeConfigForActor(id: String, actor: String): Flow<String?>
+
     @Query("UPDATE conversationentity SET config = :config WHERE id = :id")
     suspend fun setBranchConfig(id: String, config: String)
 

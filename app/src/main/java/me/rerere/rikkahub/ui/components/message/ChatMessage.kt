@@ -188,7 +188,8 @@ fun ChatMessage(
 ) {
     val source = node.currentMessage
     val selectedFocus = LocalRequestFocus.current?.takeIf {
-        it.target.node == node.id && it.target.message == source.id
+        it.target.node == node.id && it.target.message == source.id &&
+            (node.sourceConversationId == null || it.target.conversation == node.sourceConversationId)
     }
     val message = source
         .forOrdinaryChat(keepPendingApproval = true)
@@ -196,6 +197,7 @@ fun ChatMessage(
         .normalizeChatGptDisplayArtifacts()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
+            readOnly = readOnly,
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
@@ -242,7 +244,8 @@ fun ChatMessage(
             settings.assistantMessageBreakMode,
             settings.messageBreakMaxSegments,
         )
-        val stable = !loading && originalKey != null && current?.visibilityKey(message) == originalKey
+        val stable = !loading && onBubbleVisibility != null && originalKey != null &&
+            current?.visibilityKey(message) == originalKey
         me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("选中的气泡") },
@@ -301,7 +304,7 @@ fun ChatMessage(
                     }
                 },
                 onDelete = {
-                    if (target.segmentIndex != null && onBubbleVisibility != null) {
+                    if (target.segmentIndex != null) {
                         val part = message.segmentForBubbleTarget(
                             target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments,
                         )
@@ -775,15 +778,22 @@ private fun MessagePartsBlock(
                 if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
-                        val bubbleTarget = MessageBubbleTarget(partIndex = block.index)
+                        val own = if (role == MessageRole.USER) {
+                            messageSegments.firstOrNull { it.sourcePartIndex == block.index }
+                        } else null
+                        val bubbleTarget = MessageBubbleTarget(partIndex = block.index, segmentIndex = own?.index)
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
                         // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
-                        if (role == MessageRole.USER) {
+                        val ownKey = own?.visibilityKey(message)
+                        if (ownKey != null && ownKey in message.hiddenSegments) {
+                            androidx.compose.material3.TextButton({ restore(ownKey) }) { Text("已隐藏 · 点击恢复") }
+                        } else if (role == MessageRole.USER) {
                             ReactionCorner(byTextPart[block.index].orEmpty(), role, onToggleReaction) {
                                 ChatMessageBubble(
                                     role = role,
                                     forkAnchor = block.index == forkPart,
+                                    showBubble = !LocalSoftwareSurface.current || !hasFramedMarkdown(part.text),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(
                                         alpha = settings.displaySetting.bubbleOpacity
                                     ),
@@ -834,6 +844,9 @@ private fun MessagePartsBlock(
                                                 ChatMessageBubble(
                                                     role = role,
                                                     forkAnchor = block.index == forkPart && segment == segments.last(),
+                                                    showBubble = (block.index == forkPart && segment == segments.last() ||
+                                                        settings.displaySetting.showAssistantBubble) &&
+                                                        (!LocalSoftwareSurface.current || !hasFramedMarkdown(segment.text)),
                                                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
                                                         alpha = settings.displaySetting.bubbleOpacity
                                                     ),
@@ -1017,6 +1030,17 @@ private val plainChatLine = Regex("""[\p{L}\p{M}\p{N}\p{So} ，。！？、；�
 internal fun isPlainBubbleLine(content: String): Boolean =
     content.length in 1..128 && !content.first().isWhitespace() &&
         !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
+
+private val markdownTableRule = Regex("""^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$""")
+
+internal fun hasFramedMarkdown(content: String): Boolean {
+    if ('|' !in content && "```" !in content && "~~~" !in content) return false
+    return content.lineSequence().any { line ->
+        val start = line.trimStart()
+        start.startsWith("```") || start.startsWith("~~~") ||
+            ('|' in line && markdownTableRule.matches(line))
+    }
+}
 
 internal fun canDrawNativeBubble(content: String, streaming: Boolean): Boolean =
     isPlainBubbleLine(if (streaming && content.length <= 129) content.removeSuffix(" ") else content)
@@ -1260,7 +1284,7 @@ internal fun ChatMessageBubble(
     }
     // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
     // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
-    val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
+    val opposite = if (paper) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
     val outline = MaterialTheme.colorScheme.outlineVariant
     val edge = remember(outline, color.alpha, outgoing) {
@@ -1451,7 +1475,3 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation.UrlCitati
         }
     }
 }
-
-private fun me.rerere.ai.ui.DerivedMessageSegment.visibilityKey(message: UIMessage): String =
-    listOf(message.id, message.parts.getOrNull(sourcePartIndex)?.partId ?: sourcePartIndex,
-        sourceRange.first, sourceRange.last, text.hashCode()).joinToString("/")

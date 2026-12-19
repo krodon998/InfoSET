@@ -261,8 +261,10 @@ internal fun ShakeLifeSurface(
             phase == SkyPhase.Reveal || phase == SkyPhase.Open || phase == SkyPhase.Return
         }
     val ended = phase == SkyPhase.Open
-    val ink = observatoryInk
-    val soft = observatorySteel
+    val night = Infoset.palette.night
+    val observatoryPaper = if (night) Infoset.palette.base else Color(0xfff2f3f6)
+    val ink = if (night) Infoset.palette.ink else observatoryInk
+    val soft = if (night) Color(0xffb6c5de) else observatorySteel
     Surface(Modifier.fillMaxSize(), color = observatoryPaper, contentColor = ink) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             Row(
@@ -680,10 +682,12 @@ private fun SkyAction(
 
 @Composable
 private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
+    val night = Infoset.palette.night
+    val markInk = if (night) Infoset.palette.ink else observatoryInk
     Canvas(modifier) {
         val r = size.minDimension * .5f
         val c = center
-        val ink = observatoryInk
+        val ink = markInk
         val w = 1.48.dp.toPx()
         fun p(x: Float, y: Float) = c + Offset(x, y) * r
         fun line(x: Float, y: Float, u: Float, v: Float) =
@@ -716,13 +720,15 @@ private fun SkyMark(glyph: SkyGlyph, modifier: Modifier) {
             SkyGlyph.Observe -> {
                 drawCircle(
                     Brush.linearGradient(
-                        listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
+                        if (night) listOf(Color(0xffa5bce6), Color(0xff273654), Color(0xff63779a))
+                        else listOf(Color.White, Color(0xffb9c4d5), Color(0xffe6e9f1), Color.White)
                     ),
                     r * .96f,
                 )
                 drawCircle(
                     Brush.radialGradient(
-                        listOf(Color.White, Color(0xffd8dfe9)),
+                        if (night) listOf(Color(0xff344762), Color(0xff11192e))
+                        else listOf(Color.White, Color(0xffd8dfe9)),
                         p(-.31f, -.34f),
                         r * 1.32f,
                     ),

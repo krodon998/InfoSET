@@ -64,6 +64,7 @@ import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.Code
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Eye
 import me.rerere.hugeicons.stroke.View
@@ -421,15 +422,23 @@ private fun HighlightCodeActions(
                     .size(iconSize)
             )
 
+            var copied by remember(code) { mutableStateOf(0) }
+            androidx.compose.runtime.LaunchedEffect(copied) {
+                if (copied > 0) {
+                    kotlinx.coroutines.delay(1150)
+                    copied = 0
+                }
+            }
             Icon(
-                imageVector = HugeIcons.Copy01,
-                contentDescription = stringResource(id = R.string.code_block_copy),
-                tint = iconTint,
+                imageVector = if (copied > 0) HugeIcons.Tick01 else HugeIcons.Copy01,
+                contentDescription = if (copied > 0) "已复制" else stringResource(id = R.string.code_block_copy),
+                tint = if (copied > 0) MaterialTheme.colorScheme.primary else iconTint,
                 modifier = Modifier
                     .clip(RoundedCornerShape(4.dp))
                     .onClick {
                         scope.launch {
                             clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("code", code)))
+                            copied++
                         }
                     }
                     .padding(4.dp)

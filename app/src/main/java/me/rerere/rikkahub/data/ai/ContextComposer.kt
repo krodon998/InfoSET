@@ -16,6 +16,7 @@ enum class ContextLayerKind(val insertionOrder: Int, val retentionPriority: Int)
     CORE_BOND(10, 900),
     USER_PROFILE(20, 700),
     STYLE_PROFILE(30, 680),
+    ADULT_PERMISSION(32, 810),
     CUSTOM_PROMPT(35, 820),
     PROJECT_CONTEXT(40, 850),
     LONG_TERM_MEMORY_SUMMARY(50, 550),

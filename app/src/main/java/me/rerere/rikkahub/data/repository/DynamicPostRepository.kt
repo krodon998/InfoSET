@@ -113,6 +113,13 @@ class DynamicPostRepository(
         return dao.listOwned(authorId, status, query?.trim()?.takeIf(String::isNotEmpty), includeDeleted, limit)
     }
 
+    suspend fun ownedInteractionPage(
+        owner: String, post: String?, kind: String, stamp: Long?, afterId: String, limit: Int,
+    ): List<DynamicPostInteractionEntity> {
+        require(kind in setOf("all", "comments", "reactions") && limit in 1..101)
+        return dao.ownedInteractions(owner, post, kind, stamp, afterId, limit)
+    }
+
     suspend fun archiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
         dao.archiveBatch(postIds, actorId, now)
 

@@ -411,6 +411,7 @@ internal fun ProtectedVaultReader(
     var openedGrant by remember(entrance) { mutableStateOf<VaultReadingGrant?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var returnHint by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var persistedTarget by remember { mutableStateOf<PrivateVaultRef?>(null) }
@@ -558,7 +559,7 @@ internal fun ProtectedVaultReader(
                                 else -> {
                                     val hint = when {
                                         busy -> "请在授权页确认本次阅读。"
-                                        failed -> "未获得授权，可重新申请。"
+                                        failed -> returnHint ?: "未获得授权，可重新申请。"
                                         grant != null -> "本次授权已到期，请重新申请。"
                                         else -> "获准后，你可以打开这一条记录。"
                                     }
@@ -570,6 +571,7 @@ internal fun ProtectedVaultReader(
                                         onClick = {
                                             busy = true
                                             failed = false
+                                            returnHint = null
                                             scope.launch {
                                                 try {
                                                     check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
@@ -582,6 +584,9 @@ internal fun ProtectedVaultReader(
                                                     persistedTarget = authorized.ref
                                                 } catch (cancelled: CancellationException) {
                                                     throw cancelled
+                                                } catch (issue: VaultReturnIssue) {
+                                                    returnHint = issue.hint
+                                                    failed = true
                                                 } catch (_: Exception) {
                                                     failed = true
                                                 } finally {

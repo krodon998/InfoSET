@@ -76,6 +76,9 @@ internal class ChatBranchUi(
     val openActions: (String) -> Unit,
     val joined: List<me.rerere.rikkahub.data.model.BranchMetadata> = emptyList(),
     val archivedInto: Uuid? = null,
+    val slidingFrom: Uuid? = null,
+    val aligning: Boolean = false,
+    val awaitingLayout: Boolean = false,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 
@@ -87,12 +90,13 @@ internal fun ChatBranchFrame(
     role: MessageRole,
     bubbleOpacity: Float,
     showControl: Boolean,
+    inMovingBranch: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val ui = LocalChatBranchUi.current
     val branch = ui.switches[nodeId]?.takeIf { showControl }
     val user = role == MessageRole.USER
-    val row = Modifier.fillMaxWidth().graphicsLayer { translationX = size.width * ui.slide() * if (user) 1f else -1f }
+    val row = Modifier.fillMaxWidth().graphicsLayer { translationX = if (inMovingBranch) size.width * ui.slide() * (if (user) 1f else -1f) else 0f }
     if (branch == null) {
         Column(row.testTag("chat.node.$nodeId").padding(horizontal = 16.dp)) { content() }
         return

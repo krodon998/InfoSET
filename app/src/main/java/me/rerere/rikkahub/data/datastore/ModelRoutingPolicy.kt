@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.datastore
 
 import kotlinx.serialization.Serializable
+import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
@@ -45,6 +46,7 @@ data class ModelRoutingPolicy(
     /** Monotonic version captured when a task starts. */
     val version: Long = 1L,
     val pools: List<OperationModelPool> = emptyList(),
+    val effort: Map<ModelOperation, EffortRange> = emptyMap(),
 )
 
 data class ResolvedModelCandidate(
@@ -150,4 +152,56 @@ private fun Settings.legacyCandidate(operation: ModelOperation): ModelCandidateR
     }
     val provider = providers.firstOrNull { candidate -> candidate.models.any { it.id == modelId } } ?: return null
     return ModelCandidateRef(provider.id, modelId)
+}
+
+/** A missing range preserves the task's own preference. Equal bounds request a fixed effort. */
+@Serializable
+data class EffortRange(val min: ReasoningLevel, val max: ReasoningLevel) {
+    fun resolve(requested: ReasoningLevel, supported: List<ReasoningLevel>): ReasoningLevel {
+        val available = supported.filter { it != ReasoningLevel.AUTO && it >= min && it <= max }
+        if (available.isEmpty()) return ReasoningLevel.OFF
+        val target = if (requested == ReasoningLevel.AUTO) max else requested
+        return available.filter { it <= target }.maxOrNull() ?: available.minOrNull() ?: ReasoningLevel.OFF
+    }
+}
+
+internal fun Settings.withTaskEffort(op: ModelOperation, range: EffortRange?): Settings {
+    if (modelRoutingPolicy.effort[op] == range) return this
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(
+        version = modelRoutingPolicy.version + 1,
+        effort = if (range == null) modelRoutingPolicy.effort - op else modelRoutingPolicy.effort + (op to range),
+    ))
+}
+
+internal fun Settings.withDefaultChoice(op: ModelOperation, model: Model): Settings {
+    if (!model.supportsOperation(op)) return this
+    val base = when (op) {
+        ModelOperation.CHAT -> copy(chatModelId = model.id)
+        ModelOperation.MEMORY -> copy(memoryModelId = model.id)
+        ModelOperation.OCR -> copy(ocrModelId = model.id)
+        ModelOperation.TRANSLATION -> copy(translateModeId = model.id)
+        else -> return this
+    }
+    val pool = effectiveModelPool(op) ?: return base
+    val owner = providers.singleOrNull { p -> p.models.any { it.id == model.id } } ?: return this
+    val ref = ModelCandidateRef(owner.id, model.id)
+    val candidates = (listOf(ref) + pool.priority + pool.allowedCandidates).distinct()
+    return base.withOrderedPool(op, candidates, candidates)
+}
+
+internal fun Settings.saveTaskOrder(op: ModelOperation, refs: List<ModelCandidateRef>): Settings {
+    val ordered = withOrderedPool(op, refs, refs)
+    val id = refs.firstOrNull()?.modelId ?: return ordered
+    return when (op) {
+        ModelOperation.CHAT -> ordered.copy(chatModelId = id)
+        ModelOperation.MEMORY -> ordered.copy(memoryModelId = id)
+        ModelOperation.OCR -> ordered.copy(ocrModelId = id)
+        ModelOperation.TRANSLATION -> ordered.copy(translateModeId = id)
+        else -> ordered
+    }
+}
+
+internal fun Settings.displayChoice(op: ModelOperation, fallback: Uuid?): Uuid? {
+    val pool = effectiveModelPool(op) ?: return fallback
+    return pool.priority.firstOrNull()?.modelId ?: pool.allowedCandidates.firstOrNull()?.modelId
 }

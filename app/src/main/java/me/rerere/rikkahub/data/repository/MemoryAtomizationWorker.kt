@@ -185,7 +185,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val row = element as? JsonObject ?: return@mapNotNull null
                 val i = (row["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
                 val quote = (row["quote"] as? JsonPrimitive)?.content ?: return@mapNotNull null
-                if (quote.length !in 4..240 || slice.getOrNull(i)?.eligibleText()?.contains(quote) != true) null
+                if ((quote.length !in 4..240 && quote != "我爱你") || slice.getOrNull(i)?.eligibleText()?.contains(quote) != true) null
                 else i to quote
             }.groupBy({ it.first }, { it.second })
     }
@@ -252,7 +252,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 }
                 val combined = identifyConflicts((state.pending + rows).distinctBy { it.source to it.statement })
                 val auto = combined.filter {
-                    it in rows && it.speaker == null && actor.autoCommitAtoms && !it.conflict && it.action == "create" && it.confidence >= .95
+                    it.reviewLane() == AtomLane.KEEP && it in rows && it.speaker == null && actor.autoCommitAtoms && !it.conflict && it.action == "create" && it.confidence >= .95
                 }.take(200)
                 val pending = combined.filter { it.action != "skip" && it !in auto }
                     .filter { AtomQueue.sourceText(chat, it.source)?.contains(it.statement) == true }

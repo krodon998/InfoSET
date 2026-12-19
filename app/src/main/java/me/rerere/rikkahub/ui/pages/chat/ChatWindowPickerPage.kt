@@ -77,7 +77,7 @@ fun ChatWindowPickerPage(
     assistantId: String,
     currentConversationId: String,
     onBack: () -> Unit,
-    onSelect: (String) -> Unit,
+    onSelect: (String, Boolean) -> Unit,
 ) {
     WindowBrowser(assistantId, currentConversationId, onBack, onSelect)
 }

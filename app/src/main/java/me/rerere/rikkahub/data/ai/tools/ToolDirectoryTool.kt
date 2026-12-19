@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.ToolApprovalRequiredException
 import me.rerere.ai.core.Tool
 import me.rerere.ai.core.ToolExecutionPolicy
 import me.rerere.ai.core.ToolUnavailableException
@@ -39,10 +41,26 @@ internal fun toolDirectoryCategory(name: String): String = when {
     name.startsWith("domain_") || name == "infoset_backup_scope" -> "backup_restore"
     name.startsWith("historical_") || name == "discover_history_sources" ||
         name.endsWith("_historical_import") || name == "archive_import_attachment" ||
-        name == "infoset_source_migration" ->
+        name == "infoset_source_migration" || name == "infoset_life_import" ->
         "import_migration"
     name.startsWith("mcp__") -> "mcp"
     else -> "other"
+}
+
+private const val GITHUB_HISTORY = "historical_import_github"
+
+private fun duplicateLetterRequest(text: String): Boolean {
+    val lower = text.lowercase()
+    return listOf("信件", "信箱", "封信", "生活信", "letter").any { it in lower } &&
+        listOf("重复", "重件", "多了一封", "撤回新件", "恢复新件", "duplicate").any { it in lower }
+}
+
+private fun isLifeLetterMigration(text: String): Boolean {
+    if (duplicateLetterRequest(text)) return false
+    if (text.contains("monthly_life_letters", ignoreCase = true)) return true
+    if (!text.contains("生活信") && !text.contains("monthly life letters", ignoreCase = true)) return false
+    return text.contains("GitHub", ignoreCase = true) || text.contains("manifest", ignoreCase = true) ||
+        text.contains("导入") || text.contains("迁") || text.contains("import", ignoreCase = true)
 }
 
 private fun normalizedSearchTokens(query: String): List<String> {
@@ -67,13 +85,20 @@ internal fun rankToolDirectory(
     val cleanCategory = category?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
     val full = query.trim().lowercase()
     val tokens = normalizedSearchTokens(query)
+    val duplicateLetter = duplicateLetterRequest(full)
+    val lifeLetters = full == "生活信" || isLifeLetterMigration(full)
     return entries.asSequence()
         .filter { cleanCategory == null || it.category.lowercase() == cleanCategory }
         .map { entry ->
             val name = entry.name.lowercase()
             val description = entry.description.lowercase()
             val categoryText = entry.category.lowercase()
-            var score = 0
+            var score = when {
+                name == full -> 1000
+                duplicateLetter && name == "infoset_life_import" -> 500
+                lifeLetters && name == GITHUB_HISTORY -> 500
+                else -> 0
+            }
             if (full.isNotEmpty()) {
                 if (name.contains(full)) score += 140
                 if (description.contains(full)) score += 90
@@ -98,6 +123,7 @@ internal fun rankToolDirectory(
 internal fun toolDirectoryTool(
     hiddenTools: List<Tool>,
     model: Model,
+    schemas: DirectorySchemas = DirectorySchemas(),
 ): Tool {
     val grouped = hiddenTools.groupBy { it.name }
     val ambiguousNames = grouped.filterValues { it.size > 1 }.keys.sorted()
@@ -111,6 +137,22 @@ internal fun toolDirectoryTool(
             description = it.description,
         )
     }
+    // One registry per turn. Reuse a stable schema throughout validation, approval and dispatch.
+    // These lazy values live only as long as the registry, never inside the session cache.
+    val parameters = byName.mapValues { (_, tool) -> lazy { tool.parameters() } }
+    val documents = byName.mapValues { (name, tool) ->
+        lazy {
+            val notes = try {
+                tool.systemPrompt(model, emptyList()).trim().take(4000)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ""
+            }
+            schemas.resolve(tool, parameters.getValue(name).value, notes)
+        }
+    }
+
     fun selected(raw: JsonElement): Pair<Tool, JsonObject> {
         val obj = raw.jsonObject
         val targetName = obj["tool_name"]?.jsonPrimitive?.contentOrNull
@@ -128,28 +170,52 @@ internal fun toolDirectoryTool(
     fun invalid(raw: JsonElement): String? {
         val obj = raw as? JsonObject ?: return null
         val name = (obj["tool_name"] as? JsonPrimitive)?.content ?: return null
-        val target = byName[name] ?: return null
+        val schema = parameters[name]
+        if (schema == null) {
+            // A once-valid contract can disappear on reconnect or when a provider is disabled.
+            // Never ask for approval for an invocation that cannot be dispatched.
+            return if ("schema_version" in obj) {
+                """{"status":"error","code":"SCHEMA_UNAVAILABLE","next_step":"search"}"""
+            } else null
+        }
+        if ("schema_version" in obj) {
+            val document = documents.getValue(name).value
+            if (obj["schema_version"] != JsonPrimitive(document.version)) {
+                return buildJsonObject {
+                    put("status", "error")
+                    put("code", "SCHEMA_CHANGED")
+                    put("tool_name", name)
+                    put("next_step", "describe")
+                }.toString()
+            }
+        }
         val args = if ("arguments" in obj) obj["arguments"] as? JsonObject else JsonObject(emptyMap())
-        return argumentError(name, target.parameters(), args)
+        return argumentError(name, schema.value, args)
     }
 
     return Tool(
         name = "infoset_tool_directory",
         description = """
-            Discover and use InfoSET capabilities on demand instead of loading every tool schema into context.
-            For an InfoSET capability that is not already exposed as a direct tool, call search first using the
-            user's goal, optionally narrow by category, then call describe for the chosen candidate, then execute
-            it with arguments matching that returned schema. Do not guess hidden tool names or argument fields.
-            catalog returns compact capability categories only. Hidden tools keep their original permission,
-            approval, audit, snapshot and rollback behavior when executed through this directory.
+            InfoSET tools. Search by goal. Use inline parameters or describe the chosen name once.
+            Reuse its contract for execute calls with arguments and schema_version. On SCHEMA_CHANGED
+            describe again. Catalog lists categories. Discovery never grants permission.
         """.trimIndent().replace("\n", " "),
-        systemPrompt = { _, _ ->
-            """
-            For an InfoSET action that is not already available as a direct tool, use infoset_tool_directory
-            before claiming the capability is unavailable. Search from the user's goal, describe the chosen
-            candidate before execution, execute it, then verify from the returned result. Never invent hidden
-            tool names, schemas, permissions or success.
-            """.trimIndent().replace("\n", " ")
+        systemPrompt = { _, messages ->
+            val latest = messages.lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
+            val monthly = GITHUB_HISTORY in byName && latest?.parts?.any { part ->
+                part is UIMessagePart.Text && isLifeLetterMigration(part.text)
+            } == true
+            if (monthly) {
+                """
+                For authorized GitHub life letter migration use infoset_tool_directory action=execute,
+                tool_name=historical_import_github, arguments={"action":"discover","source":"monthly_life_letters"}.
+                Add repository or bindingId if known. Follow nextAction. For scan pass bindingId, repository,
+                branch, revision, path, blob unchanged. Only for a requested import, pass these plus scanHash.
+                verified=12 and operationId are the receipt. Never open sealed letters or send drafts.
+                """.trimIndent().replace("\n", " ")
+            } else {
+                "Use infoset_tool_directory before declaring a capability unavailable. Reuse available schemas and verify from receipts."
+            }
         },
         parameters = {
             InputSchema.Obj(
@@ -162,7 +228,7 @@ internal fun toolDirectoryTool(
                         put("type", "string")
                         put(
                             "description",
-                            "Natural-language capability query. Required for search unless category alone is used."
+                            "Capability goal for search, unless searching by category."
                         )
                     })
                     put("category", buildJsonObject {
@@ -176,13 +242,17 @@ internal fun toolDirectoryTool(
                     })
                     put("tool_name", buildJsonObject {
                         put("type", "string")
-                        put("description", "Exact hidden tool name returned by search. Required for describe/execute.")
+                        put("description", "Exact known name for describe/execute.")
+                    })
+                    put("schema_version", buildJsonObject {
+                        put("type", "string")
+                        put("description", "Known version. On describe return not_modified if current. On execute reject stale versions.")
                     })
                     put("arguments", buildJsonObject {
                         put("type", "object")
                         put(
                             "description",
-                            "Arguments matching the schema returned by describe. Required only for execute."
+                            "Arguments from the chosen contract. Execute only."
                         )
                     })
                 },
@@ -249,41 +319,54 @@ internal fun toolDirectoryTool(
                     require(query.isNotBlank() || !category.isNullOrBlank()) {
                         "search needs query or category"
                     }
-                    val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 8
-                    val matches = rankToolDirectory(entries, query, category, limit)
+                    val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 4
+                    val matches = rankToolDirectory(entries, query.take(256), category, limit)
+                    val top = matches.firstOrNull()?.first
+                    // Resolve only the first hit. Large or private contracts still require explicit describe.
+                    val tied = matches.size > 1 && matches[0].second == matches[1].second
+                    val inline = if (top != null && !tied && query.isNotBlank() && !isPrivateVaultTool(top.name)) {
+                        try {
+                            documents.getValue(top.name).value.takeIf { it.text.length <= 2048 }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null // A bad MCP schema must not block discovery of the other hits.
+                        }
+                    } else null
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("matches", buildJsonArray {
-                            matches.forEach { (entry, score) ->
-                                add(buildJsonObject {
-                                    put("tool_name", entry.name)
-                                    put("category", entry.category)
-                                    put("score", score)
-                                    put("summary", entry.description.take(360))
-                                })
+                            matches.forEachIndexed { index, (entry, _) ->
+                                if (index == 0 && inline != null) {
+                                    add(inline.json)
+                                    inline.advertised = true
+                                } else {
+                                    add(buildJsonObject {
+                                        put("tool_name", entry.name)
+                                        put("category", entry.category)
+                                        put("summary", entry.description.take(112))
+                                    })
+                                }
                             }
                         })
-                        put("next_step", "describe the best matching tool before execute")
+                        put("next_step", if (inline == null) "describe" else "execute if parameters given, else describe")
                     }.toString()))
                 }
 
                 "describe" -> {
                     val name = obj.getValue("tool_name").jsonPrimitive.content
                     require(name !in ambiguousNames) { "Ambiguous hidden tool name: $name" }
-                    val target = byName[name] ?: error("Unknown hidden tool: $name")
-                    val schema = target.parameters()
-                    val usageNotes = runCatching { target.systemPrompt(model, emptyList()).trim() }
-                        .getOrDefault("")
-                    listOf(UIMessagePart.Text(buildJsonObject {
-                        put("tool_name", target.name)
-                        put("category", toolDirectoryCategory(target.name))
-                        put("description", target.description)
-                        put(
-                            "parameters",
-                            schema?.let { Json.encodeToJsonElement(InputSchema.serializer(), it) } ?: JsonNull,
-                        )
-                        if (usageNotes.isNotBlank()) put("usage_notes", usageNotes.take(4000))
-                        put("execute_with", "infoset_tool_directory action=execute")
-                    }.toString()))
+                    val doc = documents[name]?.value ?: error("Unknown hidden tool: $name")
+                    val result = if (doc.advertised && obj["schema_version"] == JsonPrimitive(doc.version)) {
+                        buildJsonObject {
+                            put("tool_name", name)
+                            put("schema_version", doc.version)
+                            put("not_modified", true)
+                        }.toString()
+                    } else {
+                        doc.advertised = true
+                        doc.text
+                    }
+                    listOf(UIMessagePart.Text(result))
                 }
 
                 "execute" -> {
@@ -293,6 +376,8 @@ internal fun toolDirectoryTool(
                         target.execute(arguments)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
+                    } catch (required: ToolApprovalRequiredException) {
+                        throw required
                     } catch (unavailable: ToolUnavailableException) {
                         if (isPrivateVaultTool(target.name)) {
                             listOf(UIMessagePart.Text("私密操作暂不可用"))
