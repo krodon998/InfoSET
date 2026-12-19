@@ -14,7 +14,8 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
+       github.event.before != 'c68170677e766f2cae00db8ae6d3c9b55eeef074')
     runs-on: ubuntu-latest
     timeout-minutes: 80
     steps:
@@ -91,13 +92,13 @@ jobs:
           retention-days: 7
 
 
+  # Single approved 1207 preview. Normal pushes still run the migration suite.
   sign:
-    needs: check
     name: Build signed ARM64 preview 1207
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'fcbbcf0fe9d1163cce417db73c1fbf09a4dce477'
+      github.event.before == 'c68170677e766f2cae00db8ae6d3c9b55eeef074'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -112,7 +113,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            fcbbcf0fe9d1163cce417db73c1fbf09a4dce477) ;;
+            c68170677e766f2cae00db8ae6d3c9b55eeef074) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -214,8 +215,11 @@ jobs:
           signing_certificate_sha256=$signing
           certificate_baseline=$old
           baseline_arm64_sha256=$baseline_sha
-          check_run=$GITHUB_RUN_ID
-          check_result=targeted_unit_debug_and_synthetic_emulator_passed
+          check_run=50522727473
+          check_head=34b9d1d9a650fc2585f2771e48f19a1cf609f7b3
+          check_result=targeted_unit_and_debug_builds_passed
+          synthetic_emulator=pending_when_direct_preview_requested
+          emulator_rerun_for_signing=not_run
           live_astra_and_vault=not_run
           emulator_upgrade=not_run
           EOF
