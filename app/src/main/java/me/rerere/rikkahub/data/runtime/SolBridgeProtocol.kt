@@ -6,6 +6,7 @@ import kotlinx.serialization.json.*
 /** Single-owner state machine. The transport must be authenticated before passing it any frames. */
 internal class SolBridgeProtocol {
     enum class State { OFF, STARTING, ACTIVE, ERROR }
+    enum class Failure { CONNECTION, ACCOUNT, LIMIT, MODEL, TOOL, TIMEOUT, INVALID, UNAVAILABLE }
     enum class Route { DEFAULT, BLOCKED, SOL }
 
     data class Owner(val account: String, val assistant: String, val conversation: String, val branch: String)
@@ -28,6 +29,8 @@ internal class SolBridgeProtocol {
     }
 
     var state = State.OFF
+        private set
+    var failure: Failure? = null
         private set
     private var owner: Owner? = null
     private var scope: String? = null
@@ -90,13 +93,23 @@ internal class SolBridgeProtocol {
 
     fun receive(current: Owner, input: JsonObject): Event {
         if (state == State.OFF || state == State.ERROR) return Event.Ignored
-        if (owner != current) return fail()
         return try {
             if (scope != input.string("scope")) return Event.Ignored
+            if (owner != current) return fail(Failure.ACCOUNT)
             when (input.string("event")) {
+                "error" -> return fail(when (input.string("reason")) {
+                    "ACCOUNT_CHANGED", "ACCOUNT_UNKNOWN", "SUBSCRIPTION_REQUIRED" -> Failure.ACCOUNT
+                    "CREDIT_POLICY_UNKNOWN", "LIMIT_OR_UNKNOWN", "LIMIT_REACHED" -> Failure.LIMIT
+                    "MODEL_CHANGED", "MODEL_UNAVAILABLE", "SESSION_CHANGED" -> Failure.MODEL
+                    "TOOL_TIMEOUT", "TIMEOUT" -> Failure.TIMEOUT
+                    "TOOL_FAILED", "TOOL_NOT_ALLOWED", "TOOL_DENIED", "NO_TOOL_ISOLATION" -> Failure.TOOL
+                    "DISCONNECTED" -> Failure.CONNECTION
+                    else -> Failure.UNAVAILABLE
+                })
                 "starting" -> check(state == State.STARTING)
                 "ready" -> {
-                    check(state == State.STARTING && thread == null && input.string("model") == MODEL)
+                    check(state == State.STARTING && thread == null)
+                    if (input.string("model") != MODEL) return fail(Failure.MODEL)
                     thread = input.string("threadId")
                     activate()
                 }
@@ -111,8 +124,10 @@ internal class SolBridgeProtocol {
                         pending = call
                         return Event.Tool(name, input.getValue("arguments").jsonObject, call)
                     }
-                    check(thread == input.string("threadId") && input.string("threadModel") == MODEL)
-                    check(input.string("provider") == "openai")
+                    check(thread == input.string("threadId"))
+                    if (input.string("threadModel") != MODEL || input.string("provider") != "openai") {
+                        return fail(Failure.MODEL)
+                    }
                     val turn = input.string("turnId")
                     check(turns.add(turn))
                     val traces = input.getValue("toolCallIds").jsonArray.map { it.jsonPrimitive.content }
@@ -141,14 +156,15 @@ internal class SolBridgeProtocol {
             put("callId", callId)
             put("approved", output != null)
             if (output != null) put("text", output)
-        }.also { if (output == null) fail() }
+        }.also { if (output == null) fail(Failure.TOOL) }
     }
 
     fun disconnected(session: String) {
-        if (session == scope) fail()
+        if (session == scope && state != State.ERROR) fail(Failure.CONNECTION)
     }
 
-    private fun fail(): Event {
+    private fun fail(reason: Failure = Failure.INVALID): Event {
+        failure = reason
         state = State.ERROR
         request = null
         pending = null
@@ -160,6 +176,7 @@ internal class SolBridgeProtocol {
         if (scope == null) return null
         val command = frame("close") {}
         state = State.OFF
+        failure = null
         scope = null
         owner = null
         thread = null

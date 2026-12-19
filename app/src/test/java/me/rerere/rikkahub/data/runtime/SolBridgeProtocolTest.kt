@@ -108,4 +108,41 @@ class SolBridgeProtocolTest {
         assertEquals(State.ERROR, bridge.state)
         assertEquals(Route.BLOCKED, bridge.route(owner))
     }
+
+    @Test fun reportsOnlyKnownReasonsAndRetainsThemAfterDisconnect() {
+        for ((raw, expected) in mapOf(
+            "LIMIT_OR_UNKNOWN" to Failure.LIMIT,
+            "MODEL_UNAVAILABLE" to Failure.MODEL,
+            "ACCOUNT_CHANGED" to Failure.ACCOUNT,
+            "TOOL_TIMEOUT" to Failure.TIMEOUT,
+            "arbitrary provider text" to Failure.UNAVAILABLE,
+        )) {
+            val id = activate()
+            val frame = buildJsonObject {
+                put("event", "error")
+                put("scope", id)
+                put("reason", raw)
+            }
+            bridge.receive(owner, frame)
+            bridge.disconnected(id)
+            assertEquals(expected, bridge.failure)
+            assertEquals(Route.BLOCKED, bridge.route(owner))
+            bridge.close()
+            assertNull(bridge.failure)
+        }
+    }
+
+    @Test fun aRetiredOwnerCannotInvalidateANewSession() {
+        val old = activate()
+        bridge.close()
+        val nextOwner = owner.copy(account = "new")
+        val fresh = bridge.start(nextOwner, "").value("scope")
+        assertEquals(Event.Ignored, bridge.receive(owner, ready(old)))
+        bridge.animationFinished(fresh)
+        bridge.receive(nextOwner, ready(fresh))
+        assertEquals(Route.SOL, bridge.route(nextOwner))
+        bridge.disconnected(fresh)
+        assertEquals(Failure.CONNECTION, bridge.failure)
+        assertEquals(Route.BLOCKED, bridge.route(nextOwner))
+    }
 }
