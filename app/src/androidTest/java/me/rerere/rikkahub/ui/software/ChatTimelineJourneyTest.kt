@@ -152,6 +152,32 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt() {
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+                .updateCurrentMessages(listOf(UIMessage.assistant("项目回读")))
+            repo.insertConversation(chat)
+            try {
+                val first = me.rerere.rikkahub.data.model.ProjectContext("fixture", "first", listOf("doc"))
+                service.replaceProjectContext(chat.id, owner, null, first)
+                val draft = first.copy(instructions = "updated")
+                assertEquals(first, repo.projectContext(chat.id, owner))
+                service.replaceProjectContext(chat.id, owner, first, draft)
+                assertEquals(draft, repo.getConversationById(chat.id)?.config?.projectContext)
+                assertTrue(runCatching { service.replaceProjectContext(chat.id, owner, first, null) }.isFailure)
+                assertEquals(draft, repo.projectContext(chat.id, owner))
+                assertEquals(null, repo.projectContext(chat.id, Uuid.random()))
+            } finally {
+                service.deleteConversation(chat.id)
+            }
+        }
+    }
+
+    @Test
     fun archivedPrimaryRestartsOnWritableMain() {
         val koin = GlobalContext.get()
         val owner = runBlocking { koin.get<SettingsStore>().awaitLoaded() }.assistantId

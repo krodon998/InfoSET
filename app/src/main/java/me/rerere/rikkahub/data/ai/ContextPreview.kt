@@ -38,11 +38,14 @@ internal data class ContextPreview(
             append("上次 CHAT · $status")
             if (dropped.isNotEmpty()) append(" · 舍弃 ${dropped.size}")
             if (!details) return@buildString
-            layer.tokenBudget?.let { append("\n层预算 $it") }
+            append("\n来源 ${layer.source} · 层预算 ${layer.tokenBudget?.toString() ?: "随总预算"}")
+            if (layer.selectionReason.isNotBlank()) append("\n${layer.selectionReason}")
             for (item in rows) {
                 append("\n\n${item.source} · ${item.mappedRole.orEmpty()} → ${item.providerTarget ?: "未映射"}")
                 append("\n${item.insertionPoint ?: "层顺序 ${layer.insertionOrder}"} · ${item.estimatedTokens} token")
                 if (item.depth > 0) append(" · 深度 ${item.depth}")
+                item.scope?.let { append("\n作用域 $it") }
+                if (item.providerTarget?.contains("degraded", ignoreCase = true) == true) append(" · 已降级")
                 if (item.content.isNotBlank()) append("\n${item.content}")
             }
             dropped.groupingBy { it.reason }.eachCount().forEach { (reason, count) ->

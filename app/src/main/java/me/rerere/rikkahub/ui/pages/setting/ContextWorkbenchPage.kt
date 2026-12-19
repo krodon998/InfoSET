@@ -32,6 +32,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.ai.ContextPreview
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
@@ -108,7 +110,8 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         }
     }
     var draft by remember { mutableStateOf(settings.contextConfiguration.withRequiredDefaults()) }
-    var selectedSlotId by remember { mutableStateOf<String?>(null) }
+    var selectedSlotId by remember(owner, activeChat) { mutableStateOf<String?>(null) }
+    var projectRouting by remember(owner, activeChat) { mutableStateOf(false) }
     var showNewSlot by remember { mutableStateOf(false) }
     var showPreset by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
@@ -283,7 +286,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                                 ) { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }
                         }
                     },
-                    onEdit = { selectedSlotId = slot.id },
+                    onEdit = { projectRouting = false; selectedSlotId = slot.id },
                     onMove = { direction -> draft = draft.moveSlot(slot.id, direction) },
                 )
             }
@@ -302,7 +305,15 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
 
     selectedSlotId?.let { id ->
         val slot = displayed.find { it.id == id }
-        if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
+        if (slot?.sourceType == ContextSlotSourceType.PROJECT_CONTEXT && !projectRouting) {
+            ProjectContextPanel(slot, preview, owner, close = { selectedSlotId = null },
+                configure = { projectRouting = true },
+                saved = {
+                    selectedSlotId = null
+                    refresh++
+                    savedNotice = "项目已保存，下次 CHAT 生效"
+                })
+        } else if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
             SoftwareAlertDialog(
                 onDismissRequest = { selectedSlotId = null },
                 title = { Text("本轮用户消息") },
@@ -456,6 +467,9 @@ private fun ContextSlotCard(
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                 )
+                if (slot.sourceType == ContextSlotSourceType.PROJECT_CONTEXT) {
+                    Text("修改项目指令", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
                 Text(report, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             }
             if (currentMessage) {
@@ -469,6 +483,93 @@ private fun ContextSlotCard(
             }
         }
     }
+}
+
+@Composable
+private fun ProjectContextPanel(
+    slot: ContextSlot,
+    preview: ContextPreview,
+    owner: Uuid,
+    close: () -> Unit,
+    configure: () -> Unit,
+    saved: () -> Unit,
+) {
+    val chat = koinInject<me.rerere.rikkahub.service.ChatService>()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val id = preview.conversation
+    val original = remember(owner, id) { preview.project }
+    val base = original ?: ProjectContext()
+    var draft by remember(owner, id) { mutableStateOf(base) }
+    var refs by remember(owner, id) { mutableStateOf(base.activeDocumentRefs.joinToString("\n")) }
+    var saving by remember(owner, id) { mutableStateOf(false) }
+    var error by remember(owner, id) { mutableStateOf<String?>(null) }
+    val changed = original != preview.project
+    val pending = draft.copy(activeDocumentRefs = if (refs == base.activeDocumentRefs.joinToString("\n"))
+        base.activeDocumentRefs else refs.lineSequence().filter { it.isNotBlank() }.distinct().toList())
+    SoftwareAlertDialog(
+        onDismissRequest = { if (!saving) close() },
+        title = { Text("Project Context") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item {
+                    Text("当前配置", style = MaterialTheme.typography.titleMedium)
+                    Text(if (id == null) "请先打开当前助手的已保存会话" else
+                        "绑定会话 · ${id.toString().take(8)} · 保存后从下次 CHAT 生效",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                if (id != null) {
+                    item { OutlinedTextField(draft.projectId, { draft = draft.copy(projectId = it) },
+                        Modifier.fillMaxWidth().testTag("project.id"), label = { Text("project_id") },
+                        enabled = !saving, singleLine = true) }
+                    item { OutlinedTextField(draft.instructions, { draft = draft.copy(instructions = it) },
+                        Modifier.fillMaxWidth().testTag("project.instructions"),
+                        label = { Text("Project Instructions") }, enabled = !saving, minLines = 4, maxLines = 10) }
+                    item { OutlinedTextField(refs, { refs = it }, Modifier.fillMaxWidth(),
+                        label = { Text("项目来源引用 · 每行一条") }, enabled = !saving, maxLines = 5) }
+                    item { OutlinedTextField(draft.currentState, { draft = draft.copy(currentState = it) },
+                        Modifier.fillMaxWidth(), label = { Text("当前状态") }, enabled = !saving, maxLines = 5) }
+                    item { OutlinedTextField(draft.currentTask, { draft = draft.copy(currentTask = it) },
+                        Modifier.fillMaxWidth(), label = { Text("当前任务") }, enabled = !saving, maxLines = 5) }
+                    item { OutlinedTextField(draft.retrievalScope, { draft = draft.copy(retrievalScope = it) },
+                        Modifier.fillMaxWidth(), label = { Text("检索范围") }, enabled = !saving, maxLines = 5) }
+                }
+                item {
+                    TextButton(onClick = configure, enabled = !saving && pending == base) { Text("作用域与预算") }
+                    Text("当前已保存 · 只读", style = MaterialTheme.typography.titleSmall)
+                    Text(preview.projectText.ifBlank { "暂无项目内容" }, style = MaterialTheme.typography.bodySmall)
+                }
+                item {
+                    Text("上次 CHAT 实际投影 · 只读", style = MaterialTheme.typography.titleSmall)
+                    Text(preview.report(slot, details = true), Modifier.testTag("project.lastChat"),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Column {
+                if (changed || error != null) Text(error ?: "配置已变动，请取消后重新打开", color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = id != null && !changed && !saving && pending != base,
+                    modifier = Modifier.testTag("project.save"), onClick = {
+                        if (id != null && !saving) {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    chat.replaceProjectContext(id, owner, original, pending)
+                                    saved()
+                                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                                    throw cancel
+                                } catch (_: Exception) {
+                                    error = "未能保存，请核对会话与当前配置后重试"
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        }
+                    }) { Text(if (saving) "保存中" else "保存项目") }
+            }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("取消") } },
+    )
 }
 
 @Composable
