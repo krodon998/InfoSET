@@ -14,10 +14,9 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-       github.event.before != 'c2fca606a6b0121d62f6dd051768ce1860f2783c')
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,12 +37,14 @@ jobs:
       - name: Verify tool completion, delivery, routing and the two import paths
         run: |
           chmod +x gradlew
-          bash scripts/verify-tool-recovery.sh :ai:testDebugUnitTest \
+          bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
+            :ai:testDebugUnitTest \
             --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
             --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
             --tests '*MemoryFeedbackTest' --tests '*GitLetterKeyTest' --tests '*Software63PolicyTest' \
@@ -91,17 +92,18 @@ jobs:
 
 
   sign:
-    name: Build signed ARM64 preview 1206
+    needs: check
+    name: Build signed ARM64 preview 1207
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'c2fca606a6b0121d62f6dd051768ce1860f2783c'
+      github.event.before == 'fcbbcf0fe9d1163cce417db73c1fbf09a4dce477'
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1206-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1207-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -110,7 +112,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            c2fca606a6b0121d62f6dd051768ce1860f2783c) ;;
+            fcbbcf0fe9d1163cce417db73c1fbf09a4dce477) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -190,8 +192,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1205-rc.1
-          baseline_sha=9003f6df24346adcab44d9fd18b89142d41587882b09a8c6b16e7f07c3d76292
+          old=v0.1.0-preview.1206-rc.1
+          baseline_sha=6986afec211933ec9e9cf3b85f5e03b3ae98d862bc6ac48406b714b860de96a4
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -212,9 +214,9 @@ jobs:
           signing_certificate_sha256=$signing
           certificate_baseline=$old
           baseline_arm64_sha256=$baseline_sha
-          previous_check_run=50245935313
-          previous_check_result=unit_and_debug_passed_emulator_pending_at_dispatch
-          regression_tests=not_rerun_for_signing
+          check_run=$GITHUB_RUN_ID
+          check_result=targeted_unit_debug_and_synthetic_emulator_passed
+          live_astra_and_vault=not_run
           emulator_upgrade=not_run
           EOF
       - uses: actions/upload-artifact@v4
