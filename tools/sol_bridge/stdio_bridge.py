@@ -127,12 +127,12 @@ class Channel:
                 self.client.close()
 
 
-def main():
+def main(client_factory=Codex):
     def emit(event):
         sys.stdout.buffer.write(json.dumps(event, ensure_ascii=False).encode() + b"\n")
         sys.stdout.buffer.flush()
 
-    channel = Channel(emit)
+    channel = Channel(emit, client_factory)
     try:
         while not channel.closed:
             line = sys.stdin.buffer.readline(524289)
