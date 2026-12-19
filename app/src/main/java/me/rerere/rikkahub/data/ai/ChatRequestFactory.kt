@@ -556,7 +556,10 @@ class ChatRequestFactory(
         runtimeCheckpointRef: String,
         commit: suspend (String) -> Unit,
     ): String {
+        val start = System.nanoTime()
         val compressionMessages = summaryRequest(messages, compressPrompt)
+        val assembled = System.nanoTime()
+        var waitingSince = assembled
         return runtimeModelExecutor.executeSingleStep(
             taskId = runtimeCheckpointRef,
             operation = ModelOperation.COMPRESSION,
@@ -576,17 +579,34 @@ class ChatRequestFactory(
                     tools = emptyList(),
                 )
                 runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
-                val result = prepared.provider.generateText(
-                    providerSetting = prepared.providerSetting,
-                    messages = compressionMessages,
-                    params = requestParams,
-                )
+                val dispatched = System.nanoTime()
+                val result = try {
+                    prepared.provider.generateText(
+                        providerSetting = prepared.providerSetting,
+                        messages = compressionMessages,
+                        params = requestParams,
+                    )
+                } finally {
+                    // This provider API returns a whole response. Do not mislabel it as first-token latency.
+                    val finished = System.nanoTime()
+                    Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
+                        "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
+                        "providerMs=${(finished - dispatched) / 1_000_000}")
+                    waitingSince = finished
+                }
                 val summary = result.message.compressionSummaryOrNull()
                     ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
                 check(isStructuredSummary(summary)) { "模型未返回结构化摘要，已保留原上下文。请检查压缩模型后重试。" }
                 summary
             },
-            commit = commit,
+            commit = { summary ->
+                val saving = System.nanoTime()
+                try {
+                    commit(summary)
+                } finally {
+                    Log.d(TAG, "compression checkpointMs=${(System.nanoTime() - saving) / 1_000_000}")
+                }
+            },
         )
     }
 

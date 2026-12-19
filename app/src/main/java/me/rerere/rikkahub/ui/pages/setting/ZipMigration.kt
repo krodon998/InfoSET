@@ -168,6 +168,10 @@ internal class ZipMigration(
             message = "已核验 ${paths.size} 个文件 · 新增 ${receipt["inserted"]} 项" +
                 if ("schedulePending" in receipt) " · 提醒待恢复" else ""
         } else {
+            if (settings.awaitLoaded().getCurrentAssistant().id != actor.id) {
+                select(paths)
+                throw LifeZipIssue("当前助手已切换，请重新预检归属")
+            }
             preview = rows
             fingerprint = plan.fingerprint
             message = if (rows.values.any { it.target == UNCLASSIFIED }) "请更正或取消待确认项，再预检" else "已预检 · 尚未写入"
@@ -217,6 +221,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     var undo by remember { mutableStateOf<String?>(null) }
     var receipts by remember { mutableStateOf(false) }
     val index = zip.index
+    val zipTargets = listOf("") + LifeMigrationTargets.selectable.filter { it != LifeMigrationTargets.DOCUMENT } + DELAYED
     val selected = zip.selected
     val preview = zip.preview
     val ready = preview.isNotEmpty() && preview.values.none { it.target == UNCLASSIFIED }
@@ -230,7 +235,9 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
         }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else if (preview[it]?.warning != null) 1 else 2 }
     }
     val visible = if (browsing) folder.files.map { it.path } else paths
-    val likely = remember(paths) { paths.filter(::suggestedZipPath) }
+    val likely = remember(paths, selected, zip.completed) {
+        paths.filter { it !in selected && it !in zip.completed && suggestedZipPath(it) }
+    }
     Dialog(onDismissRequest = { if (!zip.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.91f), shape = MaterialTheme.shapes.extraLarge) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -332,9 +339,23 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                                         color = if (row?.target == UNCLASSIFIED) MaterialTheme.colorScheme.error
                                             else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                                 }
-                                if (checked) TextButton(enabled = !zip.busy && !path.endsWith(".json", true),
-                                    onClick = { choose = setOf(path) }) {
-                                    Text((row?.target ?: zip.routes[path])?.let(::zipLabel) ?: "自动")
+                                if (checked) Box {
+                                    var expanded by remember(path) { mutableStateOf(false) }
+                                    TextButton(enabled = !zip.busy && !path.endsWith(".json", true),
+                                        onClick = { expanded = true }) {
+                                        Text((row?.target ?: zip.routes[path])?.let(::zipLabel) ?: "自动 ▾")
+                                    }
+                                    DropdownMenu(expanded, { expanded = false }) {
+                                        for (target in zipTargets) {
+                                            DropdownMenuItem(text = {
+                                                Text(if (target.isBlank()) "自动识别" else zipLabel(target))
+                                            }, onClick = {
+                                                expanded = false
+                                                zip.select(selected, if (target.isBlank()) zip.routes - path
+                                                    else zip.routes + (path to target))
+                                            })
+                                        }
+                                    }
                                 }
                             }
                             HorizontalDivider()
@@ -357,7 +378,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
         }
     }
     if (choose.isNotEmpty()) {
-        val targets = listOf("") + LifeMigrationTargets.selectable.filter { it != LifeMigrationTargets.DOCUMENT } + DELAYED
+        val targets = zipTargets
         AlertDialog(onDismissRequest = { choose = emptySet() }, title = { Text("更改本组分类") }, text = {
             LazyColumn {
                 items(targets) { target ->
