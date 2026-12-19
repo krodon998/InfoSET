@@ -4,9 +4,9 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY,,}" == krodon998/infoset && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-version=0.1.0-preview.1206-rc.1
+version=0.1.0-preview.1207-rc.1
 tag=v$version
-upgrade=v0.1.0-preview.1205-rc.1
+upgrade=v0.1.0-preview.1206-rc.1
 root=InfoSET-$version
 apk=$root-arm64-v8a.apk
 record=$root-verification.txt
@@ -38,12 +38,16 @@ def numbered(file, first, last):
 prior = numbered('software-71-rc31-feedback.md', 1, 63)
 mid = numbered('software-72-release32.md', 64, 77)
 latest = numbered('software-74.md', 93, 100)
+current = (base / 'software-75.md').read_text(encoding='utf-8')
+assert [int(n) for n in re.findall(r'^\| (\d+) ', current, re.M)] == [*range(101, 115), 116, 117]
 previous = numbered('software-73-preview.md', 78, 92)
 draft = """### 本次更新与试玩
 
-合流后主时间线回到可写窗口。模型配置合并为任务卡片，优化切页、跳转和输入镜片。搬家中心加入本机 ZIP 预检、分类和回执撤销。
+重点试本机 ZIP 搬家与上下文编排。ZIP 在设备上分类，不发送标题和正文给模型。项目指令按会话保存，原成人模式保持不变，许可层按项目或模式启用。
 
-忆脉流动和无限制均将本轮召回与实时状态移到近期原文之后。复用已有简介生成短摘要，目录单独参与预算。可保持同一模型连续追问，查看消息详情的缓存读取。无额外摘要模型调用，费用以实际账单为准。
+""" + current.split('\n', 1)[1] + """
+
+### 跨版复测 · 78–100
 
 | 编号 | 去哪里 | 操作与预期 |
 | --- | --- | --- |
@@ -64,11 +68,11 @@ old_rows = '\n'.join(rows)
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
-body = f"""# InfoSET {e['version']} · 软件 74
+body = f"""# InfoSET {e['version']} · 软件 75
 
 com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [签名与预发布]({repo}/actions/runs/{run})
 
-本次为直接试玩预发布。已核对包名、版本码递增、架构、APK 签名及与 {e['upgrade']} 的证书一致性。未执行模拟器覆盖升级。1205 为上版签名基准，实际安装版本待确认。
+本次为直接试玩预发布。已核对包名、版本码递增、架构、APK 签名及与 {e['upgrade']} 的证书一致性。未执行模拟器覆盖升级。1206 为上版签名基准，实际安装版本待确认。
 
 {draft}
 
@@ -80,7 +84,7 @@ com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({
 
 ## 未通过、待验与暂缓
 
-- [源码检查 50245935313]({repo}/actions/runs/50245935313) 已通过选定单测及调试构建。发起打包时模拟器仍在执行，本包未等待其结果。隔离 JVM 70 项通过。
+- [同次验证]({repo}/actions/runs/{run}) 包含定向单测、调试构建、合成模拟器检查。真实手机与线上 6.3 Astra 待验。独立私库服务端未改动。Aire Hand 本版限信箱与来源迁移，其他应用后续逐项验收。
 - ZIP 单批最多 512 项、合计 16 MiB。请先用样本试验。合并和拆分只提示可能的关联，短文或重写可能无法识别。
 - [本包构建]({repo}/actions/runs/{run}) 通过签名与安装包校验。真机升级、实际动效、真实订阅与生活迁移仍待验证。未代为迁移私人内容。
 - APK SHA-256 为 `{fields['arm64_sha256']}`。
@@ -93,7 +97,7 @@ remote="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$remote/git/ref/heads/fix/tool-efficiency-reliability" --jq .object.sha)" == "$GITHUB_SHA" ]]
 [[ "$(gh api "$remote/git/matching-refs/tags/$tag" --jq 'length')" == 0 ]]
 gh release create "$tag" "$apk" "$record" "$notes" --repo "$GITHUB_REPOSITORY" \
-    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 软件 74" --notes-file "$notes"
+    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 软件 75" --notes-file "$notes"
 [[ "$(gh api "$remote/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
 gh api "$remote/releases/tags/$tag" |
     jq -e --arg tag "$tag" '.tag_name == $tag and .prerelease and (.draft | not) and (.assets | length == 3)' >/dev/null
