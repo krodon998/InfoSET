@@ -14,6 +14,7 @@ enum class ContextSlotSourceType {
     CORE_BOND,
     USER_PROFILE,
     STYLE_PROFILE,
+    ADULT_PERMISSION,
     MODE_INJECTION,
     WORLDBOOK,
     CUSTOM_PROMPT,
@@ -399,6 +400,8 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
     systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
+    systemSlot(PERMISSION_SLOT, "Adult Permission Core", ContextSlotSourceType.ADULT_PERMISSION, 32,
+        editable = false, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
     systemSlot("memory_summary", "Memory Summary", ContextSlotSourceType.MEMORY_SUMMARY, 50, editable = false, now = now),
     systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now)
@@ -446,6 +449,7 @@ fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
     ContextSlotSourceType.CORE_BOND -> ContextLayerKind.CORE_BOND
     ContextSlotSourceType.USER_PROFILE -> ContextLayerKind.USER_PROFILE
     ContextSlotSourceType.STYLE_PROFILE -> ContextLayerKind.STYLE_PROFILE
+    ContextSlotSourceType.ADULT_PERMISSION -> ContextLayerKind.ADULT_PERMISSION
     ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
     ContextSlotSourceType.CUSTOM_PROMPT -> ContextLayerKind.CUSTOM_PROMPT
     ContextSlotSourceType.PROJECT_CONTEXT -> ContextLayerKind.PROJECT_CONTEXT

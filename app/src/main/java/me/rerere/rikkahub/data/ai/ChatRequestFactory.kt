@@ -815,6 +815,7 @@ class ChatRequestFactory(
         ).configured("style_profile")
 
         val activeProjectContext = turn.projectContext
+        var activeAdultMode = false
         val projectItems = buildList {
             if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
                 add(
@@ -853,6 +854,8 @@ class ChatRequestFactory(
                 // A legacy source without a stored Slot keeps its existing behaviour until the user saves it.
                 val configuredEnabled = if (hasStoredSlot) storedSlot?.enabled == true else true
                 if (configuredEnabled && configuredContent.isNotBlank()) {
+                    if (injection is me.rerere.rikkahub.data.model.PromptInjection.ModeInjection &&
+                        isAdultFictionMode(injection.name, configuredContent)) activeAdultMode = true
                     add(
                         ContextComposer.item(
                             id = "project-injection:${injection.id}",
@@ -1164,6 +1167,8 @@ class ChatRequestFactory(
                     coreBond,
                     userProfile,
                     styleProfile,
+                    permissionLayer(me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
+                        activeProjectContext, activeAdultMode, activeSlot(PERMISSION_SLOT), activeSlot("project_context") != null),
                     customPrompts,
                     projectContext,
                     longTermSummary,

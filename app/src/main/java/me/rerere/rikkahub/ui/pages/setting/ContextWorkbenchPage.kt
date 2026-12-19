@@ -518,9 +518,18 @@ private fun ProjectContextPanel(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 if (id != null) {
-                    item { OutlinedTextField(draft.projectId, { draft = draft.copy(projectId = it) },
+                    item { OutlinedTextField(draft.projectId, { draft = draft.copy(projectId = it, adultFiction = draft.adultFiction && it == draft.projectId) },
                         Modifier.fillMaxWidth().testTag("project.id"), label = { Text("project_id") },
                         enabled = !saving, singleLine = true) }
+                    item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("成人虚构创作项目", Modifier.weight(1f))
+                            SetGlassSwitch(checked = draft.adultFiction,
+                                onCheckedChange = { draft = draft.copy(adultFiction = it) }, enabled = !saving)
+                        }
+                        Text("更改项目 ID 会清除此标记。Adult Fiction Mode 仍可独立触发许可。",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     item { OutlinedTextField(draft.instructions, { draft = draft.copy(instructions = it) },
                         Modifier.fillMaxWidth().testTag("project.instructions"),
                         label = { Text("Project Instructions") }, enabled = !saving, minLines = 4, maxLines = 10) }
@@ -614,6 +623,9 @@ private fun ContextSlotEditor(
                     )
                 }
                 item {
+                    if (original.sourceType == ContextSlotSourceType.ADULT_PERMISSION) {
+                        Text("内置许可 · 仅限已标记的项目或已激活的 Adult Fiction Mode。项目层关闭、最小上下文及后台任务不注入。")
+                    }
                     Text(preview.report(original, details = true), style = MaterialTheme.typography.bodySmall)
                 }
                 item {
@@ -835,6 +847,7 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
 
 private fun ContextSlot.displayContent(settings: Settings, preview: ContextPreview): String = when {
     sourceType == ContextSlotSourceType.PROJECT_CONTEXT -> preview.projectText
+    sourceType == ContextSlotSourceType.ADULT_PERMISSION -> me.rerere.rikkahub.data.ai.PERMISSION_TEXT
     content.isNotBlank() -> content
     id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
     else -> ""
@@ -907,6 +920,7 @@ private val ContextSlot.chronological: Boolean get() = sourceType in setOf(
 private val ContextSlot.boundRole: String? get() = when (sourceType) {
     ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE -> "保留原角色"
     ContextSlotSourceType.PROJECT_CONTEXT -> "项目指令 developer · 资料 user"
+    ContextSlotSourceType.ADULT_PERMISSION -> "developer · 仅限 CHAT"
     ContextSlotSourceType.TOOL_CONTRACT -> "developer / tools"
     ContextSlotSourceType.MEMORY_SUMMARY, ContextSlotSourceType.RETRIEVED_MEMORY,
     ContextSlotSourceType.RUNTIME_STATE, ContextSlotSourceType.USER_PROFILE,
