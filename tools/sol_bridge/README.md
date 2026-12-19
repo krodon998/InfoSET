@@ -25,3 +25,9 @@
 在本目录运行 `python -B -m unittest -v`，默认全程离线。fixture.py 仅用于 ContractCheck.kt，以合成客户端替代 Codex，仍执行真实的协议、线程和工具处理代码。Kotlin 类需和应用中的 SolBridgeProtocol.kt 在同一个模块编译。
 
 仅在明确要消耗本人订阅额度时才运行 `python -B smoke.py --subscription-turns 5`。该命令发送五轮合成消息，首轮调用测试工具，验证同线程、原文复述、去重和关闭。不连接真实信箱或私库。
+
+### 共享运行层回环
+
+- 以 Kotlin 2.3.21、JVM 17、kotlinx.serialization JSON 1.11.0、coroutines core 1.10.2 编译。SSH 组另需项目 workspace 的 SSH 实现、JSch 2.28.8、Apache SSHD core/common 2.20.1 和 SLF4J API。联调源文件与内部类型需在同一 Kotlin 模块。
+- 两个独立入口位于 me.rerere.rikkahub.data.runtime 包，工作目录为 tools/sol_bridge，唯一参数为 Python 解释器绝对路径。ContractCheckKt 启动直接管道。SshContractCheckKt 使用本机临时端口、随机主机密钥和合成账号，分别测 SolBridgeLink 与 SolBridgeSession。后者需要同时编入前者，以及 app 的 SolBridgeProtocol、SolBridgeLink 和 SolBridgeSession。
+- 接入时每次召回新建一个 SolBridgeSession。由同一串行调度器调用 open、animationFinished、send 和 close。传入读取实时身份的函数，避免捕获旧账号。用户切换目标、关闭或页面销毁时须取消待审批任务并关闭会话。禁止在工具回调里直接执行模型参数。回调缺省拒绝，执行前仍须走既有权限门。
