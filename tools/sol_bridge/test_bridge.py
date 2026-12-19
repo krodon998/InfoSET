@@ -111,3 +111,36 @@ class TestSol(unittest.TestCase):
         with self.assertRaises(Unavailable):
             session.send("blocked")
         self.assertEqual(["c"], calls)
+
+    def test_channel_turns_and_replay(self):
+        from stdio_bridge import Channel
+        from queue import Queue
+        out = Queue()
+        client = Client()
+        client.close = lambda: None
+        pipe = Channel(out.put, lambda: client)
+        pipe.accept(dict(action="open", scope="a"))
+        self.assertEqual(out.get(timeout=1)["state"], "STARTING")
+        self.assertEqual(out.get(timeout=1)["state"], "ACTIVE")
+        question = dict(action="send", scope="a", requestId="1", text="q")
+        pipe.accept(question)
+        self.assertEqual(out.get(timeout=1)["text"], "original")
+        pipe.accept(question)
+        self.assertTrue(out.get(timeout=1)["replay"])
+        for bad in (dict(scope="b"), dict(text="changed")):
+            with self.assertRaises(Unavailable):
+                pipe.accept(dict(question, **bad))
+        pipe.accept(dict(action="close", scope="a"))
+        self.assertEqual(out.get(timeout=1)["state"], "OFF")
+        self.assertEqual(client.calls.count("turn/start"), 1)
+        self.assertFalse(pipe.replies)
+
+    def test_context_does_not_replay_archive(self):
+        client = Client()
+        session = Session(client)
+        session.open("Identity")
+        session.send("one", {"recentRaw": "previous", "memorySummary": "summary"})
+        session.send("two", {"retrievedMemory": "new"})
+        with self.assertRaises(Unavailable):
+            session.send("three", {"recentRaw": "previous"})
+        self.assertEqual(client.calls.count("turn/start"), 2)
