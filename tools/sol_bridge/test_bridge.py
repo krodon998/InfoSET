@@ -28,7 +28,7 @@ class Client:
         if method == "model/list":
             return {"data": [{"model": SOL}]}, []
         if method == "thread/start":
-            return dict(model=SOL, modelProvider="openai", sandbox={"type":"readOnly"},
+            return dict(isolatedDynamicTools=True, model=SOL, modelProvider="openai", sandbox={"type":"readOnly"},
                         approvalPolicy="never", thread={"id":"t", "turns":[]}), []
         assert method == "turn/start" and params["model"] == SOL and params["threadId"] == "t"
         return {"turn": {"id": "r"}}, [item("original"), DONE]
@@ -66,3 +66,48 @@ class TestSol(unittest.TestCase):
                     dict(LIMITS, credits={"hasCredits": True})):
             with self.assertRaises(Unavailable):
                 check_allowance(bad)
+
+    def test_isolation_required(self):
+        class Old(Client):
+            def call(self, method, params):
+                result, early = super().call(method, params)
+                if method == "thread/start":
+                    result.pop("isolatedDynamicTools")
+                return result, early
+
+        with self.assertRaises(Unavailable):
+            Session(Old()).open()
+
+    def test_only_registered_tools_and_same_turn(self):
+        class Tools(Client):
+            def call(self, method, params):
+                result, early = super().call(method, params)
+                if method == "thread/start":
+                    self.assert_pinned = (params["isolatedDynamicTools"] and not params["environments"]
+                                          and not params["allowProviderModelFallback"])
+                if method == "turn/start":
+                    early.insert(0, {"id": 37, "method": "item/tool/call", "params": {
+                        "threadId": "t", "turnId": "r", "callId": "c", "tool": self.tool, "arguments": {}}})
+                return result, early
+
+            def _send(self, reply):
+                self.result = reply
+
+        client = Tools()
+        client.tool = "infoset_fixture"
+        calls = []
+        def execute(name, args, trace):
+            calls.append(trace)
+            return "synthetic"
+
+        session = Session(client, [{"name": client.tool, "type": "function"}], execute)
+        session.open()
+        self.assertTrue(client.assert_pinned)
+        self.assertEqual(session.send("test")["toolCallIds"], ["c"])
+        self.assertEqual(client.result["result"]["contentItems"][0]["text"], "synthetic")
+        client.tool = "shell"
+        with self.assertRaises(Unavailable):
+            session.send("test")
+        with self.assertRaises(Unavailable):
+            session.send("blocked")
+        self.assertEqual(["c"], calls)
