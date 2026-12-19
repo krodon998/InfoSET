@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,6 +34,8 @@ internal class ZipMigration(
     private var uri: Uri? = null
     private var fingerprint: String? = null
     var index by mutableStateOf<LifeZipIndex?>(null)
+        private set
+    var completed by mutableStateOf(emptySet<String>())
         private set
     var selected by mutableStateOf(emptySet<String>())
         private set
@@ -81,16 +84,24 @@ internal class ZipMigration(
     }
 
     fun open(source: Uri) = runJob {
+        // Never leave the last package actionable after a failed replacement.
+        uri = null
+        index = null
+        completed = emptySet()
+        select(emptySet(), emptyMap())
         val result = withContext(Dispatchers.IO) {
             readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source))) { i, _ -> i }
         }
         uri = source
         index = result
-        select(emptySet(), emptyMap())
         message = if (result.sizes.isEmpty()) "未找到 Markdown、文本或历史 JSON" else ""
     }
 
     fun select(paths: Set<String>, overrides: Map<String, String> = routes) {
+        if (paths.isNotEmpty() && paths.sumOf { index?.sizes?.get(it) ?: 0L } > 16777216L) {
+            message = "选中内容超过 16 MiB，请分批迁入"
+            return
+        }
         if (paths.size > 512) {
             message = "每批最多 512 项，请缩小搜索范围"
             return
@@ -100,6 +111,17 @@ internal class ZipMigration(
         routes = overrides.filterKeys { it in paths }
         preview = emptyMap()
         fingerprint = null
+    }
+
+    fun pick(paths: Collection<String>) {
+        val candidates = paths.toSet() - completed - selected
+        val picked = index?.pickBatch(selected, candidates) ?: return
+        val added = picked.size - selected.size
+        if (added > 0) select(picked)
+        if (added < candidates.size || added == 0) {
+            message = if (candidates.isEmpty()) "本组已选或本次已迁入，可单独勾选复查"
+                else "已加 $added 项 · 余 ${candidates.size - added} 项未选，单批 512 项 / 16 MiB，空文件跳过"
+        }
     }
 
     fun scan(commit: Boolean) = runJob {
@@ -137,10 +159,11 @@ internal class ZipMigration(
                 check(settings.awaitLoaded().getCurrentAssistant().id == actor.id)
                 val result = applyLifeFiles(id, plan.files, plan.tree, plan.fingerprint, db, reading, history)
                 val operation = result.getValue("operationId").jsonPrimitive.content
-                receipts.edit().putString(id, (listOf(operation) + saved(id)).take(32).joinToString(",")).commit()
+                receipts.edit().putString(id, (listOf(operation) + saved(id)).distinct().take(32).joinToString(",")).commit()
                 result.withSchedule(scheduler)
             }
             operations = saved(id)
+            completed = completed + paths
             select(emptySet(), emptyMap())
             message = "已核验 ${paths.size} 个文件 · 新增 ${receipt["inserted"]} 项" +
                 if ("schedulePending" in receipt) " · 提醒待恢复" else ""
@@ -161,6 +184,7 @@ internal class ZipMigration(
                 history.verifyLife(id, operation).withSchedule(scheduler)
             } else result
         }
+        if (undo) completed = emptySet()
         message = if (receipt["status"]?.jsonPrimitive?.content == "rolled_back") "该批次已撤销"
             else "已核验 ${receipt["files"]} 个文件 · 新增 ${receipt["inserted"]} 项"
     }
@@ -185,6 +209,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(zip::open)
     }
+    var directory by remember(zip.index) { mutableStateOf("") }
     var search by remember(zip.index) { mutableStateOf("") }
     var selectedOnly by remember(zip.index) { mutableStateOf(false) }
     var choose by remember { mutableStateOf(emptySet<String>()) }
@@ -195,11 +220,16 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     val selected = zip.selected
     val preview = zip.preview
     val ready = preview.isNotEmpty() && preview.values.none { it.target == UNCLASSIFIED }
-    val paths = remember(index, search, selectedOnly, selected, preview) {
+    val entries = remember(index) { index?.sizes?.keys.orEmpty().map { SourceTreeEntry(it, "") } }
+    val folder = remember(entries, directory) { sourceFolder(entries, directory) }
+    val browsing = !selectedOnly && search.isBlank()
+    val paths = remember(index, search, selectedOnly, selected, preview, directory) {
         index?.sizes?.keys.orEmpty().filter {
-            it.contains(search.trim(), true) && (!selectedOnly || it in selected)
+            (!browsing || directory.isEmpty() || it.startsWith("$directory/")) &&
+                it.contains(search.trim(), true) && (!selectedOnly || it in selected)
         }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else if (preview[it]?.warning != null) 1 else 2 }
     }
+    val visible = if (browsing) folder.files.map { it.path } else paths
     val likely = remember(paths) { paths.filter(::suggestedZipPath) }
     Dialog(onDismissRequest = { if (!zip.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.91f), shape = MaterialTheme.shapes.extraLarge) {
@@ -233,15 +263,12 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                             label = { Text("搜索目录或文件名") })
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                             TextButton(enabled = !zip.busy, onClick = {
-                                if (likely.isEmpty()) {
-                                    // A renamed folder can lose every path cue. Offer its contents for local preflight.
-                                    zip.select(selected + paths)
-                                } else zip.select(selected + likely)
-                            }) { Text(if (likely.isNotEmpty()) "智能选取" else "按目录选") }
-                            TextButton(enabled = !zip.busy, onClick = {
-                                val all = paths.toSet()
-                                zip.select(if (selected.containsAll(all)) selected - all else selected + all)
-                            }) { Text(if (paths.isNotEmpty() && selected.containsAll(paths)) "取消本组" else "全选本组") }
+                                zip.pick(likely.ifEmpty { paths })
+                            }) { Text(if (likely.isNotEmpty()) "智能选取" else "选下一批") }
+                            TextButton(enabled = !zip.busy && paths.isNotEmpty(), onClick = {
+                                if (paths.any { it in selected }) zip.select(selected - paths.toSet())
+                                else zip.pick(paths)
+                            }) { Text(if (paths.any { it in selected }) "取消本组" else "选本组") }
                             TextButton(enabled = !zip.busy && paths.any { it in selected }, onClick = {
                                 choose = paths.intersect(selected)
                             }) { Text("改分类") }
@@ -249,6 +276,9 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(selectedOnly, { selectedOnly = it })
                             Text("只看已选 ${selected.size}", Modifier.weight(1f))
+                            if (browsing && directory.isNotEmpty()) TextButton(onClick = {
+                                directory = directory.substringBeforeLast('/', "")
+                            }) { Text("上一级") }
                             TextButton(enabled = !zip.busy && selected.isNotEmpty(), onClick = {
                                 zip.select(emptySet())
                                 selectedOnly = false
@@ -259,7 +289,32 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                         if (index == null) item {
                             Text("支持 Markdown、TXT 和历史 JSON。按目录搜索，可批量改分类。先预检每项的落点，再确认迁入。\n\n压缩包最多 128 MiB，每次可选 512 项，合计 16 MiB。", style = MaterialTheme.typography.bodyMedium)
                         }
-                        items(paths, key = { it }) { path ->
+                        if (browsing && index != null) {
+                            item {
+                                Text("${directory.ifEmpty { "根目录" }} · ${paths.size} 项 · 本包已处理 ${zip.completed.size}",
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
+                            items(folder.folders, key = { "folder:$it" }) { name ->
+                                val group = folder.descendants.getValue(name).map { it.path }
+                                val count = group.count { it in selected }
+                                Row(Modifier.fillMaxWidth().clickable { directory = name },
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    TriStateCheckbox(when (count) {
+                                        0 -> ToggleableState.Off
+                                        group.size -> ToggleableState.On
+                                        else -> ToggleableState.Indeterminate
+                                    }, onClick = {
+                                        if (count == group.size) zip.select(selected - group.toSet())
+                                        else zip.pick(group)
+                                    }, enabled = !zip.busy)
+                                    Text(name.substringAfterLast('/'), Modifier.weight(1f), maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis)
+                                    Text("$count / ${group.size}  ›", style = MaterialTheme.typography.labelMedium)
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                        items(visible, key = { it }) { path ->
                             val row = preview[path]
                             val checked = path in selected
                             Row(Modifier.fillMaxWidth().clickable(enabled = !zip.busy) {
@@ -270,6 +325,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                                     Text(path.substringAfterLast('/'), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(path.substringBeforeLast('/', "根目录"), maxLines = 2,
                                         overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    if (path in zip.completed) Text("本次已处理", style = MaterialTheme.typography.labelSmall)
                                     row?.warning?.let { Text(it, color = MaterialTheme.colorScheme.tertiary,
                                         style = MaterialTheme.typography.labelMedium) }
                                     if (!row?.detail.isNullOrBlank()) Text(row?.detail.orEmpty(),
@@ -323,7 +379,10 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                 else "仅撤销此回执对应的新增和改动。已被使用的内容会阻止撤销。")
             },
             confirmButton = { TextButton(onClick = {
-                if (confirm) zip.scan(true) else undo?.let { zip.inspect(it, true) }
+                if (confirm) {
+                    selectedOnly = false
+                    zip.scan(true)
+                } else undo?.let { zip.inspect(it, true) }
                 confirm = false
                 undo = null
             }) { Text(if (confirm) "确认写入" else "确认撤销") } },

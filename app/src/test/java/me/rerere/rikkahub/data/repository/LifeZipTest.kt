@@ -25,6 +25,27 @@ class LifeZipTest {
     private fun read(bytes: ByteArray, expected: String? = null, vararg paths: String) =
         readLifeZip(cache.root, bytes.inputStream(), expected, paths.toSet()) { index, data -> index to data }
 
+
+    @Test fun folderPicksAreBoundedAndContinueWithoutRepeatingTheFirstBatch() {
+        val files = Array(615) { "信件/卷$it/同名.md" }
+        val index = read(zip(*files, "信件外/同名.md")).first
+        val folder = index.sizes.keys.filter { it.startsWith("信件/") }
+        val first = index.pickBatch(setOf("信件外/同名.md"), folder)
+        assertEquals(512, first.size)
+        assertTrue("信件外/同名.md" in first)
+        val next = index.pickBatch(emptySet(), folder - first)
+        assertEquals(104, next.size)
+        assertTrue(next.intersect(first).isEmpty())
+        assertEquals(index.sizes.keys, first + next)
+    }
+
+    @Test fun picksSkipEmptyAndOversizeFilesAndCountExistingSelectionOnlyOnce() {
+        val index = LifeZipIndex("rev", "", linkedMapOf(
+            "a" to 8L, "empty" to 0L, "large" to 16777210L, "b" to 16777208L, "c" to 1L
+        ), 0)
+        assertEquals(setOf("a", "b"), index.pickBatch(setOf("a"), index.sizes.keys))
+    }
+
     @Test fun githubRootAndExactSelection() {
         val bytes = zip("Fixture-main/卷/第十二章.md", "Fixture-main/纸条/a.txt",
             "Fixture-main/头像.jpg", "Fixture-main/.github/meta.json")

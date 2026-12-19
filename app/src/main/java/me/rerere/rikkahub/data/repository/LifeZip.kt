@@ -98,3 +98,15 @@ internal fun <T> readLifeZip(
         temp.delete()
     }
 }
+
+/** A folder action fills only the remaining capacity. Never discard unrelated picks. */
+internal fun LifeZipIndex.pickBatch(current: Set<String>, candidates: Collection<String>): Set<String> {
+    val result = current.toMutableSet()
+    var remaining = 16L * 1024 * 1024 - current.sumOf { sizes.getValue(it) }
+    for (path in candidates) {
+        if (result.size >= 512) break
+        val bytes = sizes[path] ?: continue
+        if (bytes in 1..remaining && result.add(path)) remaining -= bytes
+    }
+    return result
+}
