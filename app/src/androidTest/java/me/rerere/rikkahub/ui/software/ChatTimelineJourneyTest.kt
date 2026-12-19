@@ -152,6 +152,39 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun projectSurvivesProcessRestart() {
+        val phase = InstrumentationRegistry.getArguments().getString("deliveryPhase")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("test-project-restart", android.content.Context.MODE_PRIVATE)
+        val koin = GlobalContext.get()
+        val repo = koin.get<ConversationRepository>()
+        val service = koin.get<ChatService>()
+        runBlocking {
+            val owner = koin.get<SettingsStore>().awaitLoaded().assistantId
+            val project = me.rerere.rikkahub.data.model.ProjectContext(
+                projectId = "fixture", instructions = "saved after restart", adultFiction = true,
+            )
+            if (phase == "write") {
+                val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+                    .updateCurrentMessages(listOf(UIMessage.assistant("重启测试")))
+                repo.insertConversation(chat)
+                service.replaceProjectContext(chat.id, owner, null, project)
+                check(prefs.edit().putString("id", chat.id.toString()).commit())
+            } else if (phase == "read") {
+                val id = Uuid.parse(requireNotNull(prefs.getString("id", null)))
+                try {
+                    assertEquals(project, repo.projectContext(id, owner))
+                    assertEquals(project, repo.getConversationById(id)?.config?.projectContext)
+                } finally {
+                    service.deleteConversation(id)
+                    prefs.edit().clear().commit()
+                }
+            }
+            Unit
+        }
+    }
+
+    @Test
     fun savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt() {
         val koin = GlobalContext.get()
         val repo = koin.get<ConversationRepository>()

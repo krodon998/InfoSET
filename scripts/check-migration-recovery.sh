@@ -17,6 +17,11 @@ run_case() {
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt' both
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write
+adb shell am force-stop com.infoset.app.debug
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' read
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#sameGitLetterHasOneTargetInEitherOrder' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#exactNewerLetterUndoIsScopedIdempotentAndRestorable' both
 run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch' both
