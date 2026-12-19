@@ -65,11 +65,12 @@ internal fun BranchJoinDialog(
     current: BranchMetadata,
     relatives: List<BranchMetadata>,
     onDismiss: () -> Unit,
-    onMerge: suspend (Uuid, Uuid, String) -> Unit,
+    onMerge: suspend (Uuid, Uuid, String, String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var selected by rememberSaveable { mutableStateOf(relatives.firstOrNull()?.id?.toString()) }
     var keepCurrent by rememberSaveable { mutableStateOf(true) }
+    var name by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -115,6 +116,11 @@ internal fun BranchJoinDialog(
                     }
                 }
                 OutlinedTextField(
+                    name, { name = it.take(64) }, enabled = !busy, singleLine = true,
+                    label = { Text("合流记录名（选填）") },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+                OutlinedTextField(
                     note,
                     { note = it.take(300) },
                     enabled = !busy,
@@ -133,7 +139,7 @@ internal fun BranchJoinDialog(
                     try {
                         val main = if (keepCurrent) current else target
                         val side = if (keepCurrent) target else current
-                        onMerge(main.id, side.id, note)
+                        onMerge(main.id, side.id, note, name)
                     } catch (
                         e: CancellationException
                     ) {
@@ -160,7 +166,7 @@ internal fun BranchJoinRecord(
     var expanded by rememberSaveable(archive.id.toString()) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         TextButton(onClick = { expanded = !expanded }) {
-            Text("合流记录 · " + archive.title.ifBlank { "未命名分支" } + if (expanded) " ▴" else " ▾")
+            Text("合流记录 · " + join.label.ifBlank { archive.title.ifBlank { "未命名分支" } } + if (expanded) " ▴" else " ▾")
         }
         TextButton(onClick = {
             nav.navigate(Screen.WindowPreview(owner, join.mainId.toString(), "joins", archive.id.toString()))

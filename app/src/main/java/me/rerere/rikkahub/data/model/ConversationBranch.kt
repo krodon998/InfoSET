@@ -18,6 +18,7 @@ data class BranchJoin(
     val summary: String,
     val topicNodeId: Uuid? = null,
     val topicMessageId: Uuid? = null,
+    val label: String = "",
 )
 
 data class BranchMetadata(val id: Uuid, val title: String, val origin: ConversationForkOrigin?, val join: BranchJoin? = null)

@@ -236,7 +236,7 @@ class ConversationRepository(
     fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
         observeBranchMetadata(assistantId).map { branchSwitches(current, it) }
 
-    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = ""): BranchJoin =
+    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = "", label: String = ""): BranchJoin =
         database.withTransaction {
             val rows = observeBranchMetadata(assistantId).first()
             val side = rows.firstOrNull { it.id == sideId } ?: error("找不到旁支")
@@ -273,7 +273,8 @@ class ConversationRepository(
                 System.currentTimeMillis(),
                 summary,
                 topicNode?.id,
-                topicNode?.currentMessage?.id
+                topicNode?.currentMessage?.id,
+                label.trim().take(64),
             )
             val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
             conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))

@@ -300,8 +300,8 @@ fun ChatPage(
     }
     var mergeOpen by rememberSaveable(id.toString()) { mutableStateOf(false) }
     if (mergeOpen && currentBranch != null) {
-        BranchJoinDialog(currentBranch, relatives, onDismiss = { mergeOpen = false }) { main, side, note ->
-            repository.joinBranches(conversation.assistantId, main, side, "user:self", note)
+        BranchJoinDialog(currentBranch, relatives, onDismiss = { mergeOpen = false }) { main, side, note, name ->
+            repository.joinBranches(conversation.assistantId, main, side, "user:self", note, name)
             mergeOpen = false
             if (pagedTimeline) rememberMain(main)
             if (main != id) navController.switchChatBranch(
@@ -760,6 +760,25 @@ private fun ChatPageContent(
     val showingGeneration = loadingJob != null && sessionActivity != null && sessionActivity != SessionActivity.SavingBubble
     val fieldFocus = LocalFocusManager.current
     val ime = LocalSoftwareKeyboardController.current
+    fun openFork(fork: Conversation) {
+        val link = fork.config?.forkOrigin
+        if (link == null || link.childNode == fork.id) {
+            navigateToChatPage(navController, chatId = fork.id)
+            return
+        }
+        val sourceKey = "archive-${link.parentId}-${link.parentNode}"
+        val y = chatListState.layoutInfo.visibleItemsInfo.firstOrNull {
+            it.key == link.parentNode || it.key == sourceKey
+        }?.offset
+        if (y == null) {
+            navigateToChatPage(navController, chatId = fork.id)
+        } else {
+            navController.openChatSurface(Screen.Chat(
+                id = fork.id.toString(), nodeId = link.childNode.toString(),
+                branchOffset = y, unifiedTimeline = archive != null,
+            ))
+        }
+    }
     fun leaveComposer() {
         fieldFocus.clearFocus(force = true)
         ime?.hide()
@@ -1277,7 +1296,7 @@ private fun ChatPageContent(
                         onForkMessage = { message, throughPartId ->
                             scope.launch {
                                 val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
-                                navigateToChatPage(navController, chatId = fork.id)
+                                openFork(fork)
                             }
                         },
                         onDelete = {
@@ -1381,7 +1400,7 @@ private fun ChatPageContent(
                                     throughPartId = throughPartId,
                                     conversationId = sourceWindow,
                                 )
-                                navigateToChatPage(navController, chatId = fork.id)
+                                openFork(fork)
                             }
                         },
                         onTimelineDelete = { sourceWindow, message ->

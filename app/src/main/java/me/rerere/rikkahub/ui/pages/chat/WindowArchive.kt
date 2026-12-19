@@ -216,7 +216,7 @@ internal fun WindowArchive(
                             row.origin != null -> "已归档分支"
                             else -> "已归档窗口"
                         }
-                        ArchiveHeading(title, detail, row.id.toString() == target)
+                        ArchiveHeading(join?.label?.takeIf { it.isNotBlank() } ?: title, detail, row.id.toString() == target)
                         if (join != null) {
                             val summary by remember(repo, join) { repo.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)
                             Text(summary, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
