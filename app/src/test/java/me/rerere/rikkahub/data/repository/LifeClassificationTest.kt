@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LifeClassificationTest {
+    @Test fun standaloneWorksAndBothVolumesSurviveReimport() {
+        for (path in listOf("隐秘许可/试读.md", "迁入/隐秘许可/试读.txt")) {
+            val single = classifyLife(path, "# 试读", null)
+            assertEquals("reading", single.target)
+            assertNull(single.series)
+        }
+        assertFalse(archiveBook("迁入/隐秘许可/README.md"))
+        assertFalse(archiveBook("迁入/隐秘许可/manifest.json"))
+        assertFalse(archiveBook("迁入/隐秘许可/别的文件夹/样例.md"))
+        for ((volume, stems) in knownVolumes) stems.forEachIndexed { index, stem ->
+            val chapter = classifyLife("隐秘许可/$volume/$stem.md", "# $stem", null)
+            assertEquals(volume, chapter.series)
+            assertEquals(index + 1, chapter.order)
+        }
+    }
+
     @Test fun volumeChaptersAreNotUnclassifiedOrSeparateBooks() {
         val chapter = classifyLife("迁入/隐秘许可/坏学生和好老师/默认关系.md", "# 第三段", null)
         assertEquals("reading", chapter.target)

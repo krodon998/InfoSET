@@ -89,7 +89,6 @@ import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
-import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
@@ -101,7 +100,6 @@ import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.chat.TokenBudgetDialog
 import me.rerere.rikkahub.ui.pages.memory.resultText
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset
-import me.rerere.rikkahub.ui.pages.software.MemoryGalaxyHeader
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
 import me.rerere.rikkahub.ui.pages.software.memoryPrimaryGalaxyByAtom
@@ -165,15 +163,12 @@ fun AssistantMemoryPage(
     LaunchedEffect(memoryGalaxyService, vm.memoryId) {
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
-    val primaryGalaxies = remember(memoryGalaxies) { primaryMemoryGalaxies(memoryGalaxies) }
     val scope = rememberCoroutineScope()
     var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
         mutableStateOf(initialSection?.substringBefore('/'))
     }
     val sourceWindow = initialSection?.takeIf { it.startsWith("organize/tags/") }?.substringAfterLast('/')
-    var panel by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
-        mutableStateOf(if (sourceWindow == null) null else OrganizationPanel.TAGS)
-    }
+    var fromGalaxy by remember(vm.memoryId) { mutableStateOf<String?>(null) }
     val returnToMap: () -> Unit = {
         if (selectedSection != null && management && sourceWindow == null) selectedSection = null
         else navController.popBackStack()
@@ -285,7 +280,7 @@ fun AssistantMemoryPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
-                    Text("从窗口提取原子时会带上初始标签。提交后可在「整理与打标」改标签、整理段落或查看星系归属。星系提议由你确认。")
+                    Text("从窗口提取原子时会带上初始标签。在「原子标签」选择范围、分类与合并，在「星系整理」长按管理星系。「记忆决策」单独控制召回和长期摘要。")
                     Text("召回检查器", style = MaterialTheme.typography.titleSmall)
                     Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
@@ -389,7 +384,7 @@ fun AssistantMemoryPage(
                     group = selectedSection, select = { next ->
                         if (next == null && sourceWindow != null) returnToMap()
                         else if (next == "grants") navController.navigate(Screen.AssistantMemory(id, true, "grants"))
-                        else selectedSection = next
+                        else { fromGalaxy = null; selectedSection = next }
                     },
                     management = { group ->
                         if (group == "atoms") AtomQueueSettings(assistant, "", {
@@ -398,22 +393,32 @@ fun AssistantMemoryPage(
                         if (group == "grants") TextButton(onClick = {
                             navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         }) { Text("管理授权与使用记录  ›") }
-                        if (group == "organize") {
-                            if (assistant.enableMemory) MemoryConsolidationSection(
-                                status = consolidation,
-                                onOrganize = vm::organizeMemory,
-                                onDrifters = vm::organizeDrifters,
-                            ) else Text("在「基础与共享」开启记忆后即可整理。")
-                            OrganizationSwitches(panel) { panel = it }
-                            if (panel == OrganizationPanel.TAGS) {
-                                AtomTagEditor(visibleMemoryAtoms, sourceWindow, vm::updateMemoryAtom)
+                        if (group == "organize") AtomWorkspace(
+                            vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
+                            sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running,
+                            vm::organizeSelected, onDecide = { selectedSection = "decisions" })
+                        if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies) { galaxy ->
+                            fromGalaxy = galaxy
+                            selectedSection = "organize"
+                        }
+                        if (group == "decisions") {
+                            Text("先复核重要记忆，再决定是否调整上下文或重新整理长期摘要。", style = MaterialTheme.typography.bodyMedium)
+                            val important = visibleMemoryAtoms.filter { it.pinned || (it.importance ?: 0.0) >= .8 }
+                            Text("重要记忆 · " + important.size, style = MaterialTheme.typography.titleMedium)
+                            important.take(6).forEach { atom ->
+                                Text(atom.statement, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                TextButton(onClick = { fromGalaxy = "important"; selectedSection = "organize" }) { Text("复核原子") }
+                                TextButton(onClick = { selectedSection = "recall" }) { Text("上下文注入") }
+                            }
+                            if (assistant.enableMemory) {
+                                Text("做梦会检查整库和待整理对话，可更新长期摘要。", style = MaterialTheme.typography.bodySmall)
+                                MemoryConsolidationSection(status = consolidation, onOrganize = vm::organizeMemory)
+                            } else Text("在「基础与共享」开启记忆后即可整理。")
                         }
                         if (group == "sync") SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
-                        }
-                        if (group == "organize" && panel == OrganizationPanel.GALAXIES) SoftwareVisualHost {
-                            MemoryGalaxyHeader(vm.memoryId, visibleMemoryAtoms)
                         }
                         if (group == "recall") CardGroup {
                             item(
@@ -424,7 +429,7 @@ fun AssistantMemoryPage(
                                 trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
                             )
                         }
-                        if (group == "organize" && panel == OrganizationPanel.GALAXIES) GalaxyOrganizationSettingsCard(
+                        if (group == "galaxies") GalaxyOrganizationSettingsCard(
                             memoryId = vm.memoryId,
                             settings = settings,
                             reviewCount = memoryGalaxies.count { it.status == "REVIEW" },
@@ -487,6 +492,8 @@ private val memoryGroups = linkedMapOf(
     "base" to R.string.memory_group_base,
     "atoms" to R.string.memory_group_atoms,
     "organize" to R.string.memory_group_organize,
+    "galaxies" to R.string.memory_group_galaxies,
+    "decisions" to R.string.memory_group_decisions,
     "recall" to R.string.memory_group_recall,
     "compression" to R.string.memory_group_compression,
     "sync" to R.string.memory_group_sync,

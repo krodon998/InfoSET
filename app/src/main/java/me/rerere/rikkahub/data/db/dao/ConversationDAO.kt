@@ -14,8 +14,13 @@ private const val ACTIVE_BRANCH = """instr(config, '"branchJoin":') = 0"""
 
 data class BranchConfigRow(val id: String, val title: String, val config: String)
 
+data class AtomWindowSize(val windowId: String, val total: Int)
+
 @Dao
 interface ConversationDAO {
+    @Query("SELECT conversation_id AS windowId, COUNT(*) AS total FROM message_node WHERE conversation_id IN (:ids) GROUP BY conversation_id")
+    fun observeWindowSizes(ids: List<String>): Flow<List<AtomWindowSize>>
+
     @Query("""SELECT id, title, CASE WHEN instr(config, '"forkOrigin"') > 0 OR instr(config, '"branchJoin":') > 0 THEN config ELSE '' END AS config
         FROM conversationentity WHERE assistant_id = :assistantId""")
     fun observeBranchConfigs(assistantId: String): Flow<List<BranchConfigRow>>

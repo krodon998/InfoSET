@@ -93,6 +93,7 @@ import me.rerere.rikkahub.data.model.editMessageAsBranch
 import me.rerere.rikkahub.data.model.fillModelSnapshots
 import me.rerere.rikkahub.data.model.fillPartIds
 import me.rerere.rikkahub.data.model.fork
+import me.rerere.rikkahub.data.model.forkForSend
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
@@ -2447,7 +2448,12 @@ class ChatService(
         me.rerere.rikkahub.data.archive.WindowRemovalStore(java.io.File(context.noBackupFilesDir, "removed-windows"))
     }
 
-    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
+    private val removalLock = kotlinx.coroutines.sync.Mutex()
+
+    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int =
+        withContext(Dispatchers.IO) { removalLock.withLock { removeWindows(owner, ids, batch, executionSource) } }
+
+    private suspend fun removeWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
         require(ids.isNotEmpty() && ids.distinct().size == ids.size)
         withContext(Dispatchers.IO) { conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource) }
         val previous = conversationRepo.removedWindows(
@@ -2461,7 +2467,10 @@ class ChatService(
         return remaining.size
     }
 
-    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int {
+    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int =
+        withContext(Dispatchers.IO) { removalLock.withLock { restoreWindows(owner, batch) } }
+
+    private suspend fun restoreWindows(owner: Uuid, batch: java.util.UUID): Int {
         val ids = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
         return sessionManager.withClosedArchiveWindows(ids) {
             conversationRepo.restoreSelectedWindows(owner, batch, removedWindowStore)
@@ -2469,7 +2478,9 @@ class ChatService(
     }
 
     internal suspend fun finalizeSelectedWindows(owner: Uuid, batch: java.util.UUID): Pair<Int, Int> =
-        conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore)
+        withContext(Dispatchers.IO) {
+            removalLock.withLock { conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore) }
+        }
 
     suspend fun deleteConversation(conversationId: Uuid) =
         deleteConversationInternal(conversationId, null, null, "UI")
@@ -2482,36 +2493,21 @@ class ChatService(
             discardQueuedMessages(session)
         }
         session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
-            conversationRepo.getConversationById(conversationId)?.let { window ->
-                if (batch != null) {
-                    check(window.assistantId == owner)
-                    conversationRepo.removeSelectedWindow(
-                        window.assistantId,
-                        conversationId,
-                        batch,
-                        removedWindowStore,
-                        source
-                    )
-                } else {
-                    conversationRepo.deleteConversation(window)
-                    settingsStore.settingsFlow.value.getAssistantById(window.assistantId)?.let {
-                        AtomQueue.invalidate(context, it, conversationId.toString())
-                    }
+            if (batch != null) {
+                // removeSelectedWindow reads and checks the current owner inside its transaction.
+                conversationRepo.removeSelectedWindow(requireNotNull(owner), conversationId, batch, removedWindowStore, source)
+            } else conversationRepo.getConversationById(conversationId)?.let { window ->
+                conversationRepo.deleteConversation(window)
+                settingsStore.settingsFlow.value.getAssistantById(window.assistantId)?.let {
+                    AtomQueue.invalidate(context, it, conversationId.toString())
                 }
-                val owner = window.assistantId.toString()
+                val key = window.assistantId.toString()
                 settingsStore.update { settings ->
-                    val hidden = settings.timelineHiddenWindows[owner].orEmpty()
-                    if (batch != null || conversationId.toString() !in hidden) {
-                        settings
-                    } else {
-                        val remaining = hidden - conversationId.toString()
-                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) {
-                            settings.timelineHiddenWindows -
-                                owner
-                        } else {
-                            settings.timelineHiddenWindows + (owner to remaining)
-                        })
-                    }
+                    val hidden = settings.timelineHiddenWindows[key].orEmpty()
+                    val remaining = hidden - conversationId.toString()
+                    if (remaining == hidden) settings else settings.copy(timelineHiddenWindows =
+                        if (remaining.isEmpty()) settings.timelineHiddenWindows - key
+                        else settings.timelineHiddenWindows + (key to remaining))
                 }
             }
             // 数据库那份不知道只在内存里出现过的附件
@@ -2636,6 +2632,25 @@ class ChatService(
         }
         val saved = updated.getMessageNodeByMessageId(messageId)?.currentMessage ?: return false
         return saved.id == messageId && (saved.parts.getOrNull(index) as? UIMessagePart.Text)?.text == replacement
+    }
+
+    suspend fun sendBranchMessage(
+        conversationId: Uuid, messageId: Uuid, through: Uuid?, parts: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation {
+        if (parts.isEmptyInputMessage()) throw BadRequestException("Message is empty")
+        val settings = settingsStore.awaitLoaded()
+        val source = withLoadedSession(conversationId, createIfMissing = false) { it.state.value }.bindConfig(settings)
+        val user = UIMessage(role = MessageRole.USER, parts = parts.replaceUserRegexes(settings.getStoredAssistantOf(source)),
+            annotations = annotations)
+        val child = source.forkForSend(messageId, through, user, ::copyChatFile)
+            ?: throw NotFoundException("Message not found")
+        // Persist the branch together with its first user turn. No empty or duplicate draft branch.
+        val prepared = conversationStore.prepareWrite()(child)
+        conversationRepo.insertConversation(prepared)
+        memoryConsolidationScheduler.onConversationForked(prepared)
+        if (answer) regenerateAtMessage(prepared.id, user.id)
+        return prepared
     }
 
     suspend fun forkConversationAtMessage(

@@ -140,6 +140,13 @@ fun MailboxSettingsPage(
         }
     }
 
+    var infoOpen by remember { mutableStateOf(false) }
+    if (infoOpen) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        onDismissRequest = { infoOpen = false },
+        title = { Text("信件与隐私") },
+        text = { Text("新信只保存文字和必要的寄送信息。寄出后，正文和可拆时间固定，寄信人仍可回看原文。\n\n到期后需亲手拆封才会显示正文并记下拆信时间。") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { infoOpen = false }) { Text("知道了") } },
+    )
     val title = when (section) {
         "letters" -> "信件管理"
         "data" -> "信箱 · 数据管理"
@@ -154,7 +161,7 @@ fun MailboxSettingsPage(
             LargeFlexibleTopAppBar(
                 title = { Text(title) },
                 actions = {
-                    androidx.compose.material3.IconButton(onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) },
+                    androidx.compose.material3.IconButton(onClick = { infoOpen = true },
                         modifier = Modifier.semantics { contentDescription = "信件与隐私说明" }) {
                         val ink = androidx.compose.material3.LocalContentColor.current
                         androidx.compose.foundation.Canvas(Modifier.size(21.dp)) {

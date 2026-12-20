@@ -148,10 +148,36 @@ internal fun FolderStrip(categories: List<Pair<String, String>>, selected: Strin
 }
 
 private class ArchiveSelection {
-    var tag by mutableStateOf<String?>(null)
+    var tags by mutableStateOf(emptySet<String>())
     var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
-    fun clear() { tag = null; actions = null }
+    fun clear() { tags = emptySet(); actions = null }
+    fun toggle(id: String, show: @Composable () -> Unit) {
+        tags = if (id in tags) tags - id else tags + id
+        actions = if (tags.singleOrNull() == id) show else null
+    }
 }
+
+@Composable
+private fun SelectionBar(ids: List<String>, busy: Boolean, controls: @Composable (Set<String>) -> Unit) {
+    val selection = LocalArchiveSelection.current
+    val chosen = if (selection.tags.isEmpty()) emptySet() else selection.tags.intersect(ids.toSet())
+    LaunchedEffect(chosen, selection) {
+        if (chosen.isEmpty()) selection.clear()
+        else if (selection.tags != chosen) { selection.tags = chosen; selection.actions = null }
+    }
+    if (chosen.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly) {
+        TextButton(enabled = !busy, onClick = {
+            if (chosen.size == ids.size) selection.clear()
+            else { selection.tags = ids.toSet(); selection.actions = null }
+        }) { Text(if (chosen.size == ids.size) "取消全选" else "全选") }
+        Text("已选 " + chosen.size, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        if (chosen.size > 1 || selection.actions == null) controls(chosen)
+        TextButton(onClick = selection::clear, enabled = !busy) { Text("取消") }
+    }
+}
+
 private val LocalArchiveSelection = staticCompositionLocalOf<ArchiveSelection> { error("Archive only") }
 
 @Composable
@@ -187,39 +213,46 @@ internal fun WindowArchive(
     }
     var searching by rememberSaveable(route) { mutableStateOf(false) }
     var query by rememberSaveable(route) { mutableStateOf("") }
-    var removing by remember(owner) { mutableStateOf<Uuid?>(null) }
+    val selection = remember(owner, section, query, local) { ArchiveSelection() }
+    var removing by remember(owner) { mutableStateOf<List<Uuid>?>(null) }
     val receipts by remember(owner) { repo.archivedRemovals(owner) }.collectAsStateWithLifecycle(emptyList())
     fun back() {
-        if (searching) {
+        if (selection.tags.isNotEmpty()) selection.clear() else if (searching) {
             searching = false
             query = ""
         } else if (route.targetId != null) nav.popBackStack() else active()
     }
-    removing?.let { id ->
+    removing?.let { ids ->
         AlertDialog(onDismissRequest = { removing = null },
-            title = { Text("移除归档分支和合流记录？") },
+            title = { Text("移除选中的 ${ids.size} 条合流记录及归档分支？") },
             text = { Text("保留主线和已执行的操作。可在「已移除」中一起恢复。") },
             confirmButton = { TextButton(onClick = {
                 removing = null
                 perform {
-                    check(windows.any { it.id == id && it.join?.archiveId == id })
-                    service.deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
+                    check(ids.all { id -> windows.any { it.id == id && it.join?.archiveId == id } })
+                    for (id in ids) service.deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
+                    selection.clear()
                 }
             }) { Text("移除") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
     }
-    val selection = remember(owner, section, query, local) { ArchiveSelection() }
     val glass = if (android.os.Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()) rememberHazeState() else null
-    var purge by remember(owner) { mutableStateOf<java.util.UUID?>(null) }
-    purge?.let { batch ->
-        AlertDialog(onDismissRequest = { purge = null }, title = { Text("彻底删除这批分支？") },
-            text = { Text("这批分支和合流记录将无法恢复。保留主线。") },
-            confirmButton = { TextButton({ purge = null; perform { service.finalizeSelectedWindows(owner, batch) } }) { Text("彻底删除") } },
+    var purge by remember(owner) { mutableStateOf<List<java.util.UUID>?>(null) }
+    purge?.let { batches ->
+        AlertDialog(onDismissRequest = { purge = null }, title = { Text("彻底删除选中的 " + batches.size + " 批分支？") },
+            text = { Text("这些分支和合流记录将无法恢复。保留主线。") },
+            confirmButton = { TextButton({
+                purge = null
+                perform {
+                    for (batch in batches) service.finalizeSelectedWindows(owner, batch)
+                    selection.clear()
+                }
+            }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ purge = null }) { Text("取消") } })
     }
-    BackHandler { if (selection.tag != null) selection.clear() else back() }
-    CompositionLocalProvider(LocalArchiveSelection provides selection) {
-    Box(Modifier.fillMaxSize()) {
+    BackHandler { back() }
+    CompositionLocalProvider(LocalArchiveSelection provides selection, LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
     Column(Modifier.fillMaxSize().then(if (glass != null) Modifier.hazeSource(glass) else Modifier).safeDrawingPadding()) {
         SearchHeader(searching) { expanded ->
             if (expanded) {
@@ -250,18 +283,32 @@ internal fun WindowArchive(
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val target = route.targetId.takeIf { section == route.section }
         if (section == "removed") {
-            if (receipts.isEmpty()) Text("没有待恢复的分支")
-            LazyColumn(Modifier.weight(1f)) {
-                items(receipts, key = { it.id }) { receipt ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        val whenRemoved = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(receipt.occurredAt))
-                        Text("$whenRemoved · ${receipt.targetRef.orEmpty().take(8)}", Modifier.weight(1f))
-                        TextButton(enabled = !busy, onClick = {
-                            perform { service.restoreSelectedWindows(owner, java.util.UUID.fromString(requireNotNull(receipt.detail))) }
-                        }) { Text("恢复") }
-                        TextButton(enabled = !busy, onClick = {
-                            purge = java.util.UUID.fromString(requireNotNull(receipt.detail))
-                        }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) }
+            val groups = remember(receipts) {
+                receipts.mapNotNull { row -> runCatching { java.util.UUID.fromString(requireNotNull(row.detail)) }.getOrNull()
+                    ?.let { it to row } }.groupBy({ it.first }, { it.second })
+            }
+            if (groups.isEmpty()) Text("没有待恢复的分支", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionBar(groups.keys.map { "archive.removed.$it" }, busy) { selected ->
+                val targets = groups.keys.filter { "archive.removed.$it" in selected }
+                TextButton(enabled = !busy, onClick = { perform {
+                    for (batch in targets) service.restoreSelectedWindows(owner, batch)
+                    selection.clear()
+                } }) { Text("恢复") }
+                TextButton(enabled = !busy, onClick = { purge = targets }) {
+                    Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 92.dp)) {
+                items(groups.keys.toList(), key = { it.toString() }) { batch ->
+                    val rows = groups.getValue(batch)
+                    val receipt = rows.first()
+                    val whenRemoved = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(receipt.occurredAt))
+                    ArchiveRow("archive.removed.$batch", content = {
+                        ArchiveHeading("已移除分支 · " + receipt.targetRef.orEmpty().take(8),
+                            "$whenRemoved · " + rows.size + " 条", false)
+                    }) {
+                        ArchiveAction("恢复", !busy) { perform { service.restoreSelectedWindows(owner, batch); selection.clear() } }
+                        ArchiveAction("彻底删除", !busy) { purge = listOf(batch) }
                     }
                 }
             }
@@ -280,8 +327,19 @@ internal fun WindowArchive(
                 if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 else if (ordered.isEmpty()) ArchiveEmpty("没有已隐藏消息", local) { local = false }
                 else if (target != null && ordered.none { focused(it.sourceConversationId, it.currentMessage.id) }) Text("此消息已恢复或移除")
-                LazyColumn(Modifier.weight(1f)) {
-                    items(ordered, key = { "${it.sourceConversationId}/${it.id}" }) { node ->
+                SelectionBar(ordered.map { "archive.hidden." + it.id }, busy) { selected ->
+                TextButton(enabled = !busy, onClick = { perform {
+                    for (node in ordered.filter { "archive.hidden." + it.id in selected }) {
+                        val from = requireNotNull(node.sourceConversationId)
+                        val msg = node.currentMessage
+                        if (msg.isHiddenFromTimeline) service.restoreHiddenMessage(from, msg.id)
+                        for (part in msg.hiddenSegments) service.setBubbleHidden(from, msg.id, part, false)
+                    }
+                    selection.clear()
+                } }) { Text("恢复消息") }
+            }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 92.dp)) {
+                items(ordered, key = { "${it.sourceConversationId}/${it.id}" }) { node ->
                         val source = checkNotNull(node.sourceConversationId)
                         val message = node.currentMessage
                         val title = windows.find { it.id == source }?.title.orEmpty().ifBlank { "未命名窗口" }
@@ -326,8 +384,20 @@ internal fun WindowArchive(
                     else -> "还没有归档的窗口"
                 }, local,
             ) { local = false }
+            SelectionBar(records.map { "archive.window." + it.id }, busy) { selected ->
+                val picked = records.filter { "archive.window." + it.id in selected }
+                val reopen = picked.filter { it.join == null }.map { it.id }.toSet()
+                val remove = picked.filter { row -> row.join != null && windows.none { it.join?.mainId == row.id } }.map { it.id }
+                if (reopen.isNotEmpty()) TextButton(enabled = !busy, onClick = { perform {
+                    vm.setTimelineHidden(owner, reopen, false)
+                    selection.clear()
+                } }) { Text("恢复 " + reopen.size) }
+                if (remove.isNotEmpty()) TextButton(enabled = !busy, onClick = { removing = remove }) {
+                    Text("移除 " + remove.size, color = MaterialTheme.colorScheme.error)
+                }
+            }
             key(section, filter) {
-                LazyColumn(Modifier.weight(1f)) {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 92.dp)) {
                     items(records, key = { it.id.toString() }) { row ->
                         val join = row.join
                         val title = row.title.ifBlank { "未命名窗口" }
@@ -362,7 +432,7 @@ internal fun WindowArchive(
                                     }
                                 }
                                 if (windows.none { it.join?.mainId == row.id }) {
-                                    ArchiveAction("移除", !busy) { removing = row.id }
+                                    ArchiveAction("移除", !busy) { removing = listOf(row.id) }
                                 }
                             } else {
                                 ArchiveAction("查看原文") { nav.navigate(Screen.HistoryReader(row.id.toString(), title)) }
@@ -377,7 +447,7 @@ internal fun WindowArchive(
             }
         }
     }
-    selection.tag?.let { tag ->
+    selection.tags.singleOrNull()?.let { tag ->
         val actions = selection.actions
         if (actions != null) key(tag) {
             Box(Modifier.align(Alignment.BottomCenter).testTag("actions.$tag")) {
@@ -393,18 +463,12 @@ internal fun WindowArchive(
 private fun ArchiveRow(tag: String, content: @Composable () -> Unit, actions: @Composable () -> Unit) {
     val selection = LocalArchiveSelection.current
     val current by rememberUpdatedState(actions)
-    val open = selection.tag == tag
-    DisposableEffect(tag, selection) {
-        onDispose { if (selection.tag == tag) selection.clear() }
-    }
-    fun show() {
-        selection.tag = tag
-        selection.actions = { current() }
-    }
+    val open = tag in selection.tags
+    fun show() = selection.toggle(tag) { current() }
     Column(Modifier.fillMaxWidth().testTag(tag).clip(MaterialTheme.shapes.large)
         .background(if (open) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f) else androidx.compose.ui.graphics.Color.Transparent)
-        .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { show() },
-            onClick = { if (open) selection.clear() else show() })
+        .combinedClickable(onLongClickLabel = "选择并显示操作", onLongClick = { show() },
+            onClick = { show() })
         .padding(horizontal = 8.dp, vertical = 10.dp)) { content() }
 }
 
@@ -414,7 +478,7 @@ private fun ArchiveAction(label: String, enabled: Boolean = true, action: () -> 
         "查看原文", "主线原文" -> HugeIcons.View
         "分支原文" -> HugeIcons.ArrowLeft01
         "另开分支续聊" -> HugeIcons.Add01
-        "移除" -> HugeIcons.Delete01
+        "移除", "彻底删除" -> HugeIcons.Delete01
         else -> HugeIcons.Refresh01
     }
     IconButton(onClick = action, enabled = enabled) { Icon(icon, label) }

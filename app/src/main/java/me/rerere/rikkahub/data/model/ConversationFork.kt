@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.model
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.withStablePartIds
@@ -79,5 +81,31 @@ internal fun Conversation.fork(
         config = config?.copy(branchJoin = null, forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
+    )
+}
+
+/** The selected user turn is a slot to replace. An assistant turn is retained as context. */
+internal fun Conversation.forkForSend(
+    messageId: Uuid,
+    throughPartId: Uuid?,
+    input: UIMessage,
+    copyFile: (String) -> String,
+): Conversation? {
+    require(input.role == MessageRole.USER)
+    val target = getMessageNodeByMessageId(messageId)?.currentMessage ?: return null
+    if (target.id != messageId || target.isPermanentlyDeleted || target.isHiddenFromTimeline) return null
+    val replace = target.role == MessageRole.USER
+    val fork = fork(messageId, emptySet(), throughPartId, beforeMessage = replace,
+        newTitle = "未命名分支", copyFile = copyFile) ?: return null
+    val user = input.withStablePartIds().toMessageNode()
+    val config = fork.config ?: return null
+    val origin = config.forkOrigin ?: return null
+    return fork.copy(
+        messageNodes = fork.messageNodes + user,
+        config = config.copy(forkOrigin = origin.copy(
+            childNode = if (replace) user.id else origin.childNode,
+            partId = if (replace) null else origin.partId,
+            waitForReply = true,
+        )),
     )
 }

@@ -2229,10 +2229,12 @@
   <string name="prompt_character_count">%1$d characters</string>
   <string name="dock_extra_row_hint">Turning the Dock off adds one row to the Home Screen.</string>
     <string name="memory_group_base">基础与共享</string>
-    <string name="memory_group_atoms">窗口提取与审阅</string>
+    <string name="memory_group_atoms">原子提取</string>
     <string name="memory_group_grants">工具授权与记录</string>
     <string name="memory_group_recall">召回与上下文预算</string>
-    <string name="memory_group_organize">整理与打标</string>
+    <string name="memory_group_organize">原子标签</string>
+    <string name="memory_group_galaxies">星系整理</string>
+    <string name="memory_group_decisions">记忆决策</string>
     <string name="memory_group_sync">记忆模型与同步</string>
     <string name="memory_group_clock">时间提醒</string>
 </resources>

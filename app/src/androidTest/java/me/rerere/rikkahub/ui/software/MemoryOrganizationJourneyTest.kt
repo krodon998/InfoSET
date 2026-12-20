@@ -28,6 +28,24 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MemoryOrganizationJourneyTest {
+    @Test fun selectedGalaxyDriftersAndDuplicatesHaveIndependentScopes() {
+        val first = MemoryAtom("a", "lib", "同一句", createdAt = 1L, updatedAt = 1L)
+        val second = first.copy(id = "b", pinned = true)
+        val third = first.copy(id = "c", statement = "其他原文")
+        val custom = me.rerere.rikkahub.data.repository.MemoryGalaxy("oc", "lib", "OC", null, null, "user",
+            1L, 1L, setOf("a", "b"))
+        val archived = custom.copy(id = "archived", status = "ARCHIVED", atomIds = setOf("c"))
+        fun pick(filter: String, repeated: Boolean = false) =
+            me.rerere.rikkahub.ui.pages.assistant.detail.filterWorkspaceAtoms(
+                listOf(first, second, third), listOf(custom, archived), filter, repeated)
+        assertEquals(listOf(first, second), pick("oc"))
+        assertEquals(listOf(third), pick("drifting"))
+        assertEquals(listOf(first, second), pick("placed"))
+        assertEquals(listOf(second), pick("important"))
+        assertEquals(listOf(first, second), pick("all", true))
+        assertEquals(emptyList<MemoryAtom>(), pick("archived"))
+    }
+
     @get:Rule val compose = createComposeRule()
 
     @Test

@@ -52,15 +52,17 @@ fun ReadingBookPage(
     val context = LocalContext.current
     val partner = LocalSettings.current.getCurrentAssistant().id.toString()
     val style = readerStyle(repository)
-    key(itemId, documentVersion) {
+    var activeId by androidx.compose.runtime.saveable.rememberSaveable(itemId) { mutableStateOf(itemId) }
+    val activeVersion = documentVersion.takeIf { activeId == itemId }
+    key(activeId, activeVersion) {
         var document by remember { mutableStateOf<ReadingDocument?>(null) }
         var failed by remember { mutableStateOf(false) }
         var pdfFile by remember { mutableStateOf<File?>(null) }
         var noImage by remember { mutableStateOf(false) }
-        LaunchedEffect(itemId, documentVersion) {
+        LaunchedEffect(activeId, activeVersion) {
             val opened =
                 try {
-                    repository.openDocument(itemId, documentVersion)
+                    repository.openDocument(activeId, activeVersion)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (e: Exception) {
@@ -72,7 +74,7 @@ fun ReadingBookPage(
                 var file: File? = null
                 try {
                     withContext(Dispatchers.IO) {
-                        val bytes = repository.pdfBytes(itemId, opened.documentVersion)
+                        val bytes = repository.pdfBytes(activeId, opened.documentVersion)
                         val cache = File.createTempFile("book-", ".pdf", context.cacheDir)
                         file = cache
                         cache.writeBytes(bytes)
@@ -107,9 +109,10 @@ fun ReadingBookPage(
                         repository,
                         style,
                         partner,
-                        initialSectionId,
-                        initialOffset,
+                        initialSectionId.takeIf { activeId == itemId },
+                        initialOffset.takeIf { activeId == itemId },
                         onOpenSettings,
+                        openChapter = { activeId = it },
                         back = { nav.popBackStack() },
                         markOf = { id ->
                             ReaderMark.decode(context.readStringPreference("reading.effect.$id"))

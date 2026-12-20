@@ -353,6 +353,24 @@ private fun ChatListNormal(
         }
     }
     val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
+    val preview = LocalForkPreview.current
+    val cutoff = remember(preview?.owner, preview?.message, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
+        if (preview == null) Int.MAX_VALUE else {
+            val history = loadedArchiveNodes.indexOfFirst {
+                it.sourceConversationId == preview.owner && it.currentMessage.id == preview.message && it.id !in liveUnifiedTailIds
+            }
+            val live = if (preview.owner == conversation.id)
+                (if (archive == null) conversation.messageNodes else liveUnifiedTail).indexOfFirst {
+                    it.currentMessage.id == preview.message
+                } else -1
+            when {
+                history >= 0 -> history
+                live >= 0 -> loadedArchiveNodes.size + live
+                else -> Int.MAX_VALUE
+            }
+        }
+    }
+    val visibleCount = if (cutoff == Int.MAX_VALUE) Int.MAX_VALUE else cutoff + 1
     Box(
         modifier = Modifier
             .fillMaxSize(),
@@ -494,7 +512,7 @@ private fun ChatListNormal(
                     .hazeSource(state = hazeState),
             ) {
                 if (archive != null) {
-                    val count = archive.itemCount
+                    val count = minOf(visibleCount, archive.itemCount)
                     items(
                         count = count,
                         key = archive.itemKey { node ->
@@ -543,6 +561,7 @@ private fun ChatListNormal(
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
                                 inMovingBranch = index > split,
+                                draft = preview?.takeIf { index == cutoff },
                                 showControl =
                                 archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
                             ) {
@@ -616,7 +635,7 @@ private fun ChatListNormal(
                 }
                 if (archive == null) {
                     itemsIndexed(
-                        items = conversation.messageNodes,
+                        items = if (preview == null) conversation.messageNodes else conversation.messageNodes.take(visibleCount),
                         key = { _, item -> item.id },
                     ) { index, node ->
                         val current = node.currentMessage
@@ -654,6 +673,7 @@ private fun ChatListNormal(
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
                                 inMovingBranch = index > split,
+                                draft = preview?.takeIf { index == cutoff },
                                 showControl = !hidden && !selectionState.selecting,
                             ) {
                                 ListSelectableItem(
@@ -765,7 +785,7 @@ private fun ChatListNormal(
                     }
                 } else {
                     items(
-                        count = liveUnifiedTail.size,
+                        count = minOf(liveUnifiedTail.size, (visibleCount - loadedArchiveNodes.size).coerceAtLeast(0)),
                         key = { index -> liveUnifiedTail[index].id },
                     ) { index ->
                         val live = liveUnifiedTail[index]
@@ -779,6 +799,7 @@ private fun ChatListNormal(
                             current.role,
                             settings.displaySetting.bubbleOpacity,
                             inMovingBranch = loadedArchiveNodes.size + index > split,
+                            draft = preview?.takeIf { loadedArchiveNodes.size + index == cutoff },
                             showControl = !selectionState.selecting,
                         ) {
                             ListSelectableItem(

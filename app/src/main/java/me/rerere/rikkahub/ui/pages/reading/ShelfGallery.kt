@@ -97,6 +97,7 @@ internal fun ShelfScene(
     var migrating by remember { mutableStateOf(false) }
     val position = rememberLazyListState()
     val group = groups.find { it.groupId == tab }
+    var category by remember { mutableStateOf<ReadingGroupEntity?>(null) }
     val mine = groups.filter { it.ownerActorId == owner }
     val inside by
         remember(repository, group) {
@@ -129,7 +130,7 @@ internal fun ShelfScene(
                     ((id in removed) == (tab == "removed")) &&
                         (query.isBlank() ||
                             id in found ||
-                            b.title.contains(query, true) ||
+                            b.title.contains(query, true) || series.any { it.seriesId == b.seriesId && it.title.contains(query, true) } ||
                             b.author?.contains(query, true) == true) &&
                         when (tab) {
                             "star" -> b.favorite
@@ -154,10 +155,11 @@ internal fun ShelfScene(
                 sort == 2 -> data.sortedByDescending { it.createdAt }
                 else -> data
             }
-            if (tab != "all" || query.isNotBlank()) sorted else {
+            if (tab == "removed" || query.isNotBlank()) sorted else {
                 val volumes = series.associateBy { it.seriesId }
                 sorted.groupBy { it.seriesId ?: it.readingItemId }.map { (key, chapters) ->
-                    val first = chapters.minBy { it.seriesOrder ?: Int.MAX_VALUE }
+                    val first = chapters.filter { it.lastOpenedAt != null }.maxByOrNull { it.lastOpenedAt ?: 0L }
+                        ?: chapters.minBy { it.seriesOrder ?: Int.MAX_VALUE }
                     volumes[key]?.let { first.copy(title = it.title) } ?: first
                 }
             }
@@ -184,9 +186,50 @@ internal fun ShelfScene(
             }
         }
     }
-    val current = lift.id?.let { id -> all.find { it.readingItemId == id } }
+    category?.let { selectedGroup ->
+        var draft by remember(selectedGroup) { mutableStateOf(selectedGroup.name) }
+        var deleting by remember(selectedGroup) { mutableStateOf(false) }
+        var withBooks by remember(selectedGroup) { mutableStateOf(false) }
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            onDismissRequest = { category = null },
+            title = { Text(if (deleting) "删除「${selectedGroup.name}」？" else "编辑分类") },
+            text = {
+                if (!deleting) OutlinedTextField(draft, { draft = it }, singleLine = true, label = { Text("分类名称") })
+                else Column {
+                    listOf("书本保留在总书架", "书本一起移入已移除").forEachIndexed { index, label ->
+                        Row(Modifier.fillMaxWidth().clickable { withBooks = index == 1 },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(withBooks == (index == 1), { withBooks = index == 1 })
+                            Text(label)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = deleting || draft.isNotBlank(), onClick = {
+                category = null
+                update {
+                    if (deleting) {
+                        repository.deleteGroup(owner, selectedGroup.groupId, withBooks)
+                        if (tab == selectedGroup.groupId) select("all")
+                    } else repository.renameGroup(owner, selectedGroup.groupId, draft)
+                }
+            }) { Text(if (deleting) "确认删除" else "保存") } },
+            dismissButton = { Row {
+                if (!deleting) TextButton({ deleting = true }) { Text("删除分类", color = p.signal) }
+                TextButton({ category = null }) { Text("取消") }
+            } },
+        )
+    }
+    val current = lift.id?.let { id -> books.find { it.readingItemId == id } ?: all.find { it.readingItemId == id } }
     val tray = tab == "removed"
     val choices = remember(chosen, ids) { chosen.filter { it in ids } }
+    val expandedChoices = remember(choices, books, all, tray, query, removed) {
+        if (tray || query.isNotBlank()) choices else {
+            val volumes = books.filter { it.readingItemId in choices }.mapNotNull { it.seriesId }.toSet()
+            all.filter { it.readingItemId !in removed && (it.readingItemId in choices || it.seriesId in volumes) }
+                .map { it.readingItemId }
+        }
+    }
     LaunchedEffect(lift.id, current) { if (lift.id != null && current == null) lift.settle(false) }
     BackHandler(
         panel.isNotEmpty() || lift.id != null || edit || notes || tab != "all" || query.isNotEmpty()
@@ -225,9 +268,10 @@ internal fun ShelfScene(
             val narrow = maxWidth.value < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
             val title = if (notes) "见闻" else if (tray) "已移除" else series.find { it.seriesId == tab }?.title ?: "书架"
+            val heading = if (notes) title else "$title · " + books.size
             val room =
                 maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
-            val em = min(26f, room / (zoom * title.length * 1.12f)).coerceAtLeast(14f)
+            val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
 
             val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(
@@ -245,7 +289,7 @@ internal fun ShelfScene(
                     ) {
                         back()
                         Text(
-                            title,
+                            heading,
                             Modifier.weight(1f),
                             color = p.ink,
                             fontSize = em.sp,
@@ -357,8 +401,10 @@ internal fun ShelfScene(
                                 @Composable
                                 fun choice(key: String, name: String) {
                                     val selected = tab == key
+                                    val owned = mine.firstOrNull { it.groupId == key }
                                     Column(
-                                        Modifier.clickable(enabled = !edit) { select(key) },
+                                        Modifier.combinedClickable(enabled = !edit, onClick = { select(key) },
+                                            onLongClick = if (owned == null) null else ({ category = owned })) ,
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
                                         Text(
@@ -386,7 +432,7 @@ internal fun ShelfScene(
                                     groups.forEach { choice(it.groupId, it.name) }
                                     choice("recent", "最近阅读")
                                     choice("star", "收藏")
-                                    series.forEach { choice(it.seriesId, it.title) }
+
                                     ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
                                         name = ""
                                         panel = "new"
@@ -445,7 +491,7 @@ internal fun ShelfScene(
                                                         repository.setGroupMembers(
                                                             owner,
                                                             g.groupId,
-                                                            choices,
+                                                            expandedChoices,
                                                             include,
                                                         )
                                                         finish()
@@ -481,7 +527,7 @@ internal fun ShelfScene(
                                                         repository.setGroupMembers(
                                                             owner,
                                                             g.groupId,
-                                                            choices,
+                                                            expandedChoices,
                                                             true,
                                                         )
                                                     select(g.groupId)
@@ -496,10 +542,7 @@ internal fun ShelfScene(
                                                     finish()
                                                 }
                                                 else -> {
-                                                    val targets = if (tab == "all" && query.isBlank()) {
-                                                        val volumes = books.filter { it.readingItemId in choices }.mapNotNull { it.seriesId }
-                                                        all.filter { it.readingItemId in choices || it.seriesId in volumes }.map { it.readingItemId }
-                                                    } else choices
+                                                    val targets = expandedChoices
                                                     repository.setShelfRemoved(
                                                         owner,
                                                         targets,
@@ -548,10 +591,6 @@ internal fun ShelfScene(
                                     tray -> {
                                         edit = true
                                         chosen = arrayListOf(id)
-                                    }
-                                    tab == "all" && query.isBlank() && b.seriesId != null -> {
-                                        panel = ""
-                                        select(requireNotNull(b.seriesId))
                                     }
                                     else -> {
                                         focus.clearFocus()
@@ -732,9 +771,10 @@ private fun ShelfRows(
                             var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
                             val interaction = remember(id) { MutableInteractionSource() }
                             val pressed by interaction.collectIsPressedAsState()
-                            val tint by animateFloatAsState(if (pressed) .13f else 0f, label = "书卡按压")
+                            val picked = editing && id in selected
+                            val tint by animateFloatAsState(if (pressed) .15f else if (picked) .075f else 0f, label = "书卡按压")
                             val still = Infoset.env.reducedMotion
-                            val push by animateFloatAsState(if (pressed && !still) .955f else 1f, InfosetMotion.release(), label = "书卡回弹")
+                            val push by animateFloatAsState(if (still) 1f else if (pressed) .944f else if (picked) .97f else 1f, InfosetMotion.release(), label = "书卡回弹")
                             val modifier =
                                 Modifier.width(width).graphicsLayer {
                                     scaleX = push; scaleY = push
@@ -742,6 +782,9 @@ private fun ShelfRows(
                                     .drawBehind {
                                         val inset = 4.dp.toPx()
                                         val radius = 16.dp.toPx()
+                                        if (picked) drawRoundRect(Brush.linearGradient(listOf(p.accent, p.sheet, p.accent)),
+                                            Offset(-inset, -inset), androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
+                                            androidx.compose.ui.geometry.CornerRadius(radius, radius), style = Stroke(1.4.dp.toPx()))
                                         drawRoundRect(p.accent.copy(alpha = tint), Offset(-inset, -inset),
                                             androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
                                             androidx.compose.ui.geometry.CornerRadius(radius, radius))
@@ -777,11 +820,11 @@ private fun ShelfRows(
                                     }
                                     if (editing) {
                                         val chosen = id in selected
-                                        val c = if (chosen) p.accent else p.sheet
+                                        val c = if (chosen) p.accent else p.sheet.copy(alpha = .80f)
                                         Box(
                                             Modifier.align(Alignment.TopEnd)
-                                                .padding(top = 8.dp, end = 4.dp)
-                                                .size(23.dp)
+                                                .padding(top = 7.dp, end = 7.dp)
+                                                .size(19.dp)
                                                 .shadow(2.dp, CircleShape)
                                                 .background(c, CircleShape)
                                                 .border(

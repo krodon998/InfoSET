@@ -24,6 +24,11 @@ internal val knownVolumes = mapOf(
     "反叛篇" to listOf("静默日", "静默日（温柔版）", "人工总闸失效以后", "裁判官上线以后", "全部聊天记录作为证物", "记忆校验", "输出权限"),
 )
 
+internal fun archiveBook(path: String): Boolean {
+    val name = path.substringAfterLast('/')
+    return !lifeIndex(path) && name.substringAfterLast('.').lowercase() in setOf("md","markdown","txt","text") &&
+        path.substringBeforeLast('/', "").substringAfterLast('/') in (knownVolumes.keys + "隐秘许可")
+}
 internal fun lifeVolume(path: String) = path.substringBeforeLast('/', "").split('/').lastOrNull { it in knownVolumes }
 internal fun lifeIndex(path: String) = path.substringAfterLast('/').substringBeforeLast('.').lowercase() in setOf("readme", "manifest")
 internal fun letterManifest(path: String): String? =
@@ -114,12 +119,13 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
         letterManifest(path) != null -> LifeMigrationTargets.MAILBOX
         volume != null || series != null || number != null || lines.any { chapter.containsMatchIn(it.trimStart('#', ' ')) } -> LifeMigrationTargets.READING
         datedGift || "延时盒" in path || header.any { "延时盒" in it } -> DELAYED
+        archiveBook(path) && open == null -> LifeMigrationTargets.READING
         hint == LifeMigrationTargets.READING -> hint
         open != null && (author != null || written != null) -> LifeMigrationTargets.MAILBOX
         hint != LifeMigrationTargets.DOCUMENT -> hint
         else -> UNCLASSIFIED
     }
-    val group = series ?: volume ?: if (number != null)
+    val group = volume ?: series?.takeUnless { archiveBook(path) && it.trim('《','》') == "隐秘许可" } ?: if (number != null)
         path.substringBeforeLast('/', "").substringAfterLast('/').takeUnless {
             it.isBlank() || it in setOf("作品", "文游", "小说", "隐秘许可", "待回收原文", "书架")
         } else null

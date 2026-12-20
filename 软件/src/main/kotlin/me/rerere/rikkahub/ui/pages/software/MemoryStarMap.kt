@@ -164,7 +164,7 @@ internal fun MemoryStarMap(
                         }
                 }
             }
-            val primaryGalaxies = remember(libraryGalaxies) { primaryMemoryGalaxies(libraryGalaxies) }
+            val primaryGalaxies = remember(libraryGalaxies) { libraryGalaxies.filter { it.status == "ACTIVE" } }
             var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             val focused = primaryGalaxies.firstOrNull { it.id == focusedId }
             val multiGalaxyOverview = focused == null
@@ -1744,7 +1744,8 @@ private fun hash01(value: String, salt: Int): Float {
 internal fun memoryPrimaryGalaxyByAtom(galaxies: List<MemoryGalaxy>): Map<String, String> =
     buildMap {
         val canonical = primaryMemoryGalaxies(galaxies)
-        val ordered = canonical.ifEmpty { galaxies.sortedWith(compareBy({ it.createdAt }, { it.id })) }
+        val ordered = (canonical + galaxies.filter { it.status == "ACTIVE" }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))).distinctBy { it.id }
         ordered.forEach { galaxy ->
             galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
         }

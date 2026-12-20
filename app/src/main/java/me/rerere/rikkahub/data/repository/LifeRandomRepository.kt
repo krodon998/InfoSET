@@ -75,7 +75,7 @@ fun suggestLifeTarget(explicitKind: String?, path: String): String {
     explicitLifeTarget(explicitKind)?.let { return it }
     val p = path.lowercase()
     return when {
-        lifeVolume(path) != null && !lifeIndex(path) -> LifeMigrationTargets.READING
+        archiveBook(path) || (lifeVolume(path) != null && !lifeIndex(path)) -> LifeMigrationTargets.READING
         "欲望碎片" in p -> LifeMigrationTargets.ADULT
         "抽奖罐" in p || "抽奖" in p -> LifeMigrationTargets.LOTTERY
         "小奖励" in p -> LifeMigrationTargets.REWARD
@@ -249,7 +249,8 @@ class LifeRandomRepository(
         val description = classifyLife(path, decodeLifeSnapshot(bytes), kind)
         require(!lifeIndex(path)) { "目录索引不作为正文迁入" }
         require(description.target != DELAYED) { "一年延时盒请由 Aire 预检后按原锁定日期迁入" }
-        val target = manual ?: description.target.takeUnless { it == UNCLASSIFIED } ?: inferred
+        val target = manual ?: description.target.takeUnless { it == UNCLASSIFIED }
+            ?: if (archiveBook(path)) LifeMigrationTargets.DOCUMENT else inferred
         require((description.target != LifeMigrationTargets.MAILBOX && letterManifest(path) == null) || target == LifeMigrationTargets.MAILBOX) { "信件只能迁入信箱" }
         require(description.target != LifeMigrationTargets.READING || target == LifeMigrationTargets.READING) {
             "作品只能迁入书架"
@@ -330,7 +331,13 @@ class LifeRandomRepository(
 
     suspend fun deleteSnapshot(id: String) = db.withTransaction {
         val source = requireNotNull(sourceDao.getObject(id))
-        require(source.state != SourceObjectStates.CONFLICT && source.documentVersion == 1) { "存在冲突或多个版本，请先核对来源历史" }
+        require(source.state != SourceObjectStates.CONFLICT && source.documentVersion > 0)
+        val linked = db.readingDao().getItemBySource(id)
+        if (linked != null && (source.targetKind == "reading" || source.targetKind == "document")) {
+            requireNotNull(reading).setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(linked.readingItemId), true)
+            return@withTransaction
+        }
+        require(source.documentVersion == 1) { "存在冲突或多个版本，请先核对来源历史" }
         val blocked = "已有阅读、笔记、抽取或互动记录，保留原件"
         val books = db.readingDao()
         books.getItemBySource(id)?.let { book ->
@@ -357,7 +364,9 @@ class LifeRandomRepository(
         ensureBuiltinPools()
         val source = requireNotNull(sourceDao.getObject(objectId)) { "Source object not found" }
         require(source.documentVersion > 0) { "Source object has not been imported" }
-        val target = manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
+        val target = if (manualTarget == LifeMigrationTargets.DOCUMENT &&
+            source.targetKind in LifeMigrationTargets.selectable && source.targetKind != LifeMigrationTargets.DOCUMENT)
+            source.targetKind else manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
         if (target == LifeMigrationTargets.MAILBOX) return db.withTransaction {
             check(sourceDao.getObject(objectId) == source)
             val ref = materializeMailbox(objectId, chosenDate)
@@ -369,6 +378,7 @@ class LifeRandomRepository(
             LifeMigrationTargets.READING -> {
                 val readingRepository = requireNotNull(reading) { "Reading service is unavailable" }
                 val item = readingRepository.materializeSourceObject(objectId)
+                readingRepository.setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(item.readingItemId), false)
                 readingItemRef(item.readingItemId).stableKey
             }
             LifeMigrationTargets.NOW -> materializeMoment(source.objectId)

@@ -176,6 +176,11 @@ class MemoryConsolidator(
         }
     }
 
+    override suspend fun organizeSelection(memoryId: String, selected: Set<String>) = withContext(Dispatchers.IO) {
+        require(selected.isNotEmpty())
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected)
+    }
+
     override suspend fun organizeDrifters(memoryId: String) = withContext(Dispatchers.IO) {
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true)
     }
@@ -185,6 +190,7 @@ class MemoryConsolidator(
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
         driftOnly: Boolean = false,
+        selection: Set<String>? = null,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter { it.enableMemory && it.memoryId == memoryId }
@@ -256,8 +262,9 @@ class MemoryConsolidator(
         val progressSignature = batches.joinToString("|") { batch ->
             "${batch.conversation.id}:${batch.pending.consolidatedThrough ?: 0L}"
         }
+        val runScope = selection?.sorted()?.joinToString("|").orEmpty()
         val runtimeRunKey =
-            "memory:$memoryId:${progressSignature.hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
+            "memory:$memoryId:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
         val runtimeSessionId = Uuid.random()
         val usageTag = UsageTag(
             source = UsageSource.MEMORY,
@@ -362,14 +369,14 @@ class MemoryConsolidator(
         val activeGalaxies = memoryGalaxyRepository.observe(memoryId).first()
         val placedBefore = activeGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
         val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
-            .filter { !driftOnly || it.id !in placedBefore }
+            .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
                     (driftOnly || it.sourceKind != "MARKDOWN") && (fullReview || it.id in changed ||
                         it.sourceRef in chatSourcesByMessageId.values)
             }
         val drifting = atoms.map { it.id }.toSet() - placedBefore
-        if (driftOnly && drifting.isEmpty()) return MemoryConsolidationRun(
+        if (driftOnly && atoms.isEmpty()) return MemoryConsolidationRun(
             memoryId, System.currentTimeMillis(), fullReview = false, driftOnly = true
         )
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
@@ -407,6 +414,7 @@ class MemoryConsolidator(
                 if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
+                    if (selection != null) appendLine("本批是用户自选的原子，包含已有归属的星。保留原有归属，只补充合适的星系。")
                     activeGalaxies.take(80).forEach { appendLine(it.id + " " + it.name.take(64)) }
                     append(evidence)
                 } else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,

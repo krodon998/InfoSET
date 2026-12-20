@@ -23,11 +23,13 @@ data class UpcomingLetterProjection(
 
 data class ReadyLetterProjection(
     val id: String,
+    @ColumnInfo("written_at") val writtenAt: Long,
     @ColumnInfo("unlock_at") val unlockAt: Long,
 )
 
 data class ArchivedLetterProjection(
     val id: String,
+    @ColumnInfo("written_at") val writtenAt: Long,
     val title: String,
     val summary: String?,
     @ColumnInfo("unlock_at") val unlockAt: Long,
@@ -154,7 +156,7 @@ interface MailboxLetterDAO {
     fun observeUpcoming(now: Long): Flow<List<UpcomingLetterProjection>>
 
     @Query(
-        "SELECT id, unlock_at FROM mailbox_letters " +
+        "SELECT id, written_at, unlock_at FROM mailbox_letters " +
             "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
     )
     fun observeReady(now: Long): Flow<List<ReadyLetterProjection>>
@@ -167,7 +169,7 @@ interface MailboxLetterDAO {
     suspend fun getUnopenedReceived(): List<UpcomingLetterProjection>
 
     @Query(
-        "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
+        "SELECT id, title, summary, written_at, unlock_at, opened_at FROM mailbox_letters " +
             "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
     )
     fun observeArchived(now: Long = System.currentTimeMillis()): Flow<List<ArchivedLetterProjection>>

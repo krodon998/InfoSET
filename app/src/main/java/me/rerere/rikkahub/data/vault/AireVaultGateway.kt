@@ -28,7 +28,7 @@ import kotlin.time.Duration.Companion.minutes
 // Native consent, ephemeral per-scope grants.
 internal object AireVaultGateway {
     private const val BASE = "https://dqlwhpuiyuabghyzkvoz.supabase.co/functions/v1/aire-private-vault/native"
-    private const val CONSENT = "https://aire-private-vault-personal-20261028.icika.chatgpt.site/oauth/authorize"
+    private const val CONSENT = "$BASE/authorize"
     private const val READ = "$BASE/read"
     private const val ARCHIVE = "$BASE/archive"
     private const val DELETE = "$BASE/delete"

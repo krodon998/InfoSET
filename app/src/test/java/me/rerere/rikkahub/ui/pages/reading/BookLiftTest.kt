@@ -10,6 +10,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BookLiftTest {
+    @Test fun spineCanReachEveryTitleBeyondTwelve() {
+        for (n in listOf(13, 31, 121)) {
+            assertEquals((0 until n).toSet(), (0 until n).map { shelfSlot(it, n) }.toSet())
+            assertEquals(n - 1, shelfSlot(-1, n))
+        }
+    }
+
     private val source = Rect(16f, 370f, 93f, 476f)
 
     @Test

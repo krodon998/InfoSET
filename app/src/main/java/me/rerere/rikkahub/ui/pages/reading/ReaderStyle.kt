@@ -262,16 +262,25 @@ private fun ReaderSlider(
     c: LeafInk,
     commit: (Float) -> Unit,
 ) {
-    var dragging by remember(range) { mutableFloatStateOf(start.coerceIn(range)) }
-    var touching by remember { mutableStateOf(false) }
-    LaunchedEffect(start) { if (!touching) dragging = start.coerceIn(range) }
+    var dragging by remember(label, range) { mutableFloatStateOf(start.coerceIn(range)) }
+    var touching by remember(label) { mutableStateOf(false) }
+    // Ignore a stale preference emission while another drag is still waiting for its write.
+    var pending by remember(label) { mutableStateOf<Float?>(null) }
+    LaunchedEffect(start, touching, pending) {
+        if (touching) return@LaunchedEffect
+        if (pending != null && start != pending) kotlinx.coroutines.delay(1200L)
+        if (!touching) {
+            dragging = start.coerceIn(range)
+            pending = null
+        }
+    }
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(label, fontSize = 14.sp, color = c.ink)
-        ReaderRail(dragging, { touching = true; dragging = it }, Modifier.weight(1f), range, c) { touching = false; commit(dragging) }
+        ReaderRail(dragging, { touching = true; dragging = it }, Modifier.weight(1f), range, c) { pending = dragging; touching = false; commit(dragging) }
     }
 }
 

@@ -85,7 +85,7 @@ import java.util.Locale
  * The letter page is where the user unseals by hand (long-press the seal, or the 拆封 button).
  */
 
-data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null)
+data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null, val writtenAt: Long = at)
 
 enum class MailboxTab { Ready, Upcoming, Archive }
 
@@ -236,7 +236,8 @@ fun MailboxScreen(
                                             e,
                                             i,
                                             SealTone.Broken,
-                                            "拆于 " + dateFmt.format(Date(e.at)),
+                                            if (tab == MailboxTab.Archive) "拆于 " + dateFmt.format(Date(e.at))
+                                            else "写于 " + dateFmt.format(Date(e.writtenAt)),
                                             onClick = { onOpen(e.id) }
                                         )
                                     }
@@ -400,7 +401,7 @@ internal fun EnvelopeCard(
             }
             e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall, maxLines = 2) }
             if (ready) {
-                IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
+                IText("写于 " + dateFmt.format(Date(e.writtenAt)), t.mono, color = p.ink2)
             }
             IText(foot, t.label, color = if (ready) p.accent else p.ink2)
         }

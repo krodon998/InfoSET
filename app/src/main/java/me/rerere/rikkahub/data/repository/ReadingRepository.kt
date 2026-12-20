@@ -188,6 +188,10 @@ class ReadingRepository(
         }
         val id = readingItemIdForSource(sourceObjectId)
         val prior = dao.getItem(id)
+        val standalone = archiveBook(source.currentPath) && rule == null && inferred?.series == null
+        val oldAutoGroup = standalone && prior?.seriesId?.let { series ->
+            dao.getSeries(series)?.title?.trim('《', '》') == "隐秘许可"
+        } == true
         var item = ReadingItemEntity(
             readingItemId = id,
             sourceObjectId = sourceObjectId,
@@ -197,7 +201,9 @@ class ReadingRepository(
             author = authorOverride?.trim()?.takeIf(String::isNotEmpty) ?: metadata.author,
             sourceKind = source.sourceKind,
             sourcePath = source.currentPath,
-            seriesId = seriesIdOverride ?: metadata.seriesId ?: prior?.seriesId ?: rule?.id ?: group,
+            seriesId = rule?.id ?: seriesIdOverride ?:
+                metadata.seriesId?.takeUnless { standalone && metadata.seriesTitle?.trim('《', '》') == "隐秘许可" }
+                ?: prior?.seriesId?.takeUnless { oldAutoGroup } ?: group,
             seriesOrder = seriesOrderOverride ?: metadata.seriesOrder ?: prior?.seriesOrder
                 ?: inferred?.order,
             favorite = prior?.favorite ?: false,
@@ -207,12 +213,16 @@ class ReadingRepository(
         )
         if (prior != null && prior.documentVersion == source.documentVersion && titleOverride == null && authorOverride == null)
             item = item.copy(title = prior.title, author = prior.author)
+        prior?.seriesId?.takeIf { it != item.seriesId }?.let {
+            dao.removeImportMember(it, item.readingItemId)
+            dao.removeEmptyImportSeries(it)
+        }
         dao.upsertItem(item)
         item.seriesId?.let { seriesId ->
             val existing = dao.getSeries(seriesId)
             dao.upsertSeries(ReadingSeriesEntity(
                 seriesId = seriesId,
-                title = seriesTitleOverride ?: metadata.seriesTitle ?: rule?.title ?: existing?.title ?: inferred?.series ?: seriesId,
+                title = rule?.title ?: seriesTitleOverride ?: existing?.title ?: metadata.seriesTitle ?: inferred?.series ?: seriesId,
                 ownerActorId = existing?.ownerActorId ?: INFOSET_USER_ACTOR_ID,
                 status = ReadingSeriesStates.ONGOING,
                 createdAt = existing?.createdAt ?: now,
@@ -231,24 +241,53 @@ class ReadingRepository(
         return item
     }
 
-    suspend fun recoverSeries() {
+    suspend fun bookChapters(book: ReadingItemEntity): List<ReadingItemEntity> {
+        val series = book.seriesId ?: return emptyList()
+        val removed = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).mapTo(hashSetOf()) { it.readingItemId }
+        return dao.allItems().filter { it.seriesId == series && it.readingItemId !in removed }
+            .sortedWith(compareBy({ it.seriesOrder ?: Int.MAX_VALUE }, { it.sourcePath }))
+    }
+
+    suspend fun recoverSeries() = withContext(Dispatchers.IO) {
         val existing = dao.allItems().associateBy { it.sourceObjectId }
-        for (source in sourceDao.allObjects().sortedBy { it.currentPath }) {
-            val rule = BuiltInReadingSeries.firstOrNull { it.title in source.currentPath.split('/') } ?: continue
-            if (source.documentVersion <= 0 || source.sourceKind !in setOf("markdown", "text")) continue
-            if (lifeIndex(source.currentPath) || source.state == me.rerere.rikkahub.data.db.entity.SourceObjectStates.CONFLICT ||
-                source.targetKind !in setOf("reading", "document", UNCLASSIFIED, "markdown", "text") ||
-                existing[source.objectId]?.seriesId != null) continue
-            db.withTransaction {
-                if (sourceDao.getObject(source.objectId) != source) return@withTransaction
-                val bytes = sourceDao.getVersion(source.objectId, source.documentVersion)?.bytes ?: return@withTransaction
-                val chapter = classifyLife(source.currentPath, bytes.decodeToString(), parseSourceFrontmatter(bytes)?.kind)
-                if (chapter.target != LifeMigrationTargets.READING || chapter.unlock != null || chapter.invalidUnlock) return@withTransaction
-                val item = materializeSourceObject(source.objectId, seriesIdOverride = rule.id,
-                    seriesTitleOverride = rule.title, seriesOrderOverride = chapter.order)
-                check(sourceDao.setTarget(source.objectId, "reading", readingItemRef(item.readingItemId).stableKey, System.currentTimeMillis()) == 1)
+        val removed = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).mapTo(hashSetOf()) { it.readingItemId }
+        val sources = sourceDao.allObjects().sortedBy { it.currentPath }
+        var failed = 0
+        for (source in sources) {
+            val rule = BuiltInReadingSeries.firstOrNull { lifeVolume(source.currentPath) == it.title }
+            if (!archiveBook(source.currentPath) && rule == null) continue
+            val prior = existing[source.objectId]
+            if (source.documentVersion <= 0 || source.sourceKind !in setOf("markdown", "text") ||
+                lifeIndex(source.currentPath) || source.state == SourceObjectStates.CONFLICT ||
+                source.targetKind !in setOf("reading", "document", UNCLASSIFIED, "markdown", "text")) continue
+            if (prior != null && prior.readingItemId in removed) {
+                if (source.targetKind == "reading") db.withTransaction {
+                    if (sourceDao.getObject(source.objectId) == source &&
+                        dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).any { it.readingItemId == prior.readingItemId })
+                        sourceDao.setTarget(source.objectId, "removed_reading", source.targetRef, System.currentTimeMillis())
+                }
+                continue
             }
+            val staleLibrary = rule == null && prior?.seriesId?.let {
+                dao.getSeries(it)?.title?.trim('《', '》') == "隐秘许可"
+            } == true
+            if (!staleLibrary && prior != null && source.targetKind == "reading" && prior.documentVersion == source.documentVersion &&
+                (rule == null || prior.seriesId == rule.id)) continue
+            try {
+                db.withTransaction {
+                    if (sourceDao.getObject(source.objectId) != source) return@withTransaction
+                    val bytes = sourceDao.getVersion(source.objectId, source.documentVersion)?.bytes ?: return@withTransaction
+                    val chapter = classifyLife(source.currentPath, bytes.decodeToString(), parseSourceFrontmatter(bytes)?.kind)
+                    if (chapter.target != LifeMigrationTargets.READING || chapter.unlock != null || chapter.invalidUnlock)
+                        return@withTransaction
+                    val item = materializeSourceObject(source.objectId, seriesIdOverride = rule?.id,
+                        seriesTitleOverride = rule?.title, seriesOrderOverride = chapter.order)
+                    check(sourceDao.setTarget(source.objectId, "reading", readingItemRef(item.readingItemId).stableKey, System.currentTimeMillis()) == 1)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { failed++ }
         }
+        check(failed == 0) { "有 $failed 项未能恢复，请核对迁入记录" }
     }
 
     suspend fun syncImportedSources(now: Long = System.currentTimeMillis()): ReadingSyncResult {
@@ -282,7 +321,14 @@ class ReadingRepository(
             objectId = objectId,
             targetKind = "reading",
         )
-        return materializeSourceObject(imported.objectId)
+        return reimportBook(imported.objectId)
+    }
+
+    private suspend fun reimportBook(sourceId: String): ReadingItemEntity = db.withTransaction {
+        val item = materializeSourceObject(sourceId)
+        setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(item.readingItemId), false)
+        check(sourceDao.setTarget(sourceId, "reading", readingItemRef(item.readingItemId).stableKey, System.currentTimeMillis()) == 1)
+        item
     }
 
     suspend fun importKnownAireMemoryWorks(): ReadingMigrationResult {
@@ -327,7 +373,7 @@ class ReadingRepository(
                 failed += path
                 continue
             }
-            runCatching { materializeSourceObject(result.objectId) }
+            runCatching { reimportBook(result.objectId) }
                 .onFailure { failed += path }
                 .onSuccess {
                     when {
@@ -379,10 +425,21 @@ class ReadingRepository(
         val group=ReadingGroupEntity(UUID.randomUUID().toString(),actorId,clean,dao.nextGroupSortIndex(actorId),now,now)
         dao.upsertGroup(group); return group
     }
-    suspend fun deleteGroup(actorId: String, groupId: String) {
+    suspend fun renameGroup(actorId: String, groupId: String, name: String) = db.withTransaction {
+        val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
+        requireReadingGroupOwner(actorId, group.ownerActorId)
+        require(name.isNotBlank())
+        dao.upsertGroup(group.copy(name = name.trim(), updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun deleteGroup(actorId: String, groupId: String, removeBooks: Boolean = false) {
         db.withTransaction {
             val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
             requireReadingGroupOwner(actorId, group.ownerActorId)
+            if (removeBooks) {
+                val ids = dao.groupMembers(groupId).map { it.readingItemId }
+                setShelfRemoved(actorId, ids, true)
+            }
             dao.deleteMembershipsForGroup(groupId)
             check(dao.deleteGroup(groupId) == 1)
         }
@@ -442,7 +499,17 @@ class ReadingRepository(
             } else {
                 requireReadingGroupOwner(actorId, group.ownerActorId)
             }
-            changeMemberships(id, ids, removed)
+            val changed = changeMemberships(id, ids, removed)
+            if (actorId == INFOSET_USER_ACTOR_ID && changed > 0) {
+                for (itemId in ids) {
+                    val item = dao.getItem(itemId) ?: continue
+                    val source = sourceDao.getObject(item.sourceObjectId) ?: continue
+                    if (source.targetKind in setOf("reading", "removed_reading", "document"))
+                        sourceDao.setTarget(item.sourceObjectId, if (removed) "removed_reading" else "reading",
+                            readingItemRef(itemId).stableKey, System.currentTimeMillis())
+                }
+            }
+            changed
         }
     }
 

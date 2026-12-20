@@ -295,7 +295,21 @@ fun ChatPage(
     val routes by remember(conversation.assistantId) {
         repository.observeBranchMetadata(conversation.assistantId)
     }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val branches = remember(id, routes) { branchSwitches(id, routes) }
+    val branches = remember(id, routes, conversation.messageNodes, loadingJob) {
+        val switches = branchSwitches(id, routes)
+        val origin = conversation.config?.forkOrigin
+        if (origin?.waitForReply == true && origin.childNode in switches) {
+            val index = conversation.messageNodes.indexOfFirst { it.id == origin.childNode }
+            val visible = index >= 0 && conversation.messageNodes.asSequence().drop(index + 1).any { node ->
+                val reply = node.currentMessage
+                reply.role == me.rerere.ai.core.MessageRole.ASSISTANT && reply.parts.any {
+                    (it is UIMessagePart.Text && it.text.isNotBlank()) || it is UIMessagePart.Image ||
+                        it is UIMessagePart.Audio || it is UIMessagePart.Video
+                }
+            }
+            if (visible || loadingJob == null) switches else switches - origin.childNode
+        } else switches
+    }
     val relatives = remember(id, routes) { joinCandidates(id, routes) }
     val currentBranch = routes.find { it.id == id }
     val host = LocalContext.current
@@ -798,6 +812,7 @@ private fun ChatPageContent(
         )
     }
     var sendingFork by remember(conversation.id) { mutableStateOf(false) }
+    BackHandler(enabled = pendingFork != null && !sendingFork) { pendingFork = null }
     fun openFork(fork: Conversation) {
         val link = fork.config?.forkOrigin
         if (link == null || link.childNode == fork.id) {
@@ -1096,12 +1111,6 @@ private fun ChatPageContent(
                         }
                     } else {
                         Column {
-                        if (pendingFork != null) Row(Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (sendingFork) "正在发送到新分支…" else "发送后从所选气泡分支",
-                                style = MaterialTheme.typography.labelMedium)
-                            TextButton(enabled = !sendingFork, onClick = { pendingFork = null }) { Text("取消分支") }
-                        }
                         CompositionLocalProvider(LocalBubbleMotion provides arrivals) {
                             ChatInput(
                                 onComposerWidth = { composerWidth.value = it },
@@ -1302,6 +1311,9 @@ private fun ChatPageContent(
         ) { innerPadding ->
             CompositionLocalProvider(
                 LocalBubbleMotion provides arrivals,
+                LocalForkPreview provides pendingFork?.let { point ->
+                    ForkPreview(point.first, point.second, inputState, sendingFork) { if (!sendingFork) pendingFork = null }
+                },
                 LocalBubbleBackdrop provides bubbleSource,
                 LocalChatQuestionnaireHandler provides questionnaireHandler,
             ) {

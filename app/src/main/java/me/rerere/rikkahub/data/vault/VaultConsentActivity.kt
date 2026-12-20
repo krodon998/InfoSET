@@ -44,6 +44,7 @@ class VaultConsentActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val request = pending[intent.getStringExtra("request").orEmpty()] ?: return finish()
         active = request
         request.result.invokeOnCompletion { runOnUiThread { if (!isFinishing) finish() } }
@@ -73,7 +74,7 @@ class VaultConsentActivity : Activity() {
             })
         } else {
             layout.addView(TextView(this).apply {
-                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内完成确认，输入后页面将保护截图。"
+                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内确认。填入令牌后，点“截图说明”可隐藏输入框再截图。"
                 setPadding(0, gap, 0, gap)
                 textSize = 14f
             })
@@ -113,6 +114,30 @@ class VaultConsentActivity : Activity() {
             action("拒绝", false)
             action("允许", true)
             layout.addView(buttons)
+            layout.addView(Button(this).apply {
+                text = "截图说明"
+                filterTouchesWhenObscured = true
+                setOnClickListener {
+                    if (field.visibility == View.VISIBLE) {
+                        field.clearFocus()
+                        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                            .hideSoftInputFromWindow(field.windowToken, 0)
+                        field.visibility = View.GONE
+                        buttons.visibility = View.GONE
+                        text = "返回授权"
+                        // Wait until the redacted view has replaced the previous secure frame.
+                        layout.postOnAnimation { layout.postOnAnimation {
+                            if (!isFinishing && field.visibility == View.GONE)
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } }
+                    } else {
+                        if (field.text.isNotEmpty()) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        field.visibility = View.VISIBLE
+                        buttons.visibility = View.VISIBLE
+                        text = "截图说明"
+                    }
+                }
+            })
         }
         setContentView(if (request.scope == "pick") layout else ScrollView(this).apply { addView(layout) })
     }

@@ -84,6 +84,8 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun organizeSelection(memoryId: String, selected: Set<String>): MemoryConsolidationRun? =
+        error("未配置选择整理")
     suspend fun organizeDrifters(memoryId: String): MemoryConsolidationRun? = error("未配置星系整理")
 
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
@@ -198,7 +200,9 @@ class MemoryConsolidationScheduler(
     }
 
     /** 用户手动整理整个记忆库：先处理所有待整理的对话，再把记忆库清理一遍 */
-    fun organize(memoryId: String, driftOnly: Boolean = false) {
+    fun organize(memoryId: String, driftOnly: Boolean = false, selectedAtoms: Set<String>? = null) {
+        require(selectedAtoms == null || (driftOnly && selectedAtoms.isNotEmpty()))
+        val selection = selectedAtoms?.toSet()
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
         synchronized(lock) {
             if (status.value[memoryId]?.running == true) return
@@ -211,7 +215,7 @@ class MemoryConsolidationScheduler(
                 // 进程重启后内存里的待整理列表可能是空的，把数据库里的也算上
                 if (!driftOnly) mergePending(memoryId, worker.findPending(memoryId))
                 started = true
-                run(memoryId, manual = true, driftOnly = driftOnly)
+                run(memoryId, manual = true, driftOnly = driftOnly, selection = selection)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -250,6 +254,7 @@ class MemoryConsolidationScheduler(
         memoryId: String,
         manual: Boolean,
         driftOnly: Boolean = false,
+        selection: Set<String>? = null,
     ): MemoryConsolidationRun? = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
@@ -263,7 +268,7 @@ class MemoryConsolidationScheduler(
         try {
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, if (driftOnly) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly)
+                val pass = runOnce(memoryId, if (driftOnly) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly, selection)
                 reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
                 if (driftOnly || pass?.error != null) break
@@ -294,10 +299,15 @@ class MemoryConsolidationScheduler(
         ids: Set<Uuid>,
         fullReview: Boolean,
         driftOnly: Boolean,
+        selection: Set<String>?,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
-            if (driftOnly) worker.organizeDrifters(memoryId) else worker.consolidate(memoryId, ids, fullReview)
+            when {
+                selection != null -> worker.organizeSelection(memoryId, selection)
+                driftOnly -> worker.organizeDrifters(memoryId)
+                else -> worker.consolidate(memoryId, ids, fullReview)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeExecutionWaitingException) {

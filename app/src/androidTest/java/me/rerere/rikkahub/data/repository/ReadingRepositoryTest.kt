@@ -148,6 +148,30 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    fun shelfDeleteAndRestoreKeepIdentityAndChapterOrder() = runBlocking {
+        import("b", "隐秘许可/反叛篇/裁判官上线以后.md", "# 合成四", target = "document")
+        import("a", "隐秘许可/反叛篇/静默日.md", "# 合成一", target = "document")
+        import("c", "隐秘许可/另一本.md", "# 独立", target = "document")
+        reading.recoverSeries()
+        val first = reading.allItems().single { it.sourceObjectId == "a" }
+        assertNull(reading.allItems().single { it.sourceObjectId == "c" }.seriesId)
+        assertEquals(listOf("a", "b"), reading.bookChapters(first).map { it.sourceObjectId })
+        val owner = INFOSET_USER_ACTOR_ID
+        val folder = reading.createGroup(owner, "临时")
+        reading.addToGroup(owner, folder.groupId, first.readingItemId)
+        reading.renameGroup(owner, folder.groupId, "待看")
+        assertEquals("待看", reading.observeGroups().first().single().name)
+        reading.deleteGroup(owner, folder.groupId, removeBooks = true)
+        reading.recoverSeries()
+        assertEquals("removed_reading", db.sourceMigrationDao().getObject("a")?.targetKind)
+        assertEquals(listOf("b"), reading.bookChapters(first).map { it.sourceObjectId })
+        reading.setShelfRemoved(owner, listOf(first.readingItemId), false)
+        assertEquals("reading", db.sourceMigrationDao().getObject("a")?.targetKind)
+        assertEquals(first.readingItemId, reading.bookChapters(first).first().readingItemId)
+        assertEquals(3, reading.allItems().size)
+    }
+
+    @Test
     fun actorsCannotEditEachOthersGroups() = runBlocking {
         import("book", "书.md", "# 书\n正文")
         val item = reading.materializeSourceObject("book")

@@ -21,7 +21,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.Share03
@@ -229,12 +230,13 @@ fun MailboxPage(
                 val palette = Infoset.palette
                 ModalDrawerSheet(
                     modifier = Modifier.width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
-                    drawerContainerColor = palette.paper,
+                    drawerContainerColor = Color.Transparent,
                     drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
                 ) {
                     if (drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open) {
                         Column(
-                            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)
+                            Modifier.fillMaxSize().mailGlass(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
+                                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             IText(
                                 strings.title,
@@ -286,9 +288,9 @@ fun MailboxPage(
                     MailboxSection.Archive -> MailboxTab.Archive
                 },
                 // Sealed letters expose only their arrival time to the UI.
-                ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt) },
+                ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt, writtenAt = it.writtenAt) },
                 upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
-                archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt) },
+                archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt, writtenAt = it.writtenAt) },
                 now = now,
                 strings = strings,
                 onOpen = onOpenLetter,
@@ -338,6 +340,16 @@ fun MailboxPage(
 }
 
 @Composable
+private fun Modifier.mailGlass(shape: RoundedCornerShape): Modifier {
+    val p = Infoset.palette
+    val ice = if (p.night) Color(0xFF172F49) else Color(0xFFE3F2FF)
+    return background(Brush.linearGradient(listOf(ice.copy(alpha = .98f),
+        p.sheet.copy(alpha = .94f), ice.copy(alpha = .95f))), shape)
+        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = if (p.night) .28f else .90f),
+            p.accent.copy(alpha = .22f), Color.White.copy(alpha = .42f))), shape)
+}
+
+@Composable
 private fun MailboxDrawerItem(label: String, glyph: Glyph, selected: Boolean = false, onClick: () -> Unit) {
     val p = Infoset.palette
     val ink = if (selected) p.accent else p.ink
@@ -346,9 +358,9 @@ private fun MailboxDrawerItem(label: String, glyph: Glyph, selected: Boolean = f
         onClick = onClick,
         label = { IText(label, Infoset.type.body, color = ink) },
         icon = { GlyphIcon(glyph, if (selected) p.accent else p.ink2, size = 19.dp) },
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = p.lineFaint,
+            selectedContainerColor = p.accent.copy(alpha = .14f),
             unselectedContainerColor = Color.Transparent,
         ),
     )
@@ -930,7 +942,7 @@ fun MailboxLetterPage(
                     androidx.compose.material3.IconButton(onClick = { menu = true }) { GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp) }
                     val shape = RoundedCornerShape(24.dp)
                     androidx.compose.material3.DropdownMenu(menu, { menu = false },
-                        modifier = Modifier.hairlineGlass(shape, Infoset.palette, tint = .86f, elevation = 4.dp),
+                        modifier = Modifier.mailGlass(shape),
                         shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp) {
                         listOf("回信", "分享", "删除").forEach { name ->
                             val color = if (name == "删除") Infoset.palette.signal else Infoset.palette.ink

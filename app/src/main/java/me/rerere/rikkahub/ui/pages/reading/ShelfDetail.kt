@@ -128,6 +128,9 @@ internal fun ShelfDetail(
     val blue = if (p.night) duskBinding else dayBinding
     val id = book.readingItemId
     val version = book.documentVersion
+    val chapters by produceState<List<ReadingItemEntity>>(emptyList(), id, version) {
+        value = repository.bookChapters(book)
+    }
     val scope = rememberCoroutineScope()
     var doc by remember(id, version) { mutableStateOf<ReadingDocument?>(null) }
     var failed by remember(id, version) { mutableStateOf(false) }
@@ -176,7 +179,7 @@ internal fun ShelfDetail(
                 }
             }
         } else emptyList()
-    if (source) BookEditor(book, repository) { source = false }
+    if (source) BookEditor(chapters.find { it.readingItemId == id } ?: book, repository) { source = false }
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         userScrollEnabled = enabled,
@@ -325,7 +328,16 @@ internal fun ShelfDetail(
                 item { TextButton(enabled = enabled, onClick = { retry++ }) { Text("重新加载目录") } }
             else if (doc == null)
                 item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = blue) }
-            itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
+            if (chapters.isNotEmpty()) itemsIndexed(chapters, key = { _, chapter -> chapter.readingItemId }) { i, chapter ->
+                Row(Modifier.fillMaxWidth().clickable(enabled) {
+                    onOpenBook(chapter.readingItemId, chapter.documentVersion, null, null)
+                }.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("第 ${i + 1} 章", color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
+                    Text(chapter.title, Modifier.weight(1f), color = if (chapter.readingItemId == id) blue else p.ink)
+                    LeafIcon(LeafGlyph.Forward, p.ink3, 16.dp)
+                }
+                HorizontalDivider(color = p.ink.copy(alpha = .085f))
+            } else itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clickable(enabled) { onOpenBook(id, version, chapter.id, 0) }

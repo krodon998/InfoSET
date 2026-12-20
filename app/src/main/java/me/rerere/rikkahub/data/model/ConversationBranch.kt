@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
 @Serializable
-data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid, val partId: Uuid? = null)
+data class ConversationForkOrigin(val parentId: Uuid, val parentNode: Uuid, val childNode: Uuid, val partId: Uuid? = null, val waitForReply: Boolean = false)
 
 data class BranchEndpoint(val conversationId: Uuid, val nodeId: Uuid)
 data class BranchSwitch(val currentTitle: String, val nextTitle: String, val next: BranchEndpoint, val partId: Uuid? = null)

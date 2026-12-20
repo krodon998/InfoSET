@@ -106,6 +106,8 @@ internal object AtomQueue {
     fun enqueue(context: Context, window: Uuid, force: Boolean = false, trigger: String = "", follow: Boolean = false) {
         val delayed = trigger == "daily" && !follow
         val work = OneTimeWorkRequestBuilder<MemoryAtomizationWorker>()
+            .addTag("infoset.atom.progress")
+            .addTag("atomize/$window")
             .setInputData(workDataOf("window" to window.toString(), "flush" to force, "trigger" to trigger))
             .apply { if (delayed) setInitialDelay(24L, java.util.concurrent.TimeUnit.HOURS) }
             .build()
@@ -263,7 +265,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val remaining = initial.currentMessages.asSequence().drop(from)
         val count = oldState.windowLimit.coerceIn(1, 300)
         val slice = remaining.take(count).toList()
-        if (slice.isEmpty() && oldState.writing.isEmpty()) return@withContext Result.success()
+        if (slice.isEmpty() && oldState.writing.isEmpty()) {
+            AtomQueue.lock.withLock {
+                if (AtomQueue.read(applicationContext, owner, id) == oldState) {
+                    AtomQueue.save(applicationContext, owner, id, oldState.copy(position = from, paused = true,
+                        status = "已读完 · 已暂停"))
+                }
+            }
+            return@withContext Result.success()
+        }
         if (!flush && oldState.writing.isEmpty() &&
             initial.currentMessages.size - from < owner.atomizationInterval.coerceIn(1, 100)) return@withContext Result.success()
         val digest = if (useModel && slice.isNotEmpty()) {
@@ -285,6 +295,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 ?.takeIf { it.allowed() } ?: return@withLock Result.success()
             try {
                 var state = AtomQueue.read(applicationContext, actor, id)
+                if (state.paused) return@withLock Result.success()
                 if (actor.id != owner.id || actor.memoryId != owner.memoryId || useModel != actor.atomizationModelEnabled ||
                     oldState != state || resumePosition(chat.currentMessages.map { it.id.toString() }, state.position, state.anchor) != from ||
                     chat.currentMessages.drop(from).take(slice.size).map { it.id to it.eligibleText() } !=
@@ -347,8 +358,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     batchKey = if (auto.isEmpty()) null else UUID.randomUUID().toString()
                 )
                 AtomQueue.save(applicationContext, actor, id, prepared)
-                AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
-                if (end < messages.size) AtomQueue.enqueue(applicationContext, chat.id, true, trigger, true)
+                val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
+                if (end < messages.size) {
+                    AtomQueue.enqueue(applicationContext, chat.id, true, trigger, true)
+                } else {
+                    AtomQueue.save(applicationContext, actor, id, committed.copy(paused = true, status = "已读完 · 已暂停"))
+                }
                 Result.success()
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -168,10 +168,15 @@ internal fun ReaderPaper(
     rememberMark: (String, ReaderMark) -> Unit,
     copy: (String) -> Unit,
     share: (String) -> Unit,
+    openChapter: (String) -> Unit = {},
 ) {
     val c = style.ink
     val p = style.prefs
     val id = doc.item.readingItemId
+    val chapters by produceState<List<ReadingItemEntity>>(emptyList(), id) { value = repository.bookChapters(doc.item) }
+    val chapterNumber = chapters.indexOfFirst { it.readingItemId == id }
+    val beforeChapter = chapters.getOrNull(chapterNumber - 1)
+    val afterChapter = chapters.getOrNull(chapterNumber + 1).takeIf { chapterNumber >= 0 }
     val version = doc.documentVersion
     if (doc.sections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -387,6 +392,8 @@ internal fun ReaderPaper(
             fun tap(f: Float) {
                 when {
                     selection != null || panel != ReaderPanel.Idle -> clear()
+                    f < .23f && current == 0 && beforeChapter != null -> openChapter(beforeChapter.readingItemId)
+                    f > .77f && current == leaves.lastIndex && afterChapter != null -> openChapter(afterChapter.readingItemId)
                     f < .23f && current > 0 -> jump(current - 1)
                     f > .77f && current < leaves.lastIndex -> jump(current + 1)
                     else -> panel = ReaderPanel.Tools
@@ -624,6 +631,8 @@ internal fun ReaderPaper(
                                 marks,
                                 partner,
                                 notes,
+                                chapters = chapters,
+                                openChapter = { if (it == id) clear() else openChapter(it) },
                                 search = panel == ReaderPanel.Search,
                                 visit = ::visit,
                                 openNote = {
@@ -655,7 +664,8 @@ internal fun ReaderPaper(
                                     Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    LeafAction(LeafGlyph.Before, "上一章", c.ink, leaf.section > 0) {
+                                    LeafAction(LeafGlyph.Before, "上一章", c.ink, beforeChapter != null || leaf.section > 0) {
+                                        if (beforeChapter != null) openChapter(beforeChapter.readingItemId) else
                                         visit(doc.sections[leaf.section - 1].id)
                                     }
                                     var value by
@@ -674,9 +684,9 @@ internal fun ReaderPaper(
                                         LeafGlyph.After,
                                         "下一章",
                                         c.ink,
-                                        leaf.section < doc.sections.lastIndex,
+                                        afterChapter != null || leaf.section < doc.sections.lastIndex,
                                     ) {
-                                        visit(doc.sections[leaf.section + 1].id)
+                                        if (afterChapter != null) openChapter(afterChapter.readingItemId) else visit(doc.sections[leaf.section + 1].id)
                                     }
                                 }
                                 Row(
@@ -783,6 +793,8 @@ private fun ReaderContents(
     marks: List<ReadingProgressEntity>,
     partner: String,
     notes: List<ReadingAnnotationEntity>,
+    chapters: List<ReadingItemEntity>,
+    openChapter: (String) -> Unit,
     search: Boolean,
     visit: (String, Int) -> Unit,
     openNote: (ReadingAnnotationEntity) -> Unit,
@@ -849,6 +861,13 @@ private fun ReaderContents(
                     if (alternate != null)
                         TextButton(onClick = alternate) { Text(alternateLabel, color = c.accent) }
                 }
+        }
+        if (!search && query.isBlank() && chapters.isNotEmpty()) {
+            itemsIndexed(chapters) { index, chapter ->
+                Text("第 ${index + 1} 章    ${chapter.title}", color = if (chapter.readingItemId == doc.item.readingItemId) c.accent else c.ink,
+                    modifier = Modifier.fillMaxWidth().clickable { openChapter(chapter.readingItemId) }.padding(vertical = 14.dp))
+            }
+            item { HorizontalDivider(color = c.ink.copy(.16f)) }
         }
         if (hits.isEmpty() && annotations.isEmpty())
             item { Text("没有匹配的段落", color = c.quiet, modifier = Modifier.padding(vertical = 16.dp)) }

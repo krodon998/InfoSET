@@ -133,6 +133,11 @@ class SourceMigrationVM internal constructor(
     val state: StateFlow<SourceMigrationUiState> = _state.asStateFlow()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try { reading.recoverSeries() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { _state.update { it.copy(message = "书架未能同步，请重新进入书架重试") } }
+        }
         viewModelScope.launch {
             repository.observeObjects().collect { rows ->
                 _state.update { it.copy(registry = rows) }
@@ -398,7 +403,7 @@ class SourceMigrationVM internal constructor(
 
     fun delete(row: SourceObjectEntity) = runBusy("delete") {
         life.deleteSnapshot(row.objectId)
-        _state.update { s -> s.copy(message = "已删除本机迁入项", feedback = s.feedback - row.currentPath,
+        _state.update { s -> s.copy(message = if (row.targetKind == "reading") "已同步移到书架「已移除」" else "已删除本机迁入项", feedback = s.feedback - row.currentPath,
             tree = s.tree.map { if (it.objectId == row.objectId) it.copy(objectId = null, state = null, targetKind = null) else it }) }
     }
 
@@ -509,14 +514,19 @@ fun SourceMigrationPage(
         val close = { synced = false; failed = false }
         androidx.activity.compose.BackHandler { close() }
         Scaffold(topBar = {
+            Column {
             TopAppBar(title = { Text(if (failed) "迁入失败 · $failureCount" else "已同步 · $syncedCount") },
                 navigationIcon = { androidx.compose.material3.IconButton(onClick = close) {
                     androidx.compose.material3.Icon(HugeIcons.ArrowLeft01, "返回搬家中心")
                 } })
+            state.message?.let { msg ->
+                Text(msg, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            }
         }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                state.message?.let { msg -> item { Text(msg, style = MaterialTheme.typography.bodySmall) } }
                 if (rows.isEmpty() && (!failed || stopped.isEmpty())) item { Text(if (failed) "暂无失败项" else "暂无已同步项目") }
                 if (failed) items(stopped.keys.toList()) { path ->
                     Column {
@@ -538,9 +548,15 @@ fun SourceMigrationPage(
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (failed) "未分类" else lifeTargetLabel(row.targetKind),
                                     Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                                if (failed) TextButton(enabled = canEdit, onClick = {
-                                    changing = if (changing == row.objectId) null else row.objectId
-                                }) { Text("改分类") }
+                                if (failed) Box {
+                                    TextButton(enabled = canEdit, onClick = { changing = row.objectId }) { Text("改分类") }
+                                    DropdownMenu(expanded = changing == row.objectId, onDismissRequest = { changing = null }) {
+                                        LifeMigrationTargets.selectable.filterNot { it == LifeMigrationTargets.DOCUMENT }.forEach { target ->
+                                            DropdownMenuItem(text = { Text(lifeTargetLabel(target)) }, enabled = canEdit,
+                                                onClick = { changing = null; vm.assign(row, target) })
+                                        }
+                                    }
+                                }
                                 state.draws[row.objectId]?.let { enabled ->
                                     TextButton(enabled = canEdit, onClick = { vm.togglePool(row.objectId, !enabled) }) {
                                         Text(if (enabled) "暂停抽取" else "恢复抽取")
@@ -550,13 +566,7 @@ fun SourceMigrationPage(
                                     Text("删除", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            if (changing == row.objectId) Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                LifeMigrationTargets.selectable.filterNot { it == LifeMigrationTargets.DOCUMENT }.forEach { target ->
-                                    TextButton(enabled = canEdit, onClick = { vm.assign(row, target); changing = null }) {
-                                        Text(lifeTargetLabel(target))
-                                    }
-                                }
-                            }
+
                         }
                     }
                 }
@@ -565,7 +575,7 @@ fun SourceMigrationPage(
         deleting?.let { row ->
             me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { deleting = null },
                 title = { Text("删除本机迁入项？") },
-                text = { Text(row.currentPath.substringAfterLast('/') + " 的本机副本和未使用的关联项将删除。保留来源文件。") },
+                text = { Text(row.currentPath.substringAfterLast('/') + " 的本机迁入记录会删除。关联的书或章节移到书架「已移除」，重新迁入可恢复。来源文件保留。") },
                 confirmButton = { TextButton(onClick = { vm.delete(row); deleting = null }) { Text("删除") } },
                 dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } })
         }
@@ -586,14 +596,22 @@ fun SourceMigrationPage(
                             contentDescription = "导入 ZIP")
                     }
                 })
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("待迁 $pendingCount", style = MaterialTheme.typography.labelLarge)
-                    TextButton(enabled = !state.busy, onClick = { synced = true; vm.refreshPools() }) { Text("已同步 $syncedCount") }
-                    TextButton(enabled = !state.busy, onClick = { failed = true }) {
-                        Text("失败 $failureCount", color = if (failureCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                    listOf("待迁" to pendingCount, "已同步" to syncedCount, "失败" to failureCount,
+                        "变化" to changedCount, "冲突" to conflictCount).forEachIndexed { index, (title, count) ->
+                        val active = index == 1 || index == 2
+                        val ink = when {
+                            index == 2 && failureCount > 0 -> MaterialTheme.colorScheme.error
+                            active -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Column(Modifier.weight(1f).then(if (active) Modifier.clickable(enabled = !state.busy) {
+                            if (index == 1) { synced = true; vm.refreshPools() } else failed = true
+                        } else Modifier).padding(vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(title, color = ink, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text(count.toString(), color = ink, style = MaterialTheme.typography.titleSmall)
+                        }
                     }
-                    Text("变化 $changedCount · 冲突 $conflictCount", style = MaterialTheme.typography.labelMedium)
                 }
                 state.message?.let { message ->
                     Text(message, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),

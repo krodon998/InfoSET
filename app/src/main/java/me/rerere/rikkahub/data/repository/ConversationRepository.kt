@@ -368,6 +368,9 @@ class ConversationRepository(
         }
     }
 
+    internal fun atomizationSizes(ids: List<String>) =
+        conversationDAO.observeWindowSizes(ids).map { rows -> rows.associate { it.windowId to it.total } }
+
     internal suspend fun atomizationWindows(assistantId: Uuid, offset: Int) =
         loadConversationPage(conversationDAO.atomizationWindows(assistantId.toString()), offset, 10)
 
@@ -1105,7 +1108,7 @@ class ConversationRepository(
             "window_restore",
         ) == null) { "Window removal batch has already been restored" }
 
-        val snapshots = mutableListOf<Pair<java.util.UUID, me.rerere.rikkahub.data.archive.RemovedWindow>>()
+        val snapshotIds = linkedSetOf<java.util.UUID>()
         val urls = linkedSetOf<String>()
         for (record in records) {
             val windowId = requireNotNull(record.targetRef)
@@ -1113,10 +1116,11 @@ class ConversationRepository(
             val snapshotId = store.member(owner.toString(), batch, windowId)
             val snapshot = store.read(snapshotId)
             require(snapshot.conversation.assistantId == owner && snapshot.conversation.id.toString() == windowId)
-            snapshots += snapshotId to snapshot
+            snapshotIds += snapshotId
             urls += snapshot.conversation.files.map { it.toString() }
         }
-        snapshots.forEach { (id, _) -> store.discard(id) }
+        // Keep restored data available until all checks succeed. Serialize the irreversible tail.
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val reclaimed = reclaimUnreferencedChatFiles(urls)
         database.daddyHomeDao().upsertAuditEvent(
             me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
@@ -1132,7 +1136,9 @@ class ConversationRepository(
                 occurredAt = System.currentTimeMillis(),
             )
         )
-        return records.size to reclaimed
+        snapshotIds.forEach { store.discard(it) }
+        records.size to reclaimed
+        }
     }
 
     internal suspend fun changeArchivePatch(

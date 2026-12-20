@@ -11,6 +11,13 @@ import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
@@ -70,6 +77,11 @@ internal fun AtomQueueSettings(
     var note by remember(tab, selected) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val revision by AtomQueue.revision.collectAsState()
+    val work by remember(context) {
+        WorkManager.getInstance(context).getWorkInfosByTagFlow("infoset.atom.progress")
+    }.collectAsState(initial = emptyList())
+    val running = remember(work) { work.filter { it.state == WorkInfo.State.RUNNING }.flatMap { it.tags }.toSet() }
+    val queued = remember(work) { work.filterNot { it.state.isFinished }.flatMap { it.tags }.toSet() }
     fun runAction(action: suspend () -> String) {
         if (busy) return
         busy = true
@@ -203,6 +215,12 @@ internal fun AtomQueueSettings(
                         TextButton({ update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = true,
                             atomizationTrigger = "manual", atomizationWindow = null)) }) { Text("用当前助手通读所选窗口") }
                     result?.let { (list, cursors) ->
+                        val ids = list.items.map { it.id.toString() }
+                        val totals by remember(ids) { archive.atomizationSizes(ids) }.collectAsState(initial = emptyMap())
+                        fun count(id: String, cursor: AtomCursor): String {
+                            val n = totals[id] ?: 0
+                            return if (cursor.position > n) "原文已变 · $n 条" else "${cursor.position}/$n 条"
+                        }
                         if (selected == null) {
                             val waiting = cursors.values.sumOf { it.pending.size }
                             Text(
@@ -214,16 +232,16 @@ internal fun AtomQueueSettings(
                             list.items.forEachIndexed { number, window ->
                                 val id = window.id.toString()
                                 val cursor = cursors.getValue(id)
-                                val shape = CutCornerShape(topEnd = 14.dp, bottomStart = 7.dp)
+                                val shape = RoundedCornerShape(20.dp)
                                 Surface(
                                     onClick = { selected = id },
                                     color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running)
                                 ) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         Text((page + number + 1).toString().padStart(2, '0') + "    " + (if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
-                                        Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${cursor.position} 条",
+                                        Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${count(id, cursor)}",
                                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -250,7 +268,7 @@ internal fun AtomQueueSettings(
                             val colors = MaterialTheme.colorScheme
                             val still = systemReducedMotion()
                             Surface(
-                                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running), shape = RoundedCornerShape(22.dp),
                                 color = colors.surfaceContainerHigh.copy(alpha = .76f),
                                 border = BorderStroke(1.dp, Brush.linearGradient(listOf(
                                     Color.White.copy(alpha = .38f), colors.outlineVariant.copy(alpha = .42f),
@@ -268,7 +286,7 @@ internal fun AtomQueueSettings(
                                         Text("待审 ${cursor.pending.size}", color = colors.primary,
                                             style = MaterialTheme.typography.labelLarge)
                                     }
-                                    Text("${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped}",
+                                    Text("${cursor.status} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
@@ -284,15 +302,26 @@ internal fun AtomQueueSettings(
                             TextButton({
                                 change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
                             }, enabled = !busy) { Text("每批 ${cursor.windowLimit} 条") }
-                            FilledTonalButton({
-                                runAction {
-                                    AtomQueue.enqueue(context, window.id, true)
-                                    "已排队"
+                                val active = "atomize/$id" in queued && !cursor.paused
+                                FilledTonalButton({
+                                    runAction {
+                                        AtomQueue.lock.withLock {
+                                            val latest = AtomQueue.read(context, actor, id)
+                                            if (active) {
+                                                WorkManager.getInstance(context).cancelUniqueWork("atomize/$id")
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, status = "已暂停"))
+                                            } else {
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "已排队"))
+                                                AtomQueue.enqueue(context, window.id, true)
+                                            }
+                                        }
+                                        if (active) "已暂停" else "已排队"
+                                    }
+                                }, enabled = !busy && (active || enabled)) {
+                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play, null, Modifier.size(17.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理")
                                 }
-                            }, enabled = enabled && !cursor.paused) { Text(if (cursor.position == 0) "开始整理" else "继续整理") }
-                            IconButton({
-                                change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
-                            }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
                             }
                             Text((if (actor.atomizationModelEnabled) "优先使用叙说模型，沿用记忆模型授权范围" else "仅本机提取") +
                                 " · 开始后自动保存高置信新记忆，低置信跳过，复核最多占新增和复核总数的 5%。",
@@ -327,7 +356,7 @@ internal fun AtomQueueSettings(
                                         onClick = { onOrganize(id) },
                                         modifier = Modifier.testTag("memory.windows.organize"),
                                         enabled = !busy && actor.enableMemory,
-                                    ) { Text("整理与打标") }
+                                    ) { Text("原子标签") }
                                     TextButton({ change { AtomCursor(windowLimit = it.windowLimit, receipts = it.receipts, status = "待重新提取") } },
                                         enabled = !busy) { Text("从头重读") }
                                 }
@@ -338,7 +367,7 @@ internal fun AtomQueueSettings(
                                         check(state.batchKey != null)
                                         AtomQueue.finish(context, actor, id, state, archive, service)
                                     }
-                                }, enabled = enabled && !cursor.paused) {
+                                }, enabled = enabled) {
                                     Text("继续回填 ${cursor.writing.size} 条")
                                 }
                             } else if (cursor.pending.isNotEmpty()) {
@@ -484,5 +513,25 @@ internal fun AtomQueueSettings(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Modifier.runningLight(active: Boolean): Modifier {
+    if (!active) return this
+    val ink = MaterialTheme.colorScheme.primary
+    val phase = if (systemReducedMotion()) null else rememberInfiniteTransition(label = "reading").animateFloat(
+        -.35f, 1.35f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "light")
+    return drawWithContent {
+        drawContent()
+        val x = (phase?.value ?: .5f) * size.width
+        val glow = Brush.linearGradient(
+            listOf(ink.copy(alpha = .26f), ink, Color.White.copy(alpha = .95f), ink, ink.copy(alpha = .26f)),
+            Offset(x - size.width * .30f, 0f), Offset(x + size.width * .30f, size.height))
+        val inset = 1.3.dp.toPx()
+        drawRoundRect(glow, topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size((size.width - 2 * inset).coerceAtLeast(0f),
+                (size.height - 2 * inset).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(20.dp.toPx()), style = Stroke(inset * 1.7f))
     }
 }

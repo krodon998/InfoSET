@@ -14,7 +14,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
     description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、全文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。正文由 sourceRef/documentVersion 保存；同步、打开与搜索均为本地确定性操作，不调用模型。",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content == "remove_from_shelf" },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("remove_from_shelf", "delete_group") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
             put("action", buildJsonObject {
@@ -92,6 +92,14 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 }
             }
             "set_favorite"->{repository.setFavorite(req("item_id"),a["favorite"]?.jsonPrimitive?.booleanOrNull?:error("favorite is required"));buildJsonObject{put("ok",true)}}
+            "rename_group" -> {
+                repository.renameGroup(actorId, req("group_id"), req("group_name"))
+                buildJsonObject { put("renamed", req("group_id")) }
+            }
+            "delete_group" -> {
+                repository.deleteGroup(actorId, req("group_id"))
+                buildJsonObject { put("deleted", req("group_id")); put("books_retained", true) }
+            }
             "create_group"->{val g=repository.createGroup(actorId,req("group_name"));buildJsonObject{put("group_id",g.groupId);put("name",g.name)}}
             "add_to_group", "remove_from_group", "remove_from_shelf", "restore_to_shelf" -> {
                 val selection = a.readingSelection()

@@ -452,14 +452,9 @@ class ChatVM(
         annotations: List<UIMessageAnnotation>, answer: Boolean,
     ): Conversation? {
         if (content.isEmptyInputMessage()) return null
-        val fork = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            chatService.forkConversationAtMessage(source, messageId, through, beforeMessage = false)
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.sendBranchMessage(source, messageId, through, content, annotations, answer)
         }
-        if (!chatService.sendMessage(fork.id, content, annotations = annotations, answer = answer).await()) {
-            chatService.deleteConversation(fork.id)
-            return null
-        }
-        return fork
     }
 
     suspend fun forkMessage(

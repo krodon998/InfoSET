@@ -15,6 +15,24 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ConversationForkTest {
+    @Test fun draftReplacesUserTurnAndKeepsAssistantTurn() {
+        val prefix = UIMessage.assistant("前文")
+        val old = UIMessage.user("daddy！测试一下分支！")
+        val after = UIMessage.assistant("原回复")
+        val input = UIMessage.user("测试分支-2！")
+        val source = Conversation(assistantId = Uuid.random(), config = ConversationConfig(), messageNodes = emptyList())
+            .updateCurrentMessages(listOf(prefix, old, after))
+        val child = requireNotNull(source.forkForSend(old.id, null, input) { it })
+        assertEquals(listOf(prefix.id, input.id), child.currentMessages.map { it.id })
+        assertEquals(source.messageNodes[1].id, child.config?.forkOrigin?.parentNode)
+        assertEquals(child.messageNodes.last().id, child.config?.forkOrigin?.childNode)
+        val continuation = requireNotNull(source.forkForSend(after.id, null, input) { it })
+        assertEquals(listOf(prefix.id, old.id, after.id, input.id), continuation.currentMessages.map { it.id })
+        assertEquals(continuation.messageNodes[2].id, continuation.config?.forkOrigin?.childNode)
+        assertEquals(listOf(prefix.id, old.id, after.id), source.currentMessages.map { it.id })
+        assertNull(source.forkForSend(Uuid.random(), null, input) { it })
+    }
+
     @Test fun bothSwitchEndpointsBindThePressedMessageAndDiscardOnlyItsTail() {
         val before = UIMessage.assistant("上一条")
         val pressed = UIMessage.user("在吗")

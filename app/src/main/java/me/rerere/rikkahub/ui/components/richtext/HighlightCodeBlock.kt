@@ -6,6 +6,9 @@ import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -112,8 +115,16 @@ fun HighlightCodeBlock(
         mutableStateOf(false)
     }
 
-    var isExpanded by remember(settings.displaySetting.codeBlockAutoCollapse) {
+    var isExpanded by rememberSaveable(settings.displaySetting.codeBlockAutoCollapse, normalizedLanguage) {
         mutableStateOf(!settings.displaySetting.codeBlockAutoCollapse)
+    }
+    val heading = remember { BringIntoViewRequester() }
+    val toggle: () -> Unit = {
+        isExpanded = !isExpanded
+        if (!isExpanded) scope.launch {
+            androidx.compose.runtime.withFrameNanos { }
+            heading.bringIntoView()
+        }
     }
     val autoWrap = settings.displaySetting.codeBlockAutoWrap
     val showLineNumbers = settings.displaySetting.showLineNumbers
@@ -136,20 +147,21 @@ fun HighlightCodeBlock(
 
     Column(
         modifier = modifier
+            .then(if (completeCodeBlock) Modifier.animateContentSize(androidx.compose.animation.core.tween(240)) else Modifier)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth().bringIntoViewRequester(heading)
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .035f))
                 .padding(horizontal = 12.dp, vertical = 3.dp)
         ) {
             HighlightCodeActions(
                 language = language,
                 fold = if (!previewMode && (code.length > 480 || code.count { it == '\n' } >= COLLAPSE_LINES))
-                    ({ isExpanded = !isExpanded }) else null,
+                    toggle else null,
                 expanded = isExpanded,
                 scope = scope,
                 clipboardManager = clipboardManager,
@@ -220,7 +232,7 @@ fun HighlightCodeBlock(
                         Box(
                             modifier = Modifier
                                 .onClick {
-                                    isExpanded = !isExpanded
+                                    toggle()
                                 }
                                 .fillMaxWidth(),
                         ) {
@@ -338,7 +350,7 @@ private fun CodeBlockDefault(
         SelectableContent {
             BetterText(
                 text = rememberHighlightedCode(displayCode, language, colorPalette),
-                modifier = Modifier.animateContentSize(),
+                modifier = Modifier,
                 style = codeTextStyle(textStyle),
             )
         }
