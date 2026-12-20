@@ -229,12 +229,18 @@ internal object AireVaultGateway {
         }.build()
         val expectedCode = try {
             withContext(Dispatchers.IO) {
+                if (!approved) throw VaultReturnIssue("本次授权已拒绝。")
                 val post = Request.Builder().url(CONSENT).post(body).build()
                 http.newCall(post).execute().use { reply ->
-                    if (!approved) throw VaultReturnIssue("本次授权已拒绝。")
-                    if (reply.code != 303)
-                        throw VaultReturnIssue("私库未返回授权跳转（HTTP ${reply.code}）。请检查授权服务及令牌。")
-                    consent.authorizationCode(reply.code, reply.headers("Location"), BASE)
+                    if (!reply.isSuccessful)
+                        throw VaultReturnIssue("私库原生授权失败（HTTP ${reply.code}）。")
+                    val result = Json.parseToJsonElement(reply.body.string()).jsonObject
+                    consent.nativeAuthorizationCode(
+                        returnedState = result.string("state"),
+                        returnedIssuer = result.string("iss"),
+                        code = result.string("code"),
+                        issuer = BASE,
+                    )
                 }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -242,7 +248,7 @@ internal object AireVaultGateway {
         } catch (issue: VaultReturnIssue) {
             throw issue
         } catch (_: Exception) {
-            throw VaultReturnIssue(if (approved) "私库跳转地址、状态或授权码校验失败，请重新申请。" else "授权已取消。")
+            throw VaultReturnIssue(if (approved) "私库授权码响应校验失败，请重新申请。" else "授权已取消。")
         }
         val form = FormBody.Builder().add("grant_type", "authorization_code")
             .add("code", expectedCode).add("code_verifier", pkce.verifier)

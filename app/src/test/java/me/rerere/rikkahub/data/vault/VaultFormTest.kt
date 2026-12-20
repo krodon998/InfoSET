@@ -50,6 +50,15 @@ class VaultFormTest {
         assertFalse(form("list", null).accepts(ref.toString()))
     }
 
+    @Test fun nativeAuthorizationResponseMustMatchStateAndIssuer() {
+        val f = form()
+        assertEquals("once", f.nativeAuthorizationCode("s", "native", "once", "native"))
+        assertTrue(runCatching { f.nativeAuthorizationCode("wrong", "native", "once", "native") }.isFailure)
+        assertTrue(runCatching { f.nativeAuthorizationCode("s", "other", "once", "native") }.isFailure)
+        assertTrue(runCatching { f.nativeAuthorizationCode("s", "native", " ", "native") }.isFailure)
+        assertTrue(runCatching { f.nativeAuthorizationCode("s", "native", "\u0000", "native") }.isFailure)
+    }
+
     @Test fun callbackMustBeExactAndUnambiguous() {
         assertEquals("a+b", form().code("$url?state=s&code=a%2Bb"))
         for (bad in listOf("https://example.org/?state=s&code=c", "$url/x?state=s&code=c",

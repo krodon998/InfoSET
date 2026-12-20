@@ -34,7 +34,22 @@ internal class VaultForm(
         put("decision", if (approved) "approve" else "deny")
     }
 
-    // The URI is a binding, never a network destination. Compare it before decoding.
+    // Native consent is a direct app-to-server exchange. Validate the returned binding
+    // without routing the authorization code through a loopback URL.
+    fun nativeAuthorizationCode(
+        returnedState: String,
+        returnedIssuer: String,
+        code: String,
+        issuer: String,
+    ): String {
+        require(returnedState == state)
+        require(returnedIssuer == issuer)
+        return code.also {
+            require(it.isNotBlank() && it.none { ch -> ch.isWhitespace() || ch.isISOControl() })
+        }
+    }
+
+    // Kept for compatibility tests around URL-bound OAuth callbacks.
     fun authorizationCode(status: Int, locations: List<String>, issuer: String): String {
         require(status == 303)
         return code(locations.single(), issuer)
