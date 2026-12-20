@@ -287,6 +287,10 @@ interface MailboxLetterDAO {
         LIMIT 1""")
     suspend fun getDraftOwned(id: String, authorId: String): MailboxLetterEntity?
 
+    @Query("""DELETE FROM mailbox_letters WHERE id = :id AND source = 'mailbox_draft' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId""")
+    suspend fun purgeOwnedDraft(id: String, authorId: String): Int
+
     // Source registry is an actor-scoped projection; even sent/locked bodies never leave SQL.
     @Query("""SELECT source_ref FROM mailbox_letters WHERE source_ref IS NOT NULL AND
         source IN ('mailbox_draft','assistant_sent','user_sent') AND

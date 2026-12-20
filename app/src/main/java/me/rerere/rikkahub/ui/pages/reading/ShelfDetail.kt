@@ -498,7 +498,7 @@ private fun ShelfThread(
 }
 
 @Composable
-private fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
+internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(book.title) }
     var author by remember { mutableStateOf(book.author.orEmpty()) }

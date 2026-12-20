@@ -7,6 +7,10 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.ArrowDown01
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
 import me.rerere.hugeicons.stroke.Delete01
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -112,6 +116,45 @@ private fun ArchiveEmpty(label: String, local: Boolean, showAll: () -> Unit) {
 }
 
 @Composable
+internal fun FolderStrip(categories: List<Pair<String, String>>, selected: String, select: (String) -> Unit) {
+    var expanded by rememberSaveable { mutableStateOf(categories.drop(3).any { it.first == selected }) }
+    val colors = MaterialTheme.colorScheme
+    Column {
+        @Composable fun line(items: List<Pair<String, String>>, first: Boolean) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
+                items.forEach { (id, label) ->
+                    val active = selected == id
+                    val tone by animateColorAsState(if (active) colors.primaryContainer else colors.surfaceContainerLow, label = "分类")
+                    Box(Modifier.weight(1f).clip(CircleShape).background(tone)
+                        .selectable(selected = active, role = Role.Tab, onClick = { select(id) })
+                        .padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp,
+                            color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant)
+                    }
+                }
+                if (first && categories.size > 3) IconButton({ expanded = !expanded }, Modifier.size(38.dp)) {
+                    Icon(if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                        if (expanded) "收起分类" else "展开分类", Modifier.size(17.dp),
+                        tint = if (categories.drop(3).any { it.first == selected }) colors.primary else colors.onSurfaceVariant)
+                }
+            }
+        }
+        line(categories.take(3), true)
+        androidx.compose.animation.AnimatedVisibility(expanded) {
+            Column { categories.drop(3).chunked(4).forEach { line(it, false) } }
+        }
+    }
+}
+
+private class ArchiveSelection {
+    var tag by mutableStateOf<String?>(null)
+    var actions by mutableStateOf<(@Composable () -> Unit)?>(null)
+    fun clear() { tag = null; actions = null }
+}
+private val LocalArchiveSelection = staticCompositionLocalOf<ArchiveSelection> { error("Archive only") }
+
+@Composable
 internal fun WindowArchive(
     route: Screen.WindowPreview, section: String, vm: HistoryVM, select: (String) -> Unit, active: () -> Unit,
 ) {
@@ -165,8 +208,19 @@ internal fun WindowArchive(
             }) { Text("移除") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
     }
-    BackHandler { back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+    val selection = remember(owner, section, query, local) { ArchiveSelection() }
+    val glass = if (android.os.Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()) rememberHazeState() else null
+    var purge by remember(owner) { mutableStateOf<java.util.UUID?>(null) }
+    purge?.let { batch ->
+        AlertDialog(onDismissRequest = { purge = null }, title = { Text("彻底删除这批分支？") },
+            text = { Text("这批分支和合流记录将无法恢复。保留主线。") },
+            confirmButton = { TextButton({ purge = null; perform { service.finalizeSelectedWindows(owner, batch) } }) { Text("彻底删除") } },
+            dismissButton = { TextButton({ purge = null }) { Text("取消") } })
+    }
+    BackHandler { if (selection.tag != null) selection.clear() else back() }
+    CompositionLocalProvider(LocalArchiveSelection provides selection) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().then(if (glass != null) Modifier.hazeSource(glass) else Modifier).safeDrawingPadding()) {
         SearchHeader(searching) { expanded ->
             if (expanded) {
                 SearchTopBar {
@@ -190,16 +244,8 @@ internal fun WindowArchive(
         if (!searching) ArchiveTabs(false, active, {})
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         val categories = listOf("windows" to "已归档窗口", "branches" to "已归档分支",
-            "hidden" to "已隐藏消息", "joins" to "合流记录") +
-            if (receipts.isNotEmpty() || section == "removed") listOf("removed" to "已移除") else emptyList()
-        for (pair in categories.chunked(2)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-                for ((id, name) in pair) {
-                    WindowFolderChip(label = name, selected = section == id, onClick = { select(id) })
-                }
-            }
-        }
+            "hidden" to "已隐藏消息", "joins" to "合流记录", "removed" to "已移除")
+        FolderStrip(categories, section, select)
         if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         val target = route.targetId.takeIf { section == route.section }
@@ -212,7 +258,10 @@ internal fun WindowArchive(
                         Text("$whenRemoved · ${receipt.targetRef.orEmpty().take(8)}", Modifier.weight(1f))
                         TextButton(enabled = !busy, onClick = {
                             perform { service.restoreSelectedWindows(owner, java.util.UUID.fromString(requireNotNull(receipt.detail))) }
-                        }) { Text("恢复分支与合流") }
+                        }) { Text("恢复") }
+                        TextButton(enabled = !busy, onClick = {
+                            purge = java.util.UUID.fromString(requireNotNull(receipt.detail))
+                        }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
@@ -309,8 +358,7 @@ internal fun WindowArchive(
                                         val original = checkNotNull(repo.getConversationById(row.id))
                                         check(original.assistantId == owner && original.config?.branchJoin == join)
                                         val last = original.currentMessages.last { !it.isPermanentlyDeleted }
-                                        val fork = service.forkConversationAtMessage(row.id, last.id)
-                                        nav.openChatSurface(Screen.Chat(fork.id.toString()))
+                                        nav.openChatSurface(Screen.Chat(row.id.toString(), composeFrom = last.id.toString()))
                                     }
                                 }
                                 if (windows.none { it.join?.mainId == row.id }) {
@@ -329,29 +377,35 @@ internal fun WindowArchive(
             }
         }
     }
+    selection.tag?.let { tag ->
+        val actions = selection.actions
+        if (actions != null) key(tag) {
+            Box(Modifier.align(Alignment.BottomCenter).testTag("actions.$tag")) {
+                WindowFloatingActions(glass) { actions() }
+            }
+        }
+    }
+    }
+    }
 }
 
 @Composable
 private fun ArchiveRow(tag: String, content: @Composable () -> Unit, actions: @Composable () -> Unit) {
-    var open by remember(tag) { mutableStateOf(false) }
-    val glass = if (open && android.os.Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()) {
-        rememberHazeState()
-    } else null
-    Box(Modifier.fillMaxWidth().testTag(tag)) {
-        Column(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-                .then(if (glass != null) Modifier.hazeSource(glass) else Modifier)
-                .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { open = true },
-                    onClick = { open = !open })
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-            content()
-            if (open) Spacer(Modifier.height(66.dp))
-        }
-        if (open) Box(Modifier.align(Alignment.BottomCenter)) {
-            WindowFloatingActions(glass, inline = true) { actions() }
-        }
+    val selection = LocalArchiveSelection.current
+    val current by rememberUpdatedState(actions)
+    val open = selection.tag == tag
+    DisposableEffect(tag, selection) {
+        onDispose { if (selection.tag == tag) selection.clear() }
     }
+    fun show() {
+        selection.tag = tag
+        selection.actions = { current() }
+    }
+    Column(Modifier.fillMaxWidth().testTag(tag).clip(MaterialTheme.shapes.large)
+        .background(if (open) MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f) else androidx.compose.ui.graphics.Color.Transparent)
+        .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { show() },
+            onClick = { if (open) selection.clear() else show() })
+        .padding(horizontal = 8.dp, vertical = 10.dp)) { content() }
 }
 
 @Composable

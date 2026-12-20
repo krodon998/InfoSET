@@ -143,6 +143,7 @@ class ChatTimelineJourneyTest {
             awaitNode(hasText("档案馆"))
             frame("4-windows")
             visit(hasText("档案馆"))
+            visit(hasContentDescription("展开分类"))
             for (label in listOf("已归档窗口", "已归档分支", "已隐藏消息", "合流记录")) {
                 awaitNode(hasText(label))
                 compose.onNode(hasText(label)).assertIsDisplayed()
@@ -853,7 +854,7 @@ class ChatTimelineJourneyTest {
                 openWindows()
                 click(hasText("档案馆"))
                 fun archiveAction(window: Conversation, label: String) =
-                    hasContentDescription(label) and hasAnyAncestor(hasTestTag("archive.window.${window.id}"))
+                    hasContentDescription(label) and hasAnyAncestor(hasTestTag("actions.archive.window.${window.id}"))
                 fun revealArchive(window: Conversation, label: String) {
                     val row = hasTestTag("archive.window.${window.id}")
                     awaitNode(row)
@@ -1402,10 +1403,10 @@ class ChatTimelineJourneyTest {
                 compose.mainClock.autoAdvance = false
                 try {
                     compose.onNode(start).performClick()
-                    advanceUntil("both speakers leave in opposite directions") {
+                    advanceUntil("selected bubble stays while the following reply leaves") {
                         val u = rowX(source.messageNodes.first())
                         val a = rowX(source.messageNodes.last())
-                        u != null && a != null && u > userX + barBounds.width * .08f && a < assistantX - 1
+                        u != null && a != null && kotlin.math.abs(u - userX) < 1f && a < assistantX - 1
                     }
                     captureJourneyWindow("CHAT-013-$mode-leaving.png")
                     assertEquals(barBounds, bar.fetchSemanticsNode().boundsInRoot)
@@ -1413,10 +1414,10 @@ class ChatTimelineJourneyTest {
                         inputBounds,
                         compose.onNode(input, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
                     )
-                    advanceUntil("target route enters from both edges") {
+                    advanceUntil("selected bubble stays while the destination reply arrives") {
                         val u = rowX(destination.messageNodes.first())
                         val a = rowX(destination.messageNodes.last())
-                        u != null && a != null && u - userX in 1f..(barBounds.width * .16f) && a < assistantX - 1 &&
+                        u != null && a != null && kotlin.math.abs(u - userX) < 1f && a < assistantX - 1 &&
                             rowX(source.messageNodes.first()) == null
                     }
                     captureJourneyWindow("CHAT-013-$mode-entering.png")

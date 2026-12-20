@@ -143,8 +143,8 @@ fun HighlightCodeBlock(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .035f))
+                .padding(horizontal = 12.dp, vertical = 3.dp)
         ) {
             HighlightCodeActions(
                 language = language,
@@ -216,7 +216,7 @@ fun HighlightCodeBlock(
 
                     Spacer(Modifier.height(4.dp))
                     // 代码折叠按钮
-                    if (codeLines.size > COLLAPSE_LINES || code.length > 480) {
+                    if (isExpanded && (codeLines.size > COLLAPSE_LINES || code.length > 480)) {
                         Box(
                             modifier = Modifier
                                 .onClick {
@@ -243,8 +243,8 @@ fun HighlightCodeBlock(
                                     } else {
                                         stringResource(id = R.string.code_block_expand)
                                     },
-                                    fontSize = textStyle.fontSize,
-                                    lineHeight = textStyle.lineHeight,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
                                 )
                             }
                         }
@@ -375,10 +375,12 @@ private fun HighlightCodeActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (fold != null) androidx.compose.material3.IconButton(onClick = fold) {
-            androidx.compose.material3.Icon(if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand))
-        }
+        if (fold != null) Icon(
+            imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+            contentDescription = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).onClick { fold() }.padding(7.dp)
+        )
         Text(
             text = language,
             fontSize = 12.sp,

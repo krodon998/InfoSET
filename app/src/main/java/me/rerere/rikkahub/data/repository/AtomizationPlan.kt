@@ -18,7 +18,14 @@ internal data class AtomCandidate(
     val speaker: String? = null,
     val tags: List<String> = emptyList(),
 ) {
-    val fact: String get() = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+    val fact: String get() {
+        val quote = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+        return when {
+            "聊天上下文" in tags -> "聊天上下文（游戏或扮演）「$quote」"
+            "创作设定" in tags -> "创作设定「$quote」"
+            else -> quote
+        }
+    }
 }
 
 internal enum class AtomLane(val label: String) { KEEP("建议"), CHECK("待判断"), QUIET("低优先") }
@@ -99,9 +106,13 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
         return best?.let(indexed::get)
     }
 
-    fun candidates(source: String, text: String, speaker: String? = null, selected: Boolean = false): List<AtomCandidate> {
+    fun candidates(source: String, text: String, speaker: String? = null, selected: Boolean = false, label: EvidenceLabel? = null): List<AtomCandidate> {
         val tags = buildList {
             if (speaker != null) add("助手")
+            if (label != null) {
+                if (label.topic !in this) add(label.topic)
+                return@buildList
+            }
             if (Regex("约定|答应|说好|以后").containsMatchIn(text)) add("约定")
             if (Regex("偏好|习惯|爱吃|讨厌|喜欢|偏爱").containsMatchIn(text)) add("偏好")
             if (Regex("咱们|我们|一起|纪念").containsMatchIn(text)) add("共同经历")
@@ -115,9 +126,14 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 findForbiddenMemoryContent(value) != null) {
                 return@mapNotNull null
             }
-            val key = meaning(if (speaker == null) value else "$speaker 说「$value」")
+            val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags)
+            val key = meaning(proposed.fact)
             if (key.isBlank()) return@mapNotNull null
             if (key.length < 3 || !seen.add("$source\u0000$key")) return@mapNotNull AtomCandidate("skip", value, source)
+            if (label?.topic in setOf("聊天上下文", "创作设定")) {
+                if (indexed.any { it.first == key && it.second.sourceRef == source }) return@mapNotNull null
+                return@mapNotNull proposed.copy(confidence = label?.confidence ?: 0.0)
+            }
             val slot = exclusive.firstOrNull { key.startsWith(it) }
             val match = (if (speaker == null) indexed else indexed.filter { it.second.statement.startsWith("$speaker 说「") }).firstOrNull { it.first == key } ?: indexed.firstOrNull {
                 polarity(it.first) == polarity(key) || (slot != null && it.first.startsWith(slot))
@@ -127,7 +143,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 ?: closestPhrase(key)?.takeIf { (speaker != null) == it.second.statement.contains(" 说「") }
             if (match == null) {
                 val direct = value.startsWith("记住") || value.startsWith("请记住") || slot != null
-                return@mapNotNull AtomCandidate("create", value, source, confidence = if (direct && speaker == null && !selected) .96 else .78, speaker = speaker, tags = tags)
+                return@mapNotNull AtomCandidate("create", value, source, confidence = label?.confidence ?: if (direct && speaker == null && !selected) .96 else .78, speaker = speaker, tags = tags)
             }
             val (existing, atom) = match
             val action = when {

@@ -180,7 +180,12 @@ class ReadingRepository(
         val version = requireNotNull(sourceDao.getVersion(sourceObjectId, source.documentVersion))
         val metadata = if (source.sourceKind in setOf("markdown","text")) textMetadata(version.bytes, source.currentPath)
             else ReadingImportMetadata(source.currentPath.substringAfterLast('/').substringBeforeLast('.'), null, null, null, null)
-        val rule = BuiltInReadingSeries.firstOrNull { source.currentPath.contains(it.pathMarker) }
+        val rule = BuiltInReadingSeries.firstOrNull { lifeVolume(source.currentPath) == it.title }
+        val inferred = if (source.sourceKind in setOf("markdown", "text"))
+            classifyLife(source.currentPath, decodeUtf8(version.bytes), null) else null
+        val group = inferred?.series?.let { title ->
+            "life:" + UUID.nameUUIDFromBytes((source.sourceBindingId + "\u0000" + title).toByteArray())
+        }
         val id = readingItemIdForSource(sourceObjectId)
         val prior = dao.getItem(id)
         var item = ReadingItemEntity(
@@ -192,8 +197,9 @@ class ReadingRepository(
             author = authorOverride?.trim()?.takeIf(String::isNotEmpty) ?: metadata.author,
             sourceKind = source.sourceKind,
             sourcePath = source.currentPath,
-            seriesId = seriesIdOverride ?: metadata.seriesId ?: rule?.id ?: prior?.seriesId,
-            seriesOrder = seriesOrderOverride ?: metadata.seriesOrder ?: prior?.seriesOrder,
+            seriesId = seriesIdOverride ?: metadata.seriesId ?: prior?.seriesId ?: rule?.id ?: group,
+            seriesOrder = seriesOrderOverride ?: metadata.seriesOrder ?: prior?.seriesOrder
+                ?: inferred?.order,
             favorite = prior?.favorite ?: false,
             createdAt = prior?.createdAt ?: now,
             updatedAt = now,
@@ -206,7 +212,7 @@ class ReadingRepository(
             val existing = dao.getSeries(seriesId)
             dao.upsertSeries(ReadingSeriesEntity(
                 seriesId = seriesId,
-                title = seriesTitleOverride ?: metadata.seriesTitle ?: rule?.title ?: existing?.title ?: seriesId,
+                title = seriesTitleOverride ?: metadata.seriesTitle ?: rule?.title ?: existing?.title ?: inferred?.series ?: seriesId,
                 ownerActorId = existing?.ownerActorId ?: INFOSET_USER_ACTOR_ID,
                 status = ReadingSeriesStates.ONGOING,
                 createdAt = existing?.createdAt ?: now,
@@ -219,6 +225,9 @@ class ReadingRepository(
                 dao.upsertItem(item)
             }
         }
+        if (source.targetKind == "reading" && source.targetRef.isNullOrBlank()) {
+            check(sourceDao.setTarget(source.objectId, "reading", readingItemRef(item.readingItemId).stableKey, now) == 1)
+        }
         return item
     }
 
@@ -227,21 +236,33 @@ class ReadingRepository(
         for (source in sourceDao.allObjects().sortedBy { it.currentPath }) {
             val rule = BuiltInReadingSeries.firstOrNull { it.title in source.currentPath.split('/') } ?: continue
             if (source.documentVersion <= 0 || source.sourceKind !in setOf("markdown", "text")) continue
-            if (source.targetKind != "reading" || existing[source.objectId]?.seriesId != null) continue
-            val chapter = classifyLife(source.currentPath, "", null)
-            materializeSourceObject(source.objectId, seriesIdOverride = rule.id, seriesTitleOverride = rule.title,
-                seriesOrderOverride = chapter.order)
+            if (lifeIndex(source.currentPath) || source.state == me.rerere.rikkahub.data.db.entity.SourceObjectStates.CONFLICT ||
+                source.targetKind !in setOf("reading", "document", UNCLASSIFIED, "markdown", "text") ||
+                existing[source.objectId]?.seriesId != null) continue
+            db.withTransaction {
+                if (sourceDao.getObject(source.objectId) != source) return@withTransaction
+                val bytes = sourceDao.getVersion(source.objectId, source.documentVersion)?.bytes ?: return@withTransaction
+                val chapter = classifyLife(source.currentPath, bytes.decodeToString(), parseSourceFrontmatter(bytes)?.kind)
+                if (chapter.target != LifeMigrationTargets.READING || chapter.unlock != null || chapter.invalidUnlock) return@withTransaction
+                val item = materializeSourceObject(source.objectId, seriesIdOverride = rule.id,
+                    seriesTitleOverride = rule.title, seriesOrderOverride = chapter.order)
+                check(sourceDao.setTarget(source.objectId, "reading", readingItemRef(item.readingItemId).stableKey, System.currentTimeMillis()) == 1)
+            }
         }
     }
 
     suspend fun syncImportedSources(now: Long = System.currentTimeMillis()): ReadingSyncResult {
         val sources = sourceDao.allObjects().filter {
-            it.documentVersion > 0 && it.sourceKind in setOf("markdown","text","epub","pdf")
-        }.sortedBy { it.currentPath }
+            it.documentVersion > 0 && it.targetKind != "removed_reading" && !lifeIndex(it.currentPath) &&
+                (it.targetKind == "reading" || lifeVolume(it.currentPath) != null ||
+                    suggestLifeTarget(it.targetKind, it.currentPath) == LifeMigrationTargets.READING) &&
+                it.sourceKind in setOf("markdown","text","epub","pdf")
+        }.sortedWith(compareBy({ lifeVolume(it.currentPath).orEmpty() },
+            { classifyLife(it.currentPath, "", null).order ?: Int.MAX_VALUE }, { it.currentPath }))
         var imported = 0; var updated = 0; var skipped = 0
         val counters = mutableMapOf<String,Int>()
         for (source in sources) {
-            val rule = BuiltInReadingSeries.firstOrNull { source.currentPath.contains(it.pathMarker) }
+            val rule = BuiltInReadingSeries.firstOrNull { lifeVolume(source.currentPath) == it.title }
             val order = rule?.let { r -> counters.getOrDefault(r.id,0).also { counters[r.id] = it + 1 } }
             val prior = dao.getItemBySource(source.objectId)
             val item = try {
@@ -386,6 +407,24 @@ class ReadingRepository(
             val group = requireNotNull(dao.getGroup(ordinaryReadingGroup(groupId)))
             requireReadingGroupOwner(actorId, group.ownerActorId)
             changeMemberships(group.groupId, ids, included)
+        }
+    }
+
+    suspend fun purgeShelf(actorId: String, ids: List<String>) = db.withTransaction {
+        require(actorId == INFOSET_USER_ACTOR_ID)
+        val removed = dao.groupMembers(removedReadingGroupId(actorId)).map { it.readingItemId }.toSet()
+        require(removed.containsAll(ids))
+        ids.distinct().forEach { id ->
+            val item = requireNotNull(dao.getItem(id))
+            check(!dao.hasOtherReader(id, actorId)) { "书中有另一位读者的记录，已保留" }
+            dao.purgeComments(id)
+            dao.purgeAnnotations(id)
+            dao.purgeProgress(id)
+            dao.purgeGroups(id)
+            dao.purgeSeriesMembership(id)
+            item.seriesId?.let { dao.removeEmptyImportSeries(it) }
+            check(dao.purgeItem(id) == 1)
+            sourceDao.setTarget(item.sourceObjectId, "removed_reading", "", System.currentTimeMillis())
         }
     }
 

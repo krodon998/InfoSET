@@ -86,47 +86,15 @@ internal fun AtomQueueSettings(
         }
     }
     if (section.isEmpty()) Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("从窗口提取记忆", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Switch(
-                actor.atomizationEnabled,
-                { update(actor.copy(atomizationEnabled = it)) },
-                enabled = actor.enableMemory
-            )
-        }
-        if (actor.atomizationEnabled && actor.enableMemory) {
-            var interval by remember(
-                actor.atomizationInterval
-            ) { mutableFloatStateOf(actor.atomizationInterval.toFloat()) }
-            val triggers = listOf("interval", "close", "daily", "manual")
-            val index = triggers.indexOf(actor.atomizationTrigger).coerceAtLeast(0)
-            TextButton({ update(actor.copy(atomizationTrigger = triggers[(index + 1) % triggers.size])) }) {
-                Text("触发时机   ·   " + listOf("每 " + interval.roundToInt() + " 条及关闭或生成摘要时",
-                    "关闭窗口或生成摘要时", "有更新后约 24 小时", "仅手动")[index] + "   ›")
-            }
-            if (index == 0) Slider(
-                interval, { interval = it }, valueRange = 1f..100f, steps = 98,
-                onValueChangeFinished = { update(actor.copy(atomizationInterval = interval.roundToInt())) }
-            )
-            if (actor.atomizationWindow == null) {
-                Text("自动范围 · 全部有新消息的窗口。旧窗口可单独提取。", style = MaterialTheme.typography.bodySmall)
-            } else {
-                TextButton({ update(actor.copy(atomizationWindow = null)) }) { Text("当前仅整理指定窗口 · 恢复全部") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("自动保存高置信度的新记忆，冲突留给我审阅", Modifier.weight(1f))
-                Switch(actor.autoCommitAtoms, { update(actor.copy(autoCommitAtoms = it)) })
-            }
-        }
-        if (actor.atomizationEnabled) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("记忆模型辅助提取")
-                    Text("开启后把新增对话发给记忆模型，挑选双方的原话。关闭时只用本机规则。", style = MaterialTheme.typography.bodySmall)
-                }
-                Switch(actor.atomizationModelEnabled, { update(actor.copy(atomizationModelEnabled = it)) })
-            }
-            Text("按内容标记偏好、约定和共同经历。助手原话与冲突项需审阅。", style = MaterialTheme.typography.bodySmall)
+        Text("按窗口整理", style = MaterialTheme.typography.titleMedium)
+        Text("打开一个窗口，手动开始。每批默认 300 条，带着前情继续读。原文可追溯，批次可撤销。", style = MaterialTheme.typography.bodySmall)
+        if (!actor.enableMemory) Text("请先开启记忆")
+        else Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("用当前助手的模型读取所选窗口", Modifier.weight(1f))
+            Switch(actor.atomizationEnabled && actor.atomizationModelEnabled, { enabled ->
+                update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = enabled,
+                    atomizationTrigger = "manual", atomizationWindow = null))
+            })
         }
         FilledTonalButton(navigate, Modifier.align(Alignment.CenterHorizontally)) { Text("窗口与审阅  ›") }
     }
@@ -230,7 +198,10 @@ internal fun AtomQueueSettings(
                         TextButton({ retry++ }) { Text("窗口读取失败，点击重试") }
                     } else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val enabled = !busy && actor.enableMemory && actor.atomizationEnabled
-                    if (!enabled && !busy) Text("打开记忆和窗口提取后可以开始整理。")
+                    if (!actor.enableMemory) Text("请先开启记忆")
+                    if (actor.enableMemory && (!actor.atomizationEnabled || !actor.atomizationModelEnabled))
+                        TextButton({ update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = true,
+                            atomizationTrigger = "manual", atomizationWindow = null)) }) { Text("用当前助手通读所选窗口") }
                     result?.let { (list, cursors) ->
                         if (selected == null) {
                             val waiting = cursors.values.sumOf { it.pending.size }
@@ -310,27 +281,41 @@ internal fun AtomQueueSettings(
                             if (!history) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically) {
-                            if (actor.atomizationModelEnabled) TextButton({
+                            TextButton({
                                 change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
-                            }, enabled = !busy) { Text("每批 ≤ ${cursor.windowLimit}") }
-                            if (actor.atomizationTrigger != "manual") TextButton({
-                                update(actor.copy(atomizationWindow = if (actor.atomizationWindow == id) null else id))
-                            }, enabled = !busy && actor.enableMemory && actor.atomizationEnabled) {
-                                Text(when (actor.atomizationWindow) {
-                                    id -> "自动 · 本窗"
-                                    null -> "自动 · 全部"
-                                    else -> "自动 · 其他窗口"
-                                })
-                            }
-                            IconButton({
-                                change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
-                            }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
-                            IconButton({
+                            }, enabled = !busy) { Text("每批 ${cursor.windowLimit} 条") }
+                            FilledTonalButton({
                                 runAction {
                                     AtomQueue.enqueue(context, window.id, true)
                                     "已排队"
                                 }
-                            }, enabled = enabled && !cursor.paused) { Icon(HugeIcons.Refresh01, "提取新消息") }
+                            }, enabled = enabled && !cursor.paused) { Text(if (cursor.position == 0) "开始整理" else "继续整理") }
+                            IconButton({
+                                change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
+                            }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
+                            }
+                            Text((if (actor.atomizationModelEnabled) "优先使用叙说模型，沿用记忆模型授权范围" else "仅本机提取") +
+                                " · 开始后自动保存高置信新记忆，低置信跳过，复核最多占新增和复核总数的 5%。",
+                                style = MaterialTheme.typography.bodySmall)
+                            if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取", style = MaterialTheme.typography.labelSmall)
+                            if (cursor.pending.isNotEmpty() && cursor.writing.isEmpty()) {
+                                var reset by remember(id) { mutableStateOf(false) }
+                                TextButton({ reset = true }, enabled = !busy) { Text("清掉旧候选并从头重读") }
+                                if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
+                                    title = { Text("重新整理这个窗口？") },
+                                    text = { Text("将清空本窗待审候选，保留已保存的记忆和撤销记录。") },
+                                    confirmButton = { TextButton(onClick = {
+                                        reset = false
+                                        runAction {
+                                            AtomQueue.lock.withLock {
+                                                check(AtomQueue.read(context, actor, id) == cursor)
+                                                AtomQueue.save(context, actor, id, AtomCursor(windowLimit = cursor.windowLimit, receipts = cursor.receipts))
+                                            }
+                                            AtomQueue.enqueue(context, window.id, true)
+                                            "已重新排队"
+                                        }
+                                    }) { Text("重读") } },
+                                    dismissButton = { TextButton({ reset = false }) { Text("取消") } })
                             }
                             if (cursor.status == "处理失败") cursor.failures.lastOrNull()?.let {
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
@@ -343,7 +328,7 @@ internal fun AtomQueueSettings(
                                         modifier = Modifier.testTag("memory.windows.organize"),
                                         enabled = !busy && actor.enableMemory,
                                     ) { Text("整理与打标") }
-                                    TextButton({ change { it.copy(position = 0, anchor = null, digest = "", status = "待重新提取") } },
+                                    TextButton({ change { AtomCursor(windowLimit = it.windowLimit, receipts = it.receipts, status = "待重新提取") } },
                                         enabled = !busy) { Text("从头重读") }
                                 }
                             }

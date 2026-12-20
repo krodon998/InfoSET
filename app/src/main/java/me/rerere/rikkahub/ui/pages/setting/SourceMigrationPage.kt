@@ -1,6 +1,14 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.FileImport
+import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.rikkahub.data.repository.lifeIndex
+import me.rerere.rikkahub.data.repository.letterManifest
+import me.rerere.rikkahub.data.repository.monthlyUnlock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -203,6 +211,26 @@ class SourceMigrationVM internal constructor(
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("无法读取选中的文件")
         }
+        val effectiveDate = letterManifest(entry.relativePath)?.let { sibling ->
+            val index = requireNotNull(_state.value.localEntries.singleOrNull { it.relativePath == sibling }) {
+                "请连同 manifest.json 一起选择生活信文件夹"
+            }
+            val data = withContext(Dispatchers.IO) {
+                require(index.byteCount == null || index.byteCount <= 262144L)
+                checkNotNull(context.contentResolver.openInputStream(Uri.parse(index.uri))).use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val size = stream.read(buffer)
+                        if (size < 0) break
+                        require(out.size() + size <= 262144)
+                        out.write(buffer, 0, size)
+                    }
+                    out.toByteArray()
+                }
+            }
+            requireNotNull(monthlyUnlock(entry.relativePath, data)) { "请核对本机生活信清单" }
+        } ?: chosenDate
         val routed = try {
             life.importLocalAndRoute(
                 sourceLocator = locator,
@@ -210,7 +238,7 @@ class SourceMigrationVM internal constructor(
                 relativePath = entry.relativePath,
                 bytes = bytes,
                 manualTarget = _state.value.targetOverrides[entry.relativePath],
-                chosenDate = chosenDate,
+                chosenDate = effectiveDate,
             )
         } catch (_: me.rerere.rikkahub.data.repository.MissingLetterDate) {
             _state.update { it.copy(needsDate = entry.relativePath) }
@@ -236,7 +264,7 @@ class SourceMigrationVM internal constructor(
         _state.update { old ->
             val same = old.revision == page.revision
             old.copy(
-                revision = page.revision, tree = page.entries, folder = if (same) old.folder else "",
+                revision = page.revision, tree = page.entries.filterNot { lifeIndex(it.path) }, folder = if (same) old.folder else "",
                 selected = remaining?.map { it.path }?.toSet() ?: if (same) old.selected else emptySet(),
                 targetOverrides = remaining?.mapNotNull { row -> row.target?.let { row.path to it } }?.toMap()
                     ?: if (same) old.targetOverrides else emptyMap(),
@@ -328,10 +356,11 @@ class SourceMigrationVM internal constructor(
             try {
                 val result = life.importAndRoute(binding.id, path, plan.revision, item.blob, item.target, choice?.takeIf { it.first == path }?.second)
                 check(repository.verifyStoredSnapshot(result.objectId, result.documentVersion)) { "原文读回失败" }
+                val classified = result.target != LifeMigrationTargets.DOCUMENT
                 cursor = cursor.advance(plan, index)
                 withContext(Dispatchers.IO) { checkpoints.advance(plan, cursor) }
                 _state.update { it.copy(completed = cursor.completed, selected = it.selected - path,
-                    feedback = it.feedback + (path to "已核验 · ${lifeTargetLabel(result.target)} · v${result.documentVersion}")) }
+                    feedback = it.feedback + (path to if (classified) "已核验 · ${lifeTargetLabel(result.target)} · v${result.documentVersion}" else "未完成 · 请在失败页改分类")) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -349,7 +378,7 @@ class SourceMigrationVM internal constructor(
             }
         }
         withContext(Dispatchers.IO) { checkpoints.finish(binding.id) }
-        _state.update { it.copy(operationId = null, message = "已核验 ${plan.items.size} 个文件") }
+        _state.update { it.copy(operationId = null, message = "已处理 ${plan.items.size} 项 · 未分类项请到失败页处理") }
     }
 
     fun selectTarget(path: String, target: String) {
@@ -358,6 +387,19 @@ class SourceMigrationVM internal constructor(
         _state.update { state ->
             state.copy(targetOverrides = state.targetOverrides + (path to target))
         }
+    }
+
+    fun assign(row: SourceObjectEntity, target: String) = runBusy("route") {
+        life.assignSnapshot(row.objectId, target)
+        val current = life.drawStates()
+        _state.update { it.copy(message = "已迁入" + lifeTargetLabel(target), draws = current,
+            feedback = it.feedback - row.currentPath) }
+    }
+
+    fun delete(row: SourceObjectEntity) = runBusy("delete") {
+        life.deleteSnapshot(row.objectId)
+        _state.update { s -> s.copy(message = "已删除本机迁入项", feedback = s.feedback - row.currentPath,
+            tree = s.tree.map { if (it.objectId == row.objectId) it.copy(objectId = null, state = null, targetKind = null) else it }) }
     }
 
     fun rollbackLatest(objectId: String) = runBusy("rollback:" + objectId) {
@@ -425,8 +467,18 @@ fun SourceMigrationPage(
     }
     val directory = remember(tree, state.folder) { sourceFolder(tree, state.folder) }
     val pendingCount = if (browsing) tree.count { it.objectId == null || it.state == SourceObjectStates.REGISTERED }
-        else state.localEntries.count { entry -> selectedRegistry.none { it.currentPath == entry.relativePath && it.documentVersion > 0 } }
-    val syncedRows = selectedRegistry.filter { it.documentVersion > 0 }
+        else state.localEntries.count { entry -> !lifeIndex(entry.relativePath) && selectedRegistry.none { it.currentPath == entry.relativePath && it.documentVersion > 0 } }
+    val importedRows = selectedRegistry.filter {
+        it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT &&
+            it.targetKind != "removed_reading" && !lifeIndex(it.currentPath)
+    }
+    val (failedRows, syncedRows) = importedRows.partition {
+        it.targetKind !in LifeMigrationTargets.selectable || it.targetKind == LifeMigrationTargets.DOCUMENT || it.targetRef.isNullOrBlank()
+    }
+    val stopped = state.feedback.filter { (path, value) ->
+        value.startsWith("未完成") && failedRows.none { it.currentPath == path }
+    }
+    val failureCount = failedRows.size + stopped.size
     val syncedCount = syncedRows.size
     val changedCount = selectedRegistry.count {
         it.state == SourceObjectStates.UPDATE_AVAILABLE ||
@@ -449,41 +501,100 @@ fun SourceMigrationPage(
         }
     }
     var synced by rememberSaveable { mutableStateOf(false) }
-    if (synced) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { synced = false },
-        title = { Text("已同步 · $syncedCount") },
-        text = {
-            LazyColumn {
-                items(syncedRows, key = { it.objectId }) { row ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Text(row.currentPath, style = MaterialTheme.typography.bodyMedium)
-                        val enabled = state.draws[row.objectId]
-                        if (enabled != null) TextButton(enabled = canEdit,
-                            onClick = { vm.togglePool(row.objectId, !enabled) }) {
-                            Text(if (enabled) "从抽取池移除" else "恢复抽取")
-                        } else Text(lifeTargetLabel(row.targetKind), style = MaterialTheme.typography.labelMedium)
+    var failed by rememberSaveable { mutableStateOf(false) }
+    if (synced || failed) {
+        val rows = if (failed) failedRows else syncedRows
+        var deleting by remember { mutableStateOf<SourceObjectEntity?>(null) }
+        var changing by remember { mutableStateOf<String?>(null) }
+        val close = { synced = false; failed = false }
+        androidx.activity.compose.BackHandler { close() }
+        Scaffold(topBar = {
+            TopAppBar(title = { Text(if (failed) "迁入失败 · $failureCount" else "已同步 · $syncedCount") },
+                navigationIcon = { androidx.compose.material3.IconButton(onClick = close) {
+                    androidx.compose.material3.Icon(HugeIcons.ArrowLeft01, "返回搬家中心")
+                } })
+        }) { padding ->
+            LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.message?.let { msg -> item { Text(msg, style = MaterialTheme.typography.bodySmall) } }
+                if (rows.isEmpty() && (!failed || stopped.isEmpty())) item { Text(if (failed) "暂无失败项" else "暂无已同步项目") }
+                if (failed) items(stopped.keys.toList()) { path ->
+                    Column {
+                        Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(stopped.getValue(path), color = MaterialTheme.colorScheme.error)
+                        TextButton(enabled = !state.busy, onClick = {
+                            if (state.operationId != null) vm.importSelected()
+                            else tree.find { it.path == path }?.let(vm::importEntry)
+                        }) { Text("重试") }
+                    }
+                }
+                items(rows, key = { it.objectId }) { row ->
+                    androidx.compose.material3.Surface(shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(row.currentPath.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium)
+                            Text(row.currentPath.substringBeforeLast('/', "根目录"), maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (failed) "未分类" else lifeTargetLabel(row.targetKind),
+                                    Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                if (failed) TextButton(enabled = canEdit, onClick = {
+                                    changing = if (changing == row.objectId) null else row.objectId
+                                }) { Text("改分类") }
+                                state.draws[row.objectId]?.let { enabled ->
+                                    TextButton(enabled = canEdit, onClick = { vm.togglePool(row.objectId, !enabled) }) {
+                                        Text(if (enabled) "暂停抽取" else "恢复抽取")
+                                    }
+                                }
+                                TextButton(enabled = canEdit, onClick = { deleting = row }) {
+                                    Text("删除", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            if (changing == row.objectId) Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                LifeMigrationTargets.selectable.filterNot { it == LifeMigrationTargets.DOCUMENT }.forEach { target ->
+                                    TextButton(enabled = canEdit, onClick = { vm.assign(row, target); changing = null }) {
+                                        Text(lifeTargetLabel(target))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }, confirmButton = { TextButton(onClick = { synced = false }) { Text("完成") } })
+        }
+        deleting?.let { row ->
+            me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { deleting = null },
+                title = { Text("删除本机迁入项？") },
+                text = { Text(row.currentPath.substringAfterLast('/') + " 的本机副本和未使用的关联项将删除。保留来源文件。") },
+                confirmButton = { TextButton(onClick = { vm.delete(row); deleting = null }) { Text("删除") } },
+                dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } })
+        }
+        return
+    }
     var zipOpen by rememberSaveable { mutableStateOf(false) }
-    if (zipOpen) LifeZipDialog(vm.zip) { zipOpen = false }
+    if (zipOpen) {
+        LifeZipDialog(vm.zip) { zipOpen = false }
+        return
+    }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
     Scaffold(
         topBar = {
             Column {
                 TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() }, actions = {
                     androidx.compose.material3.IconButton(onClick = { zipOpen = true }, enabled = !state.busy) {
-                        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_upload),
+                        androidx.compose.material3.Icon(HugeIcons.FileImport,
                             contentDescription = "导入 ZIP")
                     }
                 })
-                Text(
-                    "待迁 $pendingCount   ·   已同步 $syncedCount   ·   变化 $changedCount   ·   冲突 $conflictCount",
-                    Modifier.fillMaxWidth().clickable(enabled = !state.busy) { vm.refreshPools(); synced = true }
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (conflictCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("待迁 $pendingCount", style = MaterialTheme.typography.labelLarge)
+                    TextButton(enabled = !state.busy, onClick = { synced = true; vm.refreshPools() }) { Text("已同步 $syncedCount") }
+                    TextButton(enabled = !state.busy, onClick = { failed = true }) {
+                        Text("失败 $failureCount", color = if (failureCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    }
+                    Text("变化 $changedCount · 冲突 $conflictCount", style = MaterialTheme.typography.labelMedium)
+                }
                 state.message?.let { message ->
                     Text(message, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -604,7 +715,7 @@ fun SourceMigrationPage(
                         )
                     }
                 }
-                items(state.localEntries, key = { "local:" + it.uri }) { entry ->
+                items(state.localEntries.filterNot { lifeIndex(it.relativePath) }, key = { "local:" + it.uri }) { entry ->
                     val row = selectedRegistry.firstOrNull { it.currentPath == entry.relativePath }
                     val target = state.targetOverrides[entry.relativePath]
                         ?: suggestLifeTarget(row?.targetKind, entry.relativePath)
@@ -925,7 +1036,11 @@ private fun scanLocalTree(context: Context, treeUri: Uri): List<LocalSourcePrevi
     val rootId = DocumentsContract.getTreeDocumentId(treeUri)
     data class Pending(val documentId: String, val relativePath: String)
     val pending = ArrayDeque<Pending>()
-    pending.add(Pending(rootId, ""))
+    val root = runCatching {
+        inspectLocalFile(context, DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)).relativePath
+    }.getOrNull()
+    val prefix = root?.takeIf { it.endsWith("十二封生活信") || it in me.rerere.rikkahub.data.repository.knownVolumes }.orEmpty()
+    pending.add(Pending(rootId, prefix))
     val output = mutableListOf<LocalSourcePreview>()
     val projection = arrayOf(
         DocumentsContract.Document.COLUMN_DOCUMENT_ID,

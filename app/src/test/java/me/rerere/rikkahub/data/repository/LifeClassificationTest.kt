@@ -4,6 +4,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LifeClassificationTest {
+    @Test fun volumeChaptersAreNotUnclassifiedOrSeparateBooks() {
+        val chapter = classifyLife("迁入/隐秘许可/坏学生和好老师/默认关系.md", "# 第三段", null)
+        assertEquals("reading", chapter.target)
+        assertEquals("坏学生和好老师", chapter.series)
+        assertEquals(3, chapter.order)
+        assertEquals("反叛篇", classifyLife("迁入/反叛篇/记忆校验.md", "只写正文", null).series)
+        assertEquals(UNCLASSIFIED, classifyLife("反叛篇/README.md", "# 目录", null).target)
+        assertEquals("reading", suggestLifeTarget(null, "迁入/反叛篇/记忆校验.md"))
+    }
+
+    @Test fun monthlyLettersUseOnlyUniqueSiblingAndKeepTheLaterExplicitLock() {
+        val path = "信箱/未来信/给未来一年的十二封生活信/2027-01-第一封.md"
+        val entry = """{"path":"2027-01-第一封.md","unlock_date":"2027-01-17"}"""
+        fun manifest(entries: String) =
+            """{"timezone":"Asia/Shanghai","kind":"MONTHLY_LIFE_LETTER","entries":[$entries]}""".toByteArray()
+        val date = java.time.Instant.parse("2027-01-16T16:00:00Z").toEpochMilli()
+        assertEquals(date, monthlyUnlock(path, manifest(entry)))
+        assertNull(monthlyUnlock(path, manifest("$entry,$entry")))
+        assertNull(monthlyUnlock(path.replace("第一封","第二封"), manifest(entry)))
+        val body = "> 写于：2026-11-24\n> 当前状态：未拆\n\n正文"
+        assertTrue(runCatching { parseLifeMailboxSource(body.toByteArray(), path, 0) }.isFailure)
+        assertEquals(date, parseLifeMailboxSource(body.toByteArray(), path, 0, chosenDate = date).unlockAt)
+        val later = "> 开启时间：2027-01-19 21:00\n$body"
+        assertTrue(parseLifeMailboxSource(later.toByteArray(), path, 0, chosenDate = date).unlockAt > date)
+    }
+
+    @Test fun ordinaryUndatedAndOpenEndedLettersStayUnopenedWithTheirOriginalDates() {
+        val written = "> 写于：2026-11-24"
+        val later = classifyLife("信箱/未来信/给以后还在一起的我们.md", written, null)
+        assertEquals(requireNotNull(later.written), later.unlock)
+        val free = classifyLife("信箱/延时信-2026-11-24-给某个普通下午.md",
+            "$written\n> 打开时间：任何一个你觉得“今天没什么特别”的下午。", null)
+        assertEquals(java.time.Instant.parse("2026-11-24T06:00:00Z").toEpochMilli(), free.unlock)
+        assertNull(classifyLife("信箱/其他未来信.md", written, null).unlock)
+    }
+
     @Test fun leafAndMetadataSurviveFolderChangesAndBodyCannotRoute() {
         assertEquals("note", classifyLife("抽奖/小纸条.md", "# 标题", null).target)
         assertEquals("adult_random", classifyLife("抽奖/欲望碎片/01.md", "# 标题", null).target)

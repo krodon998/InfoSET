@@ -456,19 +456,7 @@ class ChatService(
         sessionManager.acquire(conversationId)
     }
 
-    private fun queueAtoms(chat: Conversation, flush: Boolean) {
-        val actor = settingsStore.settingsFlow.value.getAssistantById(chat.assistantId) ?: return
-        if (!actor.enableMemory || !actor.atomizationEnabled ||
-            (actor.atomizationWindow != null && actor.atomizationWindow != chat.id.toString())) return
-        when (actor.atomizationTrigger) {
-            "interval" -> AtomQueue.enqueue(context, chat.id, flush, "interval")
-            "close" -> if (flush) AtomQueue.enqueue(context, chat.id, true, "close")
-            "daily" -> AtomQueue.enqueue(context, chat.id, true, "daily")
-        }
-    }
-
     fun removeConversationReference(conversationId: Uuid) {
-        sessionManager.get(conversationId)?.state?.value?.let { queueAtoms(it, true) }
         sessionManager.release(conversationId)
     }
 
@@ -547,6 +535,13 @@ class ChatService(
     }
 
     // ---- 初始化对话 ----
+
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = withContext(Dispatchers.IO) {
+        withLoadedSession(id, createIfMissing = false) { session ->
+            val chat = session.state.value
+            chat.assistantId == owner && (node == id || chat.messageNodes.any { it.id == node })
+        }
+    }
 
     suspend fun initializeConversation(conversationId: Uuid) {
         withLoadedSession(conversationId) { session ->
@@ -1594,7 +1589,7 @@ class ChatService(
                             ) {
                                 session.processingStatus.value = context.getString(
                                     R.string.runtime_status_fallback_model,
-                                    "\n${selected.providerSetting.name} · ${selected.model.displayName}",
+                                    "${selected.providerSetting.name}：${selected.model.displayName}",
                                 )
                             }
                         },
@@ -1698,9 +1693,7 @@ class ChatService(
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
-                if (turn.assistant.atomizationEnabled) {
-                    queueAtoms(session.state.value, false)
-                } else if (turn.assistant.enableMemory) {
+                if (!turn.assistant.atomizationEnabled && turn.assistant.enableMemory) {
                     memoryConsolidationScheduler.onTurnFinished(session.state.value)
                 }
             }
@@ -2204,7 +2197,6 @@ class ChatService(
                         saved.currentMessage.id == checkpoint.currentMessage.id && saved.currentMessage.isContextCheckpoint
                     ) {
                         checkpointId = saved.currentMessage.id.toString()
-                        queueAtoms(session.state.value, true)
                     }
                 },
             )
@@ -2457,7 +2449,7 @@ class ChatService(
 
     internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
         require(ids.isNotEmpty() && ids.distinct().size == ids.size)
-        conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource)
+        withContext(Dispatchers.IO) { conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource) }
         val previous = conversationRepo.removedWindows(
             owner,
             batch
@@ -2652,7 +2644,7 @@ class ChatService(
         throughPartId: Uuid? = null,
         beforeMessage: Boolean = false,
     ): Conversation {
-        val source = withLoadedSession(conversationId) { it.state.value }
+        val source = withLoadedSession(conversationId, createIfMissing = false) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
         val bound = source.bindConfig(settingsStore.awaitLoaded())
         val fork = bound.fork(

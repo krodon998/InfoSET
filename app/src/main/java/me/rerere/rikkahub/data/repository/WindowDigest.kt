@@ -3,7 +3,7 @@ package me.rerere.rikkahub.data.repository
 import kotlinx.serialization.json.*
 
 internal val storyMaterial = Regex(
-    """(?i)世界观|人设|角色卡|角色扮演|文游|虚构剧情|小说设定|剧本|同人|跑团|设定集|我的角色|(?<![a-z])oc(?![a-z])"""
+    """(?i)世界观|人设|角色卡|人机(?:互换|交换)|身份互换|交换身份|扮演游戏|小游戏|游戏里|游戏中|角色扮演|文游|虚构剧情|小说设定|剧本|同人|跑团|设定集|我的角色|(?<![a-z])oc(?![a-z])"""
 )
 
 internal fun windowSize(lengths: Sequence<Int>, maxRows: Int): Int {
@@ -32,19 +32,37 @@ internal fun evidencePieces(text: String): Sequence<String> = sequence {
 
 // A digest guides interpretation only. Every candidate still needs a verbatim
 // occurrence in the current slice. Older array-only responses remain usable.
-internal class WindowDigest(val summary: String, val quotes: Map<Int, List<String>>)
+internal data class EvidenceLabel(val topic: String, val confidence: Double)
+internal class WindowDigest(
+    val summary: String, val quotes: Map<Int, List<String>>,
+    val labels: Map<Pair<Int, String>, EvidenceLabel> = emptyMap(),
+    val localOnly: Boolean = false,
+)
+internal val evidenceTopics = setOf("偏好", "约定", "共同经历", "计划", "个人资料", "日常", "聊天上下文", "创作设定", "助手", "其他人事物")
+internal fun contextQuote(text: String, previous: String): Boolean =
+    storyMaterial.containsMatchIn(text) || (storyMaterial.containsMatchIn(previous) &&
+        Regex("我叫|我是|你叫|扮演|角色|设定|我的名字|我的身份|我的职业|我的年龄").containsMatchIn(text))
+
+// Only accepted, independent creations can increase the review budget.
+internal fun reviewRoom(accepted: Int, offered: Int): Int = (accepted / 19 - offered).coerceAtLeast(0)
 
 internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): WindowDigest {
     val parsed = Json.parseToJsonElement(answer.trim().removePrefix("```json").removeSuffix("```").trim())
     val summary = (parsed as? JsonObject)?.get("summary")?.jsonPrimitive?.contentOrNull.orEmpty().take(900)
     val rows = if (parsed is JsonArray) parsed else parsed.jsonObject.getValue("quotes").jsonArray
+    val labels = mutableMapOf<Pair<Int, String>, EvidenceLabel>()
     val quotes = rows.mapNotNull { element ->
         val row = element as? JsonObject ?: return@mapNotNull null
         val i = (row["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
         val text = evidence[i] ?: return@mapNotNull null
         val quote = (row["quote"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-        if ((quote.length !in 4..240 && quote != "我爱你") || !text.contains(quote) ||
-            storyMaterial.containsMatchIn(text)) null else i to quote
+        if ((quote.length !in 4..240 && quote != "我爱你") || !text.contains(quote)) return@mapNotNull null
+        val topic = (row["topic"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in evidenceTopics }
+        if (storyMaterial.containsMatchIn(text) && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
+        val score = (row["confidence"] as? JsonPrimitive)?.doubleOrNull
+            ?.takeIf { it in 0.0..1.0 } ?: .0
+        if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
+        i to quote
     }.distinct().take(40).groupBy({ it.first }, { it.second })
-    return WindowDigest(summary, quotes)
+    return WindowDigest(summary, quotes, labels)
 }

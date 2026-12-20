@@ -132,7 +132,7 @@ internal class NativeLifeWriter(
         if (isBook) {
             if (result.inserted) {
                 check(existing == null)
-                val group = desc.series?.let {
+                val group = desc.series?.takeIf { lifeVolume(file.path) == null }?.let {
                     "life:" + UUID.nameUUIDFromBytes((file.bindingId + "\u0000" + it).toByteArray())
                 }
                 val before = read.importSeriesSnapshot().associateBy { it.seriesId }

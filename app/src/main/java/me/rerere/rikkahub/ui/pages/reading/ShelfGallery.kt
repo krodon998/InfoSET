@@ -141,7 +141,8 @@ internal fun ShelfScene(
                             else -> if (group != null) id in inside else b.seriesId == tab
                         }
                 }
-            when {
+            val sorted = when {
+                series.any { it.seriesId == tab } -> data.sortedBy { it.seriesOrder }
                 tab == "recent" ->
                     data.sortedByDescending { b ->
                         max(
@@ -151,9 +152,14 @@ internal fun ShelfScene(
                     }
                 sort == 1 -> data.sortedBy { it.title }
                 sort == 2 -> data.sortedByDescending { it.createdAt }
-                group == null && series.any { it.seriesId == tab } ->
-                    data.sortedBy { it.seriesOrder }
                 else -> data
+            }
+            if (tab != "all" || query.isNotBlank()) sorted else {
+                val volumes = series.associateBy { it.seriesId }
+                sorted.groupBy { it.seriesId ?: it.readingItemId }.map { (key, chapters) ->
+                    val first = chapters.minBy { it.seriesOrder ?: Int.MAX_VALUE }
+                    volumes[key]?.let { first.copy(title = it.title) } ?: first
+                }
             }
         }
     val ids = remember(books) { books.mapTo(hashSetOf()) { it.readingItemId } }
@@ -199,7 +205,7 @@ internal fun ShelfScene(
     }
     Box(Modifier.fillMaxSize().background(p.base).testTag("reading.shelf")) {
         val spine = view == BindingView.Spine
-        val trayOpen = panel in setOf("new", "group", "ungroup", "remove")
+        val trayOpen = panel in setOf("new", "group", "ungroup", "remove", "purge")
         val accent = if (p.night) Color(0xffc2cdda) else Color(0xff384f67)
         Box(
             Modifier.fillMaxSize()
@@ -218,7 +224,7 @@ internal fun ShelfScene(
             val zoom = LocalDensity.current.fontScale
             val narrow = maxWidth.value < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
-            val title = if (notes) "见闻" else if (tray) "已移除" else "存所"
+            val title = if (notes) "见闻" else if (tray) "已移除" else series.find { it.seriesId == tab }?.title ?: "书架"
             val room =
                 maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
             val em = min(26f, room / (zoom * title.length * 1.12f)).coerceAtLeast(14f)
@@ -376,7 +382,7 @@ internal fun ShelfScene(
                                 }
                                 if (tray) choice("removed", "已移除")
                                 else {
-                                    choice("all", "全部 · ${all.count { it.readingItemId !in removed }}")
+                                    choice("all", "全部 · ${all.filterNot { it.readingItemId in removed }.distinctBy { it.seriesId ?: it.readingItemId }.size}")
                                     groups.forEach { choice(it.groupId, it.name) }
                                     choice("recent", "最近阅读")
                                     choice("star", "收藏")
@@ -395,11 +401,13 @@ internal fun ShelfScene(
                             )
                         if (trayOpen) {
                             val adding = panel == "new"
+                            val purge = panel == "purge"
                             val dropping = panel == "ungroup"
                             val sorting = panel == "group"
                             val message =
                                 when {
                                     dropping -> "删除「" + group?.name + "」，保留书籍"
+                                    purge -> "彻底删除所选书籍、进度和笔记？"
                                     tray -> "恢复所选 " + choices.size + " 本书"
                                     else -> "移除 " + choices.size + " 本，原文与笔记保留"
                                 }
@@ -463,7 +471,7 @@ internal fun ShelfScene(
                                         enabled = !adding || name.isNotBlank(),
                                         name = "确认",
                                         tone =
-                                            if (dropping || (!adding && !tray)) p.signal else p.ink,
+                                            if (purge || dropping || (!adding && !tray)) p.signal else p.ink,
                                     ) {
                                         update {
                                             when {
@@ -483,10 +491,18 @@ internal fun ShelfScene(
                                                         repository.deleteGroup(owner, group.groupId)
                                                     select("all")
                                                 }
+                                                purge -> {
+                                                    repository.purgeShelf(owner, choices)
+                                                    finish()
+                                                }
                                                 else -> {
+                                                    val targets = if (tab == "all" && query.isBlank()) {
+                                                        val volumes = books.filter { it.readingItemId in choices }.mapNotNull { it.seriesId }
+                                                        all.filter { it.readingItemId in choices || it.seriesId in volumes }.map { it.readingItemId }
+                                                    } else choices
                                                     repository.setShelfRemoved(
                                                         owner,
-                                                        choices,
+                                                        targets,
                                                         !tray,
                                                     )
                                                     finish()
@@ -533,6 +549,10 @@ internal fun ShelfScene(
                                         edit = true
                                         chosen = arrayListOf(id)
                                     }
+                                    tab == "all" && query.isBlank() && b.seriesId != null -> {
+                                        panel = ""
+                                        select(requireNotNull(b.seriesId))
+                                    }
                                     else -> {
                                         focus.clearFocus()
                                         panel = ""
@@ -556,6 +576,7 @@ internal fun ShelfScene(
                     settings = onOpenSettings,
                     group = { panel = "group" },
                     remove = { panel = "remove" },
+                    purge = { panel = "purge" },
                 )
             }
             if (current != null) {
@@ -712,11 +733,15 @@ private fun ShelfRows(
                             val interaction = remember(id) { MutableInteractionSource() }
                             val pressed by interaction.collectIsPressedAsState()
                             val tint by animateFloatAsState(if (pressed) .13f else 0f, label = "书卡按压")
+                            val still = Infoset.env.reducedMotion
+                            val push by animateFloatAsState(if (pressed && !still) .955f else 1f, InfosetMotion.release(), label = "书卡回弹")
                             val modifier =
-                                Modifier.width(width)
+                                Modifier.width(width).graphicsLayer {
+                                    scaleX = push; scaleY = push
+                                }
                                     .drawBehind {
                                         val inset = 4.dp.toPx()
-                                        val radius = 9.dp.toPx()
+                                        val radius = 16.dp.toPx()
                                         drawRoundRect(p.accent.copy(alpha = tint), Offset(-inset, -inset),
                                             androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
                                             androidx.compose.ui.geometry.CornerRadius(radius, radius))

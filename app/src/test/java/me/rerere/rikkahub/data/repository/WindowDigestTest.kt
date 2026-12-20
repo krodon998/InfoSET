@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowDigestTest {
+    @Test fun rolePlayNamesAreContextAndNeverAProfileUpdate() {
+        val quote = "我叫miniai"
+        val digest = parseWindowDigest("""{"summary":"人机交换游戏","quotes":[{"n":2,"topic":"聊天上下文","confidence":0.98,"quote":"我叫miniai"}]}""", mapOf(2 to quote))
+        assertTrue(contextQuote(quote, digest.summary))
+        val row = AtomizationPlan(emptyList()).candidates("w#m", quote, selected = true, label = digest.labels[2 to quote]).single()
+        assertEquals("create", row.action)
+        assertEquals(quote, row.statement)
+        assertTrue(row.fact.startsWith("聊天上下文"))
+        assertFalse("个人资料" in row.tags)
+        assertEquals("w#m", row.source)
+        assertNull(parseWindowDigest("""[{"n":2,"topic":"个人资料","quote":"我叫miniai"}]""",
+            mapOf(2 to "人机交换游戏，我叫miniai")).quotes[2])
+    }
+
+    @Test fun humanReviewNeverExceedsOneInTwentyAndCannotBorrowFromSkippedRows() {
+        assertEquals(0, reviewRoom(18, 0))
+        assertEquals(1, reviewRoom(19, 0))
+        assertEquals(0, reviewRoom(20, 1))
+        for (n in 0..300) {
+            val review = reviewRoom(n, 0)
+            assertTrue(review * 20 <= n + review)
+        }
+    }
+
     @Test fun windowIsBoundedByCountAndPayload() {
         assertEquals(300, windowSize(generateSequence { 12 }, 300))
         assertEquals(50, windowSize(generateSequence { 12 }, 50))

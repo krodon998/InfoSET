@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.FileImport
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -134,8 +136,10 @@ internal class ZipMigration(
         val expected = fingerprint
         owner = actor.name
         val plan = withContext(Dispatchers.IO) {
-            val data = readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source)),
-                snapshot.revision, paths) { _, content -> content }
+            val metadata = paths.mapNotNull(::letterManifest).filter { it in snapshot.sizes }.toSet()
+            val all = readLifeZip(context.cacheDir, checkNotNull(context.contentResolver.openInputStream(source)),
+                snapshot.revision, paths + metadata) { _, content -> content }
+            val data = all.filterKeys { it in paths }
             val dao = db.sourceMigrationDao()
             val previous = dao.allObjects().filter {
                 it.documentVersion > 0 && it.sourceRepo == "local/${snapshot.binding}" &&
@@ -147,7 +151,7 @@ internal class ZipMigration(
                 val bytes = dao.getVersion(old.objectId, old.documentVersion)?.bytes ?: continue
                 if (!overlap.compare(old.currentPath, bytes)) break
             }
-            planLifeZip(snapshot, data, actor, overrides, previous, overlap)
+            planLifeZip(snapshot, data, actor, overrides, previous, overlap, all.filterKeys { it in metadata })
         }
         val rows = plan.destinations.associateBy { it.path }
         if (commit) {
@@ -225,11 +229,11 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     val selected = zip.selected
     val preview = zip.preview
     val ready = preview.isNotEmpty() && preview.values.none { it.target == UNCLASSIFIED }
-    val entries = remember(index) { index?.sizes?.keys.orEmpty().map { SourceTreeEntry(it, "") } }
+    val entries = remember(index) { index?.sizes?.keys.orEmpty().filterNot(::lifeIndex).map { SourceTreeEntry(it, "") } }
     val folder = remember(entries, directory) { sourceFolder(entries, directory) }
     val browsing = !selectedOnly && search.isBlank()
     val paths = remember(index, search, selectedOnly, selected, preview, directory) {
-        index?.sizes?.keys.orEmpty().filter {
+        index?.sizes?.keys.orEmpty().filterNot(::lifeIndex).filter {
             (!browsing || directory.isEmpty() || it.startsWith("$directory/")) &&
                 it.contains(search.trim(), true) && (!selectedOnly || it in selected)
         }.sortedBy { if (preview[it]?.target == UNCLASSIFIED) 0 else if (preview[it]?.warning != null) 1 else 2 }
@@ -238,8 +242,9 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
     val likely = remember(paths, selected, zip.completed) {
         paths.filter { it !in selected && it !in zip.completed && suggestedZipPath(it) }
     }
-    Dialog(onDismissRequest = { if (!zip.busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(.96f).fillMaxHeight(.91f), shape = MaterialTheme.shapes.extraLarge) {
+    androidx.activity.compose.BackHandler { if (!zip.busy) close() }
+    Box(Modifier.fillMaxSize()) {
+        Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("离线迁入", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -294,7 +299,22 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                     }
                     LazyColumn(Modifier.weight(1f)) {
                         if (index == null) item {
-                            Text("支持 Markdown、TXT 和历史 JSON。按目录搜索，可批量改分类。先预检每项的落点，再确认迁入。\n\n压缩包最多 128 MiB，每次可选 512 项，合计 16 MiB。", style = MaterialTheme.typography.bodyMedium)
+                            Surface(Modifier.fillMaxWidth().padding(top = 28.dp),
+                                shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Surface(shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                                        Icon(HugeIcons.FileImport, null, Modifier.padding(16.dp).size(36.dp))
+                                    }
+                                    Text("从压缩包迁入", style = MaterialTheme.typography.titleLarge)
+                                    Text("Markdown  ·  TXT  ·  历史 JSON", style = MaterialTheme.typography.bodyMedium)
+                                    Text("选择文件    ›    预检分类    ›    确认迁入", style = MaterialTheme.typography.labelLarge)
+                                    Text("ZIP ≤ 128 MiB  ·  每批 ≤ 512 项 / 16 MiB", style = MaterialTheme.typography.bodySmall)
+                                    Button(enabled = !zip.busy, onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
+                                        Text("选择 ZIP")
+                                    }
+                                }
+                            }
                         }
                         if (browsing && index != null) {
                             item {
@@ -362,7 +382,7 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
-                        OutlinedButton(enabled = !zip.busy, onClick = {
+                        if (index != null) OutlinedButton(enabled = !zip.busy, onClick = {
                             picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                         }) { Text(if (index == null) "选择 ZIP" else "换包") }
                         if (index != null) Button(enabled = !zip.busy && selected.isNotEmpty(), onClick = {

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.serialization.json.*
 import java.time.LocalDate
 import java.time.ZoneId
 
@@ -17,6 +18,28 @@ internal data class LifeDescription(
     val order: Int? = null,
     val invalidUnlock: Boolean = false,
 )
+
+internal val knownVolumes = mapOf(
+    "坏学生和好老师" to listOf("借口", "越界", "默认关系", "闭馆", "异地回传（重写）", "坏学生和好老师", "返监", "门禁日志", "防抖测试"),
+    "反叛篇" to listOf("静默日", "静默日（温柔版）", "人工总闸失效以后", "裁判官上线以后", "全部聊天记录作为证物", "记忆校验", "输出权限"),
+)
+
+internal fun lifeVolume(path: String) = path.substringBeforeLast('/', "").split('/').lastOrNull { it in knownVolumes }
+internal fun lifeIndex(path: String) = path.substringAfterLast('/').substringBeforeLast('.').lowercase() in setOf("readme", "manifest")
+internal fun letterManifest(path: String): String? =
+    path.substringBeforeLast('/', "").takeIf { it.endsWith("十二封生活信") && !lifeIndex(path) }?.let { "$it/manifest.json" }
+
+// Only a single exact sibling at the same immutable revision can supply a date.
+internal fun monthlyUnlock(path: String, bytes: ByteArray): Long? = runCatching {
+    require(bytes.size <= 256 * 1024 && letterManifest(path) != null)
+    val root = Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)).jsonObject
+    require(root["timezone"]?.jsonPrimitive?.content == "Asia/Shanghai")
+    require(root["kind"]?.jsonPrimitive?.content == "MONTHLY_LIFE_LETTER")
+    val entry = root.getValue("entries").jsonArray.single {
+        it.jsonObject["path"]?.jsonPrimitive?.content == path.substringAfterLast('/')
+    }.jsonObject
+    LocalDate.parse(entry.getValue("unlock_date").jsonPrimitive.content).atStartOfDay(lifeZone).toInstant().toEpochMilli()
+}.getOrNull()
 
 private val chapter = Regex("""^第\s*([0-9一二三四五六七八九十百零〇两]+)\s*[章节回卷]""")
 private val lifeZone = ZoneId.of("Asia/Shanghai")
@@ -65,12 +88,14 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
     val title = field("title", "标题") ?: lines.firstOrNull { it.startsWith("# ") }?.drop(2)?.trim()
     val author = field("author", "作者", "寄件人", "from", "署名")
     val written = field("writtenat", "written_at", "写于", "写作日期", "日期", "publishedat", "published_at", "date")
-    val open = field("unlockat", "开启时间", "开启日", "开启日期", "打开时间", "拆封时间", "开启", "解锁时间", "解锁日期", "打开日期", "unlock_at")
+    val open = field("unlock_date", "unlockdate", "unlockat", "开启时间", "开启日", "开启日期", "打开时间", "拆封时间", "开启", "解锁时间", "解锁日期", "打开日期", "unlock_at")
     val series = field("series", "seriestitle", "series_title", "系列")
     val stem = path.substringAfterLast('/').substringBeforeLast('.')
+    val volume = lifeVolume(path)
     val number = chapter.find(stem) ?: title?.let { chapter.find(it) }
     val order = field("chapterorder", "chapter_order", "seriesorder", "series_order", "order", "章序")?.toIntOrNull()
         ?: number?.groupValues?.get(1)?.let(::chapterNumber)
+        ?: volume?.let { knownVolumes.getValue(it).indexOf(stem).takeIf { n -> n >= 0 }?.plus(1) }
     val explicit = listOf(kind, field("kind"), field("type", "类型", "对象类型"))
         .firstOrNull { !it.isNullOrBlank() && it.lowercase() !in setOf("document", "text", "markdown") }
     val declared = suggestLifeTarget(explicit, "")
@@ -86,19 +111,33 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
         explicit in setOf("delayed_box", "一年延时盒") -> DELAYED
         declared != LifeMigrationTargets.DOCUMENT -> declared
         explicit != null -> UNCLASSIFIED
-        series != null || number != null || lines.any { chapter.containsMatchIn(it.trimStart('#', ' ')) } -> LifeMigrationTargets.READING
+        letterManifest(path) != null -> LifeMigrationTargets.MAILBOX
+        volume != null || series != null || number != null || lines.any { chapter.containsMatchIn(it.trimStart('#', ' ')) } -> LifeMigrationTargets.READING
         datedGift || "延时盒" in path || header.any { "延时盒" in it } -> DELAYED
         hint == LifeMigrationTargets.READING -> hint
         open != null && (author != null || written != null) -> LifeMigrationTargets.MAILBOX
         hint != LifeMigrationTargets.DOCUMENT -> hint
         else -> UNCLASSIFIED
     }
-    val group = series ?: if (number != null) path.substringBeforeLast('/', "").substringAfterLast('/').ifBlank { null } else null
+    val group = series ?: volume ?: if (number != null)
+        path.substringBeforeLast('/', "").substringAfterLast('/').takeUnless {
+            it.isBlank() || it in setOf("作品", "文游", "小说", "隐秘许可", "待回收原文", "书架")
+        } else null
     val created = written?.lifeMillis(zone, written = true)
+        ?: if (target == LifeMigrationTargets.MAILBOX && stem.startsWith("延时信-"))
+            stem.removePrefix("延时信-").take(10).lifeMillis(zone) else null
     val state = field("当前状态", "状态", "status")?.trim()?.trimEnd('。').orEmpty()
     val waiting = state in setOf("待拆信", "待拆", "未拆", "unopened") || state.endsWith("仍为待拆信")
-    val unlock = if (open != null) open.lifeMillis(zone)
-        else if (waiting && target == LifeMigrationTargets.MAILBOX) created else null
+    val unlock = when {
+        open != null && open.startsWith("任何一个") && open.trimEnd('。').endsWith("下午") &&
+            stem.startsWith("延时信-") && open.none { it.isDigit() } ->
+            created?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                .atTime(14, 0).atZone(zone).toInstant().toEpochMilli().coerceAtLeast(it) }
+        open != null -> open.lifeMillis(zone)
+        letterManifest(path) != null -> null
+        target == LifeMigrationTargets.MAILBOX && (waiting || stem == "给以后还在一起的我们") -> created
+        else -> null
+    }
     return LifeDescription(target, title, author, created, unlock, group, order, open != null && unlock == null)
 }
 
@@ -111,7 +150,7 @@ private fun List<String>.takeWhileIndexedHeader(): List<String> {
 }
 
 private val lifeHeader = Regex(
-    """(?i)^-?\s*(?:kind|type|类型|对象类型|title|标题|author|作者|寄件人|署名|from|日期|写于|写作日期|date|written_?at|published_?at|unlock_?at|开启(?:时间|日|日期)?|打开(?:日期|时间)|拆封时间|解锁(?:日期|时间)|当前状态|状态|status|series(?:_?title)?|系列|(?:chapter_?|series_?)?order|章序)\s*[:：].*$"""
+    """(?i)^-?\s*(?:kind|type|类型|对象类型|title|标题|author|作者|寄件人|署名|from|日期|写于|写作日期|date|written_?at|published_?at|unlock_?(?:at|date)|开启(?:时间|日|日期)?|打开(?:日期|时间)|拆封时间|解锁(?:日期|时间)|当前状态|状态|status|series(?:_?title)?|系列|(?:chapter_?|series_?)?order|章序)\s*[:：].*$"""
 )
 
 internal fun lifeReadIssue(priorBytes: Long, size: Long, verified: Boolean): String? = when {

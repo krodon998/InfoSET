@@ -21,7 +21,7 @@ internal class NativeFile(
     val history: HistoricalJsonBatch? = null,
 )
 
-internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: String? = null): NativeFile {
+internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: String? = null, manifest: ByteArray? = null): NativeFile {
     val raw = file.bytes.decodeToString(throwOnInvalidSequence = true)
     val pending = NativeFile(file, LifeDescription(UNCLASSIFIED))
     if (raw.isBlank()) return pending
@@ -29,7 +29,11 @@ internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: St
         val json = runCatching { parseHistoricalJson(raw, assistant) }.getOrNull() ?: return pending
         return NativeFile(file, LifeDescription(HISTORY_JSON), json)
     }
-    val detected = classifyLife(file.path, raw, file.frontmatter?.kind)
+    val parsedKind = classifyLife(file.path, raw, file.frontmatter?.kind)
+    val detected = if (letterManifest(file.path) != null) {
+        val date = manifest?.let { monthlyUnlock(file.path, it) } ?: return pending
+        parsedKind.copy(target = LifeMigrationTargets.MAILBOX, unlock = maxOf(date, parsedKind.unlock ?: 0L))
+    } else parsedKind
     if (detected.invalidUnlock) return pending
     // A sealed source cannot be exposed early by rerouting it to an ordinary document.
     if (target != null && target !in setOf(DELAYED, LifeMigrationTargets.MAILBOX) &&
@@ -62,8 +66,8 @@ internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: St
         LifeMigrationTargets.MAILBOX -> {
             val written = desc.written ?: return pending
             val unlock = desc.unlock ?: return pending
-            val parsed = parseLifeMailboxSource(file.bytes, file.path.substringAfterLast('/'), written)
-            val row = HistoricalLetters.Letter(external, place, desc.author ?: return pending,
+            val parsed = parseLifeMailboxSource(file.bytes, file.path, written, chosenDate = unlock)
+            val row = HistoricalLetters.Letter(external, place, desc.author ?: if (letterManifest(file.path) != null || file.path.contains("未来信/")) "Aire" else return pending,
                 desc.title ?: parsed.title, raw, written, unlock)
             HistoricalJsonBatch(batch, letters = HistoricalLetters(batch, listOf(row)).toLetters())
         }
@@ -180,7 +184,9 @@ internal fun boundLifeTool(
             val ref = github.resolveRevision(binding.id, branch)
             require(arg("revision") == null || arg("revision") == ref)
             val tree = github.listSyncFiles(binding.id, "", ref)
+            val dates = LetterIndexReader(github, binding.id, ref, tree)
             val found = tree.keys.filter { path ->
+                !lifeIndex(path) &&
                 path > arg("after").orEmpty() && path.contains(arg("query").orEmpty(), ignoreCase = true) &&
                     path.substringAfterLast('.').lowercase() in setOf("json", "txt", "text", "md", "markdown")
             }.sorted()
@@ -197,7 +203,7 @@ internal fun boundLifeTool(
                         return@mapNotNull null
                     }
                     total += data.bytes.size
-                    val item = inspectLifeFile(assistant, binding.id, repo, ref, path, data.sha, data.bytes)
+                    val item = inspectLifeFile(assistant, binding.id, repo, ref, path, data.sha, data.bytes, dates.lookup(path))
                     if (item.description.target == UNCLASSIFIED) {
                         issues[path] = "请核对类型、作者、写作时间与开启时间，或改用对应的专用导入"
                     }

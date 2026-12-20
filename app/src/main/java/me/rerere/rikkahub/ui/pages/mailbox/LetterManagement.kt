@@ -22,7 +22,16 @@ import org.koin.compose.koinInject
 internal object MailTrash {
     private val state = mutableStateOf<Set<String>?>(null)
     private fun store(context: Context) = context.getSharedPreferences("mail_local_trash", Context.MODE_PRIVATE)
-    fun ids(context: Context) = state.value ?: store(context).getStringSet("ids", emptySet()).orEmpty()
+    private val deleted = mutableStateOf<Set<String>?>(null)
+    fun purged(context: Context) = deleted.value ?: store(context).getStringSet("purged", emptySet()).orEmpty()
+    fun ids(context: Context): Set<String> = (state.value ?: store(context).getStringSet("ids", emptySet()).orEmpty()) + purged(context)
+    fun purge(context: Context, id: String) {
+        val gone = purged(context) + id
+        val rest = ids(context) - gone
+        store(context).edit().putStringSet("purged", gone).putStringSet("ids", rest).apply()
+        deleted.value = gone
+        state.value = rest
+    }
     fun move(context: Context, id: String, remove: Boolean) {
         val next = if (remove) ids(context) + id else ids(context) - id
         store(context).edit().putStringSet("ids", next).apply()
@@ -96,16 +105,30 @@ internal fun LetterManagement(padding: PaddingValues, shareToChat: ((String, Str
     }.distinctBy { it.id }
     var filter by remember { mutableStateOf("全部") }
     var selected by remember { mutableStateOf<RowInfo?>(null) }
+    var deleting by remember { mutableStateOf<RowInfo?>(null) }
+    val purged = MailTrash.purged(context)
+    deleting?.let { row ->
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("彻底删除？") },
+            text = { Text(if (row.box == "未寄") "将永久删除本机草稿。" else "将永久移出本机信箱，无法恢复。已寄送的原件和迁入凭据保留。") },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                scope.launch {
+                    if (row.box != "未寄" || dao.purgeOwnedDraft(row.id, INFOSET_USER_ACTOR_ID) == 1)
+                        MailTrash.purge(context, row.id)
+                }
+            }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("取消") } })
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
         item {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("全部","未到","未拆","已拆","已寄","未寄","回收站").forEach { name ->
-                    FilterChip(filter == name, { filter = name }, label = { Text(name) })
-                }
+            Box(Modifier.padding(horizontal = 12.dp)) {
+                me.rerere.rikkahub.ui.pages.chat.FolderStrip(
+                    listOf("全部", "未拆", "已拆", "未到", "已寄", "未寄", "回收站").map { it to it },
+                    filter) { filter = it }
             }
         }
-        items(rows.filter { if (filter == "回收站") it.id in hidden
+        items(rows.filter { if (filter == "回收站") it.id in hidden && it.id !in purged
             else it.id !in hidden && (filter == "全部" || it.box == filter) }, key = { it.id }) { row ->
             ListItem(headlineContent = { Text(row.label) }, trailingContent = { Text(row.box) },
                 modifier = Modifier.combinedClickable(onClick = { selected = row }, onLongClick = { selected = row }))
@@ -122,7 +145,10 @@ internal fun LetterManagement(padding: PaddingValues, shareToChat: ((String, Str
             dismissButton = {
                 Row {
                     TextButton(onClick = { selected = null }) { Text("取消") }
-                    if (row.box in setOf("已拆", "已寄", "未寄")) TextButton(onClick = {
+                    if (!remove) TextButton(onClick = { selected = null; deleting = row }) {
+                        Text("彻底删除", color = MaterialTheme.colorScheme.error)
+                    }
+                    if (remove && row.box in setOf("已拆", "已寄", "未寄")) TextButton(onClick = {
                         selected = null
                         scope.launch {
                             val letter = when (row.box) {

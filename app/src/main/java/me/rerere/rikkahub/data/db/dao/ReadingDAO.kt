@@ -9,6 +9,26 @@ import me.rerere.rikkahub.data.repository.REMOVED_READING_PREFIX
 
 @Dao
 interface ReadingDAO {
+    @Query("""SELECT EXISTS(SELECT 1 FROM reading_annotation WHERE reading_item_id=:item AND actor_id!=:actor)
+        OR EXISTS(SELECT 1 FROM reading_comment WHERE actor_id!=:actor AND annotation_id IN
+            (SELECT annotation_id FROM reading_annotation WHERE reading_item_id=:item))
+        OR EXISTS(SELECT 1 FROM reading_progress WHERE reading_item_id=:item AND actor_id!=:actor)
+        OR EXISTS(SELECT 1 FROM reading_group_membership m JOIN reading_group g ON g.group_id=m.group_id
+            WHERE m.reading_item_id=:item AND g.owner_actor_id!=:actor)""")
+    suspend fun hasOtherReader(item: String, actor: String): Boolean
+    @Query("DELETE FROM reading_comment WHERE annotation_id IN (SELECT annotation_id FROM reading_annotation WHERE reading_item_id = :item)")
+    suspend fun purgeComments(item: String)
+    @Query("DELETE FROM reading_annotation WHERE reading_item_id = :item")
+    suspend fun purgeAnnotations(item: String)
+    @Query("DELETE FROM reading_progress WHERE reading_item_id = :item")
+    suspend fun purgeProgress(item: String)
+    @Query("DELETE FROM reading_group_membership WHERE reading_item_id = :item")
+    suspend fun purgeGroups(item: String)
+    @Query("DELETE FROM reading_series_member WHERE reading_item_id = :item")
+    suspend fun purgeSeriesMembership(item: String)
+    @Query("DELETE FROM reading_item WHERE reading_item_id = :item")
+    suspend fun purgeItem(item: String): Int
+
     @Query("""DELETE FROM reading_item WHERE reading_item_id = :id
         AND last_opened_at IS NULL AND favorite = 0
         AND NOT EXISTS (SELECT 1 FROM reading_annotation WHERE reading_item_id = :id)

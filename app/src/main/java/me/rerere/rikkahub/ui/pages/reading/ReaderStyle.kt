@@ -89,6 +89,7 @@ internal fun ReaderEditor(
     style: ReaderStyle,
     modifier: Modifier = Modifier,
     full: (() -> Unit)? = null,
+    book: (() -> Unit)? = null,
 ) {
     val p = style.prefs
     val c = style.ink
@@ -111,6 +112,7 @@ internal fun ReaderEditor(
                 )
                 LeafAction(LeafGlyph.Expand, "全局阅读设置", c.quiet, action = full)
             }
+        if (book != null) TextButton(onClick = book, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("本书信息与编辑") }
         ReaderSlider("亮度", p.brightness, .25f..1f, c) { v -> save { it.copy(brightness = v) } }
         ReaderRow("字号", c) {
             if (full != null) Pick(style.face.value ?: "宋体", font, c) { font = !font }
@@ -260,14 +262,16 @@ private fun ReaderSlider(
     c: LeafInk,
     commit: (Float) -> Unit,
 ) {
-    var dragging by remember(start) { mutableFloatStateOf(start.coerceIn(range)) }
+    var dragging by remember(range) { mutableFloatStateOf(start.coerceIn(range)) }
+    var touching by remember { mutableStateOf(false) }
+    LaunchedEffect(start) { if (!touching) dragging = start.coerceIn(range) }
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(label, fontSize = 14.sp, color = c.ink)
-        ReaderRail(dragging, { dragging = it }, Modifier.weight(1f), range, c) { commit(dragging) }
+        ReaderRail(dragging, { touching = true; dragging = it }, Modifier.weight(1f), range, c) { touching = false; commit(dragging) }
     }
 }
 
@@ -275,6 +279,11 @@ private fun ReaderSlider(
 @Composable
 fun ReadingSettingsPage(repository: ReadingRepository = koinInject()) {
     val style = readerStyle(repository)
+    val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
+    val removed by remember(repository) { repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID) }.collectAsState(emptySet())
+    var manage by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<me.rerere.rikkahub.data.db.entity.ReadingItemEntity?>(null) }
+    editing?.let { BookEditor(it, repository) { editing = null } }
     Scaffold(
         modifier = Modifier.testTag("reading.settings"),
         topBar = {
@@ -286,6 +295,21 @@ fun ReadingSettingsPage(repository: ReadingRepository = koinInject()) {
         },
         containerColor = style.ink.paper,
     ) { padding ->
-        ReaderEditor(style, Modifier.padding(padding).padding(horizontal = 8.dp))
+        Column(Modifier.padding(padding).padding(horizontal = 8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
+                FilterChip(!manage, { manage = false }, label = { Text("阅读样式") })
+                FilterChip(manage, { manage = true }, label = { Text("书籍管理") })
+            }
+            if (!manage) ReaderEditor(style)
+            else androidx.compose.foundation.lazy.LazyColumn {
+                val books = all.filterNot { it.readingItemId in removed }
+                items(books.size, key = { books[it].readingItemId }) { i ->
+                    val item = books[i]
+                    ListItem(headlineContent = { Text(item.title) },
+                        supportingContent = { Text((item.author ?: "未署名") + " · " + item.sourceKind + " · v" + item.documentVersion) },
+                        trailingContent = { TextButton(onClick = { editing = item }) { Text("编辑") } })
+                }
+            }
+        }
     }
 }

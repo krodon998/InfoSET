@@ -2,6 +2,9 @@ package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
@@ -30,9 +33,9 @@ internal enum class ShelfTool(val label: String, val geometry: String) {
     Plus("导入", "M4 12h16M12 4v16"),
     Search("搜索书架", LeafGlyph.Search.geometry),
     Close("取消", LeafGlyph.Close.geometry),
-    Library("存所", "M2.5 5Q6 3 12 6Q17 3 21.5 5v14q-4-1.8-9.5 1-5.5-2.8-9.5-1ZM12 6v14"),
+    Library("书架", "M2.5 5Q6 3 12 6Q17 3 21.5 5v14q-4-1.8-9.5 1-5.5-2.8-9.5-1ZM12 6v14"),
     Journal("见闻", LeafGlyph.Notes.geometry),
-    Settings("衡准", LeafGlyph.Tune.geometry),
+    Settings("设置", LeafGlyph.Tune.geometry),
     Group("归类", "M3 18V6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM9 13.5h6m-3-3v6"),
     Trash("删除", "M3 6h18M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6"),
     Restore("恢复", "M3 10a9 9 0 1 1 2 8M3 4v6h6M12 8v5l3 1"),
@@ -132,9 +135,12 @@ internal fun ShelfDock(
     settings: () -> Unit,
     group: () -> Unit,
     remove: () -> Unit,
+    purge: () -> Unit,
 ) {
     val p = Infoset.palette
     val shape = CircleShape
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val actions by rememberUpdatedState(listOf(home, journal, settings))
     BoxWithConstraints(
         modifier
             .padding(bottom = 15.dp)
@@ -146,10 +152,20 @@ internal fun ShelfDock(
             .then(lens)
             .background(p.sheet.copy(if (p.night) .26f else .31f))
             .wetEdge(p.night)
+            .pointerInput(edit) {
+                if (!edit) detectHorizontalDragGestures(
+                    onDragStart = { drag = (it.x * 3 / size.width - .5f).coerceIn(0f, 2f) },
+                    onDragCancel = { drag = null },
+                    onDragEnd = { val end = drag; drag = null; if (end != null) actions[end.roundToInt()]() },
+                ) { change, _ ->
+                    change.consume()
+                    drag = (change.position.x * 3 / size.width - .5f).coerceIn(0f, 2f)
+                }
+            }
             .padding(5.dp)
     ) {
         val third = maxWidth / 3
-        val target = if (notes) 1f else 0f
+        val target = drag ?: if (notes) 1f else 0f
         val x by animateFloatAsState(target, InfosetMotion.release(), label = "moving glass")
         if (!edit)
             Box(
@@ -169,6 +185,7 @@ internal fun ShelfDock(
                     color = p.ink,
                     fontSize = 14.sp,
                 )
+                if (tray) ShelfButton(ShelfTool.Trash, name = "彻底删除", tone = p.signal, enabled = count > 0, action = purge)
                 if (!tray) ShelfButton(ShelfTool.Group, enabled = count > 0, action = group)
                 ShelfButton(
                     if (tray) ShelfTool.Restore else ShelfTool.Trash,
@@ -180,7 +197,8 @@ internal fun ShelfDock(
                 listOf(ShelfTool.Library, ShelfTool.Journal, ShelfTool.Settings).forEachIndexed {
                     i,
                     tool ->
-                    val active = target == i.toFloat()
+                    val active = target.roundToInt() == i
+                    val size by animateFloatAsState(if (active && drag != null && !quiet) 1.18f else 1f, InfosetMotion.release(), label = "书架滑选")
                     Box(
                         Modifier.weight(1f)
                             .fillMaxHeight()
@@ -201,7 +219,7 @@ internal fun ShelfDock(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        DrawTool(tool, if (active) p.ink else p.ink2, 23.dp)
+                        DrawTool(tool, if (active) p.ink else p.ink2, 23.dp * size)
                     }
                 }
             }

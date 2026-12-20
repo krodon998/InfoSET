@@ -44,7 +44,6 @@ class VaultConsentActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val request = pending[intent.getStringExtra("request").orEmpty()] ?: return finish()
         active = request
         request.result.invokeOnCompletion { runOnUiThread { if (!isFinishing) finish() } }
@@ -67,13 +66,28 @@ class VaultConsentActivity : Activity() {
         }
         layout.addView(TextView(this).apply { text = label; textSize = 18f })
         if (request.scope == "pick") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             layout.addView(ListView(this).apply {
                 adapter = ArrayAdapter(this@VaultConsentActivity, android.R.layout.simple_list_item_1, request.choices)
                 setOnItemClickListener { _, _, index, _ -> request.result.complete(VaultDecision(index = index)) }
             })
         } else {
+            layout.addView(TextView(this).apply {
+                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内完成确认，输入后页面将保护截图。"
+                setPadding(0, gap, 0, gap)
+                textSize = 14f
+            })
             val field = EditText(this).apply {
-                hint = "AIRE access token"
+                hint = "粘贴私库访问令牌"
+                addTextChangedListener(object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+                        if (after > 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: android.text.Editable?) {
+                        if (s.isNullOrEmpty()) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    }
+                })
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 isSaveEnabled = false
                 imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -100,7 +114,7 @@ class VaultConsentActivity : Activity() {
             action("允许", true)
             layout.addView(buttons)
         }
-        setContentView(layout)
+        setContentView(if (request.scope == "pick") layout else ScrollView(this).apply { addView(layout) })
     }
 
     override fun onDestroy() {

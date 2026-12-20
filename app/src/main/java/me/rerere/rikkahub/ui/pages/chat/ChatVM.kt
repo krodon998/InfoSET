@@ -445,12 +445,29 @@ class ChatVM(
         }
     }
 
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = chatService.prepareBranch(id, owner, node)
+
+    suspend fun sendFork(
+        source: Uuid, messageId: Uuid, through: Uuid?, content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation? {
+        if (content.isEmptyInputMessage()) return null
+        val fork = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.forkConversationAtMessage(source, messageId, through, beforeMessage = false)
+        }
+        if (!chatService.sendMessage(fork.id, content, annotations = annotations, answer = answer).await()) {
+            chatService.deleteConversation(fork.id)
+            return null
+        }
+        return fork
+    }
+
     suspend fun forkMessage(
         message: UIMessage,
         throughPartId: Uuid? = null,
         conversationId: Uuid = _conversationId,
     ): Conversation {
-        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = true)
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = false)
     }
 
     suspend fun forkEditedMessage(

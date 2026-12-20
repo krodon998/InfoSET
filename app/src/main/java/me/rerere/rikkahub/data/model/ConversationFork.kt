@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.model
 
 import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.partIndexOf
+import me.rerere.ai.ui.withStablePartIds
 import me.rerere.ai.ui.isPermanentlyDeleted
 import kotlin.uuid.Uuid
 
@@ -35,7 +37,7 @@ internal fun Conversation.fork(
     val targetNode = messageNodes[nodeIndex]
     val targetMessage = targetNode.messages.first { it.id == messageId }
     val targetPartIndex = throughPartId?.let { partId ->
-        targetMessage.parts.indexOfFirst { it.partId == partId }.takeIf { it >= 0 } ?: return null
+        targetMessage.partIndexOf(partId) ?: return null
     }
     val forkNodeId = Uuid.random()
     val childId = Uuid.random()
@@ -52,10 +54,11 @@ internal fun Conversation.fork(
                 val retained = targetMessage.copy(
                     parts = targetMessage.parts.take(targetPartIndex + 1).map { it.mapLocalFileUrls(copyFile) },
                 )
-                val retainedPartIds = retained.parts.mapNotNullTo(HashSet()) { it.partId }
+                val stable = retained.withStablePartIds()
+                val retainedPartIds = stable.parts.mapNotNullTo(HashSet()) { it.partId }
                 node.copy(
                     id = forkNodeId,
-                    messages = listOf(retained),
+                    messages = listOf(stable),
                     selectIndex = 0,
                     reactions = node.reactions.filter {
                         it.messageId == retained.id && it.partId?.let(retainedPartIds::contains) != false

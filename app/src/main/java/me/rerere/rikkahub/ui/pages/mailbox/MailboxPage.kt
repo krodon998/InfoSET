@@ -21,6 +21,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.Share03
+import me.rerere.hugeicons.stroke.Delete01
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -923,9 +928,20 @@ fun MailboxLetterPage(
                 if (!referenceOnly) androidx.compose.foundation.layout.Box {
                     var menu by remember { mutableStateOf(false) }
                     androidx.compose.material3.IconButton(onClick = { menu = true }) { GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp) }
-                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                    val shape = RoundedCornerShape(24.dp)
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false },
+                        modifier = Modifier.hairlineGlass(shape, Infoset.palette, tint = .86f, elevation = 4.dp),
+                        shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp) {
                         listOf("回信", "分享", "删除").forEach { name ->
-                            androidx.compose.material3.DropdownMenuItem(text = { androidx.compose.material3.Text(name) },
+                            val color = if (name == "删除") Infoset.palette.signal else Infoset.palette.ink
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { androidx.compose.material3.Text(name, color = color) },
+                                enabled = name == "删除" || letter != null,
+                                leadingIcon = { androidx.compose.material3.Icon(when (name) {
+                                    "回信" -> HugeIcons.Edit01
+                                    "分享" -> HugeIcons.Share03
+                                    else -> HugeIcons.Delete01
+                                }, null, Modifier.size(18.dp), tint = color) },
                                 onClick = {
                                     menu = false
                                     when (name) {

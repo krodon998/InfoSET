@@ -91,6 +91,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -189,6 +190,7 @@ fun ChatPage(
     pagedTimeline: Boolean = false,
     resumeMain: Boolean = false,
     branchOffset: Int? = null,
+    composeFrom: String? = null,
     requestToken: String? = null,
     pendingLetters: Map<String, String> = emptyMap(),
     onLettersAttached: () -> Unit = {},
@@ -197,7 +199,7 @@ fun ChatPage(
         parameters = {
             parametersOf(
                 id.toString(),
-                pagedTimeline && (nodeId == null || branchOffset != null) && messageId == null && momentOrigin == null
+                pagedTimeline && nodeId == null && branchOffset == null && messageId == null && momentOrigin == null
             )
         }
     )
@@ -274,7 +276,11 @@ fun ChatPage(
 
     val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
     val chatListState = androidx.compose.runtime.key(id) {
-        rememberLazyListState(initialFirstVisibleItemIndex = if (jumpRequested) 0 else Int.MAX_VALUE / 2)
+        val anchor = if (branchOffset != null) conversation.messageNodes.indexOfFirst { it.id == nodeId } else -1
+        rememberLazyListState(
+            initialFirstVisibleItemIndex = if (anchor >= 0) anchor else if (jumpRequested) 0 else Int.MAX_VALUE / 2,
+            initialFirstVisibleItemScrollOffset = if (anchor >= 0) -(branchOffset ?: 0) else 0,
+        )
     }
     val composerFocus = LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -373,7 +379,8 @@ fun ChatPage(
             scope.launch {
                 var switched = false
                 try {
-                    if (repository.hasBranchTarget(conversation.assistantId, next)) {
+                    if (repository.hasBranchTarget(conversation.assistantId, next) &&
+                        vm.prepareBranch(next.conversationId, conversation.assistantId, next.nodeId)) {
                         val offset =
                             chatListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == node || it.key == "archive-$id-$node" }?.offset ?: 0
                         slidingFrom = node
@@ -386,9 +393,14 @@ fun ChatPage(
                         ))
                         if (switched) branchDrafts.leave(id, inputState, null)
                     }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(host, "分支暂时无法载入", android.widget.Toast.LENGTH_SHORT).show()
                 } finally {
                     if (!switched) {
                         leaving = false
+                        slidingFrom = null
                         slide.snapTo(0f)
                     }
                 }
@@ -403,7 +415,8 @@ fun ChatPage(
     // 主叙说从第一帧就是全局时间线；不能先画当前窗口、滚到顶部后才挂载其他窗口，
     // 否则跨窗口的较新消息会被排到当前窗口旧消息上方，形成“分两段”的假时间顺序。
     var archiveInitialKey by rememberSaveable(id.toString()) { mutableStateOf<Int?>(null) }
-    val archive = if (pagedTimeline) {
+    // Branch hops use one preloaded window. The global archive belongs to the main timeline.
+    val archive = if (pagedTimeline && branchOffset == null) {
         remember(
             repository,
             conversation.assistantId,
@@ -613,7 +626,7 @@ fun ChatPage(
         if (momentOrigin != null || fromRequest) return@LaunchedEffect
         if (branchOffset != null && arrived) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
-            if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) {
+            if (branchOffset != null && conversation.messageNodes.isEmpty()) {
                 vm.fullConversation()
                 return@LaunchedEffect
             }
@@ -677,7 +690,7 @@ fun ChatPage(
                     }
                 }
                 if (position != null) {
-                    if (branchOffset != null) {
+                    if (branchOffset != null && archive != null) {
                         // Paging may publish rows before LazyColumn has measured the matching items.
                         kotlinx.coroutines.withTimeoutOrNull(800) {
                             androidx.compose.runtime.snapshotFlow { chatListState.layoutInfo.totalItemsCount }
@@ -696,8 +709,9 @@ fun ChatPage(
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
                 positioned = true
-                slide.animateTo(0f, tween(220))
+                slide.animateTo(0f, tween(180))
                 arrived = true
+                slidingFrom = null
             }
         }
     }
@@ -705,6 +719,7 @@ fun ChatPage(
     me.rerere.rikkahub.ui.components.message.OrbitHost(systemReducedMotion()) {
         CompositionLocalProvider(LocalChatBranchUi provides branchUi, LocalRequestFocus provides locating) {
             ChatPageContent(
+                composeFrom = composeFrom,
                 hideCurrentFromTimeline = hideCurrentFromTimeline,
                 archive = archive,
                 onOpenReplyReference = { pendingReply = it },
@@ -746,6 +761,7 @@ fun ChatPage(
 
 @Composable
 private fun ChatPageContent(
+    composeFrom: String?,
     hideCurrentFromTimeline: Boolean,
     archive: LazyPagingItems<MessageNode>?,
     onOpenReplyReference: (UIMessageAnnotation.ReplyReference) -> Unit,
@@ -776,6 +792,12 @@ private fun ChatPageContent(
     val showingGeneration = loadingJob != null && sessionActivity != null && sessionActivity != SessionActivity.SavingBubble
     val fieldFocus = LocalFocusManager.current
     val ime = LocalSoftwareKeyboardController.current
+    var pendingFork by remember(conversation.id, composeFrom) {
+        mutableStateOf<Triple<Uuid, Uuid, Uuid?>?>(
+            composeFrom?.let { Triple(conversation.id, Uuid.parse(it), null) }
+        )
+    }
+    var sendingFork by remember(conversation.id) { mutableStateOf(false) }
     fun openFork(fork: Conversation) {
         val link = fork.config?.forkOrigin
         if (link == null || link.childNode == fork.id) {
@@ -786,14 +808,10 @@ private fun ChatPageContent(
         val y = chatListState.layoutInfo.visibleItemsInfo.firstOrNull {
             it.key == link.parentNode || it.key == sourceKey
         }?.offset
-        if (y == null) {
-            navigateToChatPage(navController, chatId = fork.id)
-        } else {
-            navController.openChatSurface(Screen.Chat(
-                id = fork.id.toString(), nodeId = link.childNode.toString(),
-                branchOffset = y, unifiedTimeline = archive != null,
-            ))
-        }
+        navController.switchChatBranch(conversation.id.toString(), Screen.Chat(
+            id = fork.id.toString(), nodeId = link.childNode.toString(),
+            branchOffset = y ?: 0, unifiedTimeline = archive != null,
+        ))
     }
     fun leaveComposer() {
         fieldFocus.clearFocus(force = true)
@@ -991,8 +1009,34 @@ private fun ChatPageContent(
         }
         // The journal may finish after a branch switch. Release only that branch's exact draft.
         val outboxScope: me.rerere.rikkahub.AppScope = koinInject()
-        fun submitInput(send: () -> kotlinx.coroutines.Deferred<Boolean>) {
-            inputState.submitInput(outboxScope, send)
+        fun submitInput(answer: Boolean = true, send: () -> kotlinx.coroutines.Deferred<Boolean>) {
+            if (sendingFork) return
+            val point = pendingFork
+            if (point == null) {
+                inputState.submitInput(outboxScope, send)
+                return
+            }
+            val parts = inputState.getContents().toList()
+            val refs = inputState.outgoingAnnotations().toList()
+            inputState.submitInput(outboxScope) {
+                sendingFork = true
+                outboxScope.async(Dispatchers.Main.immediate) {
+                    try {
+                        val fork = vm.sendFork(point.first, point.second, point.third, parts, refs, answer)
+                            ?: return@async false
+                        pendingFork = null
+                        scope.launch { openFork(fork) }
+                        true
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        scope.launch { toaster.show("分支发送失败，草稿已保留", type = ToastType.Error) }
+                        false
+                    } finally {
+                        sendingFork = false
+                    }
+                }
+            }
         }
         // Keep the list and wallpaper full height. Only interactive input clears the
         // floating rail. Scaffold includes that clearance in the last message's padding.
@@ -1038,7 +1082,7 @@ private fun ChatPageContent(
                             onDismiss = { showBackgroundTasks = false },
                         )
                     }
-                    val archivedInto = LocalChatBranchUi.current.archivedInto
+                    val archivedInto = LocalChatBranchUi.current.archivedInto.takeIf { pendingFork == null }
                     if (archivedInto != null) {
                         TextButton(
                             onClick = {
@@ -1051,6 +1095,13 @@ private fun ChatPageContent(
                             Text("已归档 · 查看主线")
                         }
                     } else {
+                        Column {
+                        if (pendingFork != null) Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (sendingFork) "正在发送到新分支…" else "发送后从所选气泡分支",
+                                style = MaterialTheme.typography.labelMedium)
+                            TextButton(enabled = !sendingFork, onClick = { pendingFork = null }) { Text("取消分支") }
+                        }
                         CompositionLocalProvider(LocalBubbleMotion provides arrivals) {
                             ChatInput(
                                 onComposerWidth = { composerWidth.value = it },
@@ -1175,7 +1226,7 @@ private fun ChatPageContent(
                                             vm.handleMessageSend(outgoing(), inputState.outgoingAnnotations())
                                         }
                                     }
-                                    chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
+                                    if (pendingFork == null) chatListState.requestScrollToItem((archive?.itemCount ?: 0)+conversation.currentMessages.size+5)
                                 },
                                 onCancelClick = {
                                     vm.stopGeneration()
@@ -1199,7 +1250,7 @@ private fun ChatPageContent(
                                                 annotations = inputState.outgoingAnnotations(),
                                             )
                                         }
-                                        if (!queued && !chatListState.isScrollInProgress) {
+                                        if (pendingFork == null && !queued && !chatListState.isScrollInProgress) {
                                             chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
                                         }
                                     }
@@ -1217,14 +1268,14 @@ private fun ChatPageContent(
                                             navigateToChatPage(navController, chatId = fork.id)
                                         }
                                     } else {
-                                        submitInput {
+                                        submitInput(answer = false) {
                                             vm.handleMessageSend(
                                                 content = outgoing(),
                                                 annotations = inputState.outgoingAnnotations(),
                                                 answer = false,
                                             )
                                         }
-                                        scope.launch {
+                                        if (pendingFork == null) scope.launch {
                                             chatListState.requestScrollToItem(
                                                 (archive?.itemCount ?: 0) + conversation.currentMessages.size + 5
                                             )
@@ -1242,6 +1293,7 @@ private fun ChatPageContent(
                                     showFilesSheet = true
                                 },
                             )
+                        }
                         }
                     }
                 }
@@ -1310,10 +1362,8 @@ private fun ChatPageContent(
                         onCorrectText = vm::correctTextPart,
                         onEdit = { editTarget = conversation.id to it },
                         onForkMessage = { message, throughPartId ->
-                            scope.launch {
-                                val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
-                                openFork(fork)
-                            }
+                            if (!sendingFork && !inputState.isEditing())
+                                pendingFork = Triple(conversation.id, message.id, throughPartId)
                         },
                         onDelete = {
                             if (loadingJob != null) {
@@ -1410,14 +1460,8 @@ private fun ChatPageContent(
                             editTarget = sourceWindow to message
                         },
                         onTimelineFork = { sourceWindow, message, throughPartId ->
-                            scope.launch {
-                                val fork = vm.forkMessage(
-                                    message = message,
-                                    throughPartId = throughPartId,
-                                    conversationId = sourceWindow,
-                                )
-                                openFork(fork)
-                            }
+                            if (!sendingFork && !inputState.isEditing())
+                                pendingFork = Triple(sourceWindow, message.id, throughPartId)
                         },
                         onTimelineDelete = { sourceWindow, message ->
                             lifecycleTarget = sourceWindow to message

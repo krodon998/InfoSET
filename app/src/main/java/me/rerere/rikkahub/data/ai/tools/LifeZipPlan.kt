@@ -30,6 +30,7 @@ internal fun planLifeZip(
     index: LifeZipIndex, data: Map<String, ByteArray>, assistant: Assistant, overrides: Map<String, String>,
     previous: List<me.rerere.rikkahub.data.db.entity.SourceObjectEntity> = emptyList(),
     overlap: ZipOverlap? = null,
+    manifests: Map<String, ByteArray> = emptyMap(),
 ): LifeZipPlan {
     require(data.isNotEmpty() && index.sizes.keys.containsAll(data.keys))
     val warnings = mutableMapOf<String, String>()
@@ -62,7 +63,7 @@ internal fun planLifeZip(
             val previousTarget = exact?.targetKind?.takeIf {
                 it in LifeMigrationTargets.random || it == LifeMigrationTargets.READING
             }
-            nativeFile(source, assistant, overrides[path] ?: previousTarget)
+            nativeFile(source, assistant, overrides[path] ?: previousTarget, letterManifest(path)?.let(manifests::get))
         } catch (_: Exception) {
             NativeFile(source, LifeDescription(UNCLASSIFIED))
         }

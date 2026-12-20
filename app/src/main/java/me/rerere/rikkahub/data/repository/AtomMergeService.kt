@@ -241,6 +241,18 @@ internal class AtomMergeService(
     }
 
     /** A merge folds fresh evidence into an existing fact, preserving all earlier source edges. */
+    suspend fun prepareCategories(library: String) = galaxyService.ensureUniverseBootstrap(library)
+
+    private fun category(tags: List<String>): String? = when {
+        "聊天上下文" in tags || "创作设定" in tags -> "long_arcs"
+        "共同经历" in tags || "约定" in tags -> "us"
+        "助手" in tags -> "about_aire"
+        "计划" in tags -> "current_focus"
+        "其他人事物" in tags -> "others"
+        tags.any { it in setOf("个人资料", "日常", "偏好") } -> "about_yin"
+        else -> null
+    }
+
     suspend fun commitCandidates(
         library: String,
         rows: List<AtomCandidate>,
@@ -289,6 +301,7 @@ internal class AtomMergeService(
         recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
             val now = System.currentTimeMillis()
             val result = existing.toMutableSet()
+            val placements = mutableMapOf<String, MutableList<String>>()
             for ((index, row) in rows.withIndex()) {
                 val group = if (row.target == null) creates.getValue(row.fact) else listOf(row)
                 if (group.first() !== row) continue
@@ -308,6 +321,7 @@ internal class AtomMergeService(
                         updatedAt = now,
                     )
                     atoms.insertRevision(AtomRevision(atom, sources))
+                    category(atom.tags)?.let { placements.getOrPut(it) { mutableListOf() }.add(id) }
                     result += id
                 } else {
                     val current = atoms.revision(library, target)
@@ -319,6 +333,12 @@ internal class AtomMergeService(
                     }
                     atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + sources), current)
                 }
+            }
+            for ((seed, ids) in placements) {
+                val dest = galaxy.findBySeedKey(library, seed) ?: continue
+                if (dest.status != "ACTIVE" || dest.lockLevel != "OPEN" || (dest.manualHoldUntil ?: 0L) > now) continue
+                galaxyService.assign(library, UniverseActor.Auto(DADDY_ACTOR_ID, "consolidation"),
+                    ids, dest.id, reason = "按来源窗口的证据标签归类")
             }
             result
         }

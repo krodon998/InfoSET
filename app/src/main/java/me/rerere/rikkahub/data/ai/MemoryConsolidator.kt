@@ -373,7 +373,7 @@ class MemoryConsolidator(
             memoryId, System.currentTimeMillis(), fullReview = false, driftOnly = true
         )
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
-        val groups = atoms.sortedBy { it.id }.chunked(if (driftOnly) 16 else 40).ifEmpty {
+        val groups = atoms.sortedWith(compareBy({ it.sourceRef?.substringBefore('#').orEmpty() }, { it.createdAt }, { it.id })).chunked(if (driftOnly) 16 else 40).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
         fun organizationTools(ids: Set<String>) =
@@ -406,7 +406,7 @@ class MemoryConsolidator(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview),
                 if (driftOnly) buildString {
-                    appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，按事实选择合适归属并调用工具，不把虚构设定归入现实。证据不足的保留漂流。")
+                    appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
                     activeGalaxies.take(80).forEach { appendLine(it.id + " " + it.name.take(64)) }
                     append(evidence)
                 } else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,

@@ -37,6 +37,7 @@ class ReadingRepositoryTest {
         text: String,
         commit: String = "commit-1",
         allowRelocation: Boolean = false,
+        target: String = "reading",
     ): SourceImportResult {
         val bytes = text.toByteArray()
         return SourceMigrationStore(db).importSnapshot(
@@ -49,7 +50,7 @@ class ReadingRepositoryTest {
                 blobSha = "blob-" + commit,
                 bytes = bytes,
                 sourceKind = sourceKindForPath(path),
-                targetKind = "reading",
+                targetKind = target,
                 identityKind = SourceIdentityKinds.SIDECAR,
                 expectedContentSha256 = sourceSha256(bytes),
             ),
@@ -116,6 +117,19 @@ class ReadingRepositoryTest {
         assertEquals(section.id, carried?.sectionId)
         assertEquals(1, db.readingDao().annotations(v1.readingItemId, 1).size)
         assertTrue(db.readingDao().annotations(v1.readingItemId, 2).isEmpty())
+    }
+
+    @Test
+    fun repairTwoImportedVolumesOnceAndNeverIncludeIndexes() = runBlocking {
+        import("teacher", "迁入/坏学生和好老师/默认关系.md", "# 合成甲", target = "document")
+        import("rebel", "迁入/反叛篇/记忆校验.md", "# 合成乙", target = "document")
+        import("readme", "迁入/反叛篇/README.md", "# 目录", target = "document")
+        repeat(2) { reading.recoverSeries() }
+        assertEquals(setOf("aire-memory:rebellion", "aire-memory:bad-student-good-teacher"),
+            reading.allItems().map { it.seriesId }.toSet())
+        assertEquals(2, reading.allItems().size)
+        assertEquals("reading", db.sourceMigrationDao().getObject("teacher")?.targetKind)
+        assertEquals("document", db.sourceMigrationDao().getObject("readme")?.targetKind)
     }
 
     @Test

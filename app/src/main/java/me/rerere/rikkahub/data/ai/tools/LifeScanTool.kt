@@ -7,13 +7,29 @@ import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.*
 
+internal class LetterIndexReader(
+    private val access: LifeImportAccess, private val binding: String,
+    private val revision: String, private val tree: Map<String, String>,
+) {
+    private val cache = mutableMapOf<String, ByteArray>()
+    suspend fun lookup(path: String): ByteArray? {
+        val manifest = letterManifest(path) ?: return null
+        val expected = tree[manifest] ?: return null
+        cache[manifest]?.let { return it }
+        val file = access.readFileBytes(binding, manifest, revision)
+        check(expected == file.sha && file.bytes.size <= 262144 && matchesGitBlob(file.sha, file.bytes))
+        cache[manifest] = file.bytes
+        return file.bytes
+    }
+}
+
 internal fun inspectLifeFile(
-    assistant: Assistant, binding: String, repo: String, ref: String, path: String, blob: String, bytes: ByteArray,
+    assistant: Assistant, binding: String, repo: String, ref: String, path: String, blob: String, bytes: ByteArray, manifest: ByteArray? = null,
 ): NativeFile {
     val file = SourceInspection(binding, repo, ref, path, blob, sourceSha256(bytes), bytes.size.toLong(),
         sourceKindForPath(path), parseSourceFrontmatter(bytes), bytes)
     return if (file.sourceKind in setOf("text", "markdown") || path.endsWith(".json", true)) {
-        nativeFile(file, assistant)
+        nativeFile(file, assistant, manifest = manifest)
     } else NativeFile(file, LifeDescription(UNCLASSIFIED))
 }
 
@@ -103,13 +119,14 @@ internal suspend fun runLifeScan(
         try {
             if (github.resolveRevision(binding.id, branch) != scan.revision) return conflict
             val tree = github.listSyncFiles(binding.id, "", scan.revision)
+            val dates = LetterIndexReader(github, binding.id, scan.revision, tree)
             if (scan.paths.any { it !in tree }) return conflict
             if (action == "import") {
                 val files = scan.items.mapIndexed { index, item ->
                     check(tree[item.path] == item.blob)
                     val bytes = store.read(scan, index)
                     check(matchesGitBlob(item.blob, bytes))
-                    inspectLifeFile(assistant, binding.id, repo, scan.revision, item.path, item.blob, bytes)
+                    inspectLifeFile(assistant, binding.id, repo, scan.revision, item.path, item.blob, bytes, dates.lookup(item.path))
                         .also { check(it.description.target == item.target) }
                 }
                 if (!authorized() || github.resolveRevision(binding.id, branch) != scan.revision) return conflict
@@ -126,7 +143,7 @@ internal suspend fun runLifeScan(
                 val issue = lifeReadIssue(scan.items.sumOf { it.size }, size,
                     data.sha == tree[path] && matchesGitBlob(data.sha, data.bytes))
                 if (issue != null) return scan.report("pending_surface", "请取消本批，核对文件或拆批预检。", issue)
-                val item = inspectLifeFile(assistant, binding.id, repo, scan.revision, path, data.sha, data.bytes)
+                val item = inspectLifeFile(assistant, binding.id, repo, scan.revision, path, data.sha, data.bytes, dates.lookup(path))
                 if (item.description.target == UNCLASSIFIED) {
                     return scan.report("pending_surface", "请核对类型、作者和开启时间，取消后重新预检。", "无法确定落点")
                 }

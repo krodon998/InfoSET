@@ -343,7 +343,7 @@ private fun ChatListNormal(
     val branchUi = LocalChatBranchUi.current
     val branchStart = branchUi.slidingFrom
     val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
-        if (branchStart == null) 0 else {
+        if (branchStart == null) Int.MAX_VALUE else {
             val history = loadedArchiveNodes.indexOfFirst { it.id == branchStart && it.sourceConversationId == conversation.id }
             if (history >= 0) history else {
                 val local = (if (archive == null) conversation.messageNodes else liveUnifiedTail)
@@ -438,7 +438,7 @@ private fun ChatListNormal(
             opening,
             dragging,
         ) {
-            if (!settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
+            if (branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
                 state.isScrollInProgress) {
                 return@LaunchedEffect
             }
@@ -542,7 +542,7 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
-                                inMovingBranch = index >= split,
+                                inMovingBranch = index > split,
                                 showControl =
                                 archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
                             ) {
@@ -653,7 +653,7 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
-                                inMovingBranch = index >= split,
+                                inMovingBranch = index > split,
                                 showControl = !hidden && !selectionState.selecting,
                             ) {
                                 ListSelectableItem(
@@ -778,7 +778,7 @@ private fun ChatListNormal(
                             live.id,
                             current.role,
                             settings.displaySetting.bubbleOpacity,
-                            inMovingBranch = loadedArchiveNodes.size + index >= split,
+                            inMovingBranch = loadedArchiveNodes.size + index > split,
                             showControl = !selectionState.selecting,
                         ) {
                             ListSelectableItem(
@@ -873,6 +873,7 @@ private fun ChatListNormal(
                             ) {
                                 Text(
                                     text = processingStatus ?: "",
+                                    modifier = Modifier.fillMaxWidth(),
                                     textAlign = TextAlign.Center,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,

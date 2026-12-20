@@ -6,6 +6,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -151,7 +154,16 @@ fun MailboxSettingsPage(
             LargeFlexibleTopAppBar(
                 title = { Text(title) },
                 actions = {
-                    TextButton(onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) }) { Text("ⓘ") }
+                    androidx.compose.material3.IconButton(onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) },
+                        modifier = Modifier.semantics { contentDescription = "信件与隐私说明" }) {
+                        val ink = androidx.compose.material3.LocalContentColor.current
+                        androidx.compose.foundation.Canvas(Modifier.size(21.dp)) {
+                            drawCircle(ink, size.width * .44f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
+                            drawCircle(ink, 1.15.dp.toPx(), center.copy(y = size.height * .32f))
+                            drawLine(ink, center.copy(y = size.height * .49f), center.copy(y = size.height * .70f),
+                                strokeWidth = 1.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
+                    }
                 },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,

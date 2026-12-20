@@ -205,7 +205,8 @@ internal fun ReaderPaper(
             )
     }
     if (section < 0) return
-    val editorState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    var editingBook by remember(id) { mutableStateOf(false) }
+    if (editingBook) BookEditor(doc.item, repository) { editingBook = false }
     var panel by remember(id, version, partner) { mutableStateOf(ReaderPanel.Idle) }
     var selection by remember(id, version, partner) { mutableStateOf<ReaderChoice?>(null) }
     var preview by remember(id, version, partner) { mutableStateOf<ReaderMark?>(null) }
@@ -311,7 +312,6 @@ internal fun ReaderPaper(
                 density,
                 paperPdf,
             ) {
-                value = null
                 value =
                     measureLeaves(
                         doc.sections,
@@ -332,6 +332,11 @@ internal fun ReaderPaper(
             return@BoxWithConstraints
         }
         if (leaves.isEmpty()) return@BoxWithConstraints
+        var origin by remember { mutableStateOf(Offset.Zero) }
+        val layer = rememberGraphicsLayer()
+        val capture = (panel != ReaderPanel.Idle || selection != null) &&
+            !env.lowGpu && !env.thermalSevere && !env.reducedMotion
+        val sample = if (capture) layer else null
         key(leaves, scroll) {
             val start = remember { leaves.locate(section, rawOffset) }
             val pager = rememberPagerState(initialPage = start) { leaves.size }
@@ -348,15 +353,7 @@ internal fun ReaderPaper(
                     else list.firstVisibleItemIndex.coerceIn(leaves.indices)
                 } else pager.settledPage.coerceIn(leaves.indices)
             val moving = if (scroll) list.isScrollInProgress else pager.isScrollInProgress
-            var origin by remember { mutableStateOf(Offset.Zero) }
             val originY = origin.y
-            val capture =
-                (panel != ReaderPanel.Idle || selection != null) &&
-                    !env.lowGpu &&
-                    !env.thermalSevere &&
-                    !env.reducedMotion
-            val layer = rememberGraphicsLayer()
-            val sample = if (capture) layer else null
             val leaf = leaves[current]
             val currentSection = doc.sections[leaf.section]
             val fraction =
@@ -603,7 +600,7 @@ internal fun ReaderPaper(
             }
             val toolbarMax = maxHeight * .62f
             AnimatedVisibility(
-                panel != ReaderPanel.Idle,
+                panel != ReaderPanel.Idle && panel != ReaderPanel.Settings,
                 Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp),
                 enter = slideInVertically(tween(duration)) { it } + fadeIn(tween(duration)),
                 exit = slideOutVertically(tween(duration)) { it } + fadeOut(tween(duration)),
@@ -618,9 +615,7 @@ internal fun ReaderPaper(
                     contentColor = c.ink,
                 ) {
                     when (panel) {
-                        ReaderPanel.Settings -> editorState.SaveableStateProvider("reader-settings") {
-                                ReaderEditor(style, full = openSettings)
-                            }
+                        ReaderPanel.Settings -> Unit
                         ReaderPanel.Contents,
                         ReaderPanel.Search ->
                             ReaderContents(
@@ -767,6 +762,15 @@ internal fun ReaderPaper(
                     Modifier.align(Alignment.TopCenter).background(c.panel).padding(12.dp),
                     color = c.ink,
                 )
+            }
+        }
+        // Keep scroll state, active touch and animations outside the pagination key.
+        if (panel == ReaderPanel.Settings) {
+            Surface(Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp)
+                .widthIn(max = 750.dp).fillMaxWidth().heightIn(max = maxHeight * .62f)
+                .readingGlass(c, sample, origin, 24.dp), shape = RoundedCornerShape(24.dp),
+                color = Color.Transparent, contentColor = c.ink) {
+                ReaderEditor(style, full = openSettings, book = { editingBook = true })
             }
         }
     }

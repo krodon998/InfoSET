@@ -1065,6 +1065,7 @@ class RouteActivity : ComponentActivity() {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
                                         branchOffset = key.branchOffset,
+                                        composeFrom = key.composeFrom,
                                         requestToken = key.requestToken,
                                         text = key.text,
                                         files = key.files.map { it.toUri() },
@@ -1540,7 +1541,7 @@ class RouteActivity : ComponentActivity() {
                                     // Resolve motion on the current stack, not in cached chat entry metadata.
                                     val chatSwap = initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
                                         targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true
-                                    if (axisSwitchBack == null && chatSwap &&
+                                    if (chatSwap &&
                                         (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
                                         EnterTransition.None togetherWith ExitTransition.None
                                     } else if (inSet) {
@@ -1553,7 +1554,11 @@ class RouteActivity : ComponentActivity() {
                                     }
                                 },
                                 popTransitionSpec = {
-                                    if (inSet) {
+                                    if (initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (inSet) {
                                         softwareTransition(back = true)
                                     } else {
                                         slideInHorizontally { -it / 2 } + scaleIn(
@@ -1563,7 +1568,11 @@ class RouteActivity : ComponentActivity() {
                                     }
                                 },
                                 predictivePopTransitionSpec = {
-                                    if (inSet) {
+                                    if (initialState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        targetState.entries.lastOrNull()?.metadata?.get(CHAT_SURFACE) == true &&
+                                        (backStack.lastOrNull() as? Screen.Chat)?.branchOffset != null) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else if (inSet) {
                                         softwareTransition(back = true)
                                     } else {
                                         slideInHorizontally { -it / 2 } + scaleIn(
@@ -1699,6 +1708,7 @@ sealed interface Screen : NavKey {
         val branchNavigationInstance: String = if (branchOffset == null) "" else Uuid.random().toString(),
         val unifiedTimeline: Boolean = false,
         val requestToken: String? = null,
+        val composeFrom: String? = null,
     ) : Screen
 
     @Serializable

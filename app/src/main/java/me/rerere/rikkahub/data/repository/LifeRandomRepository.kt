@@ -53,7 +53,7 @@ private fun explicitLifeTarget(kind: String?): String? {
     val value = kind?.trim()?.lowercase().orEmpty()
     if (value.isBlank() || value in setOf("document", "markdown", "text")) return null
     return when {
-        value in setOf("mailbox", "future_letter", "future-letter", "letter", "sealed_letter") ||
+        value in setOf("monthly_life_letter", "mailbox", "future_letter", "future-letter", "letter", "sealed_letter") ||
             value.contains("未来信") || value.contains("待拆信") -> LifeMigrationTargets.MAILBOX
         value in setOf("moment", "now", "dynamic_post", "dynamic-post", "timeline_post") ||
             value.contains("此刻") || value.contains("动态") -> LifeMigrationTargets.NOW
@@ -75,6 +75,7 @@ fun suggestLifeTarget(explicitKind: String?, path: String): String {
     explicitLifeTarget(explicitKind)?.let { return it }
     val p = path.lowercase()
     return when {
+        lifeVolume(path) != null && !lifeIndex(path) -> LifeMigrationTargets.READING
         "欲望碎片" in p -> LifeMigrationTargets.ADULT
         "抽奖罐" in p || "抽奖" in p -> LifeMigrationTargets.LOTTERY
         "小奖励" in p -> LifeMigrationTargets.REWARD
@@ -175,7 +176,9 @@ internal fun parseLifeMailboxSource(
         ?.takeIf(String::isNotBlank) ?: fallbackTitle.substringAfterLast('/').substringBeforeLast('.')
     val timing = classifyLife(fallbackTitle, decodeLifeSnapshot(bytes), "mailbox", zone)
     require(!timing.invalidUnlock) { "开启时间格式错误，未迁入信箱" }
-    val unlock = timing.unlock ?: chosenDate ?: throw MissingLetterDate()
+    val unlock = if (letterManifest(fallbackTitle) != null)
+        maxOf(requireNotNull(chosenDate) { "生活信须核对同目录清单" }, timing.unlock ?: 0L)
+    else timing.unlock ?: chosenDate ?: throw MissingLetterDate()
     var index = if (heading.startsWith("# ")) first + 1 else first
     while (index < lines.size && lines[index].isBlank()) index++
     var headerEnd = index
@@ -244,8 +247,10 @@ class LifeRandomRepository(
             return manual ?: inferred
         }
         val description = classifyLife(path, decodeLifeSnapshot(bytes), kind)
+        require(!lifeIndex(path)) { "目录索引不作为正文迁入" }
         require(description.target != DELAYED) { "一年延时盒请由 Aire 预检后按原锁定日期迁入" }
         val target = manual ?: description.target.takeUnless { it == UNCLASSIFIED } ?: inferred
+        require((description.target != LifeMigrationTargets.MAILBOX && letterManifest(path) == null) || target == LifeMigrationTargets.MAILBOX) { "信件只能迁入信箱" }
         require(description.target != LifeMigrationTargets.READING || target == LifeMigrationTargets.READING) {
             "作品只能迁入书架"
         }
@@ -267,14 +272,19 @@ class LifeRandomRepository(
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
-        val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget, chosenDate)
+        val effectiveDate = letterManifest(inspection.path)?.let {
+            val metadata = sourceMigration.inspectSourceRef(bindingId, it, inspection.revision)
+            require(metadata.revision == inspection.revision) { "清单版本已变化，请重新预检" }
+            requireNotNull(monthlyUnlock(inspection.path, metadata.bytes)) { "请核对同版本生活信清单的开启时间" }
+        } ?: chosenDate
+        val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget, effectiveDate)
         val imported = sourceMigration.importInspected(
             inspection = inspection,
             objectId = null,
             expectedContentSha256 = inspection.contentSha256,
             targetKind = suggested,
         )
-        return routeImported(imported.objectId, suggested, chosenDate)
+        return routeImported(imported.objectId, suggested, effectiveDate)
     }
 
     suspend fun importLocalAndRoute(
@@ -306,6 +316,42 @@ class LifeRandomRepository(
 
     suspend fun drawStates() = dao.allMembers().groupBy { it.sourceObjectId }
         .mapValues { (_, rows) -> rows.any { it.enabled } }
+
+    suspend fun assignSnapshot(id: String, target: String) = db.withTransaction {
+        val source = requireNotNull(sourceDao.getObject(id))
+        require(source.state != SourceObjectStates.CONFLICT && source.documentVersion > 0 &&
+            (source.targetKind !in LifeMigrationTargets.selectable || source.targetKind == LifeMigrationTargets.DOCUMENT || source.targetRef == null))
+        require(target in LifeMigrationTargets.selectable && target != LifeMigrationTargets.DOCUMENT)
+        val version = requireNotNull(sourceDao.getVersion(id, source.documentVersion))
+        val kind = parseSourceFrontmatter(version.bytes)?.kind
+        checkedLifeTarget(source.currentPath, version.bytes, kind, target)
+        routeImported(id, target)
+    }
+
+    suspend fun deleteSnapshot(id: String) = db.withTransaction {
+        val source = requireNotNull(sourceDao.getObject(id))
+        require(source.state != SourceObjectStates.CONFLICT && source.documentVersion == 1) { "存在冲突或多个版本，请先核对来源历史" }
+        val blocked = "已有阅读、笔记、抽取或互动记录，保留原件"
+        val books = db.readingDao()
+        books.getItemBySource(id)?.let { book ->
+            book.seriesId?.let { series ->
+                books.removeImportMember(series, book.readingItemId)
+                books.removeEmptyImportSeries(series)
+            }
+            check(books.removeUnusedImport(book.readingItemId) == 1) { blocked }
+        }
+        dao.membersForSource(id).forEach { check(dao.removeUndrawnImport(it.poolId, id) == 1) { blocked } }
+        if (source.targetKind == LifeMigrationTargets.NOW)
+            check(dynamicDao.removeUnreferencedImport("source-moment:" + id) == 1) { blocked }
+        if (source.targetKind == LifeMigrationTargets.MAILBOX) {
+            val row = mailbox.getLetter("source-mailbox:" + id)
+            check(row != null && row.source == "import") { "共用信件请从信箱管理" }
+            check(db.mailboxLetterDao().removeUnchangedImport(row.id, row.title, row.summary, row.salutation,
+                row.body, row.signature, row.unlockAt, row.writtenAt, row.source, row.sourceRef) == 1) { blocked }
+        }
+        requireNotNull(migration).rollbackLatest(id)
+        check((sourceDao.getObject(id)?.documentVersion ?: 0) == 0)
+    }
 
     suspend fun routeImported(objectId: String, manualTarget: String? = null, chosenDate: Long? = null): LifeRouteResult {
         ensureBuiltinPools()
