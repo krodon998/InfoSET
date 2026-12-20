@@ -342,6 +342,9 @@ class SoftwareMomentJourneyTest {
         val detail = MomentDetailVM("p5", posts, SavedStateHandle())
         try {
             runBlocking {
+                // Home previews only three local calendar days. Keep the fixture recent
+                // while preserving the one-minute spacing and the original scroll order.
+                val firstPublishedAt = System.currentTimeMillis() - 18L * 60_000L
                 repeat(18) { i ->
                     val body = when (i) {
                         17 -> "雨停了。刚才那点晨光还留在桌上的玻璃杯里。"
@@ -359,7 +362,7 @@ class SoftwareMomentJourneyTest {
                         emptyList()
                     }
                     posts.publishNow("user:self", "隐", body, objects = objects, id = "p" + i, now =
-                        1_796_014_800_000L + i * 60_000L)
+                        firstPublishedAt + i * 60_000L)
                 }
                 posts.addComment("p5", "assistant:aire", "Aire", "第一条", id = "c5")
             }
