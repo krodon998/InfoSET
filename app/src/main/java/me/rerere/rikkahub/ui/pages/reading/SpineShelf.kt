@@ -91,11 +91,13 @@ internal fun SpineShelf(
     selected: List<String>,
     rail: @Composable (Modifier) -> Unit,
     lift: BookLift,
+    hold: (String) -> Unit,
     tap: (ReadingItemEntity, Rect) -> Unit,
 ) {
     if (books.isEmpty()) return
     val p = Infoset.palette
     val quiet = lift.quiet
+    val longPress = rememberUpdatedState(hold)
     val last = books.lastIndex
     val ids = remember(books) { books.map { it.readingItemId } }
     var chosen by rememberSaveable { mutableStateOf(ids.first()) }
@@ -253,7 +255,9 @@ internal fun SpineShelf(
                     }
                     .pointerInput(ids, step, lift.id) {
                         if (lift.id != null) return@pointerInput
-                        detectTapGestures { at ->
+                        detectTapGestures(onLongPress = {
+                            longPress.value(books[slot(pos.roundToInt())].readingItemId)
+                        }) { at ->
                             val hit = (at.x - size.width * .5f) / unit
                             val current = pos.roundToInt()
                             val pick =

@@ -94,9 +94,9 @@ internal fun ReaderEditor(
     val c = style.ink
     val save = style.update
     val scroll = rememberScrollState()
-    var gap by remember { mutableStateOf(false) }
-    var font by remember { mutableStateOf(false) }
-    var clock by remember { mutableStateOf(false) }
+    var gap by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var font by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var clock by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
@@ -159,7 +159,7 @@ internal fun ReaderEditor(
             ReaderSlider("行距", p.lineSpacing, 1f..2.4f, c) { v ->
                 save { it.copy(lineSpacing = v) }
             }
-            ReaderSlider("段距", p.paragraphSpacing, .5f..2.5f, c) { v ->
+            ReaderSlider("段距", p.paragraphSpacing, 0f..2.5f, c) { v ->
                 save { it.copy(paragraphSpacing = v) }
             }
         }

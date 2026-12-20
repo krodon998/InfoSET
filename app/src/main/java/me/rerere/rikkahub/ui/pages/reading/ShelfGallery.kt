@@ -2,6 +2,10 @@ package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -211,7 +215,7 @@ internal fun ShelfScene(
             val compactSpine = spine && (narrow || tray)
             val title = if (notes) "见闻" else if (tray) "已移除" else "存所"
             val room =
-                maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 4 else 3) * 46
+                maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
             val em = min(26f, room / (zoom * title.length * 1.12f)).coerceAtLeast(14f)
 
             val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
@@ -253,16 +257,6 @@ internal fun ShelfScene(
                                 }
                             }
                             ShelfButton(
-                                if (spine) ShelfTool.Grid else ShelfTool.Stack,
-                                Modifier.testTag("reading.toggleSpines"),
-                                enabled = !edit,
-                            ) {
-                                view = if (spine) BindingView.Flat else BindingView.Spine
-                                panel = ""
-                                expandedSearch = query.isNotEmpty()
-                                focus.clearFocus()
-                            }
-                            ShelfButton(
                                 ShelfTool.Tune,
                                 Modifier.testTag("reading.view"),
                                 enabled = !edit,
@@ -271,18 +265,7 @@ internal fun ShelfScene(
                                 panel = if (panel == "view") "" else "view"
                                 focus.clearFocus()
                             }
-                            ShelfButton(
-                                if (edit) ShelfTool.Done else ShelfTool.Edit,
-                                Modifier.testTag("reading.edit"),
-                                active = edit,
-                            ) {
-                                panel = ""
-                                if (edit) finish()
-                                else {
-                                    focus.clearFocus()
-                                    edit = true
-                                }
-                            }
+                            if (edit) ShelfButton(ShelfTool.Done, Modifier.testTag("reading.edit")) { finish() }
                         }
                     }
                     if (notes) {
@@ -529,7 +512,9 @@ internal fun ShelfScene(
                                 Spacer(Modifier.height(80.dp))
                             }
                         } else
-                            ShelfRows(books, byBook, view, position, edit, chosen, rail, lift) {
+                            ShelfRows(books, byBook, view, position, edit, chosen, rail, lift, hold = { id ->
+                                if (!edit) { edit = true; chosen = arrayListOf(id) }
+                            }) {
                                 b,
                                 bounds ->
                                 val id = b.readingItemId
@@ -635,8 +620,8 @@ private fun ShelfQuery(
             textStyle = TextStyle(color = p.ink, fontSize = 14.sp),
             cursorBrush = SolidColor(p.accent),
             decorationBox = { inner ->
-                Box {
-                    if (query.isEmpty()) Text("搜索书架", color = p.ink2, fontSize = 14.sp)
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text("搜索书架", color = p.ink2, style = TextStyle(fontSize = 14.sp))
                     inner()
                 }
             },
@@ -671,11 +656,12 @@ private fun ShelfRows(
     selected: List<String>,
     rail: @Composable (Modifier) -> Unit,
     lift: BookLift,
+    hold: (String) -> Unit,
     tap: (ReadingItemEntity, Rect) -> Unit,
 ) {
     val p = Infoset.palette
     if (view == BindingView.Spine) {
-        SpineShelf(books, marks, editing, selected, rail, lift, tap)
+        SpineShelf(books, marks, editing, selected, rail, lift, hold, tap)
         return
     }
     val list = view == BindingView.List
@@ -718,13 +704,26 @@ private fun ShelfRows(
                                     else -> (mine.progress * 100).roundToInt().toString() + "%"
                                 }
                             var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                            val interaction = remember(id) { MutableInteractionSource() }
+                            val pressed by interaction.collectIsPressedAsState()
+                            val tint by animateFloatAsState(if (pressed) .13f else 0f, label = "书卡按压")
                             val modifier =
                                 Modifier.width(width)
+                                    .drawBehind {
+                                        val inset = 4.dp.toPx()
+                                        val radius = 9.dp.toPx()
+                                        drawRoundRect(p.accent.copy(alpha = tint), Offset(-inset, -inset),
+                                            androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
+                                            androidx.compose.ui.geometry.CornerRadius(radius, radius))
+                                    }
                                     .testTag("reading.book." + id)
                                     .semantics(mergeDescendants = true) {
                                         if (editing) this.selected = id in selected
                                     }
-                                    .clickable(enabled = lift.id == null) {
+                                    .combinedClickable(
+                                        enabled = lift.id == null, interactionSource = interaction, indication = null,
+                                        onLongClickLabel = "多选", onLongClick = { hold(id) }
+                                    ) {
                                         anchor
                                             ?.takeIf { it.isAttached }
                                             ?.let { tap(b, it.jacketBounds()) }

@@ -413,7 +413,7 @@ class ReadingRepository(
     suspend fun preference():ReadingPreferenceEntity=dao.getPreference()?:ReadingPreferenceEntity()
     suspend fun setPreference(transform:(ReadingPreferenceEntity)->ReadingPreferenceEntity,now:Long=System.currentTimeMillis()):ReadingPreferenceEntity {
         val t=transform(preference())
-        val n=t.copy(id=ReadingPreferenceEntity.GLOBAL_ID,fontScale=t.fontScale.coerceIn(.7f,2f),lineSpacing=t.lineSpacing.coerceIn(1f,2.4f),paragraphSpacing=t.paragraphSpacing.coerceIn(.5f,2.5f),brightness=t.brightness.coerceIn(.25f,1f),autoPageIntervalMs=t.autoPageIntervalMs.coerceIn(3000L,120000L),updatedAt=now)
+        val n=t.copy(id=ReadingPreferenceEntity.GLOBAL_ID,fontScale=t.fontScale.coerceIn(.7f,2f),lineSpacing=t.lineSpacing.coerceIn(1f,2.4f),paragraphSpacing=t.paragraphSpacing.coerceIn(0f,2.5f),brightness=t.brightness.coerceIn(.25f,1f),autoPageIntervalMs=t.autoPageIntervalMs.coerceIn(3000L,120000L),updatedAt=now)
         dao.upsertPreference(n); return n
     }
 

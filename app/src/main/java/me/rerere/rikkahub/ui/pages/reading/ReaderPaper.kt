@@ -205,6 +205,7 @@ internal fun ReaderPaper(
             )
     }
     if (section < 0) return
+    val editorState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     var panel by remember(id, version, partner) { mutableStateOf(ReaderPanel.Idle) }
     var selection by remember(id, version, partner) { mutableStateOf<ReaderChoice?>(null) }
     var preview by remember(id, version, partner) { mutableStateOf<ReaderMark?>(null) }
@@ -617,7 +618,9 @@ internal fun ReaderPaper(
                     contentColor = c.ink,
                 ) {
                     when (panel) {
-                        ReaderPanel.Settings -> ReaderEditor(style, full = openSettings)
+                        ReaderPanel.Settings -> editorState.SaveableStateProvider("reader-settings") {
+                                ReaderEditor(style, full = openSettings)
+                            }
                         ReaderPanel.Contents,
                         ReaderPanel.Search ->
                             ReaderContents(
