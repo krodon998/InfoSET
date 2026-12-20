@@ -1,4 +1,4 @@
-name: InfoSET ARM64 preview and migration checks
+name: Release InfoSET · ARM64 APK
 on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
@@ -44,6 +44,9 @@ jobs:
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
+            --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*MomentScrollAnchorTest' \
+            --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' --tests '*BackupSettingsProjectionTest' \
             --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
             --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
@@ -93,11 +96,11 @@ jobs:
 
   # Single approved 1208 preview. Normal pushes still run the migration suite.
   sign:
-    name: Build signed ARM64 preview 1208
+    name: 1208 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'b8fa97ac945e4194bccbf145b1e9132ee5f5ca96'
+      github.event.before == 'b3ac28bf2156c40d7ff53b189d8e2e9ff3ee0605'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -112,7 +115,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            b8fa97ac945e4194bccbf145b1e9132ee5f5ca96) ;;
+            b3ac28bf2156c40d7ff53b189d8e2e9ff3ee0605) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -141,16 +144,6 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Test software 76 before signing
-        run: |
-          chmod +x gradlew
-          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
-            --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
-            --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*RuntimeToolDispatchTest' \
-            --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*ContextComposerV2Test' \
-            --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' \
-            --tests '*MemoryFeedbackTest' --tests '*BackupSettingsProjectionTest' --tests '*LifeClassificationTest'
 
       - name: Restore release keystore
         env:
@@ -226,7 +219,7 @@ jobs:
           baseline_arm64_sha256=$baseline_sha
           check_run=$GITHUB_RUN_ID
           check_head=$GITHUB_SHA
-          check_result=targeted_unit_tests_passed
+          check_result=independent_check_job
           synthetic_emulator=independent_check_job
           emulator_rerun_for_signing=not_run
           live_astra_and_vault=not_run
@@ -244,6 +237,7 @@ jobs:
           overwrite: true
 
   preview:
+    name: 1208 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
