@@ -28,7 +28,7 @@ from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
 draft = (base / 'software-80.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(190, 198))
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(190, 201))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
@@ -43,7 +43,7 @@ com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({
 ## 验证与未验项
 
 - [APK 签名与独立验证]({repo}/actions/runs/{run}) 已通过签名校验。JVM 和模拟器测试并行执行，结果请查看同一运行中的 check 作业。未执行模拟器覆盖升级。
-- 真机安装、GitHub 接入、记忆核对、天象台旧记录清理和压缩动画待验。
+- 真机安装、GitHub 接入、记忆核对、天象台旧记录清理、压缩动画、底栏玻璃和思考选择器待验。
 - 桥梁子代理及自动修写旧分支历史仍暂缓。
 - APK SHA-256 为 `{fields['arm64_sha256']}`。
 """

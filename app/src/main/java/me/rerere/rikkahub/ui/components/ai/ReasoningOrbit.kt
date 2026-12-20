@@ -1,24 +1,25 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.absoluteOffset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -39,35 +40,25 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.InfosetMotion
 import me.rerere.rikkahub.ui.pages.software.visual.aireCore
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.halo
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.roundToInt
-import kotlin.math.sin
-
-/** Radii, drawing and pointer hit tests share the stationary 48 dp model button's centre. */
-internal class ReasoningOrbit(val count: Int, val step: Float, val unit: Float) {
-    val core = 35f * unit
-    val extent = core + count * step
-
-    fun radius(index: Int) = core + (index + .5f) * step
-
-    fun hit(dx: Float, dy: Float): Int? {
-        if (count < 2 || step <= 0f) return null
-        val distance = hypot(dx, dy)
-        if (!distance.isFinite() || distance < core || distance >= extent) return null
-        return ((distance - core) / step).toInt().coerceAtMost(count - 1)
-    }
-}
 
 private val orbitColors = listOf(
     Color(0xFFB2D4F5),
@@ -78,6 +69,94 @@ private val orbitColors = listOf(
     Color(0xFFFFA1B8),
     Color(0xFFFFD290),
 )
+
+// One cached stroke per ring. The fade follows the label on the upper arc only.
+private class OrbitMarks(orbit: ReasoningOrbit, index: Int, column: OrbitColumn) {
+    val path = Path()
+    private val radius = orbit.radius(index)
+    private val label = Offset(column.dx, -column.rise(radius))
+    private val fade = column.width * .5f + 10f * orbit.unit
+    private val color = orbitColors[index.coerceAtMost(orbitColors.lastIndex)]
+    val ink = Brush.radialGradient(
+        0f to color.copy(alpha = 0f),
+        .48f to color.copy(alpha = .06f),
+        1f to color,
+        center = label,
+        radius = fade,
+    )
+    val stars = mutableListOf<Offset>()
+    val dust = mutableListOf<Offset>()
+
+    init {
+        repeat(ORBIT_TICKS) { tick ->
+            val angle = orbitTickAngle(tick)
+            val axis = Offset(cos(angle), sin(angle))
+            val tip = (if (tick % 6 == 0) 4f else 1.5f) * orbit.unit
+            val from = axis * (radius - tip)
+            val to = axis * (radius + tip)
+            path.moveTo(from.x, from.y)
+            path.lineTo(to.x, to.y)
+            if ((axis * radius - label).getDistance() >= fade) {
+                if (tick % 12 == 0) {
+                    stars.add(axis * (radius + orbit.step * .26f))
+                } else if (tick % 3 == 0) {
+                    dust.add(axis * (radius + orbit.step * .22f * sin(index * 7f + tick * 32f)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OrbitLabel(
+    text: String,
+    color: Color,
+    active: Boolean,
+    backdrop: HazeState?,
+    modifier: Modifier,
+) {
+    val shape = RoundedCornerShape(50)
+    val base = Color(0xFF09193E)
+    val lens = if (backdrop != null) {
+        val recipe = LocalSettings.current.displaySetting.glassLab.resolve(GlassSurface.Lens)
+        Modifier.chatSurfaceGlass(
+            backdrop, base, shape, GlassSurface.Lens,
+            recipe.copy(
+                rim = minOf(2.5f, recipe.rim),
+                displacement = minOf(3.5f, recipe.displacement),
+                blur = minOf(1.25f, recipe.blur),
+                light = recipe.light * .60f,
+                dispersion = recipe.dispersion * .5f,
+            ),
+            lensPressed = active,
+        )
+    } else {
+        Modifier
+    }
+    val fill = remember(active, color) {
+        Brush.verticalGradient(
+            if (active) {
+                listOf(Color.White.copy(.90f), color.copy(.93f), color.copy(.80f))
+            } else {
+                listOf(Color(0xCE243960), base.copy(.84f), Color(0xD0182D54))
+            }
+        )
+    }
+    val rim = remember(color) {
+        Brush.linearGradient(
+            0f to Color.White.copy(.86f),
+            .32f to color.copy(.35f),
+            .63f to Color.White.copy(.16f),
+            1f to color.copy(.80f),
+        )
+    }
+    Box(
+        modifier.clip(shape).border(.75.dp, rim, shape).then(lens).background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        IText(text, Infoset.type.label, color = if (active) Color(0xFF07183A) else Color.White, maxLines = 1)
+    }
+}
 
 @Composable
 internal fun OrbitPicker(
@@ -102,6 +181,16 @@ internal fun OrbitPicker(
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     val density = LocalDensity.current
     val choice = (hover ?: selected).coerceIn(labels.indices)
+    val measurer = rememberTextMeasurer()
+    val style = Infoset.type.label
+    val textSize = remember(measurer, style, labels) {
+        labels.map { measurer.measure(it, style = style, maxLines = 1).size }
+    }
+    val column = orbit.column(anchor.x, window.width.toFloat(), textSize.maxOf { it.width }.toFloat())
+    val labelHeight = minOf(orbit.step - 2f * orbit.unit, textSize.maxOf { it.height } + 4f * orbit.unit)
+    val marks = remember(orbit, column) { List(orbit.count) { OrbitMarks(orbit, it, column) } }
+    val ticks = remember(orbit) { Stroke(.56f * orbit.unit, cap = StrokeCap.Round) }
+    val backdrop = if (!still && android.os.Build.VERSION.SDK_INT >= 33) rememberHazeState() else null
     val focus = animateFloatAsState(
         orbit.radius(choice),
         if (still) snap() else androidx.compose.animation.core.spring(dampingRatio = .78f, stiffness = 360f),
@@ -149,9 +238,11 @@ internal fun OrbitPicker(
                     drawCircle(bloom, 42.dp.toPx(), anchor, alpha = .72f * progress)
                 }
             }) {}
-            Canvas(Modifier.matchParentSize().graphicsLayer {
-                alpha = reveal.value.coerceIn(0f, 1f)
-            }) {
+            Canvas(
+                Modifier.matchParentSize()
+                    .then(if (backdrop != null) Modifier.hazeSource(backdrop) else Modifier)
+                    .graphicsLayer { alpha = reveal.value.coerceIn(0f, 1f) }
+            ) {
                 val progress = reveal.value.coerceIn(0f, 1f)
                 val clock = time.value
                 val touch = finger()
@@ -201,38 +292,6 @@ internal fun OrbitPicker(
                         drawCircle(color, width * .24f, at, alpha = strength * (1f - k / 13f))
                     }
                     twinkle(bead, color, width, strength)
-                    for (tick in 1 until 48) {
-                        val theta = -1.57f + tick * .0327f
-                        val radial = Offset(cos(theta), sin(theta))
-                        val tip = if (tick % 6 == 0) 4.dp.toPx() else 1.5.dp.toPx()
-                        drawLine(
-                            color,
-                            anchor + radial * (radius - tip),
-                            anchor + radial * (radius + tip),
-                            .54.dp.toPx(),
-                            alpha = (.24f + .34f * depth) * appear
-                        )
-                        if (tick % 12 == 0) {
-                            fourStar(
-                                anchor + radial * (radius + orbit.step * .26f),
-                                (2f + depth * 2f).dp.toPx(),
-                                color,
-                                appear * .72f
-                            )
-                        }
-                    }
-                    for (dot in 1..28) {
-                        val theta = -1.57f + dot * .054f
-                        val direction = Offset(cos(theta), sin(theta))
-                        val d = radius + orbit.step * .22f * sin(i * 7f + dot * 32f)
-                        val opacity = .42f + .32f * sin(clock * 1.72f + i * 2f + dot * 12f)
-                        drawCircle(
-                            color,
-                            if (dot % 5 == 0) 1.dp.toPx() else .52.dp.toPx(),
-                            anchor + direction * d,
-                            alpha = opacity * appear
-                        )
-                    }
                 }
                 val grip = lock.value.coerceIn(0f, 1f)
                 val r = focus.value * (.80f + .20f * progress)
@@ -258,6 +317,26 @@ internal fun OrbitPicker(
                     alpha = .92f * progress,
                     style = Stroke(1.6.dp.toPx())
                 )
+                // Draw over the selected band as well. Keep the side and lower arcs fully marked.
+                val expansion = .80f + .20f * progress
+                withTransform({
+                    translate(anchor.x, anchor.y)
+                    scale(expansion, expansion, pivot = Offset.Zero)
+                }) {
+                    marks.forEachIndexed { i, ring ->
+                        val appear = (progress * 1.45f - .45f * i / labels.lastIndex).coerceIn(0f, 1f)
+                        val color = orbitColors[i.coerceAtMost(orbitColors.lastIndex)]
+                        val depth = .5f + .5f * cos(clock * (.27f + i * .043f) + i * 2.37f + .4f * tilt)
+                        drawPath(ring.path, ring.ink, alpha = (.40f + .28f * depth) * appear, style = ticks)
+                        ring.stars.forEach { at ->
+                            fourStar(at, (1.7f + depth * 1.7f).dp.toPx(), color, appear * .70f)
+                        }
+                        ring.dust.forEachIndexed { dot, at ->
+                            val opacity = .42f + .32f * sin(clock * 1.72f + i * 2f + dot * 12f)
+                            drawCircle(color, (if (dot % 5 == 0) .94f else .52f).dp.toPx(), at, opacity * appear)
+                        }
+                    }
+                }
                 if (grip > .001f) {
                     val direction = touch
                     val axis = direction / direction.getDistance().coerceAtLeast(1f)
@@ -303,21 +382,22 @@ internal fun OrbitPicker(
                 }
             }
             for (i in labels.indices) {
-                val r = orbit.radius(i)
-                val active = i == choice
-                IText(
+                val rise = column.rise(orbit.radius(i))
+                OrbitLabel(
                     labels[i],
-                    Infoset.type.label,
+                    orbitColors[i.coerceAtMost(orbitColors.lastIndex)],
+                    i == choice,
+                    backdrop,
                     Modifier.absoluteOffset {
-                        val half = 8.5f * this.density * fontScale + 2.dp.toPx()
-                        val radius = r * (.8f + .2f * reveal.value.coerceIn(0f, 1f))
-                        IntOffset((anchor.x + .27f * radius).roundToInt(), (anchor.y - .963f * radius - half).roundToInt())
-                    }.graphicsLayer {
-                        alpha = ((reveal.value * 1.45f - .45f * i / labels.lastIndex)).coerceIn(0f, 1f)
-                    }.background(if (active) ink else Color(0xE5122044), CircleShape)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                    color = if (active) Color(0xFF07183A) else Color.White,
-                    maxLines = 1,
+                        val expansion = .80f + .20f * reveal.value.coerceIn(0f, 1f)
+                        IntOffset(
+                            (column.centerX - column.width * .5f).roundToInt(),
+                            (anchor.y - rise * expansion - labelHeight * .5f).roundToInt(),
+                        )
+                    }.size(with(density) { column.width.toDp() }, with(density) { labelHeight.toDp() })
+                        .graphicsLayer {
+                            alpha = (reveal.value * 1.45f - .45f * i / labels.lastIndex).coerceIn(0f, 1f)
+                        }.testTag("chat.reasoning.level.$i"),
                 )
             }
         }

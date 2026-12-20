@@ -325,7 +325,7 @@ internal fun AtomQueueSettings(
                                 }
                             }
                             Text((if (actor.atomizationModelEnabled) "优先使用叙说模型，沿用记忆模型授权范围" else "仅本机提取") +
-                                " · 开始后自动保存高置信新记忆，低置信跳过，复核最多占新增和复核总数的 5%。",
+                                " · 开始后自动保存高置信新记忆，账本差异优先复核。每窗复核最多占新增和复核总数的 5%，超出时只保留聊天原文。",
                                 style = MaterialTheme.typography.bodySmall)
                             if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取", style = MaterialTheme.typography.labelSmall)
                             if (cursor.pending.isNotEmpty() && cursor.writing.isEmpty()) {

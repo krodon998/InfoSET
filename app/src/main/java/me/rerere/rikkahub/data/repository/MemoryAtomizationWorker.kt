@@ -90,11 +90,22 @@ internal object AtomQueue {
                 val current = read(context, actor, window)
                 fun obsolete(row: AtomCandidate) = row.source.substringAfter('#') in removed
                 val interrupted = current.writing.any(::obsolete)
-                val review = if (interrupted) current.pending + current.writing else current.pending
-                if (current.digest.isNotBlank() || interrupted || review.any(::obsolete)) {
-                    val valid = review.filterNot(::obsolete)
+                if (current.digest.isNotBlank() || interrupted || current.pending.any(::obsolete)) {
+                    // Do not turn an interrupted automatic batch into unbounded manual review.
+                    val recovered = if (interrupted) current.writing.filterNot(::obsolete) else emptyList()
+                    val previouslyReviewed = current.batchKey?.startsWith("review/") == true
+                    val accepted = if (interrupted && !previouslyReviewed) {
+                        (current.acceptedCount - current.writing.size).coerceAtLeast(0)
+                    } else current.acceptedCount
+                    val offered = if (previouslyReviewed) recovered else {
+                        recovered.take(reviewRoom(accepted, current.reviewCount))
+                    }
+                    val valid = current.pending.filterNot(::obsolete) + offered
                     save(context, actor, window, current.copy(
                         pending = valid,
+                        acceptedCount = accepted,
+                        reviewCount = current.reviewCount + if (previouslyReviewed) 0 else offered.size,
+                        skipped = current.skipped + recovered.size - offered.size,
                         digest = "",
                         writing = if (interrupted) emptyList() else current.writing,
                         batchKey = if (interrupted) null else current.batchKey,
@@ -362,7 +373,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     pending = pending,
                     status = if (pending.isEmpty()) "已处理" else "待审阅",
                     acceptedCount = state.acceptedCount + auto.size,
-                    reviewCount = state.reviewCount + review.count { it.ledgerId == null },
+                    reviewCount = state.reviewCount + review.size,
                     localPasses = state.localPasses + if (digest.localOnly) 1 else 0,
                     skipped = state.skipped + (rows.size - auto.size - review.size).coerceAtLeast(0),
                     writing = auto,

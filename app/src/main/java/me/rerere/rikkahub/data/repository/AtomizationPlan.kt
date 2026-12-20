@@ -88,8 +88,11 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
 internal fun candidatesForReview(
     fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
 ): List<AtomCandidate> {
+    if (room <= 0) return emptyList()
+    // Give ledger differences first choice of the same review slots. Overflow stays in the chat.
     val (ledger, ordinary) = fresh.filter { it !in auto }.partition { it.ledgerId != null }
-    return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room)
+    if (ledger.size >= room) return ledger.take(room)
+    return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
 }
 
 /** Local, conservative extraction. No provider calls, quoted tool output or cross-library matches. */

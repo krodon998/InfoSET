@@ -46,7 +46,7 @@ class LedgerIndexTest {
         }
     }
 
-    @Test fun changedFactIsReviewableEvenWhenTheNormalQuotaIsZero() {
+    @Test fun changedFactNeedsAnAvailableReviewSlotAndNeverOverwritesTheLedger() {
         val index = AtomizationPlan(listOf(entry("隐喜欢星空。")))
         val changed = index.candidates("c#2", "我不喜欢星空", selected = true,
             label = EvidenceLabel("偏好", .99)).single()
@@ -55,7 +55,25 @@ class LedgerIndexTest {
         assertEquals("create", changed.action)
         assertNull(changed.target)
         assertEquals(AtomLane.CHECK, changed.reviewLane())
-        assertEquals(listOf(changed), candidatesForReview(listOf(changed), emptyList(), 0))
+        assertTrue(candidatesForReview(listOf(changed), emptyList(), 0).isEmpty())
+        assertEquals(listOf(changed), candidatesForReview(listOf(changed), emptyList(), 1))
+    }
+
+    @Test fun ledgerAndOrdinaryItemsShareOneCumulativeLimit() {
+        val ordinary = AtomCandidate("create", "一个普通候选", "c#1", confidence = .65)
+        val changed = ordinary.copy(source = "c#2", ledgerId = "ledger", conflict = true, confidence = .35)
+        val mixed = listOf(ordinary, changed)
+        assertEquals(listOf(changed), candidatesForReview(mixed, emptyList(), 1))
+        assertEquals(listOf(changed, ordinary), candidatesForReview(mixed, emptyList(), 2))
+        assertEquals(listOf(changed), candidatesForReview(mixed, listOf(ordinary), 2))
+        var offered = 0
+        val many = listOf(ordinary) + List(60) { changed.copy(source = "c#${it + 2}") }
+        for (accepted in 0..1000) {
+            val next = candidatesForReview(many, emptyList(), reviewRoom(accepted, offered))
+            offered += next.size
+            assertEquals(accepted / 19, offered)
+            assertTrue(offered * 20 <= accepted + offered)
+        }
     }
 
     @Test fun changedPlaceAndLongerDetailKeepOriginalWords() {

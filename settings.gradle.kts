@@ -32,7 +32,16 @@ dependencyResolutionManagement {
             maven("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        maven("https://jitpack.io")
+        val jitpack = maven("https://jitpack.io")
+        // Central can rate-limit negative lookups before Gradle reaches these JitPack modules.
+        exclusiveContent {
+            forRepositories(jitpack)
+            filter {
+                includeGroup("com.github.rikkahub")
+                includeGroup("com.github.rikkahub.mcp-kotlin-sdk")
+                includeGroup("com.github.re-ovo.bettertext")
+            }
+        }
         mavenLocal()
     }
 }

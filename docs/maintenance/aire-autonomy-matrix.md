@@ -70,7 +70,7 @@
 | 功能 | 用户与 Aire | 共用事实源和权限 | 验证 |
 | --- | --- | --- | --- |
 | MEM-003/010/013/016 | 忆脉的记忆模型与同步接入、刷新或查看原文。目录 memory_ledger 分 status 和 refresh，首次连接由本人发起。 | AireLedger 通过 GitHubHomeGateway 锁定已绑定仓库、main 提交和指定路径。按记忆库做本地版本检查，MemoryRepository、原子和 MemoryGalaxyService 在同一 Room 事务写入。按内容标识保留未变原子，文件版本只作来源。工具按操作区分授权，检查执行、记忆读写及仓库读权限。只回传版本和计数。 | LedgerIndexTest、Software63PolicyTest、MemoryGalaxyServiceTest。离线与撤权时旧版本保留，设备授权待验。 |
-| MEM-003/010 | 窗口提取与待判断保留独立证据。memory_atom_commit 不接受伪造的账本来源或时间。 | 本机按库核对，精确重复跳过，变化只进审阅。批准后 AtomMergeService 复核账本和聊天来源，另存原话和日期。OS、软件和游戏读同一库。 | LedgerIndexTest、WindowDigestTest。跨模式与真机审阅待验。 |
+| MEM-003/010 | 窗口提取与待判断保留独立证据。memory_atom_commit 不接受伪造的账本来源或时间。 | 本机按库核对，精确重复跳过，账本差异优先使用该窗口共用的 5% 复核名额。超额留在原聊天，不自动写入。批准后 AtomMergeService 复核账本和聊天来源，另存原话和日期。OS、软件和游戏读同一库。 | LedgerIndexTest、WindowDigestTest。跨模式与真机审阅待验。 |
 | SYS-047、MEM-012 | 最近十次与收藏分开，天象台和已有抽奖入口共用 LifeRandomRepository。压缩光弧只改绘制。 | 首次进台与抽取时清理过期的未收藏快照。抽取和清理同一事务，回看不生成新记录。原版本、奖池成员及 infoset_add_prize 权限保持。 | LifeRandomRepositoryTest、DiskProjectionTest。设备上的视觉接缝与历史滚动待验。 |
 
 测试入口和跨模式复测步骤随 [软件 80](software-80.md) 一起提交，运行证据见本分支的 Release InfoSET。
