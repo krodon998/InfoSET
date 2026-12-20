@@ -14,8 +14,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-       github.event.before != 'c68170677e766f2cae00db8ae6d3c9b55eeef074')
+       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
     runs-on: ubuntu-latest
     timeout-minutes: 80
     steps:
@@ -92,19 +91,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1207 preview. Normal pushes still run the migration suite.
+  # Single approved 1208 preview. Normal pushes still run the migration suite.
   sign:
-    name: Build signed ARM64 preview 1207
+    name: Build signed ARM64 preview 1208
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'c68170677e766f2cae00db8ae6d3c9b55eeef074'
+      github.event.before == 'b8fa97ac945e4194bccbf145b1e9132ee5f5ca96'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1207-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1208-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,7 +112,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            c68170677e766f2cae00db8ae6d3c9b55eeef074) ;;
+            b8fa97ac945e4194bccbf145b1e9132ee5f5ca96) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -142,6 +141,16 @@ jobs:
 
       - name: Set up Gradle cache
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Test software 76 before signing
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
+            --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*RuntimeToolDispatchTest' \
+            --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*ContextComposerV2Test' \
+            --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' \
+            --tests '*MemoryFeedbackTest' --tests '*BackupSettingsProjectionTest' --tests '*LifeClassificationTest'
 
       - name: Restore release keystore
         env:
@@ -193,8 +202,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1206-rc.1
-          baseline_sha=6986afec211933ec9e9cf3b85f5e03b3ae98d862bc6ac48406b714b860de96a4
+          old=v0.1.0-preview.1207-rc.1
+          baseline_sha=ed0c7cac0ee64382f18e1f1e49cfbbb1c6e58907b7a60c9483bfb6cb5edae062
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -215,10 +224,10 @@ jobs:
           signing_certificate_sha256=$signing
           certificate_baseline=$old
           baseline_arm64_sha256=$baseline_sha
-          check_run=50522727473
-          check_head=34b9d1d9a650fc2585f2771e48f19a1cf609f7b3
-          check_result=targeted_unit_and_debug_builds_passed
-          synthetic_emulator=pending_when_direct_preview_requested
+          check_run=$GITHUB_RUN_ID
+          check_head=$GITHUB_SHA
+          check_result=targeted_unit_tests_passed
+          synthetic_emulator=independent_check_job
           emulator_rerun_for_signing=not_run
           live_astra_and_vault=not_run
           emulator_upgrade=not_run
