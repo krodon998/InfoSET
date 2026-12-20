@@ -62,6 +62,7 @@ private fun actionName(name: String, action: String? = null) =
         "web_search_call",
         "search_web" -> "搜索网页"
         "scrape_web" -> "读取网页"
+        "infoset_create_skill" -> "新建技能"
         "workspace_shell" -> "运行命令"
         "phone_use" -> "操作手机"
         "text_to_speech" -> "生成语音"
@@ -134,6 +135,12 @@ private fun actionName(name: String, action: String? = null) =
 internal fun UIMessagePart.Tool.displayName(): String {
     if (isProtectedVaultInvocation())
         return if (toolName == DIRECTORY && !isExecuted && !isPending) "工具目录" else "私密操作"
+    if (toolName == "use_skill") {
+        val name = (inputAsJson() as? JsonObject).field("name")?.takeIf {
+            it.length in 1..64 && it.none(Char::isISOControl)
+        }
+        return if (name == null) "读取技能" else "use_skill → $name"
+    }
     if (toolName != DIRECTORY) {
         val action =
             if (toolName == "infoset_reading" || toolName == "github_project_files" || toolName == "historical_import_github")

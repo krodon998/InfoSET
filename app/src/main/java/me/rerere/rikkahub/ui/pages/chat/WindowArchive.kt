@@ -8,7 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import me.rerere.hugeicons.stroke.View
 import me.rerere.hugeicons.stroke.Delete01
-import me.rerere.hugeicons.stroke.ArrowTurnBackward
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.Add01
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
@@ -330,17 +334,22 @@ internal fun WindowArchive(
 @Composable
 private fun ArchiveRow(tag: String, content: @Composable () -> Unit, actions: @Composable () -> Unit) {
     var open by remember(tag) { mutableStateOf(false) }
-    val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-            .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { open = true },
-                onClick = { open = !open }).padding(horizontal = 8.dp, vertical = 6.dp)) { content() }
-        androidx.compose.animation.AnimatedVisibility(open) {
-            Surface(shape = CircleShape, shadowElevation = 3.dp, color = c.surfaceContainerHigh.copy(alpha = .89f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, c.outlineVariant.copy(alpha = .45f)),
-                modifier = Modifier.padding(vertical = 8.dp)) {
-                Row(Modifier.padding(horizontal = 8.dp)) { actions() }
-            }
+    val glass = if (open && android.os.Build.VERSION.SDK_INT >= 33 && !systemReducedMotion() && !dockPowerLimited()) {
+        rememberHazeState()
+    } else null
+    Box(Modifier.fillMaxWidth().testTag(tag)) {
+        Column(
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+                .then(if (glass != null) Modifier.hazeSource(glass) else Modifier)
+                .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { open = true },
+                    onClick = { open = !open })
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            content()
+            if (open) Spacer(Modifier.height(66.dp))
+        }
+        if (open) Box(Modifier.align(Alignment.BottomCenter)) {
+            WindowFloatingActions(glass, inline = true) { actions() }
         }
     }
 }
@@ -352,7 +361,7 @@ private fun ArchiveAction(label: String, enabled: Boolean = true, action: () -> 
         "分支原文" -> HugeIcons.ArrowLeft01
         "另开分支续聊" -> HugeIcons.Add01
         "移除" -> HugeIcons.Delete01
-        else -> HugeIcons.ArrowTurnBackward
+        else -> HugeIcons.Refresh01
     }
     IconButton(onClick = action, enabled = enabled) { Icon(icon, label) }
 }

@@ -121,6 +121,52 @@ class BackupManagerTest {
         directory.deleteRecursively()
     }
 
+    @Test fun skillsRoundTripAndPruneMissingNames() = runBlocking {
+        val scope = AppScope()
+        try {
+            val disk = androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) {
+                File(directory, "isolated.preferences_pb")
+            }
+            val store = SettingsStore(disk, scope)
+            val actor = store.awaitLoaded().assistants.first()
+            val skills = me.rerere.rikkahub.data.skills.SkillManager(context, store)
+            val draft = me.rerere.rikkahub.data.skills.SkillValidator.composeDraft(
+                "sample", "summary", "instructions [read](references/one.md)",
+            )
+            assertTrue(skills.createSkill("sample", draft) != null)
+            assertTrue(skills.createSkill("sample", draft) == null)
+            assertFalse(skills.saveSkillFile("sample", "SKILL.md", draft.replace("sample", "other")))
+            assertTrue(skills.saveSkillFile("sample", "references/one.md", "one"))
+            assertTrue(skills.saveSkillFile("sample", "scripts/sub/example.txt", "two"))
+            assertTrue(skills.saveSkillFile("sample", "assets/color.txt", "three"))
+            assertTrue(skills.findSkill("skill-creator")?.builtin == true)
+            store.update { it.copy(assistants = listOf(actor.copy(enabledSkills = setOf("sample", "missing")))) }
+            skills.pruneOrphanedEnabledSkills()
+            val backup = BackupManager(context, liveDatabase, store, JsonInstant)
+            val archive = backup.createBackup(BackupSelection.all())
+            assertTrue(skills.deleteSkill(requireNotNull(skills.findSkill("sample"))))
+            assertTrue(store.awaitLoaded().assistants.first().enabledSkills.isEmpty())
+            backup.stageRestore(archive, BackupSelection.all())
+            val staged = File(context.noBackupFilesDir, "backup-restore/pending/settings.json")
+            val restored = JsonInstant.decodeFromString<Settings>(staged.readText())
+            assertEquals(setOf("sample"), restored.assistants.first().enabledSkills)
+            // Keep the instrumentation process's real preferences untouched.
+            assertTrue(staged.delete())
+            liveDatabase.close()
+            assertTrue(BackupManager.applyPendingRestore(context, JsonInstant))
+            liveDatabase = AppDatabaseFactory.create(context)
+            store.update { restored }
+            val sample = skills.pruneOrphanedEnabledSkills().single { it.name == "sample" }
+            assertEquals(draft, sample.skillFile.readText())
+            assertEquals("one", sample.skillDir.resolve("references/one.md").readText())
+            assertEquals("two", sample.skillDir.resolve("scripts/sub/example.txt").readText())
+            assertEquals("three", sample.skillDir.resolve("assets/color.txt").readText())
+            assertEquals(setOf("sample"), store.awaitLoaded().assistants.first().enabledSkills)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     @Test fun oldArchiveIgnoresShmAndLeavesLiveDatabaseUntouchedUntilStartup() = runBlocking {
         val source = File(directory, "source")
         val archive = File(directory, "legacy.zip")

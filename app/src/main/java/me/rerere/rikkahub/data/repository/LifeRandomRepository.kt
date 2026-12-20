@@ -283,9 +283,10 @@ class LifeRandomRepository(
         relativePath: String,
         bytes: ByteArray,
         manualTarget: String? = null,
+        chosenDate: Long? = null,
     ): LifeRouteResult {
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
-        val target = checkedLifeTarget(relativePath, bytes, parseSourceFrontmatter(bytes)?.kind, manualTarget)
+        val target = checkedLifeTarget(relativePath, bytes, parseSourceFrontmatter(bytes)?.kind, manualTarget, chosenDate)
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val imported = sourceMigration.importLocalDocument(
             sourceLocator = sourceLocator,
@@ -294,7 +295,7 @@ class LifeRandomRepository(
             bytes = bytes,
             targetKind = target,
         )
-        return routeImported(imported.objectId, target)
+        return routeImported(imported.objectId, target, chosenDate)
     }
 
     suspend fun setDrawEnabled(objectId: String, enabled: Boolean) = db.withTransaction {

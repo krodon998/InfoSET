@@ -156,19 +156,36 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
 
     // The model only selects verbatim evidence. Never execute tools or trust model-provided actors or IDs.
     private suspend fun selectEvidence(chat: Conversation, slice: List<UIMessage>, previous: String): WindowDigest {
-        val evidence = mutableMapOf<Int, String>()
+        val evidence = slice.mapIndexedNotNull { i, msg -> msg.eligibleText()?.let { i to it } }.toMap()
+        if (evidence.isEmpty()) return WindowDigest(previous, emptyMap())
+        val single = evidence.entries.singleOrNull()
+        val batches = if (single != null) {
+            evidencePieces(single.value).map { mapOf(single.key to it) }
+        } else sequenceOf(evidence)
+        var summary = previous
+        val quotes = mutableMapOf<Int, List<String>>()
+        for (batch in batches) {
+            val result = readEvidence(chat, slice, batch, summary)
+            summary = result.summary.takeIf { it.isNotBlank() && extractableMemory(it) } ?: summary
+            for ((index, found) in result.quotes) {
+                quotes[index] = (quotes[index].orEmpty() + found).distinct().take(40)
+            }
+        }
+        return WindowDigest(summary, quotes)
+    }
+
+    private suspend fun readEvidence(
+        chat: Conversation, slice: List<UIMessage>, evidence: Map<Int, String>, previous: String,
+    ): WindowDigest {
         val data = buildJsonArray {
-            slice.forEachIndexed { i, msg ->
-                val text = msg.eligibleText() ?: return@forEachIndexed
-                evidence[i] = text.take(1600)
+            for ((i, text) in evidence) {
                 add(buildJsonObject {
                     put("n", i)
-                    put("role", msg.role.name)
-                    put("text", text.take(1600))
+                    put("role", slice[i].role.name)
+                    put("text", text)
                 })
             }
         }
-        if (data.isEmpty()) return WindowDigest(previous, emptyMap())
         val task = "atomize/" + UUID.randomUUID()
         val level = store.awaitLoaded().memoryModelReasoningLevel
         val answer = runtime.executeSingleStep(

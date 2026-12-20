@@ -532,7 +532,10 @@ class RouteActivity : ComponentActivity() {
         var pendingMomentIds by remember(inSet, settings.assistantId) {
             mutableStateOf(emptyList<String>())
         }
-        fun returnToNarration(postId: String? = null) {
+        var pendingLetters by remember(inSet, settings.assistantId) {
+            mutableStateOf(emptyMap<String, String>())
+        }
+        fun returnToNarration(postId: String? = null, letter: Pair<String, String>? = null) {
             if (!inSet || backStack !== stacks[axis] ||
                 settingsStore.settingsFlow.value.assistantId != settings.assistantId
             ) return
@@ -540,6 +543,9 @@ class RouteActivity : ComponentActivity() {
             if (postId != null) {
                 if (source !is Screen.SoftwareMoment || source.postId != postId || postId.isBlank()) return
                 if (postId !in pendingMomentIds) pendingMomentIds = pendingMomentIds + postId
+            } else if (letter != null) {
+                if (source !is Screen.MailboxLetter && source !is Screen.MailboxSettings) return
+                pendingLetters = pendingLetters + letter
             } else if (source != Screen.SetMoments) return
             val chatStack = stacks.getValue(SetAxis.CHAT)
             val previous = chatStack.lastOrNull { it is Screen.Chat } as? Screen.Chat
@@ -1021,11 +1027,19 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.MailboxLetter> { key ->
-                                MailboxLetterPage(id = key.id)
+                                MailboxLetterPage(id = key.id,
+                                    shareToChat = if (inSet) ({ letterId, body ->
+                                        returnToNarration(letter = letterId to body)
+                                    }) else null,
+                                )
                             }
 
                             entry<Screen.MailboxSettings> { key ->
-                                MailboxSettingsPage(section = key.section)
+                                MailboxSettingsPage(section = key.section,
+                                    shareToChat = if (inSet) ({ letterId, body ->
+                                        returnToNarration(letter = letterId to body)
+                                    }) else null,
+                                )
                             }
 
                             entry<Screen.Chat>(metadata = mapOf(CHAT_SURFACE to true)) { key ->
@@ -1069,6 +1083,10 @@ class RouteActivity : ComponentActivity() {
                                             )
                                         },
                                         partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        pendingLetters = if (axis == SetAxis.CHAT && key.unifiedTimeline &&
+                                            backStack.size == 2 && backStack.lastOrNull() == key
+                                        ) pendingLetters else emptyMap(),
+                                        onLettersAttached = { pendingLetters = emptyMap() },
                                         pendingMomentIds = shares,
                                         onMomentsAttached = {
                                             originMessage = null

@@ -60,6 +60,7 @@ import org.koin.compose.koinInject
 fun MailboxSettingsPage(
     section: String = "",
     vm: SettingVM = koinViewModel(),
+    shareToChat: ((String, String) -> Unit)? = null,
 ) {
     val nav = LocalNavController.current
     val context = LocalContext.current
@@ -160,7 +161,7 @@ fun MailboxSettingsPage(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
-        if (section == "letters") LetterManagement(contentPadding)
+        if (section == "letters") LetterManagement(contentPadding, shareToChat)
         else LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),

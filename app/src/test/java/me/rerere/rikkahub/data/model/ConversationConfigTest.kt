@@ -49,6 +49,19 @@ class ConversationConfigTest {
     )
 
     @Test
+    fun enabledSkillsFollowOnlyTheirOwnerEvenInAnOldWindow() {
+        val old = conversation().bindConfig(settings())
+        val next = assistant.copy(enabledSkills = setOf("added"))
+        val other = assistant.copy(id = Uuid.random(), enabledSkills = setOf("isolated"))
+        val store = settings().copy(assistants = listOf(next, other))
+        assertEquals(setOf("added"), store.getAssistantOf(old).enabledSkills)
+        assertEquals(setOf("isolated"), store.getAssistantOf(conversation(other)).enabledSkills)
+        assertEquals(emptySet<String>(), next.copy(enabledSkills = emptySet())
+            .withoutConversationFields(old, next).enabledSkills)
+        assertEquals(assistant.modeInjectionIds, store.getAssistantOf(old).modeInjectionIds)
+    }
+
+    @Test
     fun `unstarted conversation follows the assistant`() {
         val conversation = conversation()
 
@@ -90,7 +103,7 @@ class ConversationConfigTest {
     }
 
     @Test
-    fun `bound conversation ignores later assistant changes`() {
+    fun `bound conversation pins modes and model but follows assistant skill revocation`() {
         val bound = conversation().bindConfig(settings())
         val changed = assistant.copy(
             chatModelId = modelB.id,
@@ -106,7 +119,7 @@ class ConversationConfigTest {
 
         val resolved = settings(changed).getAssistantOf(bound)
 
-        assertEquals(assistant.copy(systemPrompt = "changed"), resolved)
+        assertEquals(assistant.copy(systemPrompt = "changed", enabledSkills = emptySet()), resolved)
         assertEquals(modelA, settings(changed).getChatModelOf(bound))
     }
 

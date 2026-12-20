@@ -27,6 +27,7 @@ import kotlin.collections.iterator
 class SkillsVM(
     private val context: Application,
     private val skillManager: SkillManager,
+    private val store: me.rerere.rikkahub.data.datastore.SettingsStore,
 ) : ViewModel() {
     private val _skills = MutableStateFlow<List<SkillMetadata>>(emptyList())
     val skills = _skills.asStateFlow()
@@ -34,13 +35,23 @@ class SkillsVM(
     private val _invalidSkillDirs = MutableStateFlow<List<InvalidSkillDir>>(emptyList())
     val invalidSkillDirs = _invalidSkillDirs.asStateFlow()
 
-    init {
-        loadSkills()
+    fun loadSkills() {
+        viewModelScope.launch(Dispatchers.IO) {
+            store.awaitLoaded()
+            _skills.value = skillManager.pruneOrphanedEnabledSkills()
+            _invalidSkillDirs.value = skillManager.listInvalidSkillDirs()
+        }
     }
 
-    private fun loadSkills() {
-        viewModelScope.launch(Dispatchers.IO) {
-            refreshSkills()
+    fun setEnabled(id: kotlin.uuid.Uuid, name: String, enabled: Boolean) {
+        viewModelScope.launch {
+            store.update { settings ->
+                settings.copy(assistants = settings.assistants.map { actor ->
+                    if (actor.id != id) actor else actor.copy(
+                        enabledSkills = if (enabled) actor.enabledSkills + name else actor.enabledSkills - name,
+                    )
+                })
+            }
         }
     }
 
@@ -58,7 +69,7 @@ class SkillsVM(
 
     fun saveSkill(name: String, content: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val result = skillManager.saveSkill(name, content)
+            val result = skillManager.createSkill(name, content)
             refreshSkills()
             withContext(Dispatchers.Main) {
                 onResult(result != null)

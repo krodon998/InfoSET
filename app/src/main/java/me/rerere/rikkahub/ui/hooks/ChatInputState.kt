@@ -59,6 +59,19 @@ class ChatInputState {
     var momentIds by mutableStateOf(emptyList<String>())
         private set
 
+    var letterShares by mutableStateOf(emptyMap<String, String>())
+        private set
+
+    fun attachLetter(id: String, text: String) {
+        if (id.isNotBlank() && text.isNotBlank()) letterShares = letterShares + (id to text)
+    }
+
+    fun removeLetter(id: String) {
+        letterShares = letterShares - id
+    }
+
+    private fun letterParts() = if (isEditing()) emptyList() else letterShares.values.map { UIMessagePart.Text(it) }
+
     fun attachMoment(id: String) {
         if (id.isNotBlank() && id !in momentIds) momentIds = momentIds + id
     }
@@ -81,7 +94,10 @@ class ChatInputState {
 
     fun clearInput() {
         // A share received while editing is for the next new turn, never the old message.
-        if (!isEditing()) momentIds = emptyList()
+        if (!isEditing()) {
+            momentIds = emptyList()
+            letterShares = emptyMap()
+        }
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
         editingMessage = null
@@ -121,7 +137,9 @@ class ChatInputState {
         inlineParts = emptyList()
     }
 
-    fun getContents(): List<UIMessagePart> {
+    fun getContents(): List<UIMessagePart> = letterParts() + typedContents()
+
+    private fun typedContents(): List<UIMessagePart> {
         val text = textContent.text.toString()
         if (isEditing()) {
             val originalParts = editingParts
@@ -191,10 +209,10 @@ class ChatInputState {
 
     /** Builds one user turn containing one text part per non-empty blank-line-delimited segment. */
     fun getSplitContents(): List<UIMessagePart> =
-        splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent
+        letterParts() + splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent
 
     fun isEmpty(): Boolean {
-        return (isEditing() || momentIds.isEmpty()) &&
+        return (isEditing() || (momentIds.isEmpty() && letterShares.isEmpty())) &&
             textContent.text.toString().replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()
     }
 

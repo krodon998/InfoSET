@@ -775,7 +775,7 @@ private fun Modifier.windowMenuGlass(backdrop: HazeState?, radius: Int): Modifie
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () -> Unit) {
+internal fun WindowFloatingActions(backdrop: HazeState?, inline: Boolean = false, actions: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val still = systemReducedMotion()
     val entrance = remember { Animatable(if (still) 1f else 0f) }
@@ -783,11 +783,11 @@ private fun WindowFloatingActions(backdrop: HazeState?, actions: @Composable () 
         if (still) entrance.snapTo(1f) else entrance.animateTo(1f, spring(.82f, 430f))
     }
     Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(
+        Modifier.fillMaxWidth().then(if (inline) Modifier else Modifier.navigationBarsPadding()).padding(
             start = 10.dp,
             end = 10.dp,
             top = 10.dp,
-            bottom = 27.dp
+            bottom = if (inline) 8.dp else 27.dp
         ),
         contentAlignment = Alignment.Center
     ) {

@@ -37,10 +37,41 @@ internal fun shareLetter(context: Context, letter: MailboxLetterEntity) {
     context.startActivity(Intent.createChooser(send, "分享信件"))
 }
 
+@Composable
+internal fun LetterShareDialog(
+    letter: MailboxLetterEntity,
+    shareToChat: ((String, String) -> Unit)?,
+    close: () -> Unit,
+) {
+    val context = LocalContext.current
+    me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        onDismissRequest = close,
+        title = { Text(letter.title, maxLines = 2) },
+        text = {
+            Text(if (shareToChat == null) "通过系统分享信件全文" else "分享到叙说会附上全文，点发送后 Aire 才能看到。")
+        },
+        confirmButton = {
+            if (shareToChat != null) {
+                TextButton(onClick = {
+                    close()
+                    shareToChat(letter.id, listOfNotNull("信件 · " + letter.title, letter.salutation,
+                        letter.body, letter.signature).joinToString("\n\n"))
+                }) { Text("分享到叙说") }
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = close) { Text("取消") }
+                TextButton(onClick = { close(); shareLetter(context, letter) }) { Text("系统分享") }
+            }
+        },
+    )
+}
+
 private data class RowInfo(val id: String, val label: String, val box: String)
 
 @Composable
-internal fun LetterManagement(padding: PaddingValues) {
+internal fun LetterManagement(padding: PaddingValues, shareToChat: ((String, String) -> Unit)?) {
     val dao = koinInject<MailboxLetterDAO>()
     val service = koinInject<MailboxDraftService>()
     val context = LocalContext.current
@@ -52,6 +83,8 @@ internal fun LetterManagement(padding: PaddingValues) {
     val opened by remember(now) { dao.observeArchived(now) }.collectAsState(emptyList())
     val sent by remember { dao.observeManagementSent() }.collectAsState(emptyList())
     val drafts by remember { service.observeDrafts(INFOSET_USER_ACTOR_ID) }.collectAsState(emptyList())
+    var sharing by remember { mutableStateOf<MailboxLetterEntity?>(null) }
+    sharing?.let { LetterShareDialog(it, shareToChat) { sharing = null } }
     val hidden = MailTrash.ids(context)
     val rows = buildList {
         upcoming.forEach { add(RowInfo(it.id, "封存信件 · " + java.time.Instant.ofEpochMilli(it.unlockAt)
@@ -80,7 +113,7 @@ internal fun LetterManagement(padding: PaddingValues) {
     }
     selected?.let { row ->
         val remove = row.id !in hidden
-        AlertDialog(onDismissRequest = { selected = null }, title = { Text(row.label) },
+        me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { selected = null }, title = { Text(row.label) },
             text = { Text(if (remove) "从本机信箱移至回收站。保留原件及寄送记录。" else "恢复到原分类") },
             confirmButton = { TextButton(onClick = {
                 MailTrash.move(context, row.id, remove)
@@ -97,7 +130,7 @@ internal fun LetterManagement(padding: PaddingValues) {
                                 "未寄" -> drafts.firstOrNull { it.id == row.id }
                                 else -> dao.getOpened(row.id, System.currentTimeMillis())
                             }
-                            letter?.let { shareLetter(context, it) }
+                            sharing = letter
                         }
                     }) { Text("分享") }
                 }

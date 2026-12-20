@@ -867,6 +867,7 @@ fun MailboxLetterPage(
     restoredNavigationState: NavigationSourceState? = null,
     dao: MailboxLetterDAO = koinInject(),
     referenceOnly: Boolean = false,
+    shareToChat: ((String, String) -> Unit)? = null,
 ) {
     var letter by remember(id, referenceOnly) { mutableStateOf<MailboxLetterEntity?>(null) }
     var sealed by remember(id, referenceOnly) { mutableStateOf(false) }
@@ -901,11 +902,13 @@ fun MailboxLetterPage(
     }
     SoftwareVisualHost {
         val context = LocalContext.current
+        var sharing by remember(id) { mutableStateOf(false) }
+        if (sharing) letter?.let { LetterShareDialog(it, shareToChat) { sharing = false } }
         var reply by remember { mutableStateOf(false) }
         var deleting by remember { mutableStateOf(false) }
         if (reply) WriteFutureLetter(koinInject(), LocalSettings.current.assistantId.toString(),
             "回信 · " + letter?.title.orEmpty()) { reply = false }
-        if (deleting) androidx.compose.material3.AlertDialog(onDismissRequest = { deleting = false },
+        if (deleting) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { deleting = false },
             title = { androidx.compose.material3.Text("移至本机回收站？") },
             confirmButton = { androidx.compose.material3.TextButton(onClick = {
                 MailTrash.move(context, id, true)
@@ -919,7 +922,7 @@ fun MailboxLetterPage(
             actions = {
                 if (!referenceOnly) androidx.compose.foundation.layout.Box {
                     var menu by remember { mutableStateOf(false) }
-                    androidx.compose.material3.IconButton(onClick = { menu = true }) { androidx.compose.material3.Text("☰") }
+                    androidx.compose.material3.IconButton(onClick = { menu = true }) { GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp) }
                     androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
                         listOf("回信", "分享", "删除").forEach { name ->
                             androidx.compose.material3.DropdownMenuItem(text = { androidx.compose.material3.Text(name) },
@@ -927,7 +930,7 @@ fun MailboxLetterPage(
                                     menu = false
                                     when (name) {
                                         "回信" -> reply = true
-                                        "分享" -> letter?.let { shareLetter(context, it) }
+                                        "分享" -> sharing = true
                                         else -> deleting = true
                                     }
                                 })

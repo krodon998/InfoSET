@@ -31,6 +31,7 @@ data class ConversationConfig(
     val builtInSearch: Boolean = false, // 模型内置搜索，覆盖模型自身的开关
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
+    // Legacy snapshot for backup compatibility. Runtime always reads Assistant.enabledSkills.
     val enabledSkills: Set<String> = emptySet(),
     // 单个窗口可覆盖上下文策略：默认沿用忆脉流动上下文；UNLIMITED 只放开当前窗口。
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
@@ -76,7 +77,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     enableWebSearch = config.enableWebSearch,
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
-    enabledSkills = config.enabledSkills,
+    // Skills belong to the assistant. Old snapshots remain readable but cannot re-enable revoked skills.
     styleProfileOverride = config.styleProfileOverride,
 )
 

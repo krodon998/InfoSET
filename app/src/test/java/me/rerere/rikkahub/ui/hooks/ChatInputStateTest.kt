@@ -15,6 +15,23 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ChatInputStateTest {
+    @Test fun letterShareWaitsForNewTurnAndPreservesDraft() {
+        val state = ChatInputState()
+        state.setMessageText("draft")
+        state.editingMessage = Uuid.random()
+        state.attachLetter("id", "letter")
+        assertEquals(listOf(UIMessagePart.Text("draft")), state.getContents())
+        state.clearInput()
+        state.attachLetter("id", "letter")
+        state.appendText("after")
+        assertEquals(listOf(UIMessagePart.Text("letter"), UIMessagePart.Text("after")), state.getContents())
+        state.removeLetter("id")
+        assertEquals(listOf(UIMessagePart.Text("after")), state.getContents())
+        state.attachLetter("id", "letter")
+        state.clearInput()
+        assertEquals(true, state.isEmpty())
+    }
+
     @Test
     fun rapidSendsCoalesceOnlyTheSameUnsavedDraft() = runBlocking {
         val state = ChatInputState()

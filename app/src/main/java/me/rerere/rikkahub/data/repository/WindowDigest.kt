@@ -10,12 +10,24 @@ internal fun windowSize(lengths: Sequence<Int>, maxRows: Int): Int {
     var used = 0
     var count = 0
     for (length in lengths.take(maxRows.coerceIn(1, 300))) {
-        val cost = length.coerceIn(0, 1600) + 48
+        val cost = length.coerceIn(0, 23952) + 48
         if (used + cost > 24000) break
         used += cost
         count++
     }
     return count
+}
+
+// A single oversized message occupies its own batch. Preserve its original
+// index in each piece, including the tail, without cutting a surrogate pair.
+internal fun evidencePieces(text: String): Sequence<String> = sequence {
+    var start = 0
+    while (start < text.length) {
+        var end = start + minOf(23952, text.length - start)
+        if (end < text.length && text[end - 1].isHighSurrogate()) end--
+        yield(text.substring(start, end))
+        start = end
+    }
 }
 
 // A digest guides interpretation only. Every candidate still needs a verbatim

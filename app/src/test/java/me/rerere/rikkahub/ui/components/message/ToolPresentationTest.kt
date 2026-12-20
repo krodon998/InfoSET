@@ -13,6 +13,12 @@ class ToolPresentationTest {
     private fun receipt(s: String) = tool.copy(output = listOf(UIMessagePart.Text(s)))
 
     @Test
+    fun skillLineUsesOnlyTheName() {
+        val part = tool.copy(toolName = "use_skill", input = """{"name":"example","path":"private"}""")
+        assertEquals("use_skill → example", part.displayName())
+    }
+
+    @Test
     fun readinessAndApprovalDoNotPretendToBeExecuting() {
         assertEquals(ToolPhase.Preparing, tool.toolLine(true).phase)
         assertEquals(ToolPhase.Unfinished, tool.toolLine(false).phase)

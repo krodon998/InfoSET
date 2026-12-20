@@ -195,7 +195,7 @@ class SourceMigrationVM internal constructor(
         }
     }
 
-    fun importLocal(entry: LocalSourcePreview) = runBusy("local-import:" + entry.uri) {
+    fun importLocal(entry: LocalSourcePreview, chosenDate: Long? = null) = runBusy("local-import:" + entry.uri) {
         val locator = requireNotNull(_state.value.localLocator)
         val bindingId = requireNotNull(_state.value.localBindingId)
         val bytes = withContext(Dispatchers.IO) {
@@ -203,13 +203,19 @@ class SourceMigrationVM internal constructor(
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: error("无法读取选中的文件")
         }
-        val routed = life.importLocalAndRoute(
-            sourceLocator = locator,
-            sourceBindingId = bindingId,
-            relativePath = entry.relativePath,
-            bytes = bytes,
-            manualTarget = _state.value.targetOverrides[entry.relativePath],
-        )
+        val routed = try {
+            life.importLocalAndRoute(
+                sourceLocator = locator,
+                sourceBindingId = bindingId,
+                relativePath = entry.relativePath,
+                bytes = bytes,
+                manualTarget = _state.value.targetOverrides[entry.relativePath],
+                chosenDate = chosenDate,
+            )
+        } catch (_: me.rerere.rikkahub.data.repository.MissingLetterDate) {
+            _state.update { it.copy(needsDate = entry.relativePath) }
+            return@runBusy
+        }
         _state.update {
             it.copy(
                 message = "已迁入 " + entry.relativePath + " → " +
@@ -273,7 +279,9 @@ class SourceMigrationVM internal constructor(
     fun chooseDate(path: String, date: Long) {
         if (_state.value.needsDate != path) return
         dismissDate()
-        migrate(null, path to date)
+        val local = _state.value.localEntries
+        if (local.isEmpty()) migrate(null, path to date)
+        else local.singleOrNull { it.relativePath == path }?.let { importLocal(it, date) }
     }
 
     fun dismissDate() { _state.update { it.copy(needsDate = null) } }
@@ -418,9 +426,8 @@ fun SourceMigrationPage(
     val directory = remember(tree, state.folder) { sourceFolder(tree, state.folder) }
     val pendingCount = if (browsing) tree.count { it.objectId == null || it.state == SourceObjectStates.REGISTERED }
         else state.localEntries.count { entry -> selectedRegistry.none { it.currentPath == entry.relativePath && it.documentVersion > 0 } }
-    val syncedCount = selectedRegistry.count {
-        it.state == SourceObjectStates.IMPORTED || it.state == SourceObjectStates.MOVED
-    }
+    val syncedRows = selectedRegistry.filter { it.documentVersion > 0 }
+    val syncedCount = syncedRows.size
     val changedCount = selectedRegistry.count {
         it.state == SourceObjectStates.UPDATE_AVAILABLE ||
             it.state == SourceObjectStates.MOVED ||
@@ -442,11 +449,11 @@ fun SourceMigrationPage(
         }
     }
     var synced by rememberSaveable { mutableStateOf(false) }
-    if (synced) androidx.compose.material3.AlertDialog(onDismissRequest = { synced = false },
+    if (synced) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(onDismissRequest = { synced = false },
         title = { Text("已同步 · $syncedCount") },
         text = {
             LazyColumn {
-                items(selectedRegistry.filter { it.documentVersion > 0 }, key = { it.objectId }) { row ->
+                items(syncedRows, key = { it.objectId }) { row ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         Text(row.currentPath, style = MaterialTheme.typography.bodyMedium)
                         val enabled = state.draws[row.objectId]

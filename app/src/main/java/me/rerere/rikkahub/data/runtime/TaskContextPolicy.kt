@@ -39,7 +39,9 @@ internal enum class TaskContextPolicy(val agent: Boolean = false) {
         return params.copy(
             sessionId = isolated,
             contextSegmentId = null,
-            tools = if (agent) params.tools else emptyList(),
+            tools = if (agent) params.tools.filterNot {
+                it.name == "use_skill" || it.name == "infoset_create_skill"
+            } else emptyList(),
             customBody = params.customBody.filterNot { it.key.trim().lowercase() in reserved },
         )
     }

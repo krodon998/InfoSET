@@ -9,6 +9,16 @@ description: >-
 
 A skill is a directory with a `SKILL.md` file (YAML frontmatter + Markdown instructions) and optional supporting files. Only the `name` and `description` of enabled skills are always in context; the body is loaded with the `use_skill` tool when a request matches, and supporting files are loaded only when needed.
 
+## On this phone
+
+For a new single-file skill, use `infoset_tool_directory` to find and describe
+`infoset_create_skill`, then execute it once with the name, description and Markdown
+body (without frontmatter). This works without a workspace. Respect denial, never
+retry through another route after denial, and report creation only on a successful
+receipt. The new skill starts disabled. Direct the user to 扩展 → 技能 to enable it.
+Use workspace tools below only for explicitly requested edits or additional files
+and only if the local /skills mount is available.
+
 ## Where skills live
 
 - User skills: `/skills/<name>/` in the workspace. This directory is writable; create and edit files there directly with `workspace_write_file` / `workspace_edit_file`.
@@ -19,7 +29,7 @@ A skill is a directory with a `SKILL.md` file (YAML frontmatter + Markdown instr
 
 1. **Understand the use cases.** Figure out what the skill should do, when it should trigger, and what good output looks like. If the conversation already shows the workflow (e.g. "turn what we just did into a skill"), extract it instead of asking. Ask only about what you cannot infer, and keep questions few.
 2. **Plan the contents.** Decide what goes in `SKILL.md`, what belongs in reference files, and what repetitive or fragile work should be a script.
-3. **Check for conflicts.** Run `ls /skills`. If `/skills/<name>/` already exists, read it first and confirm with the user before overwriting.
+3. **Check for conflicts for workspace edits only.** Run `ls /skills`. If `/skills/<name>/` already exists, read it first and confirm with the user before overwriting.
 4. **Write the files.**
 5. **Validate** with the checklist below. Run every script at least once.
 6. **Report** the files created, remind the user to enable the skill, and suggest a prompt to try it.
@@ -79,7 +89,7 @@ Do not add README, CHANGELOG or other files that do not help the model do the ta
 
 ## Without a workspace
 
-If workspace tools are unavailable, you cannot write files. Instead, output the complete `SKILL.md` in a single code block, and tell the user to add it manually from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**.
+If neither native creation nor local workspace tools are available, you cannot write files. Instead, output the complete `SKILL.md` in a single code block, and tell the user to add it manually from the Agent Skills page (tap **+**, choose **Add manually**, and paste the content). A skill with multiple files can be packed as a `.zip` and added with **Import from file**.
 
 ## Validation checklist
 

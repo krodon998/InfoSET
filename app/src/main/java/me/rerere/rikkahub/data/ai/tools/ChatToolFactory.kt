@@ -54,7 +54,7 @@ private const val MAX_TOOL_OUTPUT_CHARS = 32 * 1024
 private const val TOOL_OUTPUT_PREVIEW_CHARS = 4 * 1024
 
 // 搜索结果的体积由用户设置的结果数决定，且结果列表 UI 与引用跳转都依赖完整的 JSON 结构，不参与截断
-private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf("search_web")
+private val TOOLS_WITHOUT_OUTPUT_TRUNCATION = setOf("search_web", "use_skill")
 
 internal fun shouldUseExternalWebSearch(assistant: Assistant, model: Model): Boolean {
     return assistant.enableWebSearch && BuiltInTools.Search !in model.tools
@@ -518,12 +518,18 @@ class ChatToolFactory internal constructor(
             addAll(createConversationTools(conversationRepository, assistant.id))
             addAll(workspaceTools)
             if (assistant.enabledSkills.isNotEmpty()) {
-                addAll(
-                    createSkillTools(
-                        enabledSkills = assistant.enabledSkills,
-                        allSkills = skillManager.listSkills(),
-                    )
-                )
+                val catalog = skillManager.listSkills()
+                val enabled = assistant.enabledSkills
+                addAll(createSkillTools(enabled, catalog) { name ->
+                    settingsStore.settingsFlow.value.assistants.any { it.id == assistant.id && name in it.enabledSkills }
+                })
+                if ("skill-creator" in enabled && catalog.any { it.builtin && it.name == "skill-creator" }) {
+                    add(createUserSkillTool(skillManager) {
+                        settingsStore.settingsFlow.value.assistants.any {
+                            it.id == assistant.id && "skill-creator" in it.enabledSkills
+                        } && skillManager.findSkill("skill-creator")?.builtin == true
+                    })
+                }
             }
 
             val mcpTools = mcpManager.getAllAvailableTools(assistant)
@@ -562,6 +568,8 @@ class ChatToolFactory internal constructor(
             enabledLocalTools.filterNot { it.name.startsWith("mailbox_") } +
                 questionnaireTools + joinTools
             ).mapTo(linkedSetOf()) { it.name }
+        // Only directly exposed tools contribute their systemPrompt to the existing Tool Contract.
+        if (authorizedTools.any { it.name == "use_skill" }) directNames.add("use_skill")
         val directTools = authorizedTools.filter { it.name in directNames }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }
         val schemas = DirectorySchemas.session(

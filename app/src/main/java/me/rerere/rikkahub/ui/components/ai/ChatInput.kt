@@ -470,6 +470,15 @@ fun ChatInput(
                             }
                         }
                     }
+                    if (assistant.enabledSkills.isNotEmpty() && chatModel != null &&
+                        ModelAbility.TOOL !in chatModel.abilities) {
+                        Text(
+                            text = stringResource(R.string.skill_no_tools),
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (!chatModelInPool) {
                         Text(
                             text = "当前模型不在 Chat 模型范围内，请从模型调度的 Chat 候选池中选择。",

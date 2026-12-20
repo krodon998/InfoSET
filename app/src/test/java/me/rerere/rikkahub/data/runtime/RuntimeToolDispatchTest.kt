@@ -14,6 +14,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeToolDispatchTest {
+    @Test
+    fun skillContractIsChatOnlyEvenForBackgroundAgents() {
+        val tools = listOf("use_skill", "infoset_create_skill").map { name ->
+            me.rerere.ai.core.Tool(name = name, description = name, execute = { emptyList() })
+        }
+        val params = me.rerere.ai.provider.TextGenerationParams(
+            model = me.rerere.ai.provider.Model(), tools = tools,
+        )
+        for (operation in ModelOperation.entries) {
+            val result = runCatching { operation.contextPolicy().textParams(params, "skills").tools }
+            when (operation) {
+                ModelOperation.CHAT -> assertEquals(tools, result.getOrThrow())
+                ModelOperation.MEMORY_EMBED -> assertTrue(result.isFailure)
+                else -> assertTrue(operation.name, result.getOrThrow().isEmpty())
+            }
+        }
+    }
+
     private val conversation = Uuid.random()
     private val directory = "infoset_tool_directory"
     private val key = "mcp:fixture:read"

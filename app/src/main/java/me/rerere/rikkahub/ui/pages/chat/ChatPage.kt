@@ -190,6 +190,8 @@ fun ChatPage(
     resumeMain: Boolean = false,
     branchOffset: Int? = null,
     requestToken: String? = null,
+    pendingLetters: Map<String, String> = emptyMap(),
+    onLettersAttached: () -> Unit = {},
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -229,6 +231,12 @@ fun ChatPage(
         branchDrafts.enter(id, vm.inputState).also { vm.inputState = it }
     }
 
+    LaunchedEffect(inputState, pendingLetters) {
+        if (pendingLetters.isNotEmpty()) {
+            pendingLetters.forEach { (key, text) -> inputState.attachLetter(key, text) }
+            onLettersAttached()
+        }
+    }
     LaunchedEffect(inputState, pendingMomentIds) {
         if (pendingMomentIds.isNotEmpty()) {
             pendingMomentIds.forEach(inputState::attachMoment)
