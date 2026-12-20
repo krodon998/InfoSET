@@ -310,6 +310,9 @@ internal fun AtomQueueSettings(
                             if (!history) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically) {
+                            if (actor.atomizationModelEnabled) TextButton({
+                                change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
+                            }, enabled = !busy) { Text("每批 ≤ ${cursor.windowLimit}") }
                             if (actor.atomizationTrigger != "manual") TextButton({
                                 update(actor.copy(atomizationWindow = if (actor.atomizationWindow == id) null else id))
                             }, enabled = !busy && actor.enableMemory && actor.atomizationEnabled) {
@@ -340,7 +343,7 @@ internal fun AtomQueueSettings(
                                         modifier = Modifier.testTag("memory.windows.organize"),
                                         enabled = !busy && actor.enableMemory,
                                     ) { Text("整理与打标") }
-                                    TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
+                                    TextButton({ change { it.copy(position = 0, anchor = null, digest = "", status = "待重新提取") } },
                                         enabled = !busy) { Text("从头重读") }
                                 }
                             }
@@ -358,13 +361,13 @@ internal fun AtomQueueSettings(
                                 var filter by rememberSaveable(id) { mutableStateOf("") }
                                 val lane = AtomLane.entries.firstOrNull { it.name == filter && it in lanes }
                                     ?: AtomLane.entries.first { it in lanes }
-                                val choices = lanes.getValue(lane).take(200)
+                                val choices = lanes.getValue(lane)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
                                     AtomLane.entries.forEach { option ->
                                         val count = lanes[option]?.size ?: 0
                                         FilterChip(
                                             selected = option == lane, enabled = count > 0 && !busy,
-                                            onClick = { filter = option.name; approved = emptySet() },
+                                            onClick = { filter = option.name },
                                             label = { Text("${option.label} $count") },
                                         )
                                     }
@@ -373,19 +376,19 @@ internal fun AtomQueueSettings(
                                     AtomLane.KEEP -> "明确的偏好、约定或已有记忆的新来源"
                                     AtomLane.CHECK -> "助手发言、可能的冲突或含义不确定的内容，逐条选择"
                                     AtomLane.QUIET -> "可能是提示词或技术片段，默认不收录，可逐条保留"
-                                } + if (lanes.getValue(lane).size > 200) " · 当前显示前 200 条" else "",
+                                },
                                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                                val batch = choices.filter { it in approved }
+                                val selectedRows = cursor.pending.filter { it in approved }
+                                val batch = selectedRows.take(200)
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
                                 val unique = updates.all { target -> batch.count { it.target == target } == 1 }
                                 if (!unique) Text("同一条记忆有多个更新，请先跳过不保留的版本。")
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
                                     verticalAlignment = Alignment.CenterVertically) {
                                     TextButton({
-                                        approved = if (batch.isEmpty()) choices.toSet() else emptySet()
-                                    }, enabled = !busy && (lane == AtomLane.KEEP || batch.isNotEmpty())) {
-                                        Text(if (batch.isEmpty()) (if (lane == AtomLane.KEEP) "选本页建议" else "逐条选择") else "取消选择")
-                                    }
+                                        approved = if (selectedRows.isEmpty()) cursor.pending.toSet() else emptySet()
+                                    }, enabled = !busy) { Text(if (selectedRows.isEmpty()) "全选" else "取消全选") }
+                                    TextButton({ approved = choices.toSet() }, enabled = !busy) { Text("只选本类") }
                                     Button({
                                         change {
                                             val fingerprint =
@@ -398,7 +401,7 @@ internal fun AtomQueueSettings(
                                             AtomQueue.finish(context, actor, id, ready, archive, service)
                                         }
                                     }, enabled = enabled && unique && batch.isNotEmpty()) {
-                                        Text("提交 · ${batch.size} 条")
+                                        Text("提交 ${batch.size} / ${selectedRows.size}")
                                     }
                                 }
                                 val appeared = remember(id) { mutableSetOf<AtomCandidate>() }

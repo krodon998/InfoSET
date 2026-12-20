@@ -359,12 +359,13 @@ class MemoryConsolidator(
         }
         val changed = extracted.mapNotNull { it.memoryAtomWriteId() }.toSet()
         memoryGalaxyService.ensureUniverseBootstrap(memoryId)
-        val placedBefore = memoryGalaxyRepository.observe(memoryId).first().flatMapTo(hashSetOf()) { it.atomIds }
+        val activeGalaxies = memoryGalaxyRepository.observe(memoryId).first()
+        val placedBefore = activeGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
         val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
             .filter { !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
-                    it.sourceKind != "MARKDOWN" && (fullReview || it.id in changed ||
+                    (driftOnly || it.sourceKind != "MARKDOWN") && (fullReview || it.id in changed ||
                         it.sourceRef in chatSourcesByMessageId.values)
             }
         val drifting = atoms.map { it.id }.toSet() - placedBefore
@@ -372,7 +373,7 @@ class MemoryConsolidator(
             memoryId, System.currentTimeMillis(), fullReview = false, driftOnly = true
         )
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
-        val groups = atoms.sortedBy { it.id }.chunked(40).ifEmpty {
+        val groups = atoms.sortedBy { it.id }.chunked(if (driftOnly) 16 else 40).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
         fun organizationTools(ids: Set<String>) =
@@ -404,7 +405,11 @@ class MemoryConsolidator(
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview),
-                if (driftOnly) evidence else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
+                if (driftOnly) buildString {
+                    appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，按事实选择合适归属并调用工具，不把虚构设定归入现实。证据不足的保留漂流。")
+                    activeGalaxies.take(80).forEach { appendLine(it.id + " " + it.name.take(64)) }
+                    append(evidence)
+                } else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
                 organizationTools(group.mapTo(hashSetOf()) { it.id }),
                 batchIndex = index,
             ).message.getTools()

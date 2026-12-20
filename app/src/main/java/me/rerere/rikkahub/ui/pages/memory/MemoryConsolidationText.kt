@@ -21,7 +21,7 @@ internal fun MemoryConsolidationRun.resultText(): String = when {
             .joinToString(", "),
     )
 } + if (error == null && reviewedDrifters > 0) {
-    "\n本批漂流星 $reviewedDrifters · 已归类 $placedDrifters · 仍漂流 ${reviewedDrifters - placedDrifters}"
+    "\n本次检查 $reviewedDrifters · 已归类 $placedDrifters · 本批未归类 ${reviewedDrifters - placedDrifters}"
 } else ""
 
 // 删掉的文件读不到标题，从文件名推

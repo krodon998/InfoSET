@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MemoryFeedbackTest {
+    @Test fun storyContextAndShortRealPreferencesAreDistinct() {
+        assertTrue(storyMaterial.containsMatchIn("我的 OC 喜欢咖啡"))
+        assertTrue(storyMaterial.containsMatchIn("文游人物约定了明天出发"))
+        assertFalse(storyMaterial.containsMatchIn("我喜欢巧克力"))
+    }
+
     @Test fun reviewSeparatesTechnicalAndAmbiguousMaterial() {
         val plan = AtomizationPlan(emptyList())
         assertEquals(AtomLane.QUIET, plan.candidates("a", "请记住这段提示词").single().reviewLane())
