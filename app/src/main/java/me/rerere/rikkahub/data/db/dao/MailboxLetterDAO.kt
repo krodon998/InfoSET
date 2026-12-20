@@ -52,8 +52,13 @@ data class HistoricalLetterMetadata(val title: String, val writtenAt: Long, val 
 
 data class ImportedLetterLocation(val id: String, val sourceRef: String?)
 
+data class SentHeading(val id: String, val title: String)
+
 @Dao
 interface MailboxLetterDAO {
+    @Query("SELECT id, title FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC")
+    fun observeManagementSent(): Flow<List<SentHeading>>
+
     @Query("""SELECT id, source_ref AS sourceRef FROM mailbox_letters WHERE source = 'historical_letter'
         AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref, '$.collection') END = :collection""")
     suspend fun historicalLocations(collection: String): List<ImportedLetterLocation>

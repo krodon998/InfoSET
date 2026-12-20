@@ -89,7 +89,17 @@ fun SoftwareHomePage(
         if (!systemReducedMotion()) reveal.animateTo(1f, tween(460, delayMillis = 120)) else reveal.snapTo(1f)
         rowsShown = true
     }
-    val moments = posts?.map { it.toUi() }
+    var day by remember { mutableStateOf(java.time.LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            day = java.time.LocalDate.now()
+        }
+    }
+    val moments = remember(posts, momentsOnly, day) {
+        val start = day.minusDays(2).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        posts?.asSequence()?.filter { momentsOnly || it.post.publishedAt >= start }?.map { it.toUi() }?.toList()
+    }
     var anchor by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(moments != null) {
@@ -131,6 +141,20 @@ fun SoftwareHomePage(
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
     val dynamicPosts = koinInject<DynamicPostRepository>()
     val nowNotification = settings.infoOsSettings.notifications["now"] ?: InfoOsNotificationPreference()
+    LaunchedEffect(momentsOnly, posts != null) {
+        if (momentsOnly && posts != null) {
+            val seenAt = System.currentTimeMillis()
+            settingsStore.update { current ->
+                val currentPreference = current.infoOsSettings.notifications["now"] ?: InfoOsNotificationPreference()
+                current.copy(
+                    infoOsSettings = current.infoOsSettings.copy(
+                        notifications = current.infoOsSettings.notifications +
+                            ("now" to currentPreference.copy(lastSeenAt = maxOf(currentPreference.lastSeenAt, seenAt)))
+                    )
+                )
+            }
+        }
+    }
     val rawNowSummary by remember(dynamicPosts, nowNotification.lastSeenAt) {
         dynamicPosts.observeNotificationSummary(since = nowNotification.lastSeenAt)
     }.collectAsStateWithLifecycle(initialValue = MomentNotificationSummary(0, 0, 0))

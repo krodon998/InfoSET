@@ -137,6 +137,7 @@ fun MailboxSettingsPage(
     }
 
     val title = when (section) {
+        "letters" -> "信件管理"
         "data" -> "信箱 · 数据管理"
         "storage" -> "信箱 · 存储维护"
         "lifecycle" -> "信箱 · 信件生命周期"
@@ -148,6 +149,9 @@ fun MailboxSettingsPage(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(title) },
+                actions = {
+                    TextButton(onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) }) { Text("ⓘ") }
+                },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -156,7 +160,8 @@ fun MailboxSettingsPage(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
-        LazyColumn(
+        if (section == "letters") LetterManagement(contentPadding)
+        else LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -164,11 +169,15 @@ fun MailboxSettingsPage(
             when (section) {
                 "" -> item {
                     CardGroup {
-                        importLettersItem()
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("letters")) },
+                            headlineContent = { Text("信件管理") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
                         item(
                             onClick = { nav.navigate(Screen.MailboxSettings("data")) },
                             headlineContent = { Text("数据管理") },
-                            supportingContent = { Text("存储维护、单 App 导出与信件生命周期") },
+                            supportingContent = { Text("导入、导出与恢复") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -180,24 +189,7 @@ fun MailboxSettingsPage(
                     }
                 }
 
-                "data" -> item {
-                    CardGroup {
-                        item(
-                            onClick = { nav.navigate(Screen.MailboxSettings("storage")) },
-                            headlineContent = { Text("存储维护") },
-                            supportingContent = { Text("信箱单 App 导出、恢复与历史导入") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) },
-                            headlineContent = { Text("信件生命周期管理") },
-                            supportingContent = { Text("未来信封存、到期与拆封规则") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                    }
-                }
-
-                "storage" -> {
+                "data", "storage" -> {
                     item {
                         CardGroup {
                             item(

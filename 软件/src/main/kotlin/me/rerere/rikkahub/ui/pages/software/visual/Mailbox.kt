@@ -476,6 +476,7 @@ fun LetterScreen(
     loaded: Boolean,
     unavailable: String,
     onUnseal: () -> Unit,
+    actions: @Composable () -> Unit = {},
     onBack: () -> Unit,
     list: LazyListState,
     statusInset: Dp,
@@ -531,6 +532,8 @@ fun LetterScreen(
                     t.title,
                     Modifier.semantics { heading() },
                 )
+                Spacer(Modifier.weight(1f))
+                if (phase == LetterPhase.Open) actions()
             }
             when {
                 !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Mono("正在取信…") }

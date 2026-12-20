@@ -175,9 +175,12 @@ fun MailboxPage(
     val readyFlow = remember(now) { dao.observeReady(now) }
     val upcomingFlow = remember(now) { dao.observeUpcoming(now) }
     val archiveFlow = remember(dao, now) { dao.observeArchived(now) }
-    val ready by readyFlow.collectAsStateWithLifecycle(emptyList())
-    val upcoming by upcomingFlow.collectAsStateWithLifecycle(emptyList())
-    val archive by archiveFlow.collectAsStateWithLifecycle(emptyList())
+    val readyRows by readyFlow.collectAsStateWithLifecycle(emptyList())
+    val ready = readyRows.filterNot { it.id in MailTrash.ids(context) }
+    val upcomingRows by upcomingFlow.collectAsStateWithLifecycle(emptyList())
+    val upcoming = upcomingRows.filterNot { it.id in MailTrash.ids(context) }
+    val archiveRows by archiveFlow.collectAsStateWithLifecycle(emptyList())
+    val archive = archiveRows.filterNot { it.id in MailTrash.ids(context) }
     val mailboxNotification = settings.infoOsSettings.notifications["mailbox"]
     val internalReadyNotice = if (
         ready.isNotEmpty() &&
@@ -374,9 +377,11 @@ private fun OutgoingLetters(
 
 @Composable
 private fun DraftLetters(service: MailboxDraftService, recipientId: String) {
-    val rows by remember(service, recipientId) {
+    val draftsList by remember(service, recipientId) {
         service.observeDrafts(INFOSET_USER_ACTOR_ID, recipientId)
     }.collectAsStateWithLifecycle(emptyList())
+    val hidden = MailTrash.ids(LocalContext.current)
+    val rows = draftsList.filterNot { it.id in hidden }
     var editing by remember { mutableStateOf<MailboxLetterEntity?>(null) }
     val zone = ZoneId.systemDefault()
     LazyColumn(
@@ -556,9 +561,11 @@ private fun DraftEditor(
 
 @Composable
 private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
-    val sent by remember(dao, recipientId) { dao.observeSentByUserTo(recipientId) }
+    val allSent by remember(dao, recipientId) { dao.observeSentByUserTo(recipientId) }
         .collectAsStateWithLifecycle(emptyList())
     val settings = LocalSettings.current
+    val hidden = MailTrash.ids(LocalContext.current)
+    val sent = allSent.filterNot { it.id in hidden }
     val recipientLabel = settings.assistants.firstOrNull { it.id.toString() == recipientId }
         ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
     val zone = ZoneId.systemDefault()
@@ -621,10 +628,10 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
 }
 
 @Composable
-private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String, onDismiss: () -> Unit) {
+private fun WriteFutureLetter(service: MailboxDraftService, recipientId: String, initialTitle: String = "", onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val zone = ZoneId.systemDefault()
-    var title by rememberSaveable(recipientId) { mutableStateOf("") }
+    var title by rememberSaveable(recipientId) { mutableStateOf(initialTitle) }
     var body by rememberSaveable(recipientId) { mutableStateOf("") }
     var date by rememberSaveable(recipientId) { mutableStateOf(LocalDate.now(zone).plusDays(1)) }
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
@@ -893,7 +900,41 @@ fun MailboxLetterPage(
         loaded = true
     }
     SoftwareVisualHost {
+        val context = LocalContext.current
+        var reply by remember { mutableStateOf(false) }
+        var deleting by remember { mutableStateOf(false) }
+        if (reply) WriteFutureLetter(koinInject(), LocalSettings.current.assistantId.toString(),
+            "回信 · " + letter?.title.orEmpty()) { reply = false }
+        if (deleting) androidx.compose.material3.AlertDialog(onDismissRequest = { deleting = false },
+            title = { androidx.compose.material3.Text("移至本机回收站？") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = {
+                MailTrash.move(context, id, true)
+                deleting = false
+                nav.popBackStack()
+            }) { androidx.compose.material3.Text("删除") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { deleting = false }) {
+                androidx.compose.material3.Text("取消")
+            } })
         LetterScreen(
+            actions = {
+                if (!referenceOnly) androidx.compose.foundation.layout.Box {
+                    var menu by remember { mutableStateOf(false) }
+                    androidx.compose.material3.IconButton(onClick = { menu = true }) { androidx.compose.material3.Text("☰") }
+                    androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                        listOf("回信", "分享", "删除").forEach { name ->
+                            androidx.compose.material3.DropdownMenuItem(text = { androidx.compose.material3.Text(name) },
+                                onClick = {
+                                    menu = false
+                                    when (name) {
+                                        "回信" -> reply = true
+                                        "分享" -> letter?.let { shareLetter(context, it) }
+                                        else -> deleting = true
+                                    }
+                                })
+                        }
+                    }
+                }
+            },
             letter = letter?.let {
                 LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt)
             } ?: if (sealed) LetterUi(id, "待拆的信", null, "", null, 0L, null) else null,
