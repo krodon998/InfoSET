@@ -98,6 +98,8 @@ data class SourceMigrationUiState(
     val folder: String = "",
     val selected: Set<String> = emptySet(),
     val feedback: Map<String, String> = emptyMap(),
+    val needsDate: String? = null,
+    val draws: Map<String, Boolean> = emptyMap(),
     val operationId: String? = null,
     val completed: Int = 0,
     val total: Int = 0,
@@ -268,7 +270,26 @@ class SourceMigrationVM internal constructor(
     fun importSelected() = migrate(null)
     fun importEntry(entry: SourceTreeEntry) = migrate(entry.path)
 
-    private fun migrate(only: String?) = runBusy("batch") {
+    fun chooseDate(path: String, date: Long) {
+        if (_state.value.needsDate != path) return
+        dismissDate()
+        migrate(null, path to date)
+    }
+
+    fun dismissDate() { _state.update { it.copy(needsDate = null) } }
+
+    fun refreshPools() = runBusy("pools") {
+        val pools = life.drawStates()
+        _state.update { it.copy(draws = pools) }
+    }
+
+    fun togglePool(id: String, enable: Boolean) = runBusy("pool") {
+        life.setDrawEnabled(id, enable)
+        val pools = life.drawStates()
+        _state.update { it.copy(draws = pools) }
+    }
+
+    private fun migrate(only: String?, choice: Pair<String, Long>? = null) = runBusy("batch") {
         pauseRequested = false
         val state = _state.value
         val binding = repository.sourceBindings().single { it.id == state.selectedBindingId }
@@ -297,7 +318,7 @@ class SourceMigrationVM internal constructor(
             _state.update { it.copy(message = "迁入 ${index + 1}/${plan.items.size} · ${path.substringAfterLast('/')}",
                 feedback = it.feedback + (path to "迁入中…")) }
             try {
-                val result = life.importAndRoute(binding.id, path, plan.revision, item.blob, item.target)
+                val result = life.importAndRoute(binding.id, path, plan.revision, item.blob, item.target, choice?.takeIf { it.first == path }?.second)
                 check(repository.verifyStoredSnapshot(result.objectId, result.documentVersion)) { "原文读回失败" }
                 cursor = cursor.advance(plan, index)
                 withContext(Dispatchers.IO) { checkpoints.advance(plan, cursor) }
@@ -306,7 +327,16 @@ class SourceMigrationVM internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(feedback = it.feedback + (path to "未完成 · 请核对来源和落点")) }
+                val needsDate = e is me.rerere.rikkahub.data.repository.MissingLetterDate
+                val reason = when {
+                    needsDate -> "请选择开启日期"
+                    e.message?.startsWith("一年延时盒") == true -> "延时盒须按原锁定日期专门迁入"
+                    e.message?.startsWith("作品只能") == true -> "作品只能迁入书架"
+                    e.message?.contains("开启时间") == true -> "请核对信件开启时间"
+                    else -> "请核对来源权限和落点"
+                }
+                _state.update { it.copy(needsDate = path.takeIf { needsDate },
+                    feedback = it.feedback + (path to "未完成 · $reason")) }
                 throw IllegalStateException("已暂停 · ${path.substringAfterLast('/')}。请核对授权、类型和开启时间，再继续或取消剩余项。", e)
             }
         }
@@ -397,6 +427,37 @@ fun SourceMigrationPage(
             it.state == SourceObjectStates.SOURCE_UNAVAILABLE
     }
     val conflictCount = selectedRegistry.count { it.state == SourceObjectStates.CONFLICT }
+    val host = androidx.compose.ui.platform.LocalContext.current
+    state.needsDate?.let { path ->
+        androidx.compose.runtime.DisposableEffect(path) {
+            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+            val picker = android.app.DatePickerDialog(host, { _, y, m, d ->
+                vm.chooseDate(path, java.time.LocalDate.of(y, m + 1, d)
+                    .atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli())
+            }, today.year, today.monthValue - 1, today.dayOfMonth)
+            picker.setTitle("选择开启日 · 上海零点 · " + path.substringAfterLast('/'))
+            picker.setOnCancelListener { vm.dismissDate() }
+            picker.show()
+            onDispose { picker.dismiss() }
+        }
+    }
+    var synced by rememberSaveable { mutableStateOf(false) }
+    if (synced) androidx.compose.material3.AlertDialog(onDismissRequest = { synced = false },
+        title = { Text("已同步 · $syncedCount") },
+        text = {
+            LazyColumn {
+                items(selectedRegistry.filter { it.documentVersion > 0 }, key = { it.objectId }) { row ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text(row.currentPath, style = MaterialTheme.typography.bodyMedium)
+                        val enabled = state.draws[row.objectId]
+                        if (enabled != null) TextButton(enabled = canEdit,
+                            onClick = { vm.togglePool(row.objectId, !enabled) }) {
+                            Text(if (enabled) "从抽取池移除" else "恢复抽取")
+                        } else Text(lifeTargetLabel(row.targetKind), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { synced = false }) { Text("完成") } })
     var zipOpen by rememberSaveable { mutableStateOf(false) }
     if (zipOpen) LifeZipDialog(vm.zip) { zipOpen = false }
     var showAdvanced by rememberSaveable { mutableStateOf(false) }
@@ -404,11 +465,15 @@ fun SourceMigrationPage(
         topBar = {
             Column {
                 TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() }, actions = {
-                    TextButton(onClick = { zipOpen = true }, enabled = !state.busy) { Text("导入 ZIP") }
+                    androidx.compose.material3.IconButton(onClick = { zipOpen = true }, enabled = !state.busy) {
+                        androidx.compose.material3.Icon(androidx.compose.ui.res.painterResource(android.R.drawable.ic_menu_upload),
+                            contentDescription = "导入 ZIP")
+                    }
                 })
                 Text(
                     "待迁 $pendingCount   ·   已同步 $syncedCount   ·   变化 $changedCount   ·   冲突 $conflictCount",
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
+                    Modifier.fillMaxWidth().clickable(enabled = !state.busy) { vm.refreshPools(); synced = true }
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.labelLarge,
                     color = if (conflictCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )

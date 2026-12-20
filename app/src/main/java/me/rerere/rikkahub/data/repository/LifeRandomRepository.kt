@@ -80,7 +80,7 @@ fun suggestLifeTarget(explicitKind: String?, path: String): String {
         "小奖励" in p -> LifeMigrationTargets.REWARD
         "小纸条" in p || "纸条" in p -> LifeMigrationTargets.NOTE
         "此刻动态" in p -> LifeMigrationTargets.NOW
-        "待拆信" in p || "未来信" in p || "信箱" in p -> LifeMigrationTargets.MAILBOX
+        "待拆信" in p || "延时信-" in p || "未来信" in p || "信箱" in p -> LifeMigrationTargets.MAILBOX
         "小说" in p || "作品" in p -> LifeMigrationTargets.READING
         else -> LifeMigrationTargets.DOCUMENT
     }
@@ -157,11 +157,14 @@ private fun stripFrontmatter(text: String): String {
 
 private val lifeAuthorRegex = Regex("""^>\s*(?:作者|寄件人|From)[：:]\s*(.+?)\s*$""", RegexOption.IGNORE_CASE)
 
+internal class MissingLetterDate : IllegalArgumentException("信件缺少开启日期，请指定后继续")
+
 internal fun parseLifeMailboxSource(
     bytes: ByteArray,
     fallbackTitle: String,
     fallbackAt: Long,
     zone: ZoneId = ZoneId.of("Asia/Shanghai"),
+    chosenDate: Long? = null,
 ): LifeMailboxSource {
     val text = stripFrontmatter(decodeLifeSnapshot(bytes))
     val lines = text.lines()
@@ -169,9 +172,10 @@ internal fun parseLifeMailboxSource(
     require(first >= 0)
     val heading = lines[first].trim()
     val title = heading.takeIf { it.startsWith("# ") }?.removePrefix("# ")?.trim()
-        ?.takeIf(String::isNotBlank) ?: fallbackTitle
+        ?.takeIf(String::isNotBlank) ?: fallbackTitle.substringAfterLast('/').substringBeforeLast('.')
     val timing = classifyLife(fallbackTitle, decodeLifeSnapshot(bytes), "mailbox", zone)
-    require(!timing.invalidUnlock && timing.unlock != null) { "缺少明确的开启时间或待拆状态，未迁入信箱" }
+    require(!timing.invalidUnlock) { "开启时间格式错误，未迁入信箱" }
+    val unlock = timing.unlock ?: chosenDate ?: throw MissingLetterDate()
     var index = if (heading.startsWith("# ")) first + 1 else first
     while (index < lines.size && lines[index].isBlank()) index++
     var headerEnd = index
@@ -180,7 +184,7 @@ internal fun parseLifeMailboxSource(
     }
     while (headerEnd < lines.size && lines[headerEnd].isBlank()) headerEnd++
     val body = lines.drop(headerEnd).joinToString("\n").trim().ifBlank { text.trim() }
-    return LifeMailboxSource(title, body, timing.written ?: fallbackAt, timing.unlock)
+    return LifeMailboxSource(title, body, timing.written ?: fallbackAt, unlock)
 }
 
 private fun lifeSurfaceBody(bytes: ByteArray): String {
@@ -233,7 +237,7 @@ class LifeRandomRepository(
         }
     }
 
-    private fun checkedLifeTarget(path: String, bytes: ByteArray, kind: String?, manual: String?): String {
+    private fun checkedLifeTarget(path: String, bytes: ByteArray, kind: String?, manual: String?, chosenDate: Long? = null): String {
         val inferred = suggestLifeTarget(kind, path)
         if (sourceKindForPath(path) !in setOf("markdown", "text")) {
             require(inferred != LifeMigrationTargets.READING || manual == null || manual == inferred)
@@ -248,7 +252,7 @@ class LifeRandomRepository(
         require(!description.invalidUnlock && (description.unlock == null || target == LifeMigrationTargets.MAILBOX)) {
             "请核对锁定时间和信箱归属"
         }
-        if (target == LifeMigrationTargets.MAILBOX) parseLifeMailboxSource(bytes, path, 0L)
+        if (target == LifeMigrationTargets.MAILBOX) parseLifeMailboxSource(bytes, path, 0L, chosenDate = chosenDate)
         return target
     }
 
@@ -258,18 +262,19 @@ class LifeRandomRepository(
         revisionOrBranch: String?,
         expectedBlobSha: String?,
         manualTarget: String? = null,
+        chosenDate: Long? = null,
     ): LifeRouteResult {
         require(manualTarget == null || manualTarget in LifeMigrationTargets.selectable)
         val sourceMigration = requireNotNull(migration) { "Source migration service is unavailable" }
         val inspection = sourceMigration.inspectSourceRef(bindingId, path, revisionOrBranch, expectedBlobSha)
-        val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget)
+        val suggested = checkedLifeTarget(inspection.path, inspection.bytes, inspection.frontmatter?.kind, manualTarget, chosenDate)
         val imported = sourceMigration.importInspected(
             inspection = inspection,
             objectId = null,
             expectedContentSha256 = inspection.contentSha256,
             targetKind = suggested,
         )
-        return routeImported(imported.objectId, suggested)
+        return routeImported(imported.objectId, suggested, chosenDate)
     }
 
     suspend fun importLocalAndRoute(
@@ -292,14 +297,23 @@ class LifeRandomRepository(
         return routeImported(imported.objectId, target)
     }
 
-    suspend fun routeImported(objectId: String, manualTarget: String? = null): LifeRouteResult {
+    suspend fun setDrawEnabled(objectId: String, enabled: Boolean) = db.withTransaction {
+        val members = dao.membersForSource(objectId)
+        check(members.isNotEmpty())
+        members.forEach { dao.upsertMember(it.copy(enabled = enabled)) }
+    }
+
+    suspend fun drawStates() = dao.allMembers().groupBy { it.sourceObjectId }
+        .mapValues { (_, rows) -> rows.any { it.enabled } }
+
+    suspend fun routeImported(objectId: String, manualTarget: String? = null, chosenDate: Long? = null): LifeRouteResult {
         ensureBuiltinPools()
         val source = requireNotNull(sourceDao.getObject(objectId)) { "Source object not found" }
         require(source.documentVersion > 0) { "Source object has not been imported" }
         val target = manualTarget ?: suggestLifeTarget(source.targetKind, source.currentPath)
         if (target == LifeMigrationTargets.MAILBOX) return db.withTransaction {
             check(sourceDao.getObject(objectId) == source)
-            val ref = materializeMailbox(objectId)
+            val ref = materializeMailbox(objectId, chosenDate)
             check(sourceDao.setTarget(objectId, target, ref, System.currentTimeMillis()) == 1)
             check(sourceDao.getObject(objectId)?.targetRef == ref)
             LifeRouteResult(objectId, target, ref, source.documentVersion)
@@ -374,11 +388,10 @@ class LifeRandomRepository(
         return "infoset.random/pool_member/" + poolId + ":" + objectId
     }
 
-    private suspend fun materializeMailbox(objectId: String): String {
+    private suspend fun materializeMailbox(objectId: String, chosenDate: Long?): String {
         val source = requireNotNull(sourceDao.getObject(objectId))
         val version = requireNotNull(sourceDao.getVersion(objectId, source.documentVersion))
-        val fallback = source.currentPath.substringAfterLast('/').substringBeforeLast('.')
-        val parsed = parseLifeMailboxSource(version.bytes, fallback, version.createdAt)
+        val parsed = parseLifeMailboxSource(version.bytes, source.currentPath, version.createdAt, chosenDate = chosenDate)
         val id = "source-mailbox:" + objectId
         val prior = mailbox.getLetter(id)
         if (prior == null) {
