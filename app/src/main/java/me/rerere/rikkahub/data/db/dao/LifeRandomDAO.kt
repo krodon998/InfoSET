@@ -19,6 +19,8 @@ private const val DRAWABLE = """
       AND s.state != 'CONFLICT' AND (:previous IS NULL OR m.source_object_id != :previous)
 """
 
+internal const val SKY_HISTORY_LIMIT = 10
+
 @Dao
 interface LifeRandomDAO {
     @Query("""DELETE FROM life_random_pool_member WHERE pool_id = :pool AND source_object_id = :id
@@ -58,8 +60,18 @@ interface LifeRandomDAO {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertDraw(draw: LifeRandomDrawEntity)
 
-    @Query("SELECT * FROM life_random_draw ORDER BY drawn_at DESC, draw_id DESC LIMIT :limit")
-    fun observeHistory(limit: Int = 40): Flow<List<LifeRandomDrawEntity>>
+    // draw_id is random. The rowid resolves draws saved in the same millisecond in insertion order.
+    @Query("SELECT * FROM life_random_draw ORDER BY drawn_at DESC, rowid DESC LIMIT MIN(MAX(:limit, 0), 10)")
+    fun observeHistory(limit: Int = SKY_HISTORY_LIMIT): Flow<List<LifeRandomDrawEntity>>
+
+    @Query("SELECT * FROM life_random_draw WHERE favorite = 1 ORDER BY drawn_at DESC, rowid DESC LIMIT 11 OFFSET :offset")
+    fun observeSavedDraws(offset: Int): Flow<List<LifeRandomDrawEntity>>
+
+    // A saved snapshot is also the user's bookmark. Keep it independently of the history window.
+    @Query("""DELETE FROM life_random_draw WHERE favorite = 0 AND rowid NOT IN (
+        SELECT rowid FROM life_random_draw ORDER BY drawn_at DESC, rowid DESC LIMIT 10
+    )""")
+    suspend fun trimHistory(): Int
 
     @Query("SELECT * FROM life_random_draw WHERE draw_id = :drawId LIMIT 1")
     suspend fun getDraw(drawId: String): LifeRandomDrawEntity?

@@ -65,6 +65,8 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
             }
         }
         HorizontalDivider(color = p.lineFaint)
+        LedgerControl(library)
+        HorizontalDivider(color = p.lineFaint)
         var syncExpanded by androidx.compose.runtime.saveable.rememberSaveable(library) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { syncExpanded = !syncExpanded }.heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically) {

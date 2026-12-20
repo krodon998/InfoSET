@@ -42,6 +42,9 @@ class MemoryRepository(
     fun getFilesFlow(assistantId: String): Flow<List<MemoryFile>> =
         memoryDAO.getFilesOfAssistantFlow(assistantId).map { entities -> entities.map { it.toMemoryFile() } }
 
+    internal fun observeLedger(library: String): Flow<MemoryFile?> =
+        memoryDAO.observeFile(library, AIRE_LEDGER_LOCAL).map { it?.toMemoryFile() }
+
     suspend fun getFiles(assistantId: String): List<MemoryFile> =
         memoryDAO.getFilesOfAssistant(assistantId).map { it.toMemoryFile() }
 
@@ -136,7 +139,12 @@ class MemoryRepository(
         ifVersion: String?,
         allowCreate: Boolean = false,
         edit: (current: String) -> Edit,
-    ): MemoryWriteResult = writeLock.withLock { updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit) }
+    ): MemoryWriteResult = writeLock.withLock {
+        if (MemoryFile.normalizePath(path) == AIRE_LEDGER_LOCAL) {
+            return@withLock MemoryWriteResult.Rejected("长期记忆账本仅从已绑定的 GitHub 原件刷新")
+        }
+        updateLocked(assistantId, path, ifVersion, allowCreate, edit = edit)
+    }
 
     /** Keep the file mutation, Markdown projection and maintenance receipt in the same transaction.
      * Acquire the repository writer lock before Room so a competing UI edit cannot invert the lock order. */

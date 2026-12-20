@@ -21,6 +21,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.LifeRandomPoolIds
 import me.rerere.rikkahub.data.db.entity.SourceIdentityKinds
@@ -40,6 +41,26 @@ class LifeRandomRepositoryTest {
     private lateinit var life: LifeRandomRepository
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun skyKeepsTenDrawsAndPreservesSavedSnapshotsAndPool() = runBlocking {
+        val prize = life.addPrize("actor", "prize01", "lottery", "合成", "星")
+        val pool = setOf(LifeRandomPoolIds.LOTTERY)
+        val saved = life.draw(pool, now = 1L).draw
+        life.setFavorite(saved.drawId, true)
+        val ids = List(15) { life.draw(pool, now = 2L, observationMicros = it.toLong()).draw.drawId }
+        val dao = db.lifeRandomDao()
+        assertEquals(ids.takeLast(10).reversed(), life.observeHistory(100).first().map { it.drawId })
+        assertTrue(ids.take(5).all { dao.getDraw(it) == null })
+        assertEquals(saved.drawId, life.observeSavedDraws(0).first().single().drawId)
+        assertTrue(life.readDraw(saved.drawId).draw.favorite)
+        life.setFavorite(saved.drawId, false)
+        assertTrue(dao.getDraw(saved.drawId) == null)
+        repeat(18) { dao.insertDraw(saved.copy(drawId = "legacy-$it")) }
+        assertEquals(18, life.trimHistory())
+        assertEquals(0, life.trimHistory())
+        assertEquals(1L, dao.drawableCount(pool.toList(), null))
+        assertEquals(prize, life.draw(pool, now = 3L).draw.sourceObjectId)
+    }
 
     @Test fun datedBoxUsesOriginalScheduleOnFirstImportAndRetry() = runBlocking {
         val path = "一年延时盒/2027/01/01-27/礼物.md"

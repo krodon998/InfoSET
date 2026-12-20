@@ -164,6 +164,7 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? =
                     "memory_atom_provenance" -> action?.takeIf { it in setOf("read", "edit") }
                     "memory_atom_batch" -> if (args.keys == setOf("patches")) "update" else null
                     "memory_atom_commit" -> if (action == "commit") "commit" else null
+                    "memory_ledger" -> action?.takeIf { args.keys == setOf("action") && it in setOf("status", "refresh") }
                     "memory_graph_projection" -> if (action == null) "project" else null
                     "memory_atom_revision" ->
                         if (

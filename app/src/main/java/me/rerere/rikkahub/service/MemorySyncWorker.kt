@@ -129,14 +129,17 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     val root = memorySyncCategoryRoot(policy, library, category)
                     val remoteFiles = github.listSyncFiles(binding.id, root, revision)
                     val entries = when (category) {
-                        MemorySyncCategory.LEDGER -> ledgers.getFiles(library).associate { it.path.trimStart('/') to it.content }
+                        MemorySyncCategory.LEDGER -> ledgers.getFiles(library)
+                            .filterNot { it.path == AIRE_LEDGER_LOCAL }
+                            .associate { it.path.trimStart('/') to it.content }
                         MemorySyncCategory.ATOMS -> atoms.getAtoms(library).filter { it.sourceKind != "MARKDOWN" }
                             .associate { "${it.id}.json" to encoded(it) }
                         MemorySyncCategory.GALAXIES -> galaxyV2Entries(library)
                     }
                     for (file in entries.keys + remoteFiles.keys) {
                         if (!permitted()) break
-                        if (category == MemorySyncCategory.LEDGER && MemoryFile.normalizePath(file) != "/$file") continue
+                        if (category == MemorySyncCategory.LEDGER &&
+                            (MemoryFile.normalizePath(file) != "/$file" || "/$file" == AIRE_LEDGER_LOCAL)) continue
                         if (category == MemorySyncCategory.ATOMS && ('/' in file || !file.endsWith(".json"))) continue
                         val galaxyKind =
                             if (category == MemorySyncCategory.GALAXIES) galaxySyncV2PathKind(file) ?: continue else null

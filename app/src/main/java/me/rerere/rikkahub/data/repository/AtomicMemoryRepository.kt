@@ -368,31 +368,45 @@ class AtomicMemoryRepository(
 
     suspend fun syncMarkdownFile(memoryId: String, file: MemoryFile, importedAt: Long = clock()): Int {
         val existing = dao.getAtomsBySource(memoryId, MARKDOWN_SOURCE, file.path).associateBy { it.id }
-        val incoming = MarkdownMemoryImporter.extract(file).map { statement ->
-            val id = stableMarkdownId(memoryId, file.path, statement)
+        val ledger = if (file.ledgerRevision() != null) {
+            parseLedger(file.content.substringAfter("\n---\n")).associateBy { it.text }
+        } else null
+        val statements = ledger?.keys?.toList() ?: MarkdownMemoryImporter.extract(file)
+        val identityPath = file.ledgerIdentityPath()
+        val incoming = statements.map { statement ->
+            val entry = ledger?.get(statement)
+            val id = stableMarkdownId(memoryId, identityPath, statement)
             val old = existing[id]
+            val returning = entry != null && old?.state == MemoryAtomState.TOMBSTONED.name &&
+                old.statement == statement && old.sourceExcerpt != null && old.tagsJson != null
             MemoryAtomEntity(
                 id = id,
                 memoryId = memoryId,
                 statement = statement,
                 importedAt = old?.importedAt ?: importedAt,
-                topic = file.title.takeIf { it.isNotBlank() },
+                topic = entry?.section ?: file.title.takeIf { it.isNotBlank() },
+                occurredAt = entry?.occurredAt,
+                tagsJson = entry?.let { listOf("长期账本", it.section).toJsonOrNull() },
                 sourceKind = MARKDOWN_SOURCE,
                 sourceRef = file.path,
-                sourceExcerpt = statement,
+                sourceExcerpt = entry?.excerpt ?: statement,
                 recallCount = old?.recallCount ?: 0,
                 lastRecalledAt = old?.lastRecalledAt,
                 surfaceCount = old?.surfaceCount ?: 0,
                 lastSurfacedAt = old?.lastSurfacedAt,
-                activation = old?.activation ?: 1.0,
+                activation = if (returning) 1.0 else old?.activation ?: 1.0,
                 positiveFeedbackCount = old?.positiveFeedbackCount ?: 0,
                 negativeFeedbackCount = old?.negativeFeedbackCount ?: 0,
-                state = old?.state ?: MemoryAtomState.ACTIVE.name,
+                state = if (returning) MemoryAtomState.ACTIVE.name else old?.state ?: MemoryAtomState.ACTIVE.name,
                 pinned =
                 old?.pinned ?: (file.path == MemoryFile.PROFILE_PATH || file.path == MemoryFile.PREFERENCES_PATH),
                 createdAt = old?.createdAt ?: importedAt,
-                updatedAt = if (old?.statement == statement) old.updatedAt else importedAt,
-            )
+                updatedAt = if (!returning && old?.statement == statement &&
+                    (entry == null || old.topic == entry.section)) old.updatedAt else importedAt,
+            ).also { projected ->
+                // A retired line may return upstream. Erased atoms have no source and never match.
+                if (returning) dao.upsertAtom(projected)
+            }
         }
         val atoms = dao.syncMarkdownAtoms(memoryId, incoming)
         val incomingIds = incoming.mapTo(hashSetOf()) { it.id }
@@ -408,7 +422,7 @@ class AtomicMemoryRepository(
         // File edits can change a statement-derived compatibility id. Keep the old id as a safe
         // tombstone so existing relations never become dangling references.
         existing.values
-            .filter { it.id !in incomingIds }
+            .filter { it.id !in incomingIds && it.state != MemoryAtomState.TOMBSTONED.name }
             .forEach { old ->
                 val source = checkNotNull(encodeSource(MARKDOWN_SOURCE, file.path))
                 objectReferenceDao.deleteOwnerSourceEdges(

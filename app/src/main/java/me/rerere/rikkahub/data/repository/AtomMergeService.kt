@@ -291,6 +291,13 @@ internal class AtomMergeService(
                     original.atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE && original.scope == "library"
                 )
             }
+            row.ledgerId?.let { ledgerId ->
+                val entry = atoms.getAtom(library, ledgerId)
+                require(row.action == "create" && entry?.sourceRef == AIRE_LEDGER_LOCAL &&
+                    entry.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE && entry.state == MemoryAtomState.ACTIVE) {
+                    "账本条目已变化，请跳过旧建议后重新核对"
+                }
+            }
             validate(row)
         }
         require(rows.filter { it.action == "update" }.all { edit ->
@@ -315,6 +322,8 @@ internal class AtomMergeService(
                         memoryId = library,
                         statement = row.fact,
                         tags = group.flatMap { it.tags }.distinct(),
+                        occurredAt = group.mapNotNull { it.evidenceAt }.minOrNull(),
+                        change = if (group.any { it.ledgerId != null }) "与长期账本对照后保留的聊天原话" else null,
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
                         createdAt = now,

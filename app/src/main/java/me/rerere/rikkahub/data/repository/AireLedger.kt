@@ -1,0 +1,117 @@
+package me.rerere.rikkahub.data.repository
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.model.MemoryFile
+
+private val ledgerHeader = Regex("""\A---\nkind: aire_ledger\nrevision: ([a-f0-9]{40})\nblob: ([a-f0-9]{40})\n""")
+
+internal fun MemoryFile.ledgerRevision(): String? =
+    if (path == AIRE_LEDGER_LOCAL) ledgerHeader.find(content)?.groupValues?.get(1) else null
+
+// A user can remove the local copy, then explicitly connect the same upstream file again.
+// A fresh installation key keeps references to erased atoms permanently erased.
+private val installationKey = Regex("""(?m)^installation: ([a-f0-9-]{36})$""")
+internal fun MemoryFile.ledgerIdentityPath(): String {
+    if (ledgerRevision() == null) return path
+    val key = installationKey.find(content.substringBefore("\n---\n"))?.groupValues?.get(1)
+    return if (key == null) path else "$path#$key"
+}
+
+internal data class LedgerReceipt(
+    val revision: String,
+    val total: Int,
+    val added: Int,
+    val retired: Int,
+    val placed: Int,
+    val unchanged: Boolean = false,
+) {
+    fun summary(): String = if (unchanged) "账本已是最新版本，共 $total 条" else
+        "账本共 $total 条，新增 $added 条，归入星系 $placed 条，旧版退出召回 $retired 条"
+}
+
+/** Only this one bound file. Pulling it never enables or writes to the ordinary two-way sync tree. */
+internal class AireLedger(
+    private val db: AppDatabase,
+    private val files: MemoryRepository,
+    private val galaxies: MemoryGalaxyService,
+) {
+    suspend fun refresh(library: String, github: GitHubHomeGateway, actor: UniverseActor): LedgerReceipt =
+        withContext(Dispatchers.IO) {
+            val old = files.getFile(library, AIRE_LEDGER_LOCAL)
+            check(actor === UniverseActor.User || old?.ledgerRevision() != null) { "请先在记忆模型与同步接入长期记忆账本" }
+            val binding = github.memoryBinding()
+            val prefix = binding.pathPrefix?.trim('/')?.takeIf(String::isNotEmpty)
+            val relative = if (prefix == null) AIRE_LEDGER_REMOTE else {
+                require(AIRE_LEDGER_REMOTE.startsWith("$prefix/")) { "仓库绑定范围未包含长期记忆账本" }
+                AIRE_LEDGER_REMOTE.removePrefix("$prefix/")
+            }
+            val revision = github.resolveRevision(binding.id, "main")
+            val remote = github.readTextFile(binding.id, relative, revision)
+            check(remote.path == AIRE_LEDGER_REMOTE && github.memoryBinding() == binding) { "账本绑定已变化，请重新读取" }
+            install(library, actor, old, revision, remote)
+        }
+
+    internal suspend fun install(
+        library: String, actor: UniverseActor, old: MemoryFile?, revision: String, remote: GitHubTextFile,
+    ): LedgerReceipt {
+        require(actor === UniverseActor.User || actor is UniverseActor.Aire && old?.ledgerRevision() != null)
+        require(remote.path == AIRE_LEDGER_REMOTE)
+        require(listOf(revision, remote.sha).all { it.matches(Regex("[0-9a-f]{40}")) })
+        check(old == null || old.ledgerRevision() != null) { "本机已有同名文档，请先核对来源" }
+        val dao = db.memoryAtomDao()
+        require(remote.text.toByteArray().size <= MemoryFile.MAX_BYTES) { "账本超出单文件上限，已保留本机版本" }
+        val entries = parseLedger(remote.text)
+        val instance = old?.ledgerIdentityPath()?.substringAfter('#', "") ?: run {
+            val deleted = dao.tombstoneIds(library).toHashSet()
+            if (deleted.isNotEmpty() && entries.any {
+                    AtomicMemoryRepository.stableMarkdownId(library, AIRE_LEDGER_LOCAL, it.text) in deleted
+                }) java.util.UUID.randomUUID().toString() else ""
+        }
+        val extra = if (instance.isEmpty()) "" else "\ninstallation: $instance"
+        val content = "---\nkind: aire_ledger\nrevision: $revision\nblob: " + remote.sha + extra +
+            "\ntitle: 长期记忆账本\ndescription: Aire-memory · main · " + revision.take(8) +
+            "\n---\n" + remote.text
+        require(content.toByteArray().size <= MemoryFile.MAX_BYTES) { "账本超出单文件上限，已保留本机版本" }
+        val previous = old?.let { ledgerHeader.find(it.content) }
+        suspend fun live() = dao.getAtomsBySource(library, AtomicMemoryRepository.MARKDOWN_SOURCE, AIRE_LEDGER_LOCAL)
+            .filterNot { it.state == MemoryAtomState.TOMBSTONED.name }.associateBy { it.id }
+        if (old != null && previous?.groupValues?.get(2) == remote.sha && old.content.substringAfter("\n---\n") == remote.text) {
+            check(files.getFile(library, AIRE_LEDGER_LOCAL)?.version == old.version) { "本机账本已变化，请重试" }
+            return LedgerReceipt(requireNotNull(old.ledgerRevision()), live().size, 0, 0, 0, unchanged = true)
+        }
+        galaxies.ensureUniverseBootstrap(library)
+        var before = emptySet<String>()
+        // The repository takes its writer lock before Room. Source, projected atoms and placements
+        // either all commit or all roll back, including a concurrent refresh from another surface.
+        return files.editSegmentFile(db, library, AIRE_LEDGER_LOCAL,
+            old?.version ?: MemoryRepository.NEW_FILE_VERSION,
+            content = {
+                before = live().keys
+                content
+            },
+            record = { _, _ ->
+                val active = live()
+                val added = active.keys - before
+                var placed = 0
+                val groups = added.groupBy { ledgerSeed(active.getValue(it).topic.orEmpty()) }
+                val galaxyDao = db.memoryGalaxyDao()
+                for ((seed, ids) in groups) {
+                    val dest = galaxyDao.findBySeedKey(library, seed) ?: continue
+                    if (dest.status != "ACTIVE" || dest.lockLevel == "FIXED" ||
+                        (dest.manualHoldUntil ?: 0L) > System.currentTimeMillis()) continue
+                    val fresh = ids.filter { galaxyDao.getMembershipsForAtom(it).isEmpty() }
+                    if (fresh.isEmpty()) continue
+                    galaxies.assign(library, actor, fresh, dest.id, reason = "接入长期记忆账本 · " + revision.take(8))
+                    placed += fresh.size
+                }
+                check(active.isNotEmpty()) { "账本没有可用记忆，已保留本机版本" }
+                LedgerReceipt(revision, active.size, added.size, (before - active.keys).size, placed)
+            },
+        )
+    }
+}

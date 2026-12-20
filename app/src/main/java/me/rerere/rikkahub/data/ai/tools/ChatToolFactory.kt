@@ -220,6 +220,8 @@ class ChatToolFactory internal constructor(
                 )
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
+                add(ledgerTool(assistant, github, daddyHome, memoryRepository,
+                    me.rerere.rikkahub.data.repository.AireLedger(database, memoryRepository, memoryGalaxyService)))
                 if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) {
                     add(vectorRecall.tool(assistant) {
                         val project = conversationRepository.getConversationById(

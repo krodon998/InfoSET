@@ -226,7 +226,11 @@ class LifeRandomRepository(
     private val dynamicDao = db.dynamicPostDao()
 
     fun observePools(): Flow<List<LifeRandomPoolEntity>> = dao.observePools()
-    fun observeHistory(limit: Int = 40): Flow<List<LifeRandomDrawEntity>> = dao.observeHistory(limit)
+    fun observeHistory(limit: Int = 10): Flow<List<LifeRandomDrawEntity>> = dao.observeHistory(limit.coerceIn(0, 10))
+
+    internal fun observeSavedDraws(page: Int) = dao.observeSavedDraws(page.coerceAtLeast(0) * 10)
+
+    internal suspend fun trimHistory() = dao.trimHistory()
 
     suspend fun ensureBuiltinPools(now: Long = System.currentTimeMillis()) {
         listOf(
@@ -602,6 +606,7 @@ class LifeRandomRepository(
             drawnAt = now,
         )
         dao.insertDraw(draw)
+        dao.trimHistory()
         drawResult(draw, source.currentPath, source.state != SourceObjectStates.SOURCE_UNAVAILABLE, version.bytes, pools)
     }
 
@@ -623,9 +628,11 @@ class LifeRandomRepository(
         )
     }
 
-    suspend fun setFavorite(drawId: String, favorite: Boolean): LifeRandomDrawEntity {
+    suspend fun setFavorite(drawId: String, favorite: Boolean): LifeRandomDrawEntity = db.withTransaction {
         check(dao.setFavorite(drawId, favorite) == 1)
-        return requireNotNull(dao.getDraw(drawId))
+        val updated = requireNotNull(dao.getDraw(drawId))
+        if (!favorite) dao.trimHistory()
+        updated
     }
 
     private fun drawResult(

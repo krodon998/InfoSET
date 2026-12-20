@@ -29,6 +29,13 @@ import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncFileV2
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.AireLedger
+import me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
+import me.rerere.rikkahub.data.repository.AIRE_LEDGER_REMOTE
+import me.rerere.rikkahub.data.repository.GitHubTextFile
+import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.MemoryWriteResult
+import me.rerere.rikkahub.data.repository.ledgerRevision
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.GalaxyTransferService
@@ -91,6 +98,48 @@ class MemoryGalaxyServiceTest {
     }
 
     private suspend fun changes() = universe.changes(library, 1000, 0)
+
+    @Test
+    fun ledgerRefreshIsScopedVersionedAndPreservesManualPlacement() = runBlocking<Unit> {
+        val files = MemoryRepository(db.memoryDao(), atoms)
+        val source = AireLedger(db, files, service)
+        val revision = "1".repeat(40)
+        val first = GitHubTextFile(AIRE_LEDGER_REMOTE, "a".repeat(40),
+            "## 关于隐\n- 喜欢海边\n- 喜欢海边\n## 当前关注\n- 合成项目甲")
+        assertTrue(runCatching { source.install(library, aire, null, revision, first) }.isFailure)
+        val initial = source.install(library, user, null, revision, first)
+        assertEquals(2, initial.total)
+        assertEquals(2, initial.placed)
+        val old = requireNotNull(files.getFile(library, AIRE_LEDGER_LOCAL))
+        assertEquals(revision, old.ledgerRevision())
+        val profile = atoms.getAtoms(library).single { it.topic == "关于隐" }
+        assertEquals(AIRE_LEDGER_LOCAL, profile.sourceRef)
+        assertEquals("喜欢海边", profile.sourceExcerpt)
+        assertEquals("about_yin", row(requireNotNull(anchor(profile.id))).seedKey)
+        val other = requireNotNull(dao.findBySeedKey(library, "others"))
+        service.assign(library, user, listOf(profile.id), other.id, anchor = true)
+        val repeat = source.install(library, aire, old, revision, first)
+        assertTrue(repeat.unchanged)
+        assertEquals(0, repeat.added)
+        val newer = first.copy(sha = "b".repeat(40), text = first.text.replace("甲", "乙"))
+        val result = source.install(library, aire, old, "2".repeat(40), newer)
+        assertEquals(1, result.added)
+        assertEquals(1, result.retired)
+        assertEquals(other.id, anchor(profile.id))
+        assertTrue(runCatching { source.install(library, user, old, revision, first) }.isFailure)
+        val latest = requireNotNull(files.getFile(library, AIRE_LEDGER_LOCAL))
+        assertTrue(runCatching { source.install(library, user, latest, revision, first.copy(text = "invalid")) }.isFailure)
+        assertTrue(files.writeFile(library, AIRE_LEDGER_LOCAL, "rewrite") is MemoryWriteResult.Rejected)
+        assertEquals(latest, files.getFile(library, AIRE_LEDGER_LOCAL))
+        assertTrue(atoms.getAtoms("other").isEmpty())
+        assertNull(files.getFile("other", AIRE_LEDGER_LOCAL))
+        val restored = source.install(library, user, latest, revision, first)
+        assertEquals(2, restored.total)
+        assertEquals(other.id, anchor(profile.id))
+        assertTrue(files.deleteFile(library, AIRE_LEDGER_LOCAL) is MemoryWriteResult.Success)
+        assertEquals(2, source.install(library, user, null, revision, first).total)
+        assertTrue(atoms.getAtoms(library).any { it.topic == "关于隐" && it.id != profile.id })
+    }
 
     @Test
     fun p3_syncConflictIsIdempotentBlocksAutoAndProtectsSeedIdentity() = runBlocking<Unit> {

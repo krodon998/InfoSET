@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.repository
 
 import android.content.Context
 import kotlinx.serialization.json.*
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.core.ReasoningLevel
@@ -332,16 +334,25 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         else index.candidates(ref, quote, speaker, selected = true, label = topic)
                     }.filterNot { it.action == "skip" }
                 }
+                val priorRows = state.pending.mapTo(hashSetOf()) { it.source to it.statement }
                 val combined = identifyConflicts((state.pending + rows).distinctBy { it.source to it.statement })
-                val fresh = combined.filter { it.action != "skip" && it.reviewLane() != AtomLane.QUIET &&
-                    it in rows && it !in state.pending && AtomQueue.sourceText(chat, it.source)?.contains(it.statement) == true }
+                val fresh = combined.filter {
+                    it.action != "skip" && it.reviewLane() != AtomLane.QUIET &&
+                        (it.source to it.statement) !in priorRows &&
+                        AtomQueue.sourceText(chat, it.source)?.contains(it.statement) == true
+                }
                 val auto = fresh.filter {
                     !it.conflict && it.action == "create" && it.confidence >= .95 &&
                         (it.speaker == null || it.tags.any { tag -> tag in setOf("约定", "共同经历", "助手", "聊天上下文", "创作设定") }) &&
                         (it.reviewLane() == AtomLane.KEEP || it.speaker != null)
                 }.distinctBy { it.fact }.take(200)
-                val review = fresh.filter { it !in auto && it.confidence >= .4 }
-                    .sortedByDescending { it.conflict }.take(reviewRoom(state.acceptedCount + auto.size, state.reviewCount))
+                val review = candidatesForReview(fresh, auto, reviewRoom(state.acceptedCount + auto.size, state.reviewCount))
+                    .map { row ->
+                        if (row.ledgerId == null) row else {
+                            val message = slice.first { it.id.toString() == row.source.substringAfter('#') }
+                            row.copy(evidenceAt = message.createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds())
+                        }
+                    }
                 val pending = (state.pending + review).distinctBy { it.source to it.statement }
                     .filter { AtomQueue.sourceText(chat, it.source)?.contains(it.statement) == true }
                 val prepared = state.copy(
@@ -351,7 +362,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     pending = pending,
                     status = if (pending.isEmpty()) "已处理" else "待审阅",
                     acceptedCount = state.acceptedCount + auto.size,
-                    reviewCount = state.reviewCount + review.size,
+                    reviewCount = state.reviewCount + review.count { it.ledgerId == null },
                     localPasses = state.localPasses + if (digest.localOnly) 1 else 0,
                     skipped = state.skipped + (rows.size - auto.size - review.size).coerceAtLeast(0),
                     writing = auto,

@@ -76,6 +76,7 @@ private fun actionName(name: String, action: String? = null) =
         "memory_atom_batch" -> "批量更新记忆"
         "memory_atom_revision" -> "查看记忆版本"
         "memory_atom_commit" -> "提交记忆"
+        "memory_ledger" -> "核对长期账本"
         "memory_graph_projection" -> "整理记忆图谱"
         "workspace_read_file" -> "读取文件"
         "workspace_write_file" -> "写入文件"

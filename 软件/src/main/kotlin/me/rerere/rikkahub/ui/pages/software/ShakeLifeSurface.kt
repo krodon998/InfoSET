@@ -70,7 +70,7 @@ internal fun ShakeLifeSurface(
     val pools by
         remember(repository) { repository.observePools() }.collectAsState(initial = emptyList())
     val history by
-        remember(repository) { repository.observeHistory(12) }.collectAsState(initial = emptyList())
+        remember(repository) { repository.observeHistory() }.collectAsState(initial = emptyList())
     var choices by remember { mutableStateOf<Set<String>?>(null) }
     val selected =
         remember(pools, choices) {
@@ -109,6 +109,7 @@ internal fun ShakeLifeSurface(
     LaunchedEffect(repository) {
         try {
             repository.ensureBuiltinPools()
+            repository.trimHistory()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -451,7 +452,7 @@ internal fun ShakeLifeSurface(
                                     SkyAction(
                                         if (reward.draw.favorite) SkyGlyph.Saved else SkyGlyph.Save,
                                         if (reward.draw.favorite) "取消收藏" else "收藏",
-                                        enabled = enabled,
+                                        enabled = enabled && (reward.draw.favorite || history.any { it.drawId == reward.draw.drawId }),
                                     ) {
                                         if (enabled) {
                                             saving = true
@@ -614,8 +615,20 @@ internal fun ShakeLifeSurface(
                                 }
                             }
                         } else {
-                            if (history.isEmpty()) Text("观测后，原文会保留在这里。", color = soft)
-                            history.forEach { draw ->
+                            var saved by remember { mutableStateOf(false) }
+                            var page by remember { mutableIntStateOf(0) }
+                            val rows = if (saved) key(page) {
+                                val favorites by remember(repository, page) {
+                                    repository.observeSavedDraws(page)
+                                }.collectAsState(initial = emptyList())
+                                favorites
+                            } else history
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FilterChip(!saved, onClick = { saved = false }, label = { Text("最近 10 次") })
+                                FilterChip(saved, onClick = { saved = true }, label = { Text("收藏") })
+                            }
+                            if (rows.isEmpty()) Text(if (saved) "这里还没有收藏。" else "观测后可以在这里回看。", color = soft)
+                            rows.take(10).forEach { draw ->
                                 val stamp =
                                     java.text
                                         .SimpleDateFormat(
@@ -649,6 +662,12 @@ internal fun ShakeLifeSurface(
                                         SkyGlyph.Replay,
                                         Modifier.padding(start = 18.dp).size(23.dp),
                                     )
+                                }
+                            }
+                            if (saved && (page > 0 || rows.size > 10)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    TextButton({ page-- }, enabled = page > 0) { Text("上一页", color = soft) }
+                                    TextButton({ page++ }, enabled = rows.size > 10) { Text("下一页", color = soft) }
                                 }
                             }
                         }

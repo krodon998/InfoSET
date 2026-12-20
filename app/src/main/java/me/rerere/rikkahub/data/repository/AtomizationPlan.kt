@@ -17,6 +17,8 @@ internal data class AtomCandidate(
     val conflict: Boolean = false,
     val speaker: String? = null,
     val tags: List<String> = emptyList(),
+    val ledgerId: String? = null,
+    val evidenceAt: Long? = null,
 ) {
     val fact: String get() {
         val quote = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
@@ -55,7 +57,7 @@ internal fun resumePosition(keys: List<String>, cursor: Int, anchor: String?): I
 private val spaces = Regex("""[\s，。！,.!、]+""")
 private val evidence =
     Regex(
-        """^(?:请记住|记住|以后请|我(?:的|叫|是|在|爱吃|不爱吃|居住在|目前住在|现在住在|偏爱|住在|来自|喜欢|不喜欢|讨厌|偏好|想要|决定|计划|希望|打算|习惯|最爱|更喜欢)|我们(?:决定|约定|以后|计划)|I (?:prefer|live in|like|love|hate|am|decided)|my \w+ is )""",
+        """^(?:请记住|记住|以后请|我(?:的|叫|是|在|爱吃|不爱吃|居住在|目前住在|现在住在|偏爱|住在|来自|喜欢|不喜欢|不再喜欢|讨厌|偏好|想要|决定|计划|希望|打算|习惯|最爱|更喜欢)|我们(?:决定|约定|以后|计划)|I (?:prefer|live in|like|love|hate|am|decided)|my \w+ is )""",
         RegexOption.IGNORE_CASE
     )
 private val shared = Regex("^我(?:也)?爱你$|咱们|我们|约定|答应|说好|一起|纪念日|最喜欢|以后都|习惯|决定|偏好|记得|打算|希望|喜欢|不爱|讨厌|坚持|偏爱|Aire", RegexOption.IGNORE_CASE)
@@ -83,9 +85,20 @@ internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {
     }
 }
 
+internal fun candidatesForReview(
+    fresh: List<AtomCandidate>, auto: List<AtomCandidate>, room: Int,
+): List<AtomCandidate> {
+    val (ledger, ordinary) = fresh.filter { it !in auto }.partition { it.ledgerId != null }
+    return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room)
+}
+
 /** Local, conservative extraction. No provider calls, quoted tool output or cross-library matches. */
 internal class AtomizationPlan(atoms: List<MemoryAtom>) {
-    private val indexed = atoms.filter { it.state != MemoryAtomState.TOMBSTONED }.map { meaning(it.statement) to it }
+    private val ledger = LedgerIndex(atoms)
+    private val indexed = atoms.filter {
+        it.state != MemoryAtomState.TOMBSTONED &&
+            !(it.sourceKind == "MARKDOWN" && it.sourceRef == AIRE_LEDGER_LOCAL)
+    }.map { meaning(it.statement) to it }
     private val seen = mutableSetOf<String>()
     private val features = indexed.map { (key, _) -> key.windowed(2).toSet() }
 
@@ -133,6 +146,17 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             if (label?.topic in setOf("聊天上下文", "创作设定")) {
                 if (indexed.any { it.first == key && it.second.sourceRef == source }) return@mapNotNull null
                 return@mapNotNull proposed.copy(confidence = label?.confidence ?: 0.0)
+            }
+            if (speaker == null) {
+                val comparison = ledger.match(value)
+                if (comparison != null) {
+                    if (comparison.duplicate || indexed.any { it.first == key && it.second.sourceRef == source }) {
+                        return@mapNotNull proposed.copy(action = "skip")
+                    }
+                    // A changed preference or detail needs the original quote alongside the ledger.
+                    // Never update the read-only Markdown atom, even for a high-confidence model answer.
+                    return@mapNotNull proposed.copy(confidence = .45, conflict = true, ledgerId = comparison.id)
+                }
             }
             val slot = exclusive.firstOrNull { key.startsWith(it) }
             val match = (if (speaker == null) indexed else indexed.filter { it.second.statement.startsWith("$speaker 说「") }).firstOrNull { it.first == key } ?: indexed.firstOrNull {

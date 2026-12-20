@@ -160,3 +160,47 @@ internal fun cosine(a: List<Float>, b: List<Float>): Double {
     }
     return if (left == 0.0 || right == 0.0) 0.0 else dot / sqrt(left * right)
 }
+
+internal fun ledgerTool(
+    assistant: Assistant,
+    github: GitHubHomeGateway,
+    home: DaddyHomeRepository,
+    files: MemoryRepository,
+    ledger: AireLedger,
+) = Tool(
+    name = "memory_ledger",
+    description = "查看长期记忆账本绑定状态，或刷新用户已接入的 Aire-memory 账本并归类。只读 GitHub，返回本机版本和数量，不返回原文。",
+    parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("action", buildJsonObject {
+            put("type", "string")
+            put("enum", buildJsonArray { add("status"); add("refresh") })
+        })
+    }, required = listOf("action")) },
+    execute = { args ->
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.MEMORY_READ)
+        val library = assistant.memoryId
+        require(args.jsonObject.keys == setOf("action"))
+        val action = args.jsonObject.getValue("action").jsonPrimitive.content
+        require(action == "status" || action == "refresh")
+        val receipt = if (action == "refresh") {
+            home.requireCapability(DaddyCapability.MEMORY_WRITE)
+            ledger.refresh(library, github,
+                me.rerere.rikkahub.data.memory.universe.UniverseActor.Aire(assistant.id.toString()))
+        } else null
+        val revision = receipt?.revision ?: files.getFile(library, AIRE_LEDGER_LOCAL)?.ledgerRevision()
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("connected", revision != null)
+            put("revision", revision)
+            put("path", AIRE_LEDGER_REMOTE)
+            put("writeback", false)
+            receipt?.let {
+                put("total", it.total)
+                put("added", it.added)
+                put("retired", it.retired)
+                put("placed", it.placed)
+                put("unchanged", it.unchanged)
+            }
+        }.toString()))
+    },
+)

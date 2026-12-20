@@ -46,7 +46,7 @@ internal fun atomCommitTool(actor: Assistant, service: AtomMergeService, archive
             "commit" -> {
                 home.requireCapability(DaddyCapability.ARCHIVE_READ)
                 val rows = Json.decodeFromJsonElement<List<AtomCandidate>>(args.getValue("rows"))
-                require(rows.all { it.speaker == null && it.tags.isEmpty() })
+                require(rows.all { it.speaker == null && it.tags.isEmpty() && it.ledgerId == null && it.evidenceAt == null })
                 val cache = mutableMapOf<Uuid, me.rerere.rikkahub.data.model.Conversation>()
                 service.commitCandidates(
                     actor.memoryId,

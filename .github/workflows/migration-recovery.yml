@@ -46,6 +46,7 @@ jobs:
             :app:testGithubDebugUnitTest \
             --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
             --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*MomentScrollAnchorTest' \
+            --tests '*DiskProjectionTest' --tests '*LedgerIndexTest' --tests '*MarkdownMemoryImporterTest' --tests '*MemoryRepositoryTest' \
             --tests '*SkyPoolTest' --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' --tests '*BackupSettingsProjectionTest' \
             --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \

@@ -64,6 +64,7 @@ internal fun AtomQueueSettings(
         }
     }
     val service = koinInject<AtomMergeService>()
+    val atomStore = koinInject<AtomicMemoryRepository>()
     val scope = rememberCoroutineScope()
     val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
     var history by rememberSaveable(actor.id, actor.memoryId, section) { mutableStateOf(false) }
@@ -454,7 +455,25 @@ internal fun AtomQueueSettings(
                                                         approved = if (select) approved + item else approved - item
                                                     }, enabled = !busy)
                                                     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                                                        Text(if (item.conflict) "冲突 · $action" else action,
+                                                        item.ledgerId?.let { ledgerId ->
+                                                            val reference by produceState<String?>(null, actor.memoryId, ledgerId) {
+                                                                val old = atomStore.getAtom(actor.memoryId, ledgerId)
+                                                                value = if (old?.sourceRef == AIRE_LEDGER_LOCAL &&
+                                                                    old.state == me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE) {
+                                                                    "账本 · " + old.topic.orEmpty() + "\n" + old.statement
+                                                                } else "账本已更新，请跳过这条并重新核对"
+                                                            }
+                                                            Text(reference ?: "读取账本…", color = colors.onSurfaceVariant,
+                                                                style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                        val label = if (item.ledgerId != null) {
+                                                            val day = item.evidenceAt?.let {
+                                                                java.text.SimpleDateFormat("yyyy.MM.dd", java.util.Locale.ROOT)
+                                                                    .format(java.util.Date(it)) + " · "
+                                                            }.orEmpty()
+                                                            day + "另存原话，保留账本"
+                                                        } else if (item.conflict) "冲突 · $action" else action
+                                                        Text(label,
                                                             style = MaterialTheme.typography.labelMedium,
                                                             color = if (item.conflict) colors.error else colors.primary)
                                                         Text(item.fact, style = MaterialTheme.typography.bodyMedium)

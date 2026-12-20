@@ -193,26 +193,30 @@ internal fun DrawScope.accretion(
                     (.55f + .33f * cos(3 * theta)) * opacity,
                 )
             }
-        val pp =
-            Path().apply {
-                moveTo(at.x - 1.62f * r, at.y + .18f * r)
-                cubicTo(
-                    at.x - .75f * r,
-                    at.y - .08f * r,
-                    at.x + .72f * r,
-                    at.y - .08f * r,
-                    at.x + 1.62f * r,
-                    at.y + .18f * r,
-                )
-            }
+        // The lens and the bright foreground orbit share a plane, including during a drag.
+        val orbit = 1.50f - reserve * .15f
+        val bridge = diskProjection(r * orbit, tilt)
+        val pp = Path().apply {
+            moveTo(at.x - bridge.x, at.y + bridge.y)
+            cubicTo(
+                at.x - bridge.shoulderX, at.y + bridge.shoulderY,
+                at.x - bridge.crestX, at.y + bridge.crestY,
+                at.x, at.y + bridge.crestY,
+            )
+            cubicTo(
+                at.x + bridge.crestX, at.y + bridge.crestY,
+                at.x + bridge.shoulderX, at.y + bridge.shoulderY,
+                at.x + bridge.x, at.y + bridge.y,
+            )
+        }
         if (!small) {
             drawPath(pp, iris, .14f * opacity, style = Stroke(.17f * r))
             drawPath(pp, porcelain, .38f * opacity, style = Stroke(.061f * r))
         }
         drawPath(pp, silver, .97f * opacity, style = Stroke(.018f * r))
-        ring(1.50f, 0f, 180f, .085f, .47f)
-        ring(1.55f, 0f, 180f, .022f, .91f)
-        ring(1.83f, 0f, 180f, .01f, .90f)
+        ring(orbit, 0f, 180f, .085f, .47f)
+        ring(orbit + .05f, 0f, 180f, .022f, .91f)
+        ring(orbit + .33f, 0f, 180f, .01f, .90f)
     }
     if (!small)
         for (i in 0..56) {
