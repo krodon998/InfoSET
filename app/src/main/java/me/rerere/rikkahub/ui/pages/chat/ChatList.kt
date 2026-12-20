@@ -488,7 +488,6 @@ private fun ChatListNormal(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = if (branchUi.awaitingLayout) 0f else 1f }
                     .nestedScroll(compass)
                     .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
@@ -506,6 +505,12 @@ private fun ChatListNormal(
                             }
                         },
                     ) { index ->
+                        if (index == 0 && !LocalScrollCaptureInProgress.current &&
+                            archive.loadState.prepend is androidx.paging.LoadState.Loading) {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                me.rerere.rikkahub.ui.floating.HistoryLoader()
+                            }
+                        }
                         archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
                             val currentSource = archivedNode.sourceConversationId == conversation.id
                             val node = if (currentSource) {
@@ -868,6 +873,7 @@ private fun ChatListNormal(
                             ) {
                                 Text(
                                     text = processingStatus ?: "",
+                                    textAlign = TextAlign.Center,
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -936,12 +942,6 @@ private fun ChatListNormal(
             )
 
             val captureProgress = LocalScrollCaptureInProgress.current
-            if (!captureProgress && archive?.loadState?.prepend is androidx.paging.LoadState.Loading &&
-                state.firstVisibleItemIndex < 3) {
-                me.rerere.rikkahub.ui.floating.HistoryLoader(
-                    Modifier.align(Alignment.TopCenter).padding(top = innerPadding.calculateTopPadding() + 8.dp)
-                )
-            }
 
             // 消息快速跳转
             val showJump = recentFlick != null && settings.displaySetting.showMessageJumper &&

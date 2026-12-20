@@ -53,7 +53,21 @@ fun List<UIMessagePart>.groupMessageParts(hideThinkingProcess: Boolean = false):
 
     fun flushThinkingSteps() {
         if (currentThinkingSteps.isNotEmpty()) {
-            result.add(MessagePartBlock.ThinkingBlock(currentThinkingSteps.toList()))
+            // Only a pending/interactive step must stay open. Preserve order while
+            // allowing completed runs on either side of it to collapse independently.
+            val run = mutableListOf<ThinkingStep>()
+            fun flushRun() {
+                if (run.isNotEmpty()) result.add(MessagePartBlock.ThinkingBlock(run.toList()))
+                run.clear()
+            }
+            currentThinkingSteps.forEach { step ->
+                if (step.canFoldTool()) run += step
+                else {
+                    flushRun()
+                    result.add(MessagePartBlock.ThinkingBlock(listOf(step)))
+                }
+            }
+            flushRun()
             currentThinkingSteps = mutableListOf()
         }
     }
@@ -82,7 +96,7 @@ fun List<UIMessagePart>.groupMessageParts(hideThinkingProcess: Boolean = false):
             }
 
             // 只承载 thoughtSignature 等元数据的空文本不显示，也不打断思考块
-            is UIMessagePart.Text if part.text.isEmpty() -> Unit
+            is UIMessagePart.Text if part.text.isBlank() -> Unit
 
             else -> {
                 flushThinkingSteps()

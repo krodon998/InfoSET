@@ -160,13 +160,8 @@ private fun animatedLogoShape(generating: Boolean): androidx.compose.ui.graphics
 @Composable
 internal fun HistoryLoader(modifier: Modifier = Modifier) {
     val still = me.rerere.rikkahub.ui.pages.software.systemReducedMotion()
-    val ink = MaterialTheme.colorScheme.primary
-    Box(modifier.size(28.dp), contentAlignment = Alignment.Center) {
-        if (!still) androidx.compose.material3.CircularProgressIndicator(
-            modifier = Modifier.size(24.dp), color = ink.copy(alpha = .68f), strokeWidth = 1.6.dp,
-        )
-        Icon(HugeIcons.ArrowUp02, "载入较早消息", Modifier.size(if (still) 20.dp else 14.dp), tint = ink)
-    }
+    val layers = rememberAppLogoLayers()
+    Box(modifier.size(26.dp).clip(animatedLogoShape(!still)).drawAppLogo(layers))
 }
 
 @Composable

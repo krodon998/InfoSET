@@ -148,6 +148,9 @@ fun HighlightCodeBlock(
         ) {
             HighlightCodeActions(
                 language = language,
+                fold = if (!previewMode && (code.length > 480 || code.count { it == '\n' } >= COLLAPSE_LINES))
+                    ({ isExpanded = !isExpanded }) else null,
+                expanded = isExpanded,
                 scope = scope,
                 clipboardManager = clipboardManager,
                 code = code,
@@ -184,7 +187,7 @@ fun HighlightCodeBlock(
                     val textStyle = LocalTextStyle.current.merge(style)
                     val codeLines = remember(code) { code.lines() }
                     val collapsedCode = remember(codeLines) { codeLines.take(COLLAPSE_LINES).joinToString("\n") }
-                    val displayCode = if (isExpanded) code else collapsedCode
+                    val displayCode = if (isExpanded) code else collapsedCode.take(480)
                     val displayLines = remember(displayCode) { displayCode.lines() }
 
                     // 如果显示行号且自动换行，需要逐行渲染以保持对齐
@@ -213,7 +216,7 @@ fun HighlightCodeBlock(
 
                     Spacer(Modifier.height(4.dp))
                     // 代码折叠按钮
-                    if (settings.displaySetting.codeBlockAutoCollapse && codeLines.size > COLLAPSE_LINES) {
+                    if (codeLines.size > COLLAPSE_LINES || code.length > 480) {
                         Box(
                             modifier = Modifier
                                 .onClick {
@@ -355,6 +358,8 @@ private fun codeTextStyle(textStyle: TextStyle): TextStyle = textStyle.merge(
 @Composable
 private fun HighlightCodeActions(
     language: String,
+    fold: (() -> Unit)?,
+    expanded: Boolean,
     scope: CoroutineScope,
     clipboardManager: Clipboard,
     code: String,
@@ -370,6 +375,10 @@ private fun HighlightCodeActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (fold != null) androidx.compose.material3.IconButton(onClick = fold) {
+            androidx.compose.material3.Icon(if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand))
+        }
         Text(
             text = language,
             fontSize = 12.sp,

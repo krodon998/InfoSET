@@ -265,10 +265,8 @@ fun ChatPage(
     }
 
     val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
-    val chatListState = remember(id) {
-        androidx.compose.foundation.lazy.LazyListState(
-            firstVisibleItemIndex = if (!jumpRequested && vm.readingPosition.message == null) Int.MAX_VALUE / 2 else 0
-        )
+    val chatListState = androidx.compose.runtime.key(id) {
+        rememberLazyListState(initialFirstVisibleItemIndex = if (jumpRequested) 0 else Int.MAX_VALUE / 2)
     }
     val composerFocus = LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -605,9 +603,12 @@ fun ChatPage(
     }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size, sessionReady, archive) {
         if (momentOrigin != null || fromRequest) return@LaunchedEffect
-        if (branchOffset != null && arrived && vm.chatListInitialized) return@LaunchedEffect
+        if (branchOffset != null && arrived) return@LaunchedEffect
         if ((messageId != null || nodeId != null) && !sessionReady) {
-            if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) return@LaunchedEffect
+            if (branchOffset != null && pagedTimeline && conversation.messageNodes.isEmpty()) {
+                vm.fullConversation()
+                return@LaunchedEffect
+            }
             if (branchOffset == null || conversation.messageNodes.none { it.id == nodeId }) {
                 vm.fullConversation()
                 return@LaunchedEffect
@@ -621,6 +622,12 @@ fun ChatPage(
             return@LaunchedEffect
         }
         val hasExplicitTarget = messageId != null || nodeId != null
+        if (branchOffset != null && !hasExplicitTarget && !arrived) {
+            chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
+            positioned = true
+            slide.animateTo(0f, tween(220))
+            arrived = true
+        }
         if (hasExplicitTarget) {
             val target = when {
                 messageId != null -> conversation.messageNodes.mapIndexedNotNull { index, node ->
@@ -677,6 +684,7 @@ fun ChatPage(
                     }
                 }
             }
+            if (branchOffset != null && target == null) chatListState.requestScrollToItem(Int.MAX_VALUE / 2)
             vm.chatListInitialized = true
             if (branchOffset != null && !arrived) {
                 positioned = true

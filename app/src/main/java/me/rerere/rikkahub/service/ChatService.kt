@@ -1594,7 +1594,7 @@ class ChatService(
                             ) {
                                 session.processingStatus.value = context.getString(
                                     R.string.runtime_status_fallback_model,
-                                    selected.model.displayName,
+                                    "\n${selected.providerSetting.name} · ${selected.model.displayName}",
                                 )
                             }
                         },
