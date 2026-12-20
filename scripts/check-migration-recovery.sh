@@ -4,7 +4,7 @@ set -eu -o pipefail
 test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
 bash scripts/verify-tool-recovery.sh :app:installGithubDebug :app:installGithubDebugAndroidTest
-bash scripts/capture-software72.sh
+
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
 run_case() {
     local result
@@ -17,6 +17,9 @@ run_case() {
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case 'me.rerere.rikkahub.data.sync.BackupManagerTest#skillsRoundTripAndPruneMissingNames' both
+run_case me.rerere.rikkahub.ui.software.ModeInjectionSelectionTest both
+bash scripts/capture-software72.sh
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt' both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write
 adb shell am force-stop com.infoset.app.debug
