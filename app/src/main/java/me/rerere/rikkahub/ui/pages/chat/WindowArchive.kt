@@ -5,6 +5,11 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.ArrowTurnBackward
+import me.rerere.hugeicons.stroke.Add01
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import androidx.compose.foundation.border
@@ -157,7 +162,7 @@ internal fun WindowArchive(
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
     }
     BackHandler { back() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         SearchHeader(searching) { expanded ->
             if (expanded) {
                 SearchTopBar {
@@ -178,7 +183,8 @@ internal fun WindowArchive(
                 )
             }
         }
-        ArchiveTabs(false, active, {})
+        if (!searching) ArchiveTabs(false, active, {})
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         val categories = listOf("windows" to "已归档窗口", "branches" to "已归档分支",
             "hidden" to "已隐藏消息", "joins" to "合流记录") +
             if (receipts.isNotEmpty() || section == "removed") listOf("removed" to "已移除") else emptyList()
@@ -229,19 +235,20 @@ internal fun WindowArchive(
                         val preview = message.forOrdinaryChat().parts.filterIsInstance<UIMessagePart.Text>()
                             .firstOrNull()?.text.orEmpty().take(240)
                         HorizontalDivider()
+                        ArchiveRow("archive.hidden.${node.id}", content = {
                         ArchiveHeading(title, message.archiveProvenance("").displayTime(), focused(source, message.id))
                         Text(preview.ifBlank { "非文字消息" }, maxLines = 4, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                            TextButton({
+                        }) {
+                            ArchiveAction("查看原文") {
                                 nav.navigate(Screen.HistoryReader(source.toString(), title, node.id.toString(), message.id.toString()))
-                            }) { Text("查看原文") }
-                            TextButton({
+                            }
+                            ArchiveAction(if (message.hiddenSegments.isEmpty()) "恢复消息" else "恢复本条全部气泡", !busy) {
                                 perform {
                                     if (message.isHiddenFromTimeline) service.restoreHiddenMessage(source, message.id)
                                     for (part in message.hiddenSegments) service.setBubbleHidden(source, message.id, part, false)
                                 }
-                            }, enabled = !busy) { Text(if (message.hiddenSegments.isEmpty()) "恢复消息" else "恢复本条全部气泡") }
+                            }
                         }
                     }
                 }
@@ -279,18 +286,21 @@ internal fun WindowArchive(
                             row.origin != null -> "已归档分支"
                             else -> "已归档窗口"
                         }
-                        ArchiveHeading(join?.label?.takeIf { it.isNotBlank() } ?: title, detail, row.id.toString() == target)
-                        if (join != null) {
+                        ArchiveRow("archive.window.${row.id}", content = {
+                            ArchiveHeading(join?.label?.takeIf { it.isNotBlank() } ?: title, detail, row.id.toString() == target)
+                            if (join != null) {
                             val summary by remember(repo, join) { repo.joinSummary(join) }.collectAsStateWithLifecycle(join.summary)
                             Text(summary, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                                TextButton({
+                            }
+                        }) {
+                            if (join != null) {
+                                ArchiveAction("主线原文") {
                                     nav.navigate(Screen.HistoryReader(join.mainId.toString(), "主线", join.afterNode?.toString()))
-                                }) { Text("主线原文") }
-                                TextButton({
+                                }
+                                ArchiveAction("分支原文") {
                                     nav.navigate(Screen.HistoryReader(row.id.toString(), title, join.topicNodeId?.toString(), join.topicMessageId?.toString()))
-                                }) { Text("分支原文") }
-                                TextButton({
+                                }
+                                ArchiveAction("另开分支续聊", !busy) {
                                     perform {
                                         val original = checkNotNull(repo.getConversationById(row.id))
                                         check(original.assistantId == owner && original.config?.branchJoin == join)
@@ -298,22 +308,51 @@ internal fun WindowArchive(
                                         val fork = service.forkConversationAtMessage(row.id, last.id)
                                         nav.openChatSurface(Screen.Chat(fork.id.toString()))
                                     }
-                                }, enabled = !busy) { Text("另开分支续聊") }
-                                if (windows.none { it.join?.mainId == row.id }) {
-                                    TextButton(enabled = !busy, onClick = { removing = row.id }) { Text("移除") }
                                 }
-                            }
-                        } else {
-                            Row(Modifier.fillMaxWidth().testTag("archive.window.${row.id}"), horizontalArrangement = Arrangement.Center) {
-                                TextButton({ nav.navigate(Screen.HistoryReader(row.id.toString(), title)) }) { Text("查看原文") }
-                                TextButton({
+                                if (windows.none { it.join?.mainId == row.id }) {
+                                    ArchiveAction("移除", !busy) { removing = row.id }
+                                }
+                            } else {
+                                ArchiveAction("查看原文") { nav.navigate(Screen.HistoryReader(row.id.toString(), title)) }
+                                ArchiveAction(if (row.origin == null) "恢复窗口" else "重新打开分支", !busy) {
                                     perform { vm.setTimelineHidden(owner, setOf(row.id), false) }
-                                }, enabled = !busy) { Text(if (row.origin == null) "恢复窗口" else "重新打开分支") }
+                                }
                             }
                         }
                     }
                 }
             }
+            }
         }
     }
+}
+
+@Composable
+private fun ArchiveRow(tag: String, content: @Composable () -> Unit, actions: @Composable () -> Unit) {
+    var open by remember(tag) { mutableStateOf(false) }
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().testTag(tag), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
+            .combinedClickable(onLongClickLabel = "显示操作", onLongClick = { open = true },
+                onClick = { open = !open }).padding(horizontal = 8.dp, vertical = 6.dp)) { content() }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Surface(shape = CircleShape, shadowElevation = 3.dp, color = c.surfaceContainerHigh.copy(alpha = .89f),
+                border = androidx.compose.foundation.BorderStroke(1.dp, c.outlineVariant.copy(alpha = .45f)),
+                modifier = Modifier.padding(vertical = 8.dp)) {
+                Row(Modifier.padding(horizontal = 8.dp)) { actions() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveAction(label: String, enabled: Boolean = true, action: () -> Unit) {
+    val icon = when (label) {
+        "查看原文", "主线原文" -> HugeIcons.View
+        "分支原文" -> HugeIcons.ArrowLeft01
+        "另开分支续聊" -> HugeIcons.Add01
+        "移除" -> HugeIcons.Delete01
+        else -> HugeIcons.ArrowTurnBackward
+    }
+    IconButton(onClick = action, enabled = enabled) { Icon(icon, label) }
 }

@@ -156,10 +156,12 @@ fun WindowPreviewPage(
 ) {
     val nav = LocalNavController.current
     var section by rememberSaveable(route) { mutableStateOf(route.section) }
-    if (section != null) {
-        WindowArchive(route, section.orEmpty(), vm, { section = it }, { section = null })
-    } else {
-        WindowBrowser(assistantId, route.currentId, nav::popBackStack, vm = vm, openArchive = { section = "windows" })
+    androidx.compose.animation.Crossfade(targetState = section == null, label = "窗口与档案") { active ->
+        if (!active) {
+            WindowArchive(route, section ?: "windows", vm, { section = it }, { section = null })
+        } else {
+            WindowBrowser(assistantId, route.currentId, nav::popBackStack, vm = vm, openArchive = { section = "windows" })
+        }
     }
 }
 

@@ -853,8 +853,16 @@ class ChatTimelineJourneyTest {
                 openWindows()
                 click(hasText("档案馆"))
                 fun archiveAction(window: Conversation, label: String) =
-                    hasText(label) and hasAnyAncestor(hasTestTag("archive.window.${window.id}"))
-                click(archiveAction(extra, "恢复窗口"))
+                    hasContentDescription(label) and hasAnyAncestor(hasTestTag("archive.window.${window.id}"))
+                fun revealArchive(window: Conversation, label: String) {
+                    val row = hasTestTag("archive.window.${window.id}")
+                    awaitNode(row)
+                    if (compose.onAllNodes(archiveAction(window, label)).fetchSemanticsNodes().isEmpty()) {
+                        compose.onNode(row).performTouchInput { longClick() }
+                    }
+                    click(archiveAction(window, label))
+                }
+                revealArchive(extra, "恢复窗口")
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 click(hasText("进行中"))
                 awaitNode(hasText(extra.title))
@@ -905,14 +913,14 @@ class ChatTimelineJourneyTest {
                 closeWindowsToChat()
                 openWindows()
                 click(hasText("档案馆"))
-                click(archiveAction(extra, "查看原文"))
+                revealArchive(extra, "查看原文")
                 awaitNode(hasText("fixtureworklog"))
                 click(back)
-                click(archiveAction(old, "恢复窗口"))
+                revealArchive(old, "恢复窗口")
                 compose.waitUntil(10_000) {
                     compose.onAllNodes(archiveAction(old, "恢复窗口")).fetchSemanticsNodes().isEmpty()
                 }
-                click(archiveAction(extra, "恢复窗口"))
+                revealArchive(extra, "恢复窗口")
                 compose.waitUntil(10_000) { projectedWork() == 1 }
                 click(hasText("进行中"))
                 awaitNode(hasText(old.title))
