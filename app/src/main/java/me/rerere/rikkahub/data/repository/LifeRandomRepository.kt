@@ -481,8 +481,11 @@ class LifeRandomRepository(
         val pools = members.asSequence()
             .filter { it.sourceObjectId == source.objectId && it.poolId in selectedPoolIds && it.poolId !in excludedPoolIds }
             .map { it.poolId }.distinct().sorted().toList()
+        val cardIndex = if (pools.any { it == LifeRandomPoolIds.NOTES || it == LifeRandomPoolIds.LOTTERY }) {
+            random.nextInt(poolCards(decodeLifeSnapshot(version.bytes)).size)
+        } else null
         val draw = LifeRandomDrawEntity(
-            drawId = UUID.randomUUID().toString(),
+            drawId = UUID.randomUUID().toString() + (cardIndex?.let { ":card:$it" } ?: ""),
             sourceObjectId = source.objectId,
             documentVersion = source.documentVersion,
             poolIdsJson = JsonArray(pools.map(::JsonPrimitive)).toString(),
@@ -523,7 +526,9 @@ class LifeRandomRepository(
         bytes: ByteArray,
         pools: List<String>,
     ): LifeRandomDrawResult {
-        val text = decodeLifeSnapshot(bytes)
+        val original = decodeLifeSnapshot(bytes)
+        val index = draw.drawId.substringAfter(":card:", "").toIntOrNull()
+        val text = if (index == null) original else poolCards(original)[index]
         return LifeRandomDrawResult(
             draw = draw,
             title = lifeTitle(bytes, path.substringAfterLast('/').substringBeforeLast('.')),
