@@ -38,8 +38,8 @@ private val KnownReadingMigrationRoots = listOf(
 
 private data class ReadingSeriesRule(val id: String, val title: String, val pathMarker: String)
 private val BuiltInReadingSeries = listOf(
-    ReadingSeriesRule("aire-memory:rebellion", "反叛篇", "档案馆/成人创作/隐秘许可/反叛篇/"),
-    ReadingSeriesRule("aire-memory:bad-student-good-teacher", "坏学生和好老师", "档案馆/成人创作/隐秘许可/坏学生和好老师/"),
+    ReadingSeriesRule("aire-memory:rebellion", "反叛篇", "反叛篇/"),
+    ReadingSeriesRule("aire-memory:bad-student-good-teacher", "坏学生和好老师", "坏学生和好老师/"),
 )
 
 fun readingItemIdForSource(sourceObjectId: String): String = "reading:" + sourceObjectId
@@ -60,6 +60,27 @@ class ReadingRepository(
         dao.observeMarks(item,version,INFOSET_USER_ACTOR_ID,partner)
     fun shelfMarks(partner: String) = dao.shelfMarks(INFOSET_USER_ACTOR_ID, partner)
     suspend fun volumeBytes(item: ReadingItemEntity) = dao.volumeBytes(item.sourceObjectId, item.documentVersion)
+
+    suspend fun editableText(book: ReadingItemEntity): String? =
+        if (book.sourceKind in setOf("markdown", "text"))
+            requireNotNull(sourceDao.getVersion(book.sourceObjectId, book.documentVersion)).bytes.decodeToString(throwOnInvalidSequence = true)
+        else null
+
+    suspend fun editBook(book: ReadingItemEntity, title: String, author: String, body: String?,
+                         before: Set<String>, after: Set<String>) = db.withTransaction {
+        val current = requireNotNull(dao.getItem(book.readingItemId))
+        require(current == book && title.isNotBlank())
+        var version = current.documentVersion
+        if (body != null && body != editableText(current)) {
+            require(body.isNotBlank())
+            version = requireNotNull(sourceMigration).saveReadingEdition(current.sourceObjectId,
+                version, body.toByteArray())
+        }
+        dao.upsertItem(current.copy(title = title.trim(), author = author.trim().ifEmpty { null },
+            documentVersion = version, updatedAt = System.currentTimeMillis()))
+        for (group in before - after) removeFromGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
+        for (group in after - before) addToGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
+    }
 
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
@@ -178,6 +199,8 @@ class ReadingRepository(
             updatedAt = now,
             lastOpenedAt = prior?.lastOpenedAt,
         )
+        if (prior != null && prior.documentVersion == source.documentVersion && titleOverride == null && authorOverride == null)
+            item = item.copy(title = prior.title, author = prior.author)
         dao.upsertItem(item)
         item.seriesId?.let { seriesId ->
             val existing = dao.getSeries(seriesId)
@@ -197,6 +220,18 @@ class ReadingRepository(
             }
         }
         return item
+    }
+
+    suspend fun recoverSeries() {
+        val existing = dao.allItems().associateBy { it.sourceObjectId }
+        for (source in sourceDao.allObjects().sortedBy { it.currentPath }) {
+            val rule = BuiltInReadingSeries.firstOrNull { it.title in source.currentPath.split('/') } ?: continue
+            if (source.documentVersion <= 0 || source.sourceKind !in setOf("markdown", "text")) continue
+            if (source.targetKind != "reading" || existing[source.objectId]?.seriesId != null) continue
+            val chapter = classifyLife(source.currentPath, "", null)
+            materializeSourceObject(source.objectId, seriesIdOverride = rule.id, seriesTitleOverride = rule.title,
+                seriesOrderOverride = chapter.order)
+        }
     }
 
     suspend fun syncImportedSources(now: Long = System.currentTimeMillis()): ReadingSyncResult {

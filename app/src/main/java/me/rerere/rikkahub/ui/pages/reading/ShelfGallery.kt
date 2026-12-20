@@ -71,6 +71,11 @@ internal fun ShelfScene(
     val env = Infoset.env
     val quiet = env.lowGpu || env.thermalSevere || env.reducedMotion
     val lift = remember(scope, quiet) { BookLift(scope, quiet) }
+    LaunchedEffect(repository) {
+        try { repository.recoverSeries() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { notice.showSnackbar("部分系列未能恢复，请在搬家中心核对来源") }
+    }
     val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
     val removed by
         remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(emptySet())
@@ -371,7 +376,7 @@ internal fun ShelfScene(
                                 }
                                 if (tray) choice("removed", "已移除")
                                 else {
-                                    choice("all", "全部")
+                                    choice("all", "全部 · ${all.count { it.readingItemId !in removed }}")
                                     groups.forEach { choice(it.groupId, it.name) }
                                     choice("recent", "最近阅读")
                                     choice("star", "收藏")

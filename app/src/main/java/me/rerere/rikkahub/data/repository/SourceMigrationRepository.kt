@@ -839,6 +839,16 @@ class SourceMigrationRepository(
         )
     }
 
+    internal suspend fun saveReadingEdition(id: String, expected: Int, bytes: ByteArray): Int {
+        val row = requireNotNull(dao.getObject(id))
+        require(row.documentVersion == expected && row.sourceKind in setOf("text", "markdown"))
+        require(row.targetKind == "reading" || row.targetKind in setOf("document", "book", "novel"))
+        val hash = sourceSha256(bytes)
+        return store.importSnapshot(SourceSnapshotInput(id, row.sourceBindingId, row.sourceRepo,
+            row.currentPath, "local:$hash", hash, bytes, row.sourceKind, row.targetKind,
+            row.identityKind, hash)).documentVersion
+    }
+
     suspend fun createRevision(
         bindingId: String,
         objectId: String,

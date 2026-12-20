@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -43,6 +44,7 @@ internal enum class LeafGlyph(val geometry: String) {
     Back("M15.5 4.5 8 12l7.5 7.5"),
     Forward("M9 5l7 7-7 7"),
     Close("M5 5l14 14M5 19 19 5"),
+    Pencil("M4 16l12-12 4 4-12 12-5 1zM14 6l4 4"),
     Source(
         "M9.3 7.5l3.5-3.5a5 5 0 0 1 7 7l-3.5 3.5M7.7 9.5 4.2 13a5 5 0 0 0 7 7l3.5-3.5M8.5 15.5l7-7"
     ),
@@ -174,6 +176,7 @@ internal fun ShelfDetail(
                 }
             }
         } else emptyList()
+    if (source) BookEditor(book, repository) { source = false }
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         userScrollEnabled = enabled,
@@ -204,8 +207,8 @@ internal fun ShelfDetail(
                         }
                     }
                     LeafAction(
-                        LeafGlyph.Source,
-                        "来源",
+                        LeafGlyph.Pencil,
+                        "编辑书籍",
                         if (source) blue else p.ink2,
                         enabled,
                         source,
@@ -492,4 +495,60 @@ private fun ShelfThread(
         }
     }
     HorizontalDivider(color = p.ink.copy(alpha = .085f))
+}
+
+@Composable
+private fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf(book.title) }
+    var author by remember { mutableStateOf(book.author.orEmpty()) }
+    var body by remember { mutableStateOf<String?>(null) }
+    var groups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
+    var before by remember { mutableStateOf(setOf<String>()) }
+    var after by remember { mutableStateOf(setOf<String>()) }
+    var ready by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        try {
+            body = repository.editableText(book)
+            groups = repository.observeGroups().first().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
+            before = groups.filter { g -> repository.groupMembers(g.groupId).any {
+                it.readingItemId == book.readingItemId
+            } }.map { it.groupId }.toSet()
+            after = before
+            ready = true
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { error = "载入失败，原书未改动" }
+    }
+    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("编辑书籍") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("书名") }, singleLine = true)
+                OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    groups.forEach { g ->
+                        val selected = g.groupId in after
+                        FilterChip(selected, { after = if (selected) after - g.groupId else after + g.groupId },
+                            label = { Text(g.name) })
+                    }
+                }
+                body?.let { OutlinedTextField(it, { value -> body = value }, minLines = 4, maxLines = 9,
+                    label = { Text("正文 · 保存新版本") }) }
+                Text(book.sourcePath, style = MaterialTheme.typography.bodySmall)
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        }, dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("取消") } },
+        confirmButton = {
+            TextButton(enabled = ready && !saving && title.isNotBlank(), onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        repository.editBook(book, title, author, body, before, after)
+                        close()
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { saving = false; error = "保存失败，请核对原书版本与来源" }
+                }
+            }) { Text("保存") }
+        })
 }
