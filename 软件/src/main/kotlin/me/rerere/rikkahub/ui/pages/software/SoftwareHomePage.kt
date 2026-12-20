@@ -49,6 +49,9 @@ import java.util.Locale
  * publish composer, mailbox counts and today's activity count.
  */
 
+internal fun inHomePreview(publishedAt: Long?, start: Long, endExclusive: Long): Boolean =
+    publishedAt != null && publishedAt >= start && publishedAt < endExclusive
+
 fun PublishedMomentRow.toUi() = MomentUi(
     id = post.id,
     author = post.authorLabel,
@@ -97,8 +100,11 @@ fun SoftwareHomePage(
         }
     }
     val moments = remember(posts, momentsOnly, day) {
-        val start = day.minusDays(2).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-        posts?.asSequence()?.filter { momentsOnly || it.post.publishedAt >= start }?.map { it.toUi() }?.toList()
+        val zone = java.time.ZoneId.systemDefault()
+        val start = day.minusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        posts?.asSequence()?.filter { momentsOnly || inHomePreview(it.post.publishedAt, start, end) }
+            ?.map { it.toUi() }?.toList()
     }
     var anchor by rememberSaveable { mutableStateOf<String?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
