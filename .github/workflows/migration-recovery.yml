@@ -167,22 +167,18 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          build_release() {
-            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-              bash scripts/verify-tool-recovery.sh assembleGithubRelease
-            else
-              ./gradlew assembleGithubRelease
-            fi
-          }
+          # The shared wrapper retries HTTP 429s. Only repair the NDK on an SDK failure.
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
           for attempt in 1 2 3; do
-            if build_release; then
+            if bash scripts/verify-tool-recovery.sh assembleGithubRelease 2>&1 | tee "$log"; then
               exit 0
             fi
-            if [[ "$attempt" -eq 3 ]]; then
+            if [[ "$attempt" -eq 3 ]] || ! grep -Eiq 'NDK at .+28[.]2[.]13676358.+(source[.]properties|corrupt)|Failed to install .*(ndk;28[.]2[.]13676358|NDK .*28[.]2[.]13676358)' "$log"; then
               exit 1
             fi
-            echo "::warning::Release build attempt $attempt failed. Removing partial NDK 28.2.13676358 and retrying once the SDK download can be fetched cleanly."
-            rm -rf "$ANDROID_HOME/ndk/28.2.13676358" "$ANDROID_HOME/.temp"/* 2>/dev/null || true
+            echo "::warning::Incomplete NDK 28.2.13676358. Retrying SDK installation."
+            rm -rf "${ANDROID_HOME:?}/ndk/28.2.13676358"
             sleep $((attempt * 15))
           done
 

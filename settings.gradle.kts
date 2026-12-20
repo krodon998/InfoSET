@@ -27,21 +27,24 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // Avoid rate-limited misses on Central for artifacts published on JitPack.
+        // Keep JitPack as a fallback for transitive dependencies, as in 1211.
+        val jitpackGroups = listOf(
+            "com.github.rikkahub",
+            "com.github.rikkahub.mcp-kotlin-sdk",
+            "com.github.re-ovo.bettertext",
+            "com.termux.termux-app",
+        )
         google()
         if (System.getenv("INFOSET_CENTRAL_MIRROR") == "google") {
-            maven("https://maven-central.storage-download.googleapis.com/maven2/")
-        }
-        mavenCentral()
-        val jitpack = maven("https://jitpack.io")
-        // Central can rate-limit negative lookups before Gradle reaches these JitPack modules.
-        exclusiveContent {
-            forRepositories(jitpack)
-            filter {
-                includeGroup("com.github.rikkahub")
-                includeGroup("com.github.rikkahub.mcp-kotlin-sdk")
-                includeGroup("com.github.re-ovo.bettertext")
+            maven("https://maven-central.storage-download.googleapis.com/maven2/") {
+                content { jitpackGroups.forEach { group -> excludeGroup(group) } }
             }
         }
+        mavenCentral {
+            content { jitpackGroups.forEach { group -> excludeGroup(group) } }
+        }
+        maven("https://jitpack.io")
         mavenLocal()
     }
 }
