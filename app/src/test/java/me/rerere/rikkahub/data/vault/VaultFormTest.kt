@@ -35,12 +35,28 @@ class VaultFormTest {
         }
     }
 
+    @Test fun onlyOne303CanLeadToExchange() {
+        val valid = "$url?state=s&code=once&iss=native"
+        fun parse(status: Int, vararg locations: String) =
+            form().authorizationCode(status, locations.toList(), "native")
+        assertEquals("once", parse(303, valid))
+        assertTrue(runCatching { parse(302, valid) }.isFailure)
+        assertTrue(runCatching { parse(303) }.isFailure)
+        assertTrue(runCatching { parse(303, valid, valid) }.isFailure)
+        assertTrue(runCatching { parse(303, valid + "&iss=another") }.isFailure)
+        assertTrue(runCatching { parse(303, valid.replace("native", "another")) }.isFailure)
+        assertTrue(runCatching { parse(303, valid.replace("once", "%00")) }.isFailure)
+        assertTrue(form("archive", null).accepts(null))
+        assertFalse(form("list", null).accepts(ref.toString()))
+    }
+
     @Test fun callbackMustBeExactAndUnambiguous() {
         assertEquals("a+b", form().code("$url?state=s&code=a%2Bb"))
         for (bad in listOf("https://example.org/?state=s&code=c", "$url/x?state=s&code=c",
             "$url?code=c", "$url?state=x&code=c", "$url?state=s&state=s&code=c",
             "$url?state=s&code=x&%63ode=c", "$url?state=s&code=c#bad",
-            "$url?state=s&code=c&error=access_denied", "$url?state=s&code=")) {
+            "$url?state=s&code=%20", "$url?state=s", "$url?state=s&code=c&%73tate=s",
+            "$url.evil?state=s&code=c", "$url?state=s&code=c&error=access_denied", "$url?state=s&code=")) {
             assertTrue(runCatching { form().code(bad) }.isFailure)
         }
     }

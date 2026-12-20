@@ -38,7 +38,7 @@ internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: St
     // A sealed source cannot be exposed early by rerouting it to an ordinary document.
     if (target != null && target !in setOf(DELAYED, LifeMigrationTargets.MAILBOX) &&
         (detected.unlock != null || detected.target in setOf(DELAYED, LifeMigrationTargets.MAILBOX))) return pending
-    val desc = if (target == null) detected else detected.copy(target = target)
+    val desc = if (target == null || detected.target == DELAYED) detected else detected.copy(target = target)
     val batch = if (file.bindingId.startsWith("zip:")) file.bindingId else "github/${file.bindingId}"
     // Prefer the author's explicit identity. Plain letters have an independent
     // immutable identity from their collection, author, title and original timestamps.
@@ -60,7 +60,7 @@ internal fun nativeFile(file: SourceInspection, assistant: Assistant, target: St
         DELAYED -> {
             val row = DelayedBoxArchiveParser.parseBoundEntry(file.path, file.bytes) ?: return pending
             HistoricalJsonBatch(batch, letters = listOf(row.copy(
-                unlockAt = desc.unlock ?: row.unlockAt, writtenAt = desc.written ?: row.writtenAt,
+                unlockAt = boxUnlock(file.path, desc, row.unlockAt), writtenAt = desc.written ?: row.writtenAt,
             )))
         }
         LifeMigrationTargets.MAILBOX -> {

@@ -93,6 +93,18 @@ class LifeClassificationTest {
         assertNotNull(lifeReadIssue(limit, 1, true))
     }
 
+    @Test fun datedBoxesCannotBeUnlockedByChoosingMailboxOrAnEarlierDay() {
+        val path = "一年延时盒/2027/01/01-27/礼物.md"
+        val gift = classifyLife(path, "# 合成", "mailbox")
+        val schedule = java.time.Instant.parse("2027-01-26T16:00:00Z").toEpochMilli()
+        assertEquals(DELAYED, gift.target)
+        assertEquals(schedule, boxUnlock(path, gift, 1L))
+        assertEquals(schedule + 90, boxUnlock(path, gift.copy(unlock = schedule + 90), schedule))
+        assertEquals(schedule, boxUnlock("2027/01/00-月份信｜01-27开启.md", gift, 1L))
+        assertTrue(runCatching { boxUnlock(path, gift.copy(invalidUnlock = true), 0L) }.isFailure)
+        assertTrue(runCatching { boxUnlock("2027/02/02-30/礼物.md", gift, 0L) }.isFailure)
+    }
+
     @Test fun lockedLetterIsIdentifiedAfterMoveAndDatesAreNotInterchanged() {
         val text = "# title\n> 写于：2026-01-02\n> 开启日：2027-01-02\n> 作者：fixture\n\nbody"
         val letter = classifyLife("a.md", text, null)

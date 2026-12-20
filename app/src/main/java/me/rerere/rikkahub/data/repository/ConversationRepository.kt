@@ -1004,7 +1004,7 @@ class ConversationRepository(
 
     private suspend fun reclaimUnreferencedChatFiles(urls: Collection<String>): Int {
         val orphaned = mutableListOf<String>()
-        for (url in urls.distinct()) {
+        for (url in urls.distinct().filter { it.startsWith("file:") }) {
             if (!hasFileReference(url)) orphaned += url
         }
         return filesManager.deleteChatFiles(orphaned.map(android.net.Uri::parse))
@@ -1114,10 +1114,8 @@ class ConversationRepository(
             val windowId = requireNotNull(record.targetRef)
             require(!existsConversationById(Uuid.parse(windowId))) { "Window has been restored: $windowId" }
             val snapshotId = store.member(owner.toString(), batch, windowId)
-            val snapshot = store.read(snapshotId)
-            require(snapshot.conversation.assistantId == owner && snapshot.conversation.id.toString() == windowId)
+            urls += store.attachments(snapshotId, owner.toString(), windowId)
             snapshotIds += snapshotId
-            urls += snapshot.conversation.files.map { it.toString() }
         }
         // Keep restored data available until all checks succeed. Serialize the irreversible tail.
         return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
@@ -1136,7 +1134,7 @@ class ConversationRepository(
                 occurredAt = System.currentTimeMillis(),
             )
         )
-        snapshotIds.forEach { store.discard(it) }
+        snapshotIds.forEach { store.discardWindow(it) }
         records.size to reclaimed
         }
     }
@@ -1522,32 +1520,40 @@ class ConversationRepository(
         batch: java.util.UUID,
         store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
         executionSource: String,
-    ) = database.withTransaction {
-        val current = requireNotNull(getConversationById(id))
-        require(current.assistantId == owner)
+    ) {
         val key = id.toString()
-        if (executionSource == "ARCHIVE_UI") {
-            val join = requireNotNull(current.config?.branchJoin)
-            require(join.archiveId == id && join.mainId != id)
-            require(observeBranchMetadata(owner).first().none { it.join?.mainId == id })
+        // Snapshot the exact persisted rows. Never skip unreadable pages when making an undo copy.
+        val (row, nodes, favorites) = database.withTransaction {
+            val entity = requireNotNull(conversationDAO.getConversationById(key))
+            require(entity.assistantId == owner.toString())
+            Triple(entity, messageNodeDAO.getNodesOfConversation(key), favoriteDAO.favoritesInWindow(key))
         }
-        val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
-            current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }),
-            favoriteDAO.favoritesInWindow(key),
-        )
+        val current = conversationEntityToConversation(row, nodes.map { it.toMessageNode(false) })
+        require(current.assistantId == owner && current.messageNodes.size == nodes.size)
         val operation = store.member(owner.toString(), batch, key)
-        store.write(operation, saved)
-        check(store.read(operation) == saved)
-        messageFtsManager.deleteConversation(key)
-        favoriteDAO.deleteNodeFavoritesOfConversation(key)
-        conversationDAO.delete(conversationToConversationEntity(current))
-        // Reversible deletion keeps the managed attachments available to the snapshot and other chats.
-        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
-            id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "window_remove",
-            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = executionSource,
-            sourceRef = owner.toString(), targetRef = key, result = "SUCCEEDED",
-            detail = batch.toString(), occurredAt = System.currentTimeMillis(),
-        ))
+        val saved = me.rerere.rikkahub.data.archive.RemovedWindow(current, favorites)
+        // Keep compression, keystore operations and the mandatory restore check out of Room.
+        store.writeVerified(operation, saved)
+        database.withTransaction {
+            check(row == conversationDAO.getConversationById(key) &&
+                nodes == messageNodeDAO.getNodesOfConversation(key) &&
+                favorites == favoriteDAO.favoritesInWindow(key)) { "窗口已变化，请重新选择" }
+            if (executionSource == "ARCHIVE_UI") {
+                val join = requireNotNull(current.config?.branchJoin)
+                require(join.archiveId == id && join.mainId != id)
+                require(observeBranchMetadata(owner).first().none { it.join?.mainId == id })
+            }
+            messageFtsManager.deleteConversation(key)
+            favoriteDAO.deleteNodeFavoritesOfConversation(key)
+            conversationDAO.delete(row)
+            // Reversible deletion keeps the managed attachments available to the snapshot and other chats.
+            database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "window_remove",
+                capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = executionSource,
+                sourceRef = owner.toString(), targetRef = key, result = "SUCCEEDED",
+                detail = batch.toString(), occurredAt = System.currentTimeMillis(),
+            ))
+        }
     }
 
     internal suspend fun restoreSelectedWindows(

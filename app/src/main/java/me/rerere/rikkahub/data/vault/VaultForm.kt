@@ -34,18 +34,25 @@ internal class VaultForm(
         put("decision", if (approved) "approve" else "deny")
     }
 
-    // Never follow a Location with the POST body. Only the registered local
-    // endpoint may receive the code, once, and only for the pending state.
-    fun code(location: String): String {
+    // The URI is a binding, never a network destination. Compare it before decoding.
+    fun authorizationCode(status: Int, locations: List<String>, issuer: String): String {
+        require(status == 303)
+        return code(locations.single(), issuer)
+    }
+
+    fun code(location: String, issuer: String? = null): String {
         require(location.substringBefore('?') == redirect && '#' !in location)
-        val pairs = URI(location).rawQuery.split('&').map {
+        val pairs = requireNotNull(URI(location).rawQuery).split('&').map {
             URLDecoder.decode(it.substringBefore('='), "UTF-8") to
                 URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
         }
         require(pairs.none { it.first == "error" })
+        if (issuer != null && pairs.any { it.first == "iss" }) {
+            require(pairs.single { it.first == "iss" }.second == issuer)
+        }
         require(pairs.single { it.first == "state" }.second == state)
-        return pairs.single { it.first == "code" }.second.also { require(it.isNotBlank()) }
+        return pairs.single { it.first == "code" }.second.also { require(it.isNotBlank() && it.none { ch -> ch.isWhitespace() || ch.isISOControl() }) }
     }
 
-    fun accepts(granted: String?): Boolean = target == null || target.toString() == granted
+    fun accepts(granted: String?): Boolean = target?.toString() == granted
 }

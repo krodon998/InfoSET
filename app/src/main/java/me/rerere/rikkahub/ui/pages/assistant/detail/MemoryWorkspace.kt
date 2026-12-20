@@ -32,6 +32,13 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
+import me.rerere.rikkahub.data.repository.StarReview
+import me.rerere.rikkahub.data.repository.auditGalaxy
+import me.rerere.rikkahub.data.repository.memoryId
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
 
@@ -61,7 +68,8 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
 }
 
 @Composable
-internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, open: (String) -> Unit) {
+internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
+    assistant: Assistant, open: (String) -> Unit) {
     val service = koinInject<MemoryGalaxyService>()
     val scope = rememberCoroutineScope()
     val active = rows.filter { it.status == "ACTIVE" }
@@ -86,7 +94,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, open: (S
         FilterChip(archived, { archived = true }, { Text("归档") })
         FilledTonalButton({ start(null, "新建") }, enabled = !busy) { Text("＋ 新建") }
     }
-    Text("轻点查看星星，长按管理星系。你可以直接调整自己创建的星系，锁定选项控制助手的操作。",
+    Text("轻点查看星星，长按管理星系或交给 Aire 复核。你可以直接调整自己创建的星系，锁定选项控制助手的操作。",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
     val shown = if (archived) rows.filter { it.status == "ARCHIVED" } else active
@@ -99,6 +107,13 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, open: (S
     }
     if (action.isEmpty()) return
     val g = selected
+    if (action == "复核" && g != null) {
+        GalaxyReviewDialog(g, rows, atoms, assistant) { message ->
+            action = ""
+            note = message
+        }
+        return
+    }
     val ready = when (action) {
         "新建", "改名" -> input.isNotBlank() && active.none { it.id != g?.id && it.name.equals(input.trim(), true) }
         "合并" -> target != null
@@ -112,6 +127,10 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, open: (S
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (action) {
                     "管理" -> {
+                        FilledTonalButton({ action = "复核" }, Modifier.align(Alignment.CenterHorizontally),
+                            enabled = g != null && g.lockLevel != "FIXED" && g.atomIds.isNotEmpty()) {
+                            Text("交给 Aire 复核")
+                        }
                         listOf("改名", "合并", "归档", "开放", "需确认", "固定").chunked(3).forEach { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 line.forEach { op -> TextButton({ action = op }, enabled = op != "合并" || active.size > 1) { Text(op) } }
@@ -363,4 +382,138 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
         },
         dismissButton = { TextButton({ action = "" }, enabled = !busy) { Text("取消") } },
     )
+}
+
+@Composable
+private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
+    assistant: Assistant, exit: (String) -> Unit) {
+    val runtime = koinInject<RuntimeModelExecutor>()
+    val store = koinInject<SettingsStore>()
+    val db = koinInject<AppDatabase>()
+    val service = koinInject<MemoryGalaxyService>()
+    val repository = koinInject<AtomicMemoryRepository>()
+    val edit = koinInject<MemoryAtomEditService>()
+    val merge = koinInject<AtomMergeService>()
+    val scope = rememberCoroutineScope()
+    val library = source.memoryId
+    var options by remember { mutableStateOf<List<StarReview>?>(null) }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    val enabled = assistant.enableMemory && assistant.atomizationModelEnabled
+    val busy = job != null
+    val changes = options.orEmpty()
+    fun cancel() {
+        if (!applying) {
+            job?.cancel()
+            exit("")
+        }
+    }
+    SoftwareAlertDialog(onDismissRequest = { cancel() },
+        title = { Text("复核「" + source.name + "」") },
+        text = {
+            Column(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!enabled) Text("请先在原子提取设置中开启记忆和模型处理。")
+                else if (options == null && !busy) Text("将选中星系的可整理原子分批交给模型，对照其他星系名称检查归属、标签和重复内容。勾选确认后才写入。固定星系和受保护的内容会跳过。")
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                if (changes.isNotEmpty()) {
+                    TextButton(onClick = { chosen = if (chosen.size == changes.size) emptySet()
+                        else changes.mapTo(mutableSetOf()) { it.atom.id } }, enabled = !busy) {
+                        Text(if (chosen.size == changes.size) "取消全选" else "全选 · " + changes.size)
+                    }
+                    androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(changes.size, key = { changes[it].atom.id }) { i ->
+                            val proposal = changes[i]
+                            val atom = proposal.atom
+                            val id = atom.id
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .combinedClickable(enabled = !busy, onClick = {
+                                    chosen = if (id in chosen) chosen - id else chosen + id
+                                }).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(id in chosen, onCheckedChange = null)
+                                Column(Modifier.padding(start = 10.dp)) {
+                                    Text(atom.statement, style = MaterialTheme.typography.bodyMedium)
+                                    Text(when {
+                                        proposal.move != null -> "移到「" + proposal.move.name + "」，保留其他归属"
+                                        proposal.merge != null -> "保留上文及双方来源，合并这条记忆\n" + proposal.merge.statement
+                                        else -> "将「" + atom.tags.joinToString("、") + "」改成「" +
+                                            proposal.tags.orEmpty().joinToString("、") + "」"
+                                    }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = { TextButton({ cancel() }, enabled = !applying) { Text(if (busy) "停止" else "关闭") } },
+        confirmButton = {
+            TextButton(enabled = enabled && !busy && (options == null || chosen.isNotEmpty()), onClick = {
+                if (options == null) {
+                    status = "正在读取星系"
+                    job = scope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                auditGalaxy(runtime, store, assistant.id, source, rows, atoms) { page, count ->
+                                    withContext(Dispatchers.Main) { status = "Aire 正在复核 · 第 $page / $count 批" }
+                                }
+                            }
+                            options = result
+                            status = if (result.isEmpty()) "本次没有调整建议" else "请选择要应用的建议"
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { status = "复核未完成，请检查可整理的原子和模型连接。未改动记忆。" }
+                        finally { job = null }
+                    }
+                } else {
+                    val picked = changes.filter { it.atom.id in chosen }
+                    applying = true
+                    status = "正在核对版本并写入"
+                    job = scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
+                                check(current.enableMemory && current.memoryId == library)
+                                db.withTransaction {
+                                    val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
+                                    for (g in listOf(source) + picked.mapNotNull { it.move }) {
+                                        val actual = galaxies.getValue(g.id)
+                                        check(actual.revision == g.revision && actual.status == "ACTIVE" &&
+                                            actual.lockLevel != "FIXED" && actual.name == g.name)
+                                    }
+                                    val originals = picked.flatMap { listOfNotNull(it.atom, it.merge) }
+                                    val memberships = originals.associate { atom ->
+                                        check(repository.getAtom(library, atom.id)?.updatedAt == atom.updatedAt)
+                                        val ids = service.memberships(library, atom.id).map { it.galaxyId }
+                                        check(source.id in ids && ids.none { galaxies[it]?.lockLevel == "FIXED" })
+                                        atom.id to ids.filter { galaxies[it]?.status == "ACTIVE" }
+                                    }
+                                    for (proposal in picked) {
+                                        val atom = proposal.atom
+                                        when {
+                                            proposal.move != null -> service.setMemberships(library, UniverseActor.User,
+                                                atom.id, (memberships.getValue(atom.id) - source.id + proposal.move.id).distinct(),
+                                                reason = "已确认的星系复核")
+                                            proposal.merge != null -> merge.merge(library, atom.id,
+                                                listOf(proposal.merge.id), atom.statement)
+                                            else -> {
+                                                val draft = MemoryAtomEditDraft.from(atom).copy(tags = requireNotNull(proposal.tags))
+                                                check(edit.update(library, atom.id, atom.updatedAt, draft) is MemoryAtomEditResult.Success)
+                                            }
+                                        }
+                                    }
+                                    Unit
+                                }
+                            }
+                            exit("已应用 " + picked.size + " 项调整")
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { status = "记忆版本、归属或引用存在冲突，本批未写入。请重新复核。" }
+                        finally { job = null; applying = false }
+                    }
+                }
+            }) { Text(if (options == null) "开始复核" else "确认 " + chosen.size + " 项") }
+        })
 }

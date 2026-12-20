@@ -372,14 +372,15 @@ class SourceMigrationVM internal constructor(
                 val needsDate = e is me.rerere.rikkahub.data.repository.MissingLetterDate
                 val reason = when {
                     needsDate -> "请选择开启日期"
-                    e.message?.startsWith("一年延时盒") == true -> "延时盒须按原锁定日期专门迁入"
+                    e.message?.startsWith("一年延时盒") == true -> e.message.orEmpty() + " · 请核对年份、月日目录和原信，保留封印"
+                    e.message?.startsWith("信件只能") == true -> "延时信只能迁入信箱，原定日期前保持封存"
                     e.message?.startsWith("作品只能") == true -> "作品只能迁入书架"
                     e.message?.contains("开启时间") == true -> "请核对信件开启时间"
                     else -> "请核对来源权限和落点"
                 }
                 _state.update { it.copy(needsDate = path.takeIf { needsDate },
                     feedback = it.feedback + (path to "未完成 · $reason")) }
-                throw IllegalStateException("已暂停 · ${path.substringAfterLast('/')}。请核对授权、类型和开启时间，再继续或取消剩余项。", e)
+                throw IllegalStateException("已暂停 · ${path.substringAfterLast('/')} · $reason。可继续或取消剩余项。", e)
             }
         }
         withContext(Dispatchers.IO) { checkpoints.finish(binding.id) }

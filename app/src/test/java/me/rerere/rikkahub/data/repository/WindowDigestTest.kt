@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WindowDigestTest {
+    @Test fun reviewRejectsInjectedActionsStaleOrdinalsAndOverlappingChanges() {
+        val result = parseGalaxyReview("""{"changes":[{"n":-1,"move":0},{"n":0,"move":8},
+            {"n":0,"delete":true},{"n":0,"tags":["令牌"]},{"n":0,"merge":1},{"n":1,"move":1},
+            {"n":2,"tags":["约定","约定"]},{"n":3,"move":1},{"n":4,"merge":4}]}""", 5, 2)
+        assertEquals(listOf(ReviewChoice(0, duplicate = 1), ReviewChoice(2, tags = listOf("约定")),
+            ReviewChoice(3, destination = 1)), result)
+        assertTrue(runCatching { parseGalaxyReview("拒绝执行", 5, 2) }.isFailure)
+    }
+
     @Test fun rolePlayNamesAreContextAndNeverAProfileUpdate() {
         val quote = "我叫miniai"
         val digest = parseWindowDigest("""{"summary":"人机交换游戏","quotes":[{"n":2,"topic":"聊天上下文","confidence":0.98,"quote":"我叫miniai"}]}""", mapOf(2 to quote))

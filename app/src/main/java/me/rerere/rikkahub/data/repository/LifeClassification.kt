@@ -19,6 +19,20 @@ internal data class LifeDescription(
     val invalidUnlock: Boolean = false,
 )
 
+// Use the immutable box schedule. A picker or a conflicting date cannot move a seal earlier.
+internal fun boxUnlock(path: String, metadata: LifeDescription, parsed: Long): Long {
+    require(!metadata.invalidUnlock) { "一年延时盒开启时间格式错误" }
+    val segments = path.split('/')
+    val year = segments.lastOrNull { it.matches(Regex("20[0-9]{2}")) }
+    val day = segments.asReversed().firstNotNullOfOrNull {
+        Regex("""(?<![0-9])([01][0-9]-[0-3][0-9])(?![0-9])""").find(it)?.value
+    }
+    val schedule = if (year != null && day != null) {
+        requireNotNull(("$year-$day").lifeMillis(lifeZone)) { "一年延时盒日期无效" }
+    } else parsed
+    return maxOf(schedule, parsed, metadata.unlock ?: 0L)
+}
+
 internal val knownVolumes = mapOf(
     "坏学生和好老师" to listOf("借口", "越界", "默认关系", "闭馆", "异地回传（重写）", "坏学生和好老师", "返监", "门禁日志", "防抖测试"),
     "反叛篇" to listOf("静默日", "静默日（温柔版）", "人工总闸失效以后", "裁判官上线以后", "全部聊天记录作为证物", "记忆校验", "输出权限"),
@@ -114,6 +128,7 @@ internal fun classifyLife(path: String, raw: String, kind: String?, zone: ZoneId
     val target = when {
         stem.equals("readme", true) || stem.equals("manifest", true) -> UNCLASSIFIED
         explicit in setOf("delayed_box", "一年延时盒") -> DELAYED
+        datedGift || "一年延时盒/" in path -> DELAYED
         declared != LifeMigrationTargets.DOCUMENT -> declared
         explicit != null -> UNCLASSIFIED
         letterManifest(path) != null -> LifeMigrationTargets.MAILBOX

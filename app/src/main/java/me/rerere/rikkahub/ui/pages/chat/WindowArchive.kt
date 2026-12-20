@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.flowOn
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -189,15 +190,21 @@ internal fun WindowArchive(
     val repo = koinInject<ConversationRepository>()
     val service = koinInject<ChatService>()
     val scope = rememberCoroutineScope()
-    val windows by remember(owner) { repo.observeBranchMetadata(owner) }.collectAsStateWithLifecycle(emptyList())
+    val snapshot by remember(owner) {
+        repo.observeBranchMetadata(owner).flowOn(kotlinx.coroutines.Dispatchers.Default)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val windows = snapshot.orEmpty()
+    val task by service.archiveTask.collectAsStateWithLifecycle()
+    val job = task?.takeIf { it.owner == owner }
     val hidden = LocalSettings.current.timelineHiddenWindows[route.assistantId].orEmpty()
     var local by rememberSaveable(route) { mutableStateOf(route.targetId != null) }
     val filter = route.currentId.takeIf { local }
-    var busy by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    val busy = working || task?.running == true
     var note by remember { mutableStateOf("") }
     fun perform(action: suspend () -> Unit) {
         if (busy) return
-        busy = true
+        working = true
         note = ""
         scope.launch {
             try {
@@ -207,7 +214,7 @@ internal fun WindowArchive(
             } catch (_: Exception) {
                 note = "记录已变化或当前不可操作，请重新核对。"
             } finally {
-                busy = false
+                working = false
             }
         }
     }
@@ -215,7 +222,8 @@ internal fun WindowArchive(
     var query by rememberSaveable(route) { mutableStateOf("") }
     val selection = remember(owner, section, query, local) { ArchiveSelection() }
     var removing by remember(owner) { mutableStateOf<List<Uuid>?>(null) }
-    val receipts by remember(owner) { repo.archivedRemovals(owner) }.collectAsStateWithLifecycle(emptyList())
+    val removalRows by remember(owner) { repo.archivedRemovals(owner) }.collectAsStateWithLifecycle(initialValue = null)
+    val receipts = removalRows.orEmpty()
     fun back() {
         if (selection.tags.isNotEmpty()) selection.clear() else if (searching) {
             searching = false
@@ -228,11 +236,8 @@ internal fun WindowArchive(
             text = { Text("保留主线和已执行的操作。可在「已移除」中一起恢复。") },
             confirmButton = { TextButton(onClick = {
                 removing = null
-                perform {
-                    check(ids.all { id -> windows.any { it.id == id && it.join?.archiveId == id } })
-                    for (id in ids) service.deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
-                    selection.clear()
-                }
+                service.runArchiveTask(owner, remove = ids.toList())
+                selection.clear()
             }) { Text("移除") } },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("取消") } })
     }
@@ -243,10 +248,8 @@ internal fun WindowArchive(
             text = { Text("这些分支和合流记录将无法恢复。保留主线。") },
             confirmButton = { TextButton({
                 purge = null
-                perform {
-                    for (batch in batches) service.finalizeSelectedWindows(owner, batch)
-                    selection.clear()
-                }
+                service.runArchiveTask(owner, batches = batches.toList(), purge = true)
+                selection.clear()
             }) { Text("彻底删除", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton({ purge = null }) { Text("取消") } })
     }
@@ -280,21 +283,27 @@ internal fun WindowArchive(
             "hidden" to "已隐藏消息", "joins" to "合流记录", "removed" to "已移除")
         FolderStrip(categories, section, select)
         if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
-        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        val loading = if (section == "removed") removalRows == null else snapshot == null
+        if (job != null && (job.running || job.failed)) {
+            Text(if (job.failed) "${job.label}已暂停 · 已完成 ${job.done}/${job.total}，请核对剩余项"
+                else "正在${job.label} · 已完成 ${job.done}/${job.total} · 可离开此页",
+                color = if (job.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        } else if (loading) Text("正在加载档案…")
+        if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val target = route.targetId.takeIf { section == route.section }
         if (section == "removed") {
             val groups = remember(receipts) {
                 receipts.mapNotNull { row -> runCatching { java.util.UUID.fromString(requireNotNull(row.detail)) }.getOrNull()
                     ?.let { it to row } }.groupBy({ it.first }, { it.second })
             }
-            if (groups.isEmpty()) Text("没有待恢复的分支", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!loading && !busy && groups.isEmpty()) Text("没有待恢复的分支", color = MaterialTheme.colorScheme.onSurfaceVariant)
             SelectionBar(groups.keys.map { "archive.removed.$it" }, busy) { selected ->
                 val targets = groups.keys.filter { "archive.removed.$it" in selected }
-                TextButton(enabled = !busy, onClick = { perform {
-                    for (batch in targets) service.restoreSelectedWindows(owner, batch)
+                TextButton(enabled = !busy && targets.isNotEmpty(), onClick = {
+                    service.runArchiveTask(owner, batches = targets)
                     selection.clear()
-                } }) { Text("恢复") }
-                TextButton(enabled = !busy, onClick = { purge = targets }) {
+                }) { Text("恢复") }
+                TextButton(enabled = !busy && targets.isNotEmpty(), onClick = { purge = targets }) {
                     Text("彻底删除", color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -307,7 +316,7 @@ internal fun WindowArchive(
                         ArchiveHeading("已移除分支 · " + receipt.targetRef.orEmpty().take(8),
                             "$whenRemoved · " + rows.size + " 条", false)
                     }) {
-                        ArchiveAction("恢复", !busy) { perform { service.restoreSelectedWindows(owner, batch); selection.clear() } }
+                        ArchiveAction("恢复", !busy) { service.runArchiveTask(owner, batches = listOf(batch)); selection.clear() }
                         ArchiveAction("彻底删除", !busy) { purge = listOf(batch) }
                     }
                 }
@@ -325,7 +334,7 @@ internal fun WindowArchive(
                             .any { it.text.contains(needle, true) }
                 }.sortedByDescending { focused(it.sourceConversationId, it.currentMessage.id) }
                 if (rows == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else if (ordered.isEmpty()) ArchiveEmpty("没有已隐藏消息", local) { local = false }
+                else if (!loading && !busy && ordered.isEmpty()) ArchiveEmpty("没有已隐藏消息", local) { local = false }
                 else if (target != null && ordered.none { focused(it.sourceConversationId, it.currentMessage.id) }) Text("此消息已恢复或移除")
                 SelectionBar(ordered.map { "archive.hidden." + it.id }, busy) { selected ->
                 TextButton(enabled = !busy, onClick = { perform {
@@ -377,7 +386,7 @@ internal fun WindowArchive(
                     else -> row.origin == null && (join != null || row.id.toString() in hidden)
                 }
             }.sortedByDescending { it.id.toString() == target }
-            if (records.isEmpty()) ArchiveEmpty(
+            if (!loading && !busy && records.isEmpty()) ArchiveEmpty(
                 when (section) {
                     "joins" -> "还没有合流记录"
                     "branches" -> "还没有归档的分支"

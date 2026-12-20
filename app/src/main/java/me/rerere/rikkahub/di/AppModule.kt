@@ -152,6 +152,7 @@ val appModule = module {
             objectReferenceRepository = get(),
             sourceMigrationRepository = get(),
             readingRepository = get(),
+            lifeRandom = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
             recoverySchedulerRepository = get(),

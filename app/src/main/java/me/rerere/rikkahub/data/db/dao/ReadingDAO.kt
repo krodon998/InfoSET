@@ -62,6 +62,8 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_series_member WHERE series_id = :seriesId ORDER BY order_index") suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity>
 
     @Query("SELECT * FROM reading_group WHERE group_id NOT GLOB '${REMOVED_READING_PREFIX}*' ORDER BY owner_actor_id, sort_index, created_at") fun observeGroups(): Flow<List<ReadingGroupEntity>>
+    @Query("SELECT DISTINCT reading_item_id FROM reading_group_membership WHERE group_id NOT GLOB '${REMOVED_READING_PREFIX}*'")
+    fun observeGroupedItems(): Flow<List<String>>
     @Query("SELECT * FROM reading_group WHERE group_id = :id") suspend fun getGroup(id: String): ReadingGroupEntity?
     @Query("SELECT COALESCE(MAX(sort_index), -1) + 1 FROM reading_group WHERE owner_actor_id = :ownerActorId") suspend fun nextGroupSortIndex(ownerActorId: String): Int
     @Upsert suspend fun upsertGroup(group: ReadingGroupEntity)

@@ -5,7 +5,12 @@ import android.net.Uri
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -147,7 +152,6 @@ fun HighlightCodeBlock(
 
     Column(
         modifier = modifier
-            .then(if (completeCodeBlock) Modifier.animateContentSize(androidx.compose.animation.core.tween(240)) else Modifier)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.large)
             .clip(MaterialTheme.shapes.large)
             .background(MaterialTheme.colorScheme.surfaceContainer),
@@ -199,65 +203,76 @@ fun HighlightCodeBlock(
                     val textStyle = LocalTextStyle.current.merge(style)
                     val codeLines = remember(code) { code.lines() }
                     val collapsedCode = remember(codeLines) { codeLines.take(COLLAPSE_LINES).joinToString("\n") }
-                    val displayCode = if (isExpanded) code else collapsedCode.take(480)
-                    val displayLines = remember(displayCode) { displayCode.lines() }
+                    // Keep the outgoing tail visible during collapse. Both renderers share one
+                    // clipped transition and the frame follows the animated inner height.
+                    AnimatedContent(targetState = isExpanded, label = "代码展开收尾",
+                        contentAlignment = Alignment.TopStart,
+                        transitionSpec = {
+                            (fadeIn(tween(155, delayMillis = 55)) togetherWith fadeOut(tween(180)))
+                                .using(SizeTransform(clip = true) { _, _ -> tween(270) })
+                        }) { expanded ->
+                        Column(Modifier.fillMaxWidth()) {
+                            val displayCode = if (expanded) code else collapsedCode.take(480)
+                            val displayLines = remember(displayCode) { displayCode.lines() }
 
-                    // 如果显示行号且自动换行，需要逐行渲染以保持对齐
-                    when {
-                        showLineNumbers && autoWrap -> {
-                            CodeBlockWithLineNumbersWrapped(
-                                displayLines = displayLines,
-                                language = language,
-                                textStyle = textStyle,
-                                colorPalette = colorPalette,
-                            )
-                        }
-                        else -> {
-                            CodeBlockDefault(
-                                displayCode = displayCode,
-                                displayLines = displayLines,
-                                language = language,
-                                textStyle = textStyle,
-                                colorPalette = colorPalette,
-                                autoWrap = autoWrap,
-                                showLineNumbers = showLineNumbers,
-                                scrollState = scrollState,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(4.dp))
-                    // 代码折叠按钮
-                    if (isExpanded && (codeLines.size > COLLAPSE_LINES || code.length > 480)) {
-                        Box(
-                            modifier = Modifier
-                                .onClick {
-                                    toggle()
+                            // 如果显示行号且自动换行，需要逐行渲染以保持对齐
+                            when {
+                                showLineNumbers && autoWrap -> {
+                                    CodeBlockWithLineNumbersWrapped(
+                                        displayLines = displayLines,
+                                        language = language,
+                                        textStyle = textStyle,
+                                        colorPalette = colorPalette,
+                                    )
                                 }
-                                .fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (isExpanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(textStyle.fontSize.toDp())
-                                )
-                                Text(
-                                    text = if (isExpanded) {
-                                        stringResource(id = R.string.code_block_collapse)
-                                    } else {
-                                        stringResource(id = R.string.code_block_expand)
-                                    },
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                )
+                                else -> {
+                                    CodeBlockDefault(
+                                        displayCode = displayCode,
+                                        displayLines = displayLines,
+                                        language = language,
+                                        textStyle = textStyle,
+                                        colorPalette = colorPalette,
+                                        autoWrap = autoWrap,
+                                        showLineNumbers = showLineNumbers,
+                                        scrollState = scrollState,
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(4.dp))
+                            // 代码折叠按钮
+                            if (expanded && (codeLines.size > COLLAPSE_LINES || code.length > 480)) {
+                                Box(
+                                    modifier = Modifier
+                                        .onClick {
+                                            toggle()
+                                        }
+                                        .fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.size(textStyle.fontSize.toDp())
+                                        )
+                                        Text(
+                                            text = if (expanded) {
+                                                stringResource(id = R.string.code_block_collapse)
+                                            } else {
+                                                stringResource(id = R.string.code_block_expand)
+                                            },
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

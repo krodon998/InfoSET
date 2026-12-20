@@ -13,8 +13,8 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、全文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。正文由 sourceRef/documentVersion 保存；同步、打开与搜索均为本地确定性操作，不调用模型。",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("remove_from_shelf", "delete_group") },
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、全文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，删除进共享已移除。create_series 用同一 series_id 和 series_title 改书名。",
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
             put("action", buildJsonObject {
@@ -27,7 +27,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 put("minItems", 1)
                 put("description", "For group and shelf edits, supply item_ids instead of item_id. Removing only hides items on your own shelf. Use list_removed and restore_to_shelf to undo.")
             })
-            for(k in listOf("item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
+            for(k in listOf("title","author","request_id","item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
             put("progress",buildJsonObject{put("type","number")});put("favorite",buildJsonObject{put("type","boolean")})
         },required=listOf("action"))
@@ -38,9 +38,37 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         fun req(k: String) = requireNotNull(t(k)) { "$k is required" }
         fun int(k: String) = a[k]?.jsonPrimitive?.intOrNull
 
+        require("actor_id" !in a && "owner_actor_id" !in a)
+        fun receipt(row: me.rerere.rikkahub.data.db.entity.ReadingItemEntity) = buildJsonObject {
+            put("series_id", row.seriesId)
+            put("item_id", row.readingItemId)
+            put("document_version", row.documentVersion)
+            put("order_index", row.seriesOrder)
+            put("title", row.title)
+        }
         val result=when(action){
+            "new_book", "write_chapter" -> receipt(repository.writeChapter(actorId, req("request_id"),
+                if (action == "new_book") null else req("series_id"),
+                if (action == "new_book") req("series_title") else null,
+                req("title"), req("body"), t("author") ?: "Aire"))
+            "edit_chapter" -> receipt(repository.reviseChapter(actorId, req("series_id"), req("item_id"),
+                requireNotNull(int("document_version")), t("title"), t("body")))
+            "reorder_chapters" -> {
+                val order = a.readingSelection()
+                require(order.size == a.getValue("item_ids").jsonArray.size)
+                repository.arrangeChapters(actorId, req("series_id"), order)
+                buildJsonObject { put("item_ids", JsonArray(order.map(::JsonPrimitive))) }
+            }
+            "remove_chapter", "restore_chapter", "remove_book", "restore_book" -> {
+                val removed = action.startsWith("remove_")
+                val count = repository.shelveWriting(actorId, req("series_id"),
+                    if (action.endsWith("_book")) null else req("item_id"), removed)
+                buildJsonObject { put("changed", count); put("shared_trash", removed) }
+            }
             "list_items", "list_removed" -> {
                 val removed = repository.observeRemovedIds(actorId).first()
+                val trash = repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()
+                val series = repository.observeSeries().first().associateBy { it.seriesId }
                 val rows = repository.allItems().filter { (it.readingItemId in removed) == (action == "list_removed") }
                 buildJsonObject {
                     put("items", buildJsonArray {
@@ -51,7 +79,12 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                                 put("document_version", item.documentVersion)
                                 put("title", item.title)
                                 item.author?.let { put("author", it) }
-                                item.seriesId?.let { put("series_id", it) }
+                                item.seriesId?.let {
+                                    put("series_id", it)
+                                    put("series_title", series[it]?.title)
+                                    put("order_index", item.seriesOrder)
+                                }
+                                put("shared_trash", item.readingItemId in trash)
                                 put("favorite", item.favorite)
                             })
                         }
@@ -121,7 +154,35 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "add_to_series"->{repository.addToSeries(actorId,req("series_id"),req("item_id"),int("order_index"));buildJsonObject{put("ok",true)}}
             else->error("Unknown reading action: "+action)
         }
-        if(action !in setOf("list_items","list_groups","list_removed","list_sections","read_section","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=t("item_id")?.let{"infoset.reading/item/"+it},result="SUCCEEDED",executionSource="CHAT_TOOL")
+        if(action !in setOf("list_items","list_groups","list_removed","list_sections","read_section","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
         listOf(UIMessagePart.Text(result.toString()))
     }}
+)
+
+internal fun prizeTool(life: me.rerere.rikkahub.data.repository.LifeRandomRepository,
+    home: DaddyHomeRepository, actor: String) = Tool(
+    name = "infoset_add_prize",
+    description = "写入一份新奖品或小纸条。pool 选 lottery 抽奖、reward 小奖励或 note 纸条。request_id 为稳定英文数字短键，重试沿用。不会触发抽取。",
+    parameters = {
+        InputSchema.Obj(properties = buildJsonObject {
+            put("pool", buildJsonObject {
+                put("type", "string")
+                put("enum", JsonArray(listOf("lottery", "reward", "note").map(::JsonPrimitive)))
+            })
+            for (field in listOf("request_id", "title", "body")) put(field, buildJsonObject { put("type", "string") })
+        }, required = listOf("request_id", "pool", "title", "body"))
+    },
+    execute = { raw -> withContext(Dispatchers.IO) {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        val args = raw.jsonObject
+        require(args.keys == setOf("request_id", "pool", "title", "body"))
+        fun value(key: String) = args.getValue(key).jsonPrimitive.also { require(it.isString) }.content
+        val id = life.addPrize(actor, value("request_id"), value("pool"), value("title"), value("body"))
+        home.recordAudit(action = "ADD_PRIZE", capability = DaddyCapability.TOOL_EXECUTE,
+            targetRef = id, result = "SUCCEEDED", executionSource = "CHAT_TOOL")
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("source_object_id", id)
+            put("pool", value("pool"))
+        }.toString()))
+    } },
 )

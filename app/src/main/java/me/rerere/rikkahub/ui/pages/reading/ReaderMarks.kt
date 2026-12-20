@@ -50,11 +50,25 @@ internal data class ReaderChoice(val range: ReaderRange, val top: Float, val bot
 
 internal fun leafText(source: String, size: Float, line: Float, paragraph: Float): AnnotatedString =
     buildAnnotatedString {
-        append(source)
+        // Replace surplus separators with zero-width characters at the minimum only.
+        // This keeps UTF-16 offsets identical for pagination, gestures, highlights and source quotes.
+        val display = if (paragraph > 0f) source else buildString(source.length) {
+            var blank = true
+            for (ch in source) {
+                append(if (blank && ch == '\n') '\u200b' else ch)
+                if (ch == '\n') blank = true else if (!ch.isWhitespace()) blank = false
+            }
+        }
+        append(display)
         // Vary the leading of each paragraph's final line without inserting characters.
         var from = 0
-        for (i in source.indices) if (source[i] == '\n') {
-            if (from < i)
+        for (i in display.indices) if (display[i] == '\n') {
+            // Compact blank paragraphs only in layout. Quotes, anchors and source indices stay intact.
+            if (paragraph < 1f && (from until i).all { display[it].isWhitespace() }) {
+                val height = maxOf(1f, size * line * paragraph)
+                addStyle(SpanStyle(fontSize = maxOf(1f, size * paragraph).sp), from, i + 1)
+                addStyle(ParagraphStyle(lineHeight = height.sp), from, i + 1)
+            } else if (from < i)
                 addStyle(
                     ParagraphStyle(lineHeight = (size * line + paragraph * 5f).sp),
                     from,

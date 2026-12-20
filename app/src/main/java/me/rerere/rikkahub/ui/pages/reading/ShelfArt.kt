@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.*
 import me.rerere.rikkahub.ui.pages.software.visual.*
 
 internal enum class ShelfTool(val label: String, val geometry: String) {
+    Fold("收起分组", "M6 15l6-6 6 6"),
+    Unfold("展开分组", "M6 9l6 6 6-6"),
     Grid("平铺", "M3 4h7v7H3ZM14 4h7v7h-7ZM3 15h7v5H3ZM14 15h7v5h-7Z"),
     Pair("大封面", "M3 5Q4 3 10 5v15Q5 18 3 20ZM14 5Q19 3 21 5v15Q18 18 14 20Z"),
     Rows("列表", "M3 4h5v6H3ZM12 5h9M12 9h6M3 14h5v6H3ZM12 15h9m-9 4h7"),
@@ -92,7 +94,7 @@ internal fun ShelfButton(
     }
 }
 
-private fun Modifier.wetEdge(night: Boolean): Modifier = drawWithCache {
+internal fun Modifier.wetEdge(night: Boolean): Modifier = drawWithCache {
     val d = 1.dp.toPx()
     val white = Color.White.copy(if (night) .44f else .95f)
     val silver = Color(0x55798494)
@@ -264,7 +266,7 @@ internal fun ShelfViewTools(
             order((sort + 1) % 3)
         }
         ShelfButton(
-            ShelfTool.Restore,
+            ShelfTool.Trash,
             active = tray,
             name = if (tray) "回到书架" else "已移除",
             action = toggleTray,

@@ -3,6 +3,13 @@ package me.rerere.rikkahub.ui.pages.mailbox
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
+import me.rerere.rikkahub.ui.components.ai.GlassSurface
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -340,13 +347,16 @@ fun MailboxPage(
 }
 
 @Composable
-private fun Modifier.mailGlass(shape: RoundedCornerShape): Modifier {
+private fun Modifier.mailGlass(shape: RoundedCornerShape, frosted: Boolean = false): Modifier {
     val p = Infoset.palette
-    val ice = if (p.night) Color(0xFF172F49) else Color(0xFFE3F2FF)
-    return background(Brush.linearGradient(listOf(ice.copy(alpha = .98f),
-        p.sheet.copy(alpha = .94f), ice.copy(alpha = .95f))), shape)
-        .border(1.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = if (p.night) .28f else .90f),
-            p.accent.copy(alpha = .22f), Color.White.copy(alpha = .42f))), shape)
+    val light = Color.White.copy(if (p.night) .36f else .96f)
+    val edge = p.accent.copy(if (p.night) .48f else .30f)
+    val opacity = if (frosted) .36f else .94f
+    return clip(shape)
+        .background(Brush.linearGradient(listOf(p.sheet.copy(opacity), p.base.copy(opacity * .92f), p.sheet.copy(opacity))))
+        .background(Brush.verticalGradient(listOf(light.copy(.14f), Color.Transparent, p.accent.copy(.055f))))
+        .border(1.3.dp, Brush.linearGradient(0f to light, .28f to edge, .5f to light,
+            .79f to edge, 1f to light), shape)
 }
 
 @Composable
@@ -935,33 +945,49 @@ fun MailboxLetterPage(
             dismissButton = { androidx.compose.material3.TextButton(onClick = { deleting = false }) {
                 androidx.compose.material3.Text("取消")
             } })
+        val surface = rememberHazeState()
+        val env = Infoset.env
+        val optics = !env.lowGpu && !env.thermalSevere && !env.reducedMotion
         LetterScreen(
+            modifier = if (optics) Modifier.hazeSource(state = surface) else Modifier,
             actions = {
                 if (!referenceOnly) androidx.compose.foundation.layout.Box {
                     var menu by remember { mutableStateOf(false) }
                     androidx.compose.material3.IconButton(onClick = { menu = true }) { GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp) }
                     val shape = RoundedCornerShape(24.dp)
                     androidx.compose.material3.DropdownMenu(menu, { menu = false },
-                        modifier = Modifier.mailGlass(shape),
+                        modifier = (if (optics) Modifier.chatSurfaceGlass(surface, Infoset.palette.sheet, shape,
+                            GlassSurface.Rail) else Modifier).mailGlass(shape, optics).padding(horizontal = 6.dp),
                         shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp) {
                         listOf("回信", "分享", "删除").forEach { name ->
                             val color = if (name == "删除") Infoset.palette.signal else Infoset.palette.ink
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { androidx.compose.material3.Text(name, color = color) },
-                                enabled = name == "删除" || letter != null,
-                                leadingIcon = { androidx.compose.material3.Icon(when (name) {
-                                    "回信" -> HugeIcons.Edit01
-                                    "分享" -> HugeIcons.Share03
-                                    else -> HugeIcons.Delete01
-                                }, null, Modifier.size(18.dp), tint = color) },
-                                onClick = {
+                            val interaction = remember(name) { MutableInteractionSource() }
+                            val pressed by interaction.collectIsPressedAsState()
+                            val glow by animateFloatAsState(if (pressed) 1f else 0f, label = "信件菜单")
+                            val enabled = name == "删除" || letter != null
+                            val tint = if (enabled) color else color.copy(alpha = .4f)
+                            val light = if (name == "删除") color else Infoset.palette.accent
+                            Row(Modifier.width(120.dp).height(48.dp).clip(RoundedCornerShape(19.dp))
+                                .background(Brush.linearGradient(listOf(light.copy(alpha = glow * .16f),
+                                    Color.White.copy(alpha = glow * .22f), light.copy(alpha = glow * .09f))))
+                                .clickable(interactionSource = interaction, indication = null, enabled = enabled,
+                                    role = androidx.compose.ui.semantics.Role.Button) {
                                     menu = false
                                     when (name) {
                                         "回信" -> reply = true
                                         "分享" -> sharing = true
                                         else -> deleting = true
                                     }
-                                })
+                                },
+                                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Icon(when (name) {
+                                    "回信" -> HugeIcons.Edit01
+                                    "分享" -> HugeIcons.Share03
+                                    else -> HugeIcons.Delete01
+                                }, null, Modifier.size(18.dp), tint = tint)
+                                androidx.compose.material3.Text(name, color = tint, fontWeight = FontWeight.Medium)
+                            }
                         }
                     }
                 }

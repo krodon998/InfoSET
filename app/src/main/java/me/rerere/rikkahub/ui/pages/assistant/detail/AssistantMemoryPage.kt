@@ -397,7 +397,8 @@ fun AssistantMemoryPage(
                             vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running,
                             vm::organizeSelected, onDecide = { selectedSection = "decisions" })
-                        if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies) { galaxy ->
+                        if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
+                            visibleMemoryAtoms, assistant) { galaxy ->
                             fromGalaxy = galaxy
                             selectedSection = "organize"
                         }

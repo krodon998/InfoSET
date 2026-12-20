@@ -240,6 +240,14 @@ class LifeRandomRepository(
         }
     }
 
+    private fun delayedLetter(path: String, bytes: ByteArray, description: LifeDescription): MailboxLetterEntity {
+        val letter = requireNotNull(me.rerere.rikkahub.data.gifts.DelayedBoxArchiveParser.parseBoundEntry(path, bytes)) {
+            "一年延时盒缺少原始开启日期"
+        }
+        return letter.copy(unlockAt = boxUnlock(path, description, letter.unlockAt),
+            writtenAt = description.written ?: letter.writtenAt)
+    }
+
     private fun checkedLifeTarget(path: String, bytes: ByteArray, kind: String?, manual: String?, chosenDate: Long? = null): String {
         val inferred = suggestLifeTarget(kind, path)
         if (sourceKindForPath(path) !in setOf("markdown", "text")) {
@@ -248,7 +256,11 @@ class LifeRandomRepository(
         }
         val description = classifyLife(path, decodeLifeSnapshot(bytes), kind)
         require(!lifeIndex(path)) { "目录索引不作为正文迁入" }
-        require(description.target != DELAYED) { "一年延时盒请由 Aire 预检后按原锁定日期迁入" }
+        if (description.target == DELAYED) {
+            require(manual == null || manual == LifeMigrationTargets.MAILBOX) { "信件只能迁入信箱" }
+            delayedLetter(path, bytes, description)
+            return LifeMigrationTargets.MAILBOX
+        }
         val target = manual ?: description.target.takeUnless { it == UNCLASSIFIED }
             ?: if (archiveBook(path)) LifeMigrationTargets.DOCUMENT else inferred
         require((description.target != LifeMigrationTargets.MAILBOX && letterManifest(path) == null) || target == LifeMigrationTargets.MAILBOX) { "信件只能迁入信箱" }
@@ -426,6 +438,22 @@ class LifeRandomRepository(
         return LifeMigrationSyncResult(scanned, routed, failed)
     }
 
+    internal suspend fun addPrize(actor: String, request: String, target: String, title: String, body: String): String =
+        db.withTransaction {
+            require(target in setOf(LifeMigrationTargets.LOTTERY, LifeMigrationTargets.REWARD, LifeMigrationTargets.NOTE))
+            require(title.isNotBlank() && title.length <= 150 && '\n' !in title && body.isNotBlank())
+            val input = authoredSource(actor, request, target, "# " + title.trim() + "\n\n" + body)
+            val prior = sourceDao.getObject(input.objectId)
+            if (prior == null) {
+                SourceMigrationStore(db).importSnapshot(input)
+                routeImported(input.objectId, target)
+            } else require(prior.sourceBindingId == input.sourceBindingId && prior.contentSha256 == input.blobSha &&
+                prior.targetKind == target) { "请为不同奖品使用新的 request_id" }
+            check(dao.membersForSource(input.objectId).any { it.enabled }) { "该奖品已停用" }
+            check(sourceDao.getVersion(input.objectId, 1)?.bytes?.contentEquals(input.bytes) == true)
+            input.objectId
+        }
+
     private suspend fun materializeRandomMember(objectId: String, target: String): String {
         val poolId = when (target) {
             LifeMigrationTargets.NOTE -> LifeRandomPoolIds.NOTES
@@ -448,6 +476,20 @@ class LifeRandomRepository(
     private suspend fun materializeMailbox(objectId: String, chosenDate: Long?): String {
         val source = requireNotNull(sourceDao.getObject(objectId))
         val version = requireNotNull(sourceDao.getVersion(objectId, source.documentVersion))
+        val description = classifyLife(source.currentPath, decodeLifeSnapshot(version.bytes), parseSourceFrontmatter(version.bytes)?.kind)
+        if (description.target == DELAYED) {
+            val letter = delayedLetter(source.currentPath, version.bytes, description)
+            val ref = letterRef(letter.id).stableKey
+            // A first import points at the source registry. A later edition appends its own
+            // sealed letter, preserving the old letter and any existing openedAt.
+            require(source.targetKind == LifeMigrationTargets.MAILBOX || source.targetRef == sourceObjectRef(objectId).stableKey)
+            db.mailboxLetterDao().insertIfAbsent(letter)
+            val saved = requireNotNull(mailbox.getLetter(letter.id))
+            check(saved.source == "delayed_box" && saved.body == letter.body && saved.unlockAt >= letter.unlockAt) {
+                "一年延时盒已有版本的锁定时间不一致"
+            }
+            return ref
+        }
         val parsed = parseLifeMailboxSource(version.bytes, source.currentPath, version.createdAt, chosenDate = chosenDate)
         val id = "source-mailbox:" + objectId
         val prior = mailbox.getLetter(id)
@@ -516,13 +558,13 @@ class LifeRandomRepository(
     suspend fun chooseSkyPool(
         selected: Set<String>, previous: String?, random: Random = Random.Default
     ): String {
-        val candidates = dao.allMembers().filter { it.enabled && it.poolId in selected }
-        val available = candidates.map { it.sourceObjectId }.distinct().filter { id ->
-            sourceDao.getObject(id)?.let { it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT } == true
-        }.toSet()
-        return skyPool(candidates.filter { it.sourceObjectId in available }.map {
-            RandomPoolCandidate(it.poolId, it.sourceObjectId)
-        }, selected, previous, random)
+        require(selected.isNotEmpty())
+        val pools = selected.toList()
+        val active = dao.drawablePools(pools, previous).ifEmpty {
+            if (previous == null) emptyList() else dao.drawablePools(pools, null)
+        }
+        require(active.isNotEmpty()) { "所选天象还没有内容" }
+        return active.random(random)
     }
 
     suspend fun draw(
@@ -531,31 +573,28 @@ class LifeRandomRepository(
         previousSourceObjectId: String? = null,
         now: Long = System.currentTimeMillis(),
         random: Random = Random.Default,
-    ): LifeRandomDrawResult {
+        observationMicros: Long? = null,
+    ): LifeRandomDrawResult = db.withTransaction {
         ensureBuiltinPools(now)
-        require(selectedPoolIds.isNotEmpty()) { "Choose at least one pool" }
-        val members = dao.allMembers().filter { it.enabled }
-        val candidateIds = filterRandomCandidates(
-            members.map { RandomPoolCandidate(it.poolId, it.sourceObjectId) },
-            selectedPoolIds,
-            excludedPoolIds,
-        )
-        val available = candidateIds.mapNotNull { id ->
-            sourceDao.getObject(id)?.takeIf { it.documentVersion > 0 && it.state != SourceObjectStates.CONFLICT }
+        val selected = (selectedPoolIds - excludedPoolIds).toList()
+        require(selected.isNotEmpty()) { "Choose at least one pool" }
+        var previous = previousSourceObjectId
+        var count = dao.drawableCount(selected, previous)
+        if (count == 0L && previous != null) {
+            previous = null
+            count = dao.drawableCount(selected, null)
         }
-        require(available.isNotEmpty()) { "Selected pools are empty" }
-        val redraw = available.filterNot { available.size > 1 && it.objectId == previousSourceObjectId }
-            .ifEmpty { available }
-        val source = redraw[random.nextInt(redraw.size)]
-        val version = requireNotNull(sourceDao.getVersion(source.objectId, source.documentVersion))
-        val pools = members.asSequence()
-            .filter { it.sourceObjectId == source.objectId && it.poolId in selectedPoolIds && it.poolId !in excludedPoolIds }
-            .map { it.poolId }.distinct().sorted().toList()
+        require(count > 0) { "Selected pools are empty" }
+        val id = requireNotNull(dao.drawableAt(selected, previous, random.nextLong(count)))
+        val source = requireNotNull(sourceDao.getObject(id))
+        val version = requireNotNull(sourceDao.getVersion(id, source.documentVersion))
+        val pools = dao.membersForSource(id).filter { it.enabled && it.poolId in selected }
+            .map { it.poolId }.distinct().sorted()
         val cardIndex = if (pools.any { it == LifeRandomPoolIds.NOTES || it == LifeRandomPoolIds.LOTTERY }) {
             random.nextInt(poolCards(decodeLifeSnapshot(version.bytes)).size)
         } else null
         val draw = LifeRandomDrawEntity(
-            drawId = UUID.randomUUID().toString() + (cardIndex?.let { ":card:$it" } ?: ""),
+            drawId = skyReceipt(UUID.randomUUID().toString(), observationMicros, cardIndex),
             sourceObjectId = source.objectId,
             documentVersion = source.documentVersion,
             poolIdsJson = JsonArray(pools.map(::JsonPrimitive)).toString(),
@@ -563,7 +602,7 @@ class LifeRandomRepository(
             drawnAt = now,
         )
         dao.insertDraw(draw)
-        return drawResult(draw, source.currentPath, source.state != SourceObjectStates.SOURCE_UNAVAILABLE, version.bytes, pools)
+        drawResult(draw, source.currentPath, source.state != SourceObjectStates.SOURCE_UNAVAILABLE, version.bytes, pools)
     }
 
     suspend fun readDraw(drawId: String): LifeRandomDrawResult {

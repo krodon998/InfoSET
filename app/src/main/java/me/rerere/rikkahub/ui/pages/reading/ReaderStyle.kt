@@ -11,6 +11,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
@@ -287,36 +292,95 @@ private fun ReaderSlider(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReadingSettingsPage(repository: ReadingRepository = koinInject()) {
-    val style = readerStyle(repository)
+    me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost { ShelfSettings(repository) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShelfSettings(repository: ReadingRepository) {
+    val p = Infoset.palette
+    val original = readerStyle(repository)
+    val style = ReaderStyle(original.prefs, LeafInk(p.base, p.ink, p.sheet, p.accent),
+        original.face, original.turn, original.meter, original.update)
     val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
-    val removed by remember(repository) { repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID) }.collectAsState(emptySet())
-    var manage by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<me.rerere.rikkahub.data.db.entity.ReadingItemEntity?>(null) }
+    val removed by remember(repository) { repository.observeRemovedIds(INFOSET_USER_ACTOR_ID) }.collectAsState(emptySet())
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    var editing by remember { mutableStateOf<ReadingItemEntity?>(null) }
+    var deleting by remember { mutableStateOf<ReadingItemEntity?>(null) }
+    val scope = rememberCoroutineScope()
+    val feedback = remember { SnackbarHostState() }
+    var busy by remember { mutableStateOf(false) }
+    fun change(item: ReadingItemEntity, purge: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val ids = listOf(item.readingItemId)
+                if (purge) repository.purgeShelf(INFOSET_USER_ACTOR_ID, ids)
+                else repository.setShelfRemoved(INFOSET_USER_ACTOR_ID, ids, false)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                feedback.showSnackbar(e.message ?: "书籍状态已变化，请重试")
+            } finally { busy = false }
+        }
+    }
     editing?.let { BookEditor(it, repository) { editing = null } }
-    Scaffold(
-        modifier = Modifier.testTag("reading.settings"),
+    deleting?.let { item ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("彻底删除「" + item.title + "」？") },
+            text = { Text("将同时清除本条阅读进度和笔记，无法从已移除恢复。") },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            confirmButton = { TextButton(onClick = {
+                deleting = null
+                change(item, true)
+            }) { Text("彻底删除", color = p.signal) } })
+    }
+    val (trash, active) = remember(all, removed) { all.partition { it.readingItemId in removed } }
+    Scaffold(modifier = Modifier.testTag("reading.settings"),
+        snackbarHost = { SnackbarHost(feedback) },
         topBar = {
-            TopAppBar(
-                navigationIcon = { BackButton() },
-                title = { Text("阅读设置", color = style.ink.ink) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = style.ink.paper),
-            )
-        },
-        containerColor = style.ink.paper,
-    ) { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)) {
-                FilterChip(!manage, { manage = false }, label = { Text("阅读样式") })
-                FilterChip(manage, { manage = true }, label = { Text("书籍管理") })
+            TopAppBar(navigationIcon = { BackButton() },
+                title = { Text("书架设置", color = p.ink, fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = p.base))
+        }, containerColor = p.base) { padding ->
+        Column(Modifier.padding(padding).padding(horizontal = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.padding(vertical = 10.dp).clip(CircleShape)
+                .background(Brush.linearGradient(listOf(p.sheet, p.accent.copy(.08f), p.sheet)))
+                .wetEdge(p.night).horizontalScroll(rememberScrollState()).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("阅读样式", "在架 · " + active.size, "已移除 · " + trash.size).forEachIndexed { i, text ->
+                    Text(text, Modifier.clip(CircleShape)
+                        .background(if (section == i) p.accent.copy(.18f) else Color.Transparent)
+                        .clickable { section = i }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        color = if (section == i) p.accent else p.ink2, fontSize = 14.sp,
+                        fontWeight = if (section == i) FontWeight.Bold else FontWeight.Medium)
+                }
             }
-            if (!manage) ReaderEditor(style)
-            else androidx.compose.foundation.lazy.LazyColumn {
-                val books = all.filterNot { it.readingItemId in removed }
-                items(books.size, key = { books[it].readingItemId }) { i ->
-                    val item = books[i]
-                    ListItem(headlineContent = { Text(item.title) },
-                        supportingContent = { Text((item.author ?: "未署名") + " · " + item.sourceKind + " · v" + item.documentVersion) },
-                        trailingContent = { TextButton(onClick = { editing = item }) { Text("编辑") } })
+            if (section == 0) ReaderEditor(style, Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(p.sheet))
+            else {
+                val books = if (section == 1) active else trash
+                if (books.isEmpty()) Text(if (section == 1) "在架书籍为空" else "这里还没有移除的书",
+                    Modifier.padding(30.dp), color = p.ink2)
+                androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(books.size, key = { books[it].readingItemId }) { i ->
+                        val item = books[i]
+                        Row(Modifier.fillMaxWidth().background(p.sheet, androidx.compose.foundation.shape.RoundedCornerShape(20.dp))
+                            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, color = p.ink, fontWeight = FontWeight.SemiBold)
+                                Text((item.author ?: "未署名") + " · " + item.sourceKind + " · v" + item.documentVersion,
+                                    color = p.ink2, fontSize = 12.sp)
+                            }
+                            if (section == 1) ShelfButton(ShelfTool.Edit, name = "编辑", enabled = !busy) { editing = item }
+                            else {
+                                ShelfButton(ShelfTool.Restore, name = "恢复", enabled = !busy) { change(item, false) }
+                                ShelfButton(ShelfTool.Trash, name = "彻底删除", tone = p.signal, enabled = !busy) { deleting = item }
+                            }
+                        }
+                    }
                 }
             }
         }

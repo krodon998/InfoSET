@@ -41,6 +41,36 @@ class LifeRandomRepositoryTest {
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun datedBoxUsesOriginalScheduleOnFirstImportAndRetry() = runBlocking {
+        val path = "一年延时盒/2027/01/01-27/礼物.md"
+        val bytes = "# 合成礼物\n\n测试".toByteArray()
+        import("box", path, bytes.decodeToString(), LifeMigrationTargets.MAILBOX)
+        val scheduled = requireNotNull(me.rerere.rikkahub.data.gifts.DelayedBoxArchiveParser.parseBoundEntry(path, bytes))
+        repeat(2) {
+            val result = life.routeImported("box", LifeMigrationTargets.MAILBOX, 1L)
+            assertEquals(letterRef(scheduled.id).stableKey, result.targetRef)
+        }
+        val saved = requireNotNull(db.mailboxLetterDao().getLetter(scheduled.id))
+        assertEquals(java.time.Instant.parse("2027-01-26T16:00:00Z").toEpochMilli(), saved.unlockAt)
+        assertTrue(saved.openedAt == null)
+        assertEquals(bytes.decodeToString(), saved.body)
+    }
+
+    @Test fun prizeRequestIsIdempotentAndIsolated() = runBlocking {
+        suspend fun add(text: String) = life.addPrize("actor", "gift01", "lottery", "合成", text)
+        val key = add("小礼物")
+        assertEquals(key, add("小礼物"))
+        assertEquals(1, db.lifeRandomDao().membersForSource(key).size)
+        val pools = setOf(LifeRandomPoolIds.LOTTERY)
+        assertEquals(pools.single(), life.chooseSkyPool(pools, key))
+        val a = life.draw(pools, now = 10L, observationMicros = 1234567L)
+        val b = life.draw(pools, previousSourceObjectId = key, now = 10L, observationMicros = 1234567L)
+        assertTrue(a.draw.drawId != b.draw.drawId)
+        assertEquals("小礼物", life.readDraw(b.draw.drawId).text)
+        assertEquals(1234567L, skyMicros(b.draw.drawId))
+        assertTrue(runCatching { add("不同礼物") }.isFailure)
+    }
+
     @Test
     fun offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource() = runBlocking {
         val actor = Assistant(name = "fixture")

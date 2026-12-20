@@ -83,11 +83,14 @@ interface DaddyHomeDAO {
     @Query("""SELECT r.* FROM actor_audit_event r
         WHERE r.source_ref = :owner AND r.actor_id = :actor AND r.execution_source = 'ARCHIVE_UI'
           AND r.action = 'window_remove' AND r.result = 'SUCCEEDED'
-          AND NOT EXISTS (
-              SELECT 1 FROM actor_audit_event a WHERE a.source_ref = r.source_ref
-                AND a.actor_id = r.actor_id AND a.result = 'SUCCEEDED'
-                AND ((a.action = 'window_restore' AND a.detail = r.detail)
-                  OR (a.action = 'window_finalize' AND a.target_ref = r.detail))
+          AND r.detail NOT IN (
+              SELECT detail FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_restore' AND detail IS NOT NULL
+              UNION ALL
+              SELECT target_ref FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_finalize' AND target_ref IS NOT NULL
           )
         ORDER BY r.occurred_at DESC""")
     fun archivedRemovalReceipts(owner: String, actor: String): Flow<List<ActorAuditEventEntity>>

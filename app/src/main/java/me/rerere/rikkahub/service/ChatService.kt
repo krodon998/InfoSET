@@ -2448,6 +2448,49 @@ class ChatService(
         me.rerere.rikkahub.data.archive.WindowRemovalStore(java.io.File(context.noBackupFilesDir, "removed-windows"))
     }
 
+    internal data class ArchiveTask(
+        val owner: Uuid,
+        val label: String,
+        val done: Int,
+        val total: Int,
+        val running: Boolean = true,
+        val failed: Boolean = false,
+    )
+
+    private val archiveWork = MutableStateFlow<ArchiveTask?>(null)
+    internal val archiveTask = archiveWork.asStateFlow()
+
+    // Only the application service owns the job. Do not capture a screen, its selection, or its scope.
+    internal fun runArchiveTask(owner: Uuid, remove: List<Uuid> = emptyList(),
+        batches: List<java.util.UUID> = emptyList(), purge: Boolean = false) {
+        require(remove.isEmpty() xor batches.isEmpty())
+        val previous = archiveWork.value
+        if (previous?.running == true) return
+        val label = if (remove.isNotEmpty()) "移除" else if (purge) "彻底删除" else "恢复"
+        var state = ArchiveTask(owner, label, 0, remove.size + batches.size)
+        if (!archiveWork.compareAndSet(previous, state)) return
+        appScope.launch(Dispatchers.IO) {
+            try {
+                for (id in remove) {
+                    deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
+                    state = state.copy(done = state.done + 1)
+                    archiveWork.value = state
+                }
+                for (batch in batches) {
+                    if (purge) finalizeSelectedWindows(owner, batch) else restoreSelectedWindows(owner, batch)
+                    state = state.copy(done = state.done + 1)
+                    archiveWork.value = state
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                state = state.copy(failed = true)
+            } finally {
+                archiveWork.value = state.copy(running = false)
+            }
+        }
+    }
+
     private val removalLock = kotlinx.coroutines.sync.Mutex()
 
     internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int =

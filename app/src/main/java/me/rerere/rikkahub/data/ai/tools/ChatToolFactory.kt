@@ -91,6 +91,7 @@ class ChatToolFactory internal constructor(
     private val objectReferenceRepository: ObjectReferenceRepository,
     private val sourceMigrationRepository: SourceMigrationRepository,
     private val readingRepository: ReadingRepository,
+    private val lifeRandom: me.rerere.rikkahub.data.repository.LifeRandomRepository,
     private val crossAppOperationRepository: CrossAppOperationRepository,
     private val navigationOriginRepository: NavigationOriginRepository,
     private val recoverySchedulerRepository: RecoverySchedulerRepository,
@@ -386,6 +387,7 @@ class ChatToolFactory internal constructor(
             add(boundLifeTool(assistant, database, github, daddyHome, historicalImports, readingRepository, recoverySchedulerRepository))
             add(sourceMigrationTool(sourceMigrationRepository, daddyHome))
             add(readingTool(readingRepository, daddyHome, assistant.id.toString()))
+            add(prizeTool(lifeRandom, daddyHome, assistant.id.toString()))
             addAll(buildCrossAppOperationTools(
                 assistant = assistant,
                 repository = crossAppOperationRepository,

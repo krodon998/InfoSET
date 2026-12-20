@@ -51,6 +51,7 @@ internal enum class BindingView(val label: String) {
 
 private const val owner = INFOSET_USER_ACTOR_ID
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun ShelfScene(
     repository: ReadingRepository,
@@ -79,6 +80,8 @@ internal fun ShelfScene(
     val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
     val removed by
         remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(emptySet())
+    val grouped by remember(repository) { repository.observeGroupedIds() }.collectAsState(emptySet())
+    var showGroups by rememberSaveable { mutableStateOf(false) }
     val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
     val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
     val marks by
@@ -123,7 +126,7 @@ internal fun ShelfScene(
     }
     val found = remember(hits) { hits.associateBy { it.item.readingItemId } }
     val books =
-        remember(all, tab, sort, group, inside, removed, query, found, byBook, series) {
+        remember(all, tab, sort, group, grouped, inside, removed, query, found, byBook, series) {
             val data =
                 all.filter { b ->
                     val id = b.readingItemId
@@ -133,6 +136,7 @@ internal fun ShelfScene(
                             b.title.contains(query, true) || series.any { it.seriesId == b.seriesId && it.title.contains(query, true) } ||
                             b.author?.contains(query, true) == true) &&
                         when (tab) {
+                            "loose" -> id !in grouped
                             "star" -> b.favorite
                             "recent" ->
                                 b.lastOpenedAt != null ||
@@ -267,7 +271,7 @@ internal fun ShelfScene(
             val zoom = LocalDensity.current.fontScale
             val narrow = maxWidth.value < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
-            val title = if (notes) "见闻" else if (tray) "已移除" else series.find { it.seriesId == tab }?.title ?: "书架"
+            val title = if (notes) "见闻" else if (tray) "已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
             val heading = if (notes) title else "$title · " + books.size
             val room =
                 maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
@@ -391,55 +395,55 @@ internal fun ShelfScene(
                                     if (tray) select("all") else pickFile()
                                 }
                             }
-                        if (!spine || expandedSearch || panel == "view" || tab != "all")
-                            Row(
-                                Modifier.padding(horizontal = 21.dp)
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(23.dp),
-                            ) {
-                                @Composable
-                                fun choice(key: String, name: String) {
-                                    val selected = tab == key
-                                    val owned = mine.firstOrNull { it.groupId == key }
-                                    Column(
-                                        Modifier.combinedClickable(enabled = !edit, onClick = { select(key) },
-                                            onLongClick = if (owned == null) null else ({ category = owned })) ,
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                    ) {
-                                        Text(
-                                            name,
-                                            Modifier.padding(vertical = 11.dp),
-                                            color =
-                                                if (selected) accent
-                                                else if (p.night) p.ink.copy(.84f) else p.ink2,
-                                            fontSize = 14.sp,
-                                            fontWeight =
-                                                if (selected) FontWeight.Bold else FontWeight.Normal,
-                                        )
-                                        Spacer(
-                                            Modifier.size(21.dp, 2.5.dp)
-                                                .background(
-                                                    if (selected) accent else Color.Transparent,
-                                                    CircleShape,
-                                                )
-                                        )
-                                    }
-                                }
-                                if (tray) choice("removed", "已移除")
-                                else {
-                                    choice("all", "全部 · ${all.filterNot { it.readingItemId in removed }.distinctBy { it.seriesId ?: it.readingItemId }.size}")
-                                    groups.forEach { choice(it.groupId, it.name) }
-                                    choice("recent", "最近阅读")
-                                    choice("star", "收藏")
-
-                                    ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
-                                        name = ""
-                                        panel = "new"
-                                    }
-                                }
+                        if (!spine || expandedSearch || panel == "view" || tab != "all") {
+                    @Composable
+                    fun choice(key: String, label: String, cell: Modifier = Modifier) {
+                        val active = tab == key
+                        val owned = mine.firstOrNull { it.groupId == key }
+                        val touch = remember(key) { MutableInteractionSource() }
+                        val down by touch.collectIsPressedAsState()
+                        val halo by animateFloatAsState(if (down) .18f else if (active) .09f else 0f, label = "分组")
+                        Box(cell.height(44.dp).clip(CircleShape)
+                            .background(p.accent.copy(alpha = halo))
+                            .semantics { selected = active }
+                            .combinedClickable(enabled = !edit, interactionSource = touch, indication = null,
+                                onClick = { select(key) },
+                                onLongClick = if (owned == null) null else ({ category = owned })),
+                            contentAlignment = Alignment.Center) {
+                            Text(label, Modifier.padding(horizontal = 7.dp),
+                                color = if (active) accent else p.ink2, fontSize = 14.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (tray) choice("removed", "已移除")
+                        else {
+                            val total = remember(all, removed) {
+                                all.filterNot { it.readingItemId in removed }.distinctBy { it.seriesId ?: it.readingItemId }.size
                             }
-                        if (!spine)
+                            choice("all", "全部 · $total", Modifier.weight(1.22f))
+                            choice("star", "收藏", Modifier.weight(.82f))
+                            choice("loose", "未分组", Modifier.weight(1f))
+                            ShelfButton(if (showGroups) ShelfTool.Fold else ShelfTool.Unfold, enabled = !edit) {
+                                showGroups = !showGroups
+                            }
+                        }
+                    }
+                    androidx.compose.animation.AnimatedVisibility(!tray && showGroups) {
+                        FlowRow(Modifier.padding(horizontal = 14.dp).fillMaxWidth().heightIn(max = 158.dp)
+                            .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            choice("recent", "最近阅读")
+                            ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
+                                name = ""
+                                panel = "new"
+                            }
+                            groups.forEach { choice(it.groupId, it.name) }
+                        }
+                    }
+                }
+                if (!spine)
                             HorizontalDivider(
                                 Modifier.padding(horizontal = 21.dp),
                                 .5.dp,
@@ -471,10 +475,14 @@ internal fun ShelfScene(
                                                 Modifier.weight(1f).testTag("reading.group.name"),
                                             singleLine = true,
                                             textStyle = TextStyle(color = p.ink, fontSize = 15.sp),
+                                            cursorBrush = SolidColor(accent),
                                             decorationBox = { inner ->
-                                                if (name.isEmpty())
-                                                    Text("分组名称", color = p.ink2, fontSize = 15.sp)
-                                                inner()
+                                                Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 6.dp),
+                                                    contentAlignment = Alignment.CenterStart) {
+                                                    if (name.isEmpty()) Text("分组名称", color = p.ink2,
+                                                        style = TextStyle(fontSize = 15.sp))
+                                                    inner()
+                                                }
                                             },
                                         )
                                     sorting ->
@@ -782,12 +790,13 @@ private fun ShelfRows(
                                     .drawBehind {
                                         val inset = 4.dp.toPx()
                                         val radius = 16.dp.toPx()
-                                        if (picked) drawRoundRect(Brush.linearGradient(listOf(p.accent, p.sheet, p.accent)),
+                                        val band = Brush.linearGradient(listOf(p.accent, Color(0xFFA78AE8), Color(0xFF46BCC5)))
+                                    if (picked) drawRoundRect(band,
                                             Offset(-inset, -inset), androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
                                             androidx.compose.ui.geometry.CornerRadius(radius, radius), style = Stroke(1.4.dp.toPx()))
-                                        drawRoundRect(p.accent.copy(alpha = tint), Offset(-inset, -inset),
+                                        drawRoundRect(band, Offset(-inset, -inset),
                                             androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
-                                            androidx.compose.ui.geometry.CornerRadius(radius, radius))
+                                            androidx.compose.ui.geometry.CornerRadius(radius, radius), alpha = tint)
                                     }
                                     .testTag("reading.book." + id)
                                     .semantics(mergeDescendants = true) {

@@ -74,25 +74,27 @@ class VaultConsentActivity : Activity() {
             })
         } else {
             layout.addView(TextView(this).apply {
-                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内确认。填入令牌后，点“截图说明”可隐藏输入框再截图。"
+                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内确认。此页可以截图，令牌始终以圆点显示。截图前请先收起输入法，避免拍到剪贴板。"
                 setPadding(0, gap, 0, gap)
                 textSize = 14f
             })
             val field = EditText(this).apply {
                 hint = "粘贴私库访问令牌"
-                addTextChangedListener(object : android.text.TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
-                        if (after > 0) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                    override fun afterTextChanged(s: android.text.Editable?) {
-                        if (s.isNullOrEmpty()) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                    }
-                })
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                 isSaveEnabled = false
                 imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
                 setSingleLine(true)
+                // Android's default password transformation may flash the last character.
+                transformationMethod = object : android.text.method.PasswordTransformationMethod() {
+                    override fun getTransformation(source: CharSequence, view: View): CharSequence =
+                        object : CharSequence {
+                            override val length: Int get() = source.length
+                            override fun get(index: Int) = '•'
+                            override fun subSequence(startIndex: Int, endIndex: Int) =
+                                "•".repeat(endIndex - startIndex)
+                            override fun toString() = "•".repeat(length)
+                        }
+                }
             }
             password = field
             layout.addView(field)
@@ -125,13 +127,7 @@ class VaultConsentActivity : Activity() {
                         field.visibility = View.GONE
                         buttons.visibility = View.GONE
                         text = "返回授权"
-                        // Wait until the redacted view has replaced the previous secure frame.
-                        layout.postOnAnimation { layout.postOnAnimation {
-                            if (!isFinishing && field.visibility == View.GONE)
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                        } }
                     } else {
-                        if (field.text.isNotEmpty()) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         field.visibility = View.VISIBLE
                         buttons.visibility = View.VISIBLE
                         text = "截图说明"

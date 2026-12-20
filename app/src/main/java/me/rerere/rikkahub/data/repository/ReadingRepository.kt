@@ -17,6 +17,18 @@ import me.rerere.document.PdfParser
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.*
 
+internal fun authoredSource(actor: String, request: String, target: String, text: String): SourceSnapshotInput {
+    require(actor.isNotBlank() && request.matches(Regex("[a-zA-Z0-9_-]{1,100}"))) { "请提供稳定的 request_id" }
+    require(text.isNotBlank() && text.length <= 200_000)
+    val binding = "infoset:author:$actor:$target"
+    val id = "authored-" + UUID.nameUUIDFromBytes("$binding/$request".toByteArray())
+    val bytes = text.toByteArray()
+    val hash = sourceSha256(bytes)
+    return SourceSnapshotInput(id, binding, "infoset://author/$actor", "$target/$id.md",
+        "local:$hash", hash, bytes, "markdown", target, SourceIdentityKinds.SIDECAR, hash)
+}
+
+
 data class ReadingSection(val id: String, val title: String?, val text: String, val index: Int)
 data class ReadingDocument(val item: ReadingItemEntity, val documentVersion: Int, val sections: List<ReadingSection>)
 data class ReadingSearchHit(val item: ReadingItemEntity, val sectionId: String?, val excerpt: String?)
@@ -85,6 +97,7 @@ class ReadingRepository(
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
     fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()
+    fun observeGroupedIds() = dao.observeGroupedItems().map { it.toSet() }
     fun observeRemovedIds(actorId: String): Flow<Set<String>> =
         dao.observeGroupItemIds(removedReadingGroupId(actorId), actorId).map { it.toSet() }
 
@@ -304,6 +317,10 @@ class ReadingRepository(
             val rule = BuiltInReadingSeries.firstOrNull { lifeVolume(source.currentPath) == it.title }
             val order = rule?.let { r -> counters.getOrDefault(r.id,0).also { counters[r.id] = it + 1 } }
             val prior = dao.getItemBySource(source.objectId)
+            if (prior != null && source.sourceBindingId.startsWith("infoset:author:")) {
+                skipped++
+                continue
+            }
             val item = try {
                 materializeSourceObject(source.objectId, seriesIdOverride = rule?.id, seriesTitleOverride = rule?.title, seriesOrderOverride = order, now = now)
             } catch (_: Exception) { skipped++; continue }
@@ -531,12 +548,104 @@ class ReadingRepository(
         return added.size
     }
 
+    private suspend fun ownChapters(actor: String, series: String): List<ReadingItemEntity> {
+        requireOwner(requireNotNull(dao.getSeries(series)).ownerActorId, actor)
+        return dao.seriesMembers(series).map { member ->
+            val item = requireNotNull(dao.getItem(member.readingItemId))
+            require(item.seriesId == series &&
+                sourceDao.getObject(item.sourceObjectId)?.sourceBindingId == "infoset:author:$actor:reading") {
+                "仅能改动自己创作的章节"
+            }
+            item
+        }
+    }
+
+    internal suspend fun writeChapter(actor: String, request: String, series: String?, book: String?,
+        title: String, body: String, author: String): ReadingItemEntity = db.withTransaction {
+        require(title.isNotBlank() && title.length <= 180 && body.isNotBlank() && author.isNotBlank())
+        val input = authoredSource(actor, request, "reading", body)
+        val sid = series ?: "novel:" + input.objectId
+        val prior = sourceDao.getObject(input.objectId)
+        if (prior != null) {
+            val row = requireNotNull(dao.getItemBySource(input.objectId))
+            require(prior.sourceBindingId == input.sourceBindingId && prior.targetKind == "reading" &&
+                row.seriesId == sid && row.title == title.trim() && row.author == author.trim() &&
+                prior.contentSha256 == input.blobSha && (series != null || dao.getSeries(sid)?.title == book?.trim())) {
+                "该 request_id 已被使用，先读回原章节"
+            }
+            return@withTransaction row
+        }
+        if (series == null) {
+            require(dao.getSeries(sid) == null)
+            createSeries(actor, requireNotNull(book), sid)
+        }
+        val chapters = ownChapters(actor, sid)
+        val position = (chapters.maxOfOrNull { it.seriesOrder ?: 0 } ?: -1) + 1
+        SourceMigrationStore(db).importSnapshot(input)
+        val row = materializeSourceObject(input.objectId, titleOverride = title, authorOverride = author,
+            seriesIdOverride = sid, seriesOrderOverride = position)
+        check(sourceDao.setTarget(input.objectId, "reading", readingItemRef(row.readingItemId).stableKey, System.currentTimeMillis()) == 1)
+        check(row.seriesId == sid && row.title == title.trim() && editableText(row) == body)
+        check(dao.getItem(row.readingItemId) == row)
+        row
+    }
+
+    internal suspend fun reviseChapter(actor: String, series: String, id: String, expected: Int,
+        title: String?, body: String?): ReadingItemEntity = db.withTransaction {
+        val row = ownChapters(actor, series).single { it.readingItemId == id }
+        val source = requireNotNull(sourceDao.getObject(row.sourceObjectId))
+        require(row.documentVersion == expected && source.documentVersion == expected && source.targetKind == "reading")
+        require(title != null || body != null)
+        val name = title?.trim() ?: row.title
+        require(name.isNotBlank() && name.length <= 180)
+        val version = if (body == null) expected else {
+            require(body.isNotBlank() && body.length <= 200_000)
+            val bytes = body.toByteArray()
+            val hash = sourceSha256(bytes)
+            SourceMigrationStore(db).importSnapshot(SourceSnapshotInput(row.sourceObjectId, source.sourceBindingId,
+                source.sourceRepo, source.currentPath, "local:$hash", hash, bytes, source.sourceKind,
+                source.targetKind, source.identityKind, hash)).documentVersion
+        }
+        val now = System.currentTimeMillis()
+        val edited = row.copy(title = name, documentVersion = version, updatedAt = now)
+        dao.upsertItem(edited)
+        check(sourceDao.setTarget(row.sourceObjectId, "reading", readingItemRef(id).stableKey, now) == 1)
+        check(dao.getItem(id) == edited && (body == null || editableText(edited) == body))
+        edited
+    }
+
+    internal suspend fun arrangeChapters(actor: String, series: String, order: List<String>) = db.withTransaction {
+        val chapters = ownChapters(actor, series).associateBy { it.readingItemId }
+        require(chapters.isNotEmpty() && chapters.size == order.size && chapters.keys == order.toSet()) {
+            "请按新顺序提交全书章节 ID，含已移除章节"
+        }
+        val now = System.currentTimeMillis()
+        order.forEachIndexed { i, id ->
+            dao.upsertSeriesMember(ReadingSeriesMemberEntity(series, id, i))
+            dao.upsertItem(chapters.getValue(id).copy(seriesOrder = i, updatedAt = now))
+        }
+        dao.upsertSeries(requireNotNull(dao.getSeries(series)).copy(updatedAt = now))
+        check(dao.seriesMembers(series).map { it.readingItemId } == order)
+    }
+
+    internal suspend fun shelveWriting(actor: String, series: String, id: String?, removed: Boolean) = db.withTransaction {
+        val ids = ownChapters(actor, series).map { it.readingItemId }.filter { id == null || it == id }
+        require(ids.isNotEmpty())
+        val changed = setShelfRemoved(INFOSET_USER_ACTOR_ID, ids, removed)
+        val after = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).map { it.readingItemId }.toSet()
+        check(ids.all { (it in after) == removed })
+        changed
+    }
+
     suspend fun createSeries(actorId:String,title:String,seriesId:String=UUID.randomUUID().toString(),now:Long=System.currentTimeMillis()):ReadingSeriesEntity {
         val clean=title.trim(); require(clean.isNotEmpty()); val prior=dao.getSeries(seriesId); val owner=prior?.ownerActorId?:actorId; requireOwner(owner,actorId)
         val series=ReadingSeriesEntity(seriesId,clean,owner,ReadingSeriesStates.ONGOING,prior?.createdAt?:now,now); dao.upsertSeries(series); return series
     }
     suspend fun addToSeries(actorId:String,seriesId:String,itemId:String,orderIndex:Int?=null,now:Long=System.currentTimeMillis()) {
         val series=requireNotNull(dao.getSeries(seriesId)); requireOwner(series.ownerActorId,actorId); val item=requireNotNull(dao.getItem(itemId))
+        require(!seriesId.startsWith("novel:") && item.seriesId?.startsWith("novel:") != true) {
+            "连载作品请使用 write_chapter 或 reorder_chapters"
+        }
         val order=orderIndex?:dao.seriesMembers(seriesId).maxOfOrNull{it.orderIndex}?.plus(1)?:0
         dao.upsertSeriesMember(ReadingSeriesMemberEntity(seriesId,itemId,order)); dao.upsertItem(item.copy(seriesId=seriesId,seriesOrder=order,updatedAt=now)); dao.upsertSeries(series.copy(status=ReadingSeriesStates.ONGOING,updatedAt=now))
     }

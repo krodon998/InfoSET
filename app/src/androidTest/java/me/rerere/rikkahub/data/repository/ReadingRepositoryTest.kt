@@ -31,6 +31,29 @@ class ReadingRepositoryTest {
     @After
     fun tearDown() { db.close() }
 
+    @Test fun authoredBooksKeepVersionsOrderAndOwnership() = runBlocking {
+        suspend fun first() = reading.writeChapter("writer", "key1", null, "书", "第一章", "初稿", "Aire")
+        val a = first()
+        val series = requireNotNull(a.seriesId)
+        assertEquals(a, first())
+        val b = reading.writeChapter("writer", "key2", series, null, "第二章", "续写", "Aire")
+        val ids = listOf(b.readingItemId, a.readingItemId)
+        assertTrue(runCatching { reading.arrangeChapters("other", series, ids) }.isFailure)
+        assertTrue(runCatching { reading.arrangeChapters("writer", series, ids.take(1)) }.isFailure)
+        reading.arrangeChapters("writer", series, ids)
+        assertEquals(ids, reading.bookChapters(a).map { it.readingItemId })
+        val edited = reading.reviseChapter("writer", series, a.readingItemId, 1, "新版", "第二稿")
+        assertEquals(2, edited.documentVersion)
+        assertEquals("初稿", reading.editableText(a))
+        assertTrue(runCatching { reading.reviseChapter("writer", series, a.readingItemId, 1, null, "覆盖") }.isFailure)
+        assertEquals(1, reading.shelveWriting("writer", series, b.readingItemId, true))
+        assertEquals(1, reading.bookChapters(a).size)
+        reading.shelveWriting("writer", series, null, true)
+        assertTrue(reading.bookChapters(a).isEmpty())
+        reading.shelveWriting("writer", series, null, false)
+        assertEquals(ids, reading.bookChapters(a).map { it.readingItemId })
+    }
+
     private suspend fun import(
         objectId: String,
         path: String,

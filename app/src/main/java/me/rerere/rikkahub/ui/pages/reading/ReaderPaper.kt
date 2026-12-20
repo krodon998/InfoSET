@@ -529,7 +529,17 @@ internal fun ReaderPaper(
                     }
             if (scroll) {
                 LazyColumn(
-                    viewport.padding(top = 52.dp, bottom = 34.dp),
+                    viewport.padding(top = 52.dp, bottom = 34.dp)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val edge = (26.dp.toPx() / size.height.coerceAtLeast(1f)).coerceAtMost(.4f)
+                            drawRect(Brush.verticalGradient(
+                                0f to if (list.canScrollBackward) Color.Transparent else Color.Black,
+                                edge to Color.Black, (1f - edge) to Color.Black,
+                                1f to if (list.canScrollForward) Color.Transparent else Color.Black
+                            ), blendMode = BlendMode.DstIn)
+                        },
                     state = list,
                     verticalArrangement = Arrangement.spacedBy((14 * p.paragraphSpacing).dp),
                 ) {

@@ -223,7 +223,7 @@ fun MailboxScreen(
                             ) {
                                 itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
                                     when {
-                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last =
+                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, illustrated = i < 5, first = i == 0, last =
                                             i == entries.lastIndex)
                                         e.id in readyIds -> EnvelopeCard(
                                             e,
@@ -410,13 +410,12 @@ internal fun EnvelopeCard(
 
 /** A sealed letter on the arrival axis. Only date and countdown are visible. */
 @Composable
-private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boolean, last: Boolean) {
+private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, illustrated: Boolean, first: Boolean, last: Boolean) {
     val p = Infoset.palette
     val t = Infoset.type
-    val paper = archivePaper(p)
     val days = e.days ?: ((e.at - now) / 86_400_000L).coerceAtLeast(1)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 120.dp).drawBehind {
+        Modifier.fillMaxWidth().heightIn(min = if (illustrated) 120.dp else 72.dp).drawBehind {
             val x = 14.dp.toPx()
             drawLine(
                 p.line,
@@ -427,16 +426,18 @@ private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boo
             val remaining = (e.at - now).coerceAtLeast(0L) / 86400000f
             val approach = 1f / (1f + remaining)
             drawCircle(p.base, 10.dp.toPx(), Offset(x, 30.dp.toPx()))
-            transitDisc(Offset(x, 30.dp.toPx()), 7.5.dp.toPx(), approach, p.accent)
+            if (illustrated) transitDisc(Offset(x, 30.dp.toPx()), 7.5.dp.toPx(), approach, p.accent)
+            else drawCircle(p.accent.copy(.66f), 3.dp.toPx(), Offset(x, 30.dp.toPx()))
         }.semantics(mergeDescendants = true) { },
     ) {
         Spacer(Modifier.width(30.dp))
         Column(Modifier.weight(1f).padding(top = 14.dp, end = 10.dp)) {
             IText(s.daysUntil(days), t.countdown)
             IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
-            IText(s.locked, t.bodySmall)
+            if (illustrated) IText(s.locked, t.bodySmall)
         }
-        Box(Modifier.weight(1f).aspectRatio(1.72f).padding(top = 4.dp)) {
+        if (illustrated) Box(Modifier.weight(1f).aspectRatio(1.72f).padding(top = 4.dp)) {
+            val paper = archivePaper(p)
             Ornament(Modifier.fillMaxSize()) {
                 envelope(
                     Rect(0f, 0f, size.width, size.height),
@@ -482,6 +483,7 @@ fun LetterScreen(
     list: LazyListState,
     statusInset: Dp,
     bottomInset: Dp,
+    modifier: Modifier = Modifier,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -514,7 +516,7 @@ fun LetterScreen(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onUnseal()
     }
-    Box(Modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
+    Box(modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
         Column(Modifier.fillMaxSize()) {
             Spacer(Modifier.height(statusInset))
             Row(

@@ -66,3 +66,39 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
     }.distinct().take(40).groupBy({ it.first }, { it.second })
     return WindowDigest(summary, quotes, labels)
 }
+
+// Local ordinals are the only identifiers the reviewer receives. Each star can be changed once.
+internal data class ReviewChoice(
+    val index: Int,
+    val destination: Int? = null,
+    val tags: List<String>? = null,
+    val duplicate: Int? = null,
+)
+
+internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
+    val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
+    val used = mutableSetOf<Int>()
+    return raw.getValue("changes").jsonArray.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val index = (obj["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+        if (index !in 0 until count || index in used || obj.size != 2) return@mapNotNull null
+        val dest = (obj["move"] as? JsonPrimitive)?.intOrNull
+        val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
+        val tags = (obj["tags"] as? JsonArray)?.map {
+            val text = (it as? JsonPrimitive)?.takeIf { part -> part.isString }?.content?.trim() ?: return@mapNotNull null
+            if (text.length !in 1..32 || !extractableMemory(text) || '\n' in text) return@mapNotNull null
+            text
+        }?.distinct()
+        val choice = when {
+            dest != null && dest in 0 until destinations -> ReviewChoice(index, destination = dest)
+            other != null && other in 0 until count && other != index && other !in used -> {
+                used.add(other)
+                ReviewChoice(index, duplicate = other)
+            }
+            tags != null && tags.size in 1..12 -> ReviewChoice(index, tags = tags)
+            else -> return@mapNotNull null
+        }
+        used.add(index)
+        choice
+    }
+}
