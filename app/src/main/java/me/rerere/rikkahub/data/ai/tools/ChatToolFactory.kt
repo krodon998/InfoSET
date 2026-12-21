@@ -401,11 +401,13 @@ class ChatToolFactory internal constructor(
                 home = daddyHome,
             ))
             add(diaryTool(assistant.id.toString(),database.lifeDao(),daddyHome))
+            add(agendaTool(assistant.id.toString(),database,recoverySchedulerRepository,daddyHome))
             add(taskManageTool(
                 assistant.id.toString(),
                 me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()),
                 daddyHome,
                 File(context.noBackupFilesDir, "task-revisions/" + assistant.id),
+                scheduler = recoverySchedulerRepository,
             ))
             addAll(buildRecoverySchedulerTools(
                 assistant = assistant,

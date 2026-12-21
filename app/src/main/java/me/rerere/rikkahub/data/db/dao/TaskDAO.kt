@@ -48,6 +48,15 @@ abstract class TaskDAO {
 
     private suspend fun change(task: TaskEntity, done: Boolean, actor: String, now: Long, source: String) {
         if ((task.completedAt != null) == done) return
+        val days = task.repeatDays ?: 0
+        if (done && days > 0 && task.dueAt != null) {
+            val zone = task.creationZone ?: "UTC"
+            val next = me.rerere.rikkahub.data.repository.nextDue(requireNotNull(task.dueAt),zone,days,now)
+            val day = java.time.Instant.ofEpochMilli(next).atZone(java.time.ZoneId.of(zone)).toLocalDate()
+            update(task.copy(dueAt=next,scheduledFor=day.toString()))
+            append(TaskTransition(taskId=task.id, actor=actor,timestamp=now,action="complete_repeat",source=source))
+            return
+        }
         update(task.copy(completedAt = now.takeIf { done }, completedBy = actor.takeIf { done }))
         append(TaskTransition(taskId = task.id, actor = actor, timestamp = now,
             action = if (done) "complete" else "reopen", source = source))
@@ -63,6 +72,13 @@ abstract class TaskDAO {
             change(task, done, actor, now, "child")
             id = task.parentTaskId
         }
+    }
+
+    @Transaction
+    open suspend fun reviseTask(task: TaskEntity, expected: TaskEntity) {
+        check(active(expected.ownerId,expected.id)==expected)
+        require(task.id == expected.id && task.ownerId == expected.ownerId)
+        update(task)
     }
 
     @Transaction
@@ -159,7 +175,7 @@ abstract class TaskDAO {
     open suspend fun retire(actor: String, id: String, delete: Boolean, now: Long) {
         val task = active(actor, id)
         require(children(actor, id).isEmpty())
-        update(if (delete) task.copy(deletedAt = now, title = "", scheduledFor = null, dueAt = null)
+        update(if (delete) task.copy(deletedAt = now, title = "", details=null, repeatDays=null, remindMinutes=null, reminderId=null, scheduledFor = null, dueAt = null)
             else task.copy(archivedAt = now))
         append(TaskTransition(taskId = id, actor = actor, timestamp = now,
             action = if (delete) "delete" else "archive", source = "manual"))

@@ -6,6 +6,18 @@ import me.rerere.rikkahub.data.db.entity.*
 
 @Dao
 interface LifeDAO {
+    @Query("SELECT * FROM calendar_event WHERE remindMinutes IS NOT NULL")
+    suspend fun alerts(): List<CalendarEvent>
+
+    @Query("SELECT * FROM todo_task WHERE remindMinutes IS NOT NULL AND dueAt IS NOT NULL AND archivedAt IS NULL AND deletedAt IS NULL AND completedAt IS NULL")
+    suspend fun taskAlerts(): List<TaskEntity>
+
+    @Query("SELECT * FROM reminder_schedule WHERE id LIKE 'life:%'")
+    suspend fun lifeReminders(): List<ReminderScheduleEntity>
+
+    @Query("UPDATE reminder_schedule SET title=:title, updated_at=:now, status=CASE WHEN status='CANCELLED' THEN 'ACTIVE' ELSE status END WHERE id=:id")
+    suspend fun refreshAlert(id:String, title:String, now:Long)
+
     @Query("SELECT * FROM diary_segment WHERE author IN (:authors) ORDER BY day DESC, created, id")
     fun journal(authors: List<String>): Flow<List<DiarySegment>>
 

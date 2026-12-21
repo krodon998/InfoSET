@@ -24,6 +24,7 @@ class TaskRepository(private val dao: TaskDAO) {
         scheduled: java.time.LocalDate? = null,
         due: java.time.LocalDateTime? = null,
         zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+        details: String = "", repeatDays: Int = 0, remindMinutes: Int? = null,
     ) {
         val text = title.trim()
         require(actor.isNotBlank() && id.isNotBlank() && text.isNotEmpty() && createdAt >= 0)
@@ -31,6 +32,7 @@ class TaskRepository(private val dao: TaskDAO) {
             require(zone.rules.getValidOffsets(it).isNotEmpty())
             it.atZone(zone).toInstant().toEpochMilli()
         }
+        validateSchedule(dueAt,repeatDays,remindMinutes,parentId)
         val task = TaskEntity(
             id = id,
             ownerId = actor,
@@ -40,11 +42,13 @@ class TaskRepository(private val dao: TaskDAO) {
             scheduledFor = scheduled?.toString(),
             dueAt = dueAt,
             parentTaskId = parentId,
+            details = details.trim(), repeatDays = repeatDays, remindMinutes = remindMinutes,
         )
         dao.createTask(task)
     }
 
-    suspend fun edit(actor: String, id: String, title: String, scheduled: java.time.LocalDate?, due: java.time.LocalDateTime?, zone: java.time.ZoneId) {
+    suspend fun edit(actor: String, id: String, title: String, scheduled: java.time.LocalDate?, due: java.time.LocalDateTime?, zone: java.time.ZoneId,
+        details: String? = null, repeatDays: Int? = null, remindMinutes: Int? = null, changeReminder: Boolean = false) {
         val task = requireNotNull(dao.owned(actor, id))
         val effectiveZone = task.creationZone?.let(java.time.ZoneId::of) ?: zone
         val text = title.trim()
@@ -54,7 +58,16 @@ class TaskRepository(private val dao: TaskDAO) {
             require(effectiveZone.rules.getValidOffsets(it).isNotEmpty())
             it.atZone(effectiveZone).toInstant().toEpochMilli()
         }
-        check(dao.edit(actor, id, text, scheduled?.toString(), instant, effectiveZone.id) == 1)
+        val days = repeatDays ?: task.repeatDays ?: 0
+        val minutes = if(changeReminder) remindMinutes else task.remindMinutes
+        validateSchedule(instant,days,minutes,task.parentTaskId)
+        dao.reviseTask(task.copy(title=text,scheduledFor=scheduled?.toString(),dueAt=instant,creationZone=effectiveZone.id,
+            details=details?.trim() ?: task.details,repeatDays=days,remindMinutes=minutes),task)
+    }
+
+    private fun validateSchedule(due:Long?,days:Int,minutes:Int?,parent:String?) {
+        require(days in 0..365 && (days==0 || (due!=null && parent==null)))
+        require(minutes==null || (minutes in 0..10080 && due!=null))
     }
 
     suspend fun complete(actor: String, id: String) = dao.setCompleted(actor, id, true, System.currentTimeMillis())

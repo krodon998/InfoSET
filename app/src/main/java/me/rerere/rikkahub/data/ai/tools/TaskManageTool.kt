@@ -30,9 +30,10 @@ internal fun taskManageTool(
     repository: TaskRepository,
     home: DaddyHomeRepository,
     revisionDirectory: File? = null,
+    scheduler: RecoverySchedulerRepository? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For reminders use infoset_recovery_schedule.",
+    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
@@ -42,9 +43,10 @@ internal fun taskManageTool(
             "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
         put("scope", choices("self", "user"))
         put("list", choices("TODAY", "PLANNED", "ALL", "COMPLETED", "ARCHIVED"))
-        for (key in listOf("taskId", "parentId", "title", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt"))
+        for (key in listOf("taskId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt"))
             put(key, buildJsonObject { put("type", "string") })
         put("limit", buildJsonObject { put("type", "integer") })
+        for (k in listOf("remindMinutes","repeatDays")) put(k,buildJsonObject {put("type","integer")})
         put("createdAt", buildJsonObject { put("type", "integer") })
         put("taskIds", buildJsonObject { put("type", "array"); put("items", buildJsonObject { put("type", "string") }) })
     }, listOf("action")) },
@@ -69,6 +71,9 @@ internal fun taskManageTool(
             else {
                 put("status", if (row.completedAt != null) "completed" else "active")
                 put("title", row.title)
+                put("details", row.details.orEmpty())
+                put("repeatDays", row.repeatDays ?: 0)
+                put("remindMinutes", row.remindMinutes ?: -1)
                 row.parentTaskId?.let { put("parentId", it) }
                 row.scheduledFor?.let { put("scheduledFor", it) }
                 row.dueAt?.let { put("dueAt", it) }
@@ -150,7 +155,8 @@ internal fun taskManageTool(
                 val scheduled = arg("scheduledFor")?.takeIf(String::isNotBlank)?.let(LocalDate::parse)
                 val due = arg("dueLocal")?.takeIf(String::isNotBlank)?.let(LocalDateTime::parse)
                 val createdAt = args["createdAt"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
-                repository.create(owner, id, requireNotNull(arg("title")), arg("parentId"), createdAt, scheduled, due, zone)
+                repository.create(owner, id, requireNotNull(arg("title")), arg("parentId"), createdAt, scheduled, due, zone,
+                    arg("details").orEmpty(),arg("repeatDays")?.toInt() ?: 0,arg("remindMinutes")?.toInt()?.takeUnless { it == -1 })
             }
             else if (action == "edit") {
                 val old = requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
@@ -159,7 +165,8 @@ internal fun taskManageTool(
                     else old.scheduledFor?.let(LocalDate::parse)
                 val due = if ("dueLocal" in args) arg("dueLocal")?.takeIf(String::isNotBlank)?.let(LocalDateTime::parse)
                     else old.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
-                repository.edit(owner, id, arg("title") ?: old.title, scheduled, due, zone)
+                repository.edit(owner, id, arg("title") ?: old.title, scheduled, due, zone,
+                    arg("details"),arg("repeatDays")?.toInt(),arg("remindMinutes")?.toInt()?.takeUnless { it == -1 },"remindMinutes" in args)
             } else when (action) {
                 "read" -> Unit
                 "complete" -> repository.complete(owner, id)
@@ -174,6 +181,11 @@ internal fun taskManageTool(
                 DaddyCapability.TOOL_EXECUTE, sourceRef = actor, targetRef = id,
                 result = "SUCCEEDED", executionSource = "CHAT_TOOL")
             project(persisted)
+        }
+        if (action !in setOf("list","read")) {
+            scheduler?.reconcile(RecoveryReconcileReason.APP_START)
+            if(home.hasCapability(DaddyCapability.ACTIVITY_JOURNAL_WRITE))
+                home.recordInstantActivity(ActivityCategory.WORK,"更新待办",executionSource="infoset_tasks")
         }
         listOf(UIMessagePart.Text(result.toString()))
     },

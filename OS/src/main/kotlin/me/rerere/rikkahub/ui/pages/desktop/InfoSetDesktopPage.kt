@@ -86,6 +86,7 @@ private enum class InfoSetSurface(val id: String, @StringRes val labelRes: Int) 
     Memory("memory", R.string.infoset_desktop_memory),
     Mailbox("mailbox", R.string.infoset_desktop_mailbox),
     Diary("daybook", R.string.infoset_daybook),
+    Agenda("agenda", R.string.infoset_agenda),
     Reading("reading", R.string.infoset_desktop_reading),
     Habitat("habitat", R.string.infoset_desktop_habitat),
     Settings("settings", R.string.infoset_desktop_settings),
@@ -108,6 +109,7 @@ fun InfoSetDesktopPage(
     onOpenReading: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenDiary: () -> Unit = {},
+    onOpenAgenda: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val registryIds = remember { InfoSetSurface.entries.map { it.id } }
@@ -137,6 +139,7 @@ fun InfoSetDesktopPage(
         InfoSetSurface.Memory -> onOpenMemory
         InfoSetSurface.Mailbox -> onOpenMailbox
         InfoSetSurface.Diary -> onOpenDiary
+        InfoSetSurface.Agenda -> onOpenAgenda
         InfoSetSurface.Reading -> onOpenReading
         InfoSetSurface.Settings -> onOpenSettings
     }
@@ -544,6 +547,7 @@ private fun AppDrawer(
         InfoSetSurface.Memory to stringResource(InfoSetSurface.Memory.labelRes),
         InfoSetSurface.Mailbox to stringResource(InfoSetSurface.Mailbox.labelRes),
         InfoSetSurface.Diary to stringResource(InfoSetSurface.Diary.labelRes),
+        InfoSetSurface.Agenda to stringResource(InfoSetSurface.Agenda.labelRes),
         InfoSetSurface.Reading to stringResource(InfoSetSurface.Reading.labelRes),
         InfoSetSurface.Habitat to stringResource(InfoSetSurface.Habitat.labelRes),
         InfoSetSurface.Settings to stringResource(InfoSetSurface.Settings.labelRes),
@@ -863,6 +867,7 @@ private fun AppGlyph(surface: InfoSetSurface, modifier: Modifier = Modifier) {
         InfoSetSurface.Memory -> Icon(HugeIcons.Brain02, null, modifier, tint = DesktopInk)
         InfoSetSurface.Mailbox -> MailboxGlyph(modifier, DesktopInk)
         InfoSetSurface.Diary -> Text("✎", modifier=modifier, color=DesktopInk, fontSize=24.sp)
+        InfoSetSurface.Agenda -> Text("◷", modifier=modifier, color=DesktopInk, fontSize=24.sp)
         InfoSetSurface.Reading -> Text("▤", modifier = modifier, color = DesktopInk, fontSize = 22.sp)
         InfoSetSurface.Settings -> Icon(HugeIcons.Settings03, null, modifier, tint = DesktopInk)
     }

@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.compose.foundation.layout.*
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
@@ -27,8 +30,12 @@ import java.time.ZoneId
 import java.util.UUID
 
 @Composable
-internal fun TaskPage(repository: TaskRepository = koinInject()) {
-    val actor = INFOSET_USER_ACTOR_ID
+internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=INFOSET_USER_ACTOR_ID,
+    initialDay:String="", scheduler:RecoverySchedulerRepository?=null) {
+    var details by rememberSaveable { mutableStateOf("") }
+    var repeat by rememberSaveable { mutableStateOf("") }
+    var alert by rememberSaveable { mutableStateOf("") }
+    var sortDue by rememberSaveable { mutableStateOf(true) }
     val tasks by remember(
         repository
     ) { repository.observeOwned(actor) }.collectAsStateWithLifecycle(initialValue = null)
@@ -49,7 +56,9 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         }
     }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val matching = tasks.orEmpty().filter { selected.includes(it, now) }
+    val matching = tasks.orEmpty().filter { selected.includes(it, now) }.let { rows ->
+        if(sortDue) rows.sortedBy { it.dueAt ?: Long.MAX_VALUE } else rows
+    }
     val matchingIds = matching.mapTo(mutableSetOf()) { it.id }
     val byParent = matching.groupBy { it.parentTaskId }
     val depths = mutableMapOf<String, Int>()
@@ -79,6 +88,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         scope.launch {
             try {
                 action()
+                scheduler?.reconcile(RecoveryReconcileReason.APP_START)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -141,6 +151,9 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
                         singleLine = true,
                         label = { Text("截止 YYYY-MM-DD HH:mm") }
                     )
+                    OutlinedTextField(details,{details=it},label={Text("详情")})
+                    OutlinedTextField(repeat,{repeat=it},singleLine=true,label={Text("每隔几天重复 · 留空关闭")})
+                    OutlinedTextField(alert,{alert=it},singleLine=true,label={Text("提前分钟 · 0 准时，留空关闭")})
                     if (failed) Text("未能保存，请核对日期和时间。")
                 }
             },
@@ -153,7 +166,8 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
                             editTitle,
                             scheduled.trim().takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
                             deadline.trim().takeIf { it.isNotEmpty() }?.replace(' ', 'T')?.let(LocalDateTime::parse),
-                            ZoneId.of(zoneName)
+                            ZoneId.of(zoneName), details, repeat.ifBlank { "0" }.toInt(),
+                            alert.takeIf { it.isNotBlank() }?.toInt(),true
                         )
                         editing = null
                     }
@@ -168,16 +182,19 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Text("待办", style = MaterialTheme.typography.headlineMedium)
+            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                Text(if(actor==INFOSET_USER_ACTOR_ID) "待办" else "Aire 的待办", Modifier.weight(1f), style=MaterialTheme.typography.headlineSmall)
+                TextButton(onClick={sortDue=!sortDue}) {Text(if(sortDue) "按截止时间" else "按创建时间")}
+            }
             OutlinedTextField(title, { title = it }, enabled = !busy, singleLine = true, label = { Text("任务名称") })
             Button(enabled = !busy && title.isNotBlank(), onClick = {
                 submit {
-                    repository.create(actor, draftId, title)
+                    repository.create(actor, draftId, title,scheduled=initialDay.takeIf { it.isNotBlank() }?.let(LocalDate::parse))
                     title = ""
                     draftId = UUID.randomUUID().toString()
                 }
             }) { Text("创建待办") }
-            Row {
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
                 TaskList.entries.forEach { list ->
                     FilterChip(modifier = Modifier.testTag(
                         "todo.list." + list.name
@@ -201,6 +218,9 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         })
+                        task.details?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                        task.repeatDays?.takeIf { it>0 }?.let { Text("每 $it 天") }
+                        task.remindMinutes?.let { Text("提前 $it 分钟提醒") }
                         task.scheduledFor?.let { Text("计划 " + it) }
                         task.dueAt?.let {
                             val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone))
@@ -210,6 +230,9 @@ internal fun TaskPage(repository: TaskRepository = koinInject()) {
                     TextButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
                         failed = false
                         editTitle = task.title
+                        details=task.details.orEmpty()
+                        repeat=task.repeatDays?.takeIf { it>0 }?.toString().orEmpty()
+                        alert=task.remindMinutes?.toString().orEmpty()
                         scheduled = task.scheduledFor.orEmpty()
                         zoneName = task.creationZone ?: ZoneId.systemDefault().id
                         deadline =

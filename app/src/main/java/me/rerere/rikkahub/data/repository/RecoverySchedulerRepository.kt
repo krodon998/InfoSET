@@ -217,6 +217,7 @@ class RecoverySchedulerRepository(
         var published = 0
         val postNotifications = mutableListOf<String>()
         val nextAt = database.withTransaction {
+            database.rebuildLifeReminders(now)
             dao.clearDerivedPending()
 
             dynamicPostDao.getAllScheduled().forEach { post ->
@@ -402,18 +403,25 @@ class RecoverySchedulerRepository(
         now: Long,
     ): ReminderOutcome {
         var delivered = 0
+        val localDays = if (reminder.id.startsWith("life:")) (interval / 86400000L).toInt() else 0
+        fun latest(): Long {
+            if (localDays == 0) return latestOccurrenceAtOrBefore(reminder.dueAt, interval, now)
+            val next = nextDue(reminder.dueAt, reminder.originalTimeZoneId, localDays, now)
+            return java.time.Instant.ofEpochMilli(next).atZone(java.time.ZoneId.of(reminder.originalTimeZoneId))
+                .minusDays(localDays.toLong()).toInstant().toEpochMilli()
+        }
         if (isBlocked(SchedulerSourceKinds.REMINDER, reminder.id)) {
             val occurrenceAt = if (reminder.dueAt > now) {
                 reminder.dueAt
             } else {
-                latestOccurrenceAtOrBefore(reminder.dueAt, interval, now)
+                latest()
             }
             dao.upsertCheckpoint(waitingDependencyCheckpoint(reminder, occurrenceAt, now))
             return ReminderOutcome(waitingDependency = 1)
         }
         var waitingPermission = 0
         if (reminder.dueAt <= now && reason != RecoveryReconcileReason.RESTORE) {
-            val currentAt = latestOccurrenceAtOrBefore(reminder.dueAt, interval, now)
+            val currentAt = latest()
             val existing = dao.getCheckpoint(
                 SchedulerSourceKinds.REMINDER,
                 reminder.id,
@@ -452,7 +460,9 @@ class RecoverySchedulerRepository(
                 }
             }
         }
-        val nextAt = nextOccurrenceAfter(reminder.dueAt, interval, now)
+        val nextAt = if (localDays > 0 && reminder.dueAt <= now)
+            nextDue(reminder.dueAt, reminder.originalTimeZoneId, localDays, now)
+        else nextOccurrenceAfter(reminder.dueAt, interval, now)
         dao.upsertCheckpoint(pendingCheckpoint(reminder, nextAt, now))
         return ReminderOutcome(
             pending = 1,

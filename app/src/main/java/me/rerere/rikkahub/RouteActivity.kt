@@ -848,6 +848,7 @@ class RouteActivity : ComponentActivity() {
                                         }
                                     },
                                     onOpenDiary = { backStack.add(Screen.Diary) },
+                                    onOpenAgenda = { backStack.add(Screen.Agenda) },
                                     onOpenReading = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Reading)
@@ -943,7 +944,8 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
                             entry<Screen.Diary> { me.rerere.rikkahub.ui.pages.software.DiaryPage() }
-                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage() }
+                            entry<Screen.Agenda> { me.rerere.rikkahub.ui.pages.software.AgendaPage() }
+                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage(scheduler = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.RecoverySchedulerRepository>()) }
 
                             entry<Screen.SetMoments> {
                                 NavObjectContinuity {
@@ -1666,6 +1668,7 @@ sealed interface Screen : NavKey {
     @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
 
     @Serializable data object Diary : Screen
+    @Serializable data object Agenda : Screen
     @Serializable data object Todo : Screen
 
     @Serializable data object SetMoments : Screen
