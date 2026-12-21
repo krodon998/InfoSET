@@ -946,7 +946,7 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Diary> { me.rerere.rikkahub.ui.pages.software.DiaryPage() }
                             entry<Screen.AireTasks> { me.rerere.rikkahub.ui.pages.software.AgendaPage(initialTasks=true) }
                             entry<Screen.Agenda> { me.rerere.rikkahub.ui.pages.software.AgendaPage() }
-                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage(scheduler = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.RecoverySchedulerRepository>()) }
+                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.AgendaPage(standalone=true) }
 
                             entry<Screen.SetMoments> {
                                 NavObjectContinuity {

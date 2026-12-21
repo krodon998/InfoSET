@@ -1,44 +1,73 @@
 package me.rerere.rikkahub.ui.pages.software
 
-import androidx.compose.foundation.layout.*
-import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
-import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
-import me.rerere.rikkahub.data.repository.TaskList
-import me.rerere.rikkahub.data.repository.TaskRepository
-import me.rerere.rikkahub.data.repository.isOverdue
-import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
-import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
-import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.data.repository.RecoveryReconcileReason
+import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
+import me.rerere.rikkahub.data.repository.TaskList
+import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.repository.isOverdue
+import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+import org.koin.compose.koinInject
 
 @Composable
-internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=INFOSET_USER_ACTOR_ID,
-    initialDay:String="", scheduler:RecoverySchedulerRepository?=null) {
+internal fun TaskPage(
+    repository: TaskRepository = koinInject(),
+    actor: String = INFOSET_USER_ACTOR_ID,
+    initialDay: String = "",
+    scheduler: RecoverySchedulerRepository? = null,
+    companionId: String? = null
+) {
+    val p = Infoset.palette
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
     var details by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf("") }
     var alert by rememberSaveable { mutableStateOf("") }
     var sortDue by rememberSaveable { mutableStateOf(true) }
-    val tasks by remember(
-        repository
-    ) { repository.observeOwned(actor) }.collectAsStateWithLifecycle(initialValue = null)
+    val tasks by remember(repository, actor, companionId) {
+        val own = repository.observeOwned(actor)
+        if (companionId == null || companionId == actor) {
+            own
+        } else {
+            own.combine(repository.observeOwned(companionId)) { one, two -> (one + two).sortedByDescending { it.createdAt } }
+        }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    fun owner(id: String) = requireNotNull(tasks?.firstOrNull { it.id == id }).ownerId
     var title by rememberSaveable { mutableStateOf("") }
     var draftId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
     var busy by remember { mutableStateOf(false) }
@@ -52,13 +81,14 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
     val now by produceState(initialValue = Instant.now()) {
         while (true) {
             value = Instant.now()
-            delay(1000)
+            delay(30000)
         }
     }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val matching = tasks.orEmpty().filter { selected.includes(it, now) }.let { rows ->
-        if(sortDue) rows.sortedBy { it.dueAt ?: Long.MAX_VALUE } else rows
+        if (sortDue) rows.sortedBy { it.dueAt ?: Long.MAX_VALUE } else rows
     }
+        .sortedBy { it.completedAt != null }
     val matchingIds = matching.mapTo(mutableSetOf()) { it.id }
     val byParent = matching.groupBy { it.parentTaskId }
     val depths = mutableMapOf<String, Int>()
@@ -70,7 +100,8 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
             add(task)
             depths[task.id] = depth
             if (task.id !in
-                collapsed) {
+                collapsed
+            ) {
                 byParent[task.id].orEmpty().asReversed().forEach { stack.addLast(it to depth + 1) }
             }
         }
@@ -80,8 +111,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
     var childId by rememberSaveable { mutableStateOf("") }
     var retireId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
-    val requestPermission = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+    val requestPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
         if (busy) return
@@ -108,7 +138,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
             confirmButton = {
                 TextButton(enabled = !busy && childTitle.isNotBlank(), onClick = {
                     submit {
-                        repository.create(actor, childId, childTitle, parent)
+                        repository.create(owner(parent), childId, childTitle, parent)
                         collapsed = ArrayList(collapsed - parent)
                         childParent = null
                     }
@@ -125,7 +155,7 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     submit {
-                        repository.retire(actor, id, deleting)
+                        repository.retire(owner(id), id, deleting)
                         retireId = null
                     }
                 }) { Text(action) }
@@ -153,25 +183,26 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
                         singleLine = true,
                         label = { Text("截止 YYYY-MM-DD HH:mm") }
                     )
-                    OutlinedTextField(details,{details=it},label={Text("详情")})
-                    OutlinedTextField(repeat,{repeat=it},singleLine=true,label={Text("每隔几天重复 · 留空关闭")})
-                    OutlinedTextField(alert,{alert=it},singleLine=true,label={Text("提前分钟 · 0 准时，留空关闭")})
+                    OutlinedTextField(details, { details = it }, label = { Text("详情") })
+                    OutlinedTextField(repeat, { repeat = it }, singleLine = true, label = { Text("每隔几天重复 · 留空关闭") })
+                    OutlinedTextField(alert, { alert = it }, singleLine = true, label = { Text("提前分钟 · 0 准时，留空关闭") })
                     if (failed) Text("未能保存，请核对日期和时间。")
                 }
             },
             confirmButton = {
                 TextButton(enabled = !busy && editTitle.isNotBlank(), onClick = {
-                    if (alert.isNotBlank() && android.os.Build.VERSION.SDK_INT>=33)
+                    if (alert.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 33) {
                         requestPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
                     submit {
                         repository.edit(
-                            actor,
+                            owner(id),
                             id,
                             editTitle,
                             scheduled.trim().takeIf { it.isNotEmpty() }?.let(LocalDate::parse),
                             deadline.trim().takeIf { it.isNotEmpty() }?.replace(' ', 'T')?.let(LocalDateTime::parse),
                             ZoneId.of(zoneName), details, repeat.ifBlank { "0" }.toInt(),
-                            alert.takeIf { it.isNotBlank() }?.toInt(),true
+                            alert.takeIf { it.isNotBlank() }?.toInt(), true
                         )
                         editing = null
                     }
@@ -181,62 +212,85 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
         )
     }
     FadingColumn(
-        Modifier.fillMaxSize().safeDrawingPadding(),
+        Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                Text(if(actor==INFOSET_USER_ACTOR_ID) "待办" else "Aire 的待办", Modifier.weight(1f), style=MaterialTheme.typography.headlineSmall)
-                TextButton(onClick={sortDue=!sortDue}) {Text(if(sortDue) "按截止时间" else "按创建时间")}
+            LifeTabs(TaskList.entries.map { it.label }, selected.ordinal, "tasks.tabs") { selected = TaskList.entries[it] }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    title,
+                    { title = it },
+                    Modifier.weight(1f),
+                    enabled = !busy,
+                    singleLine = true,
+                    shape = CircleShape,
+                    placeholder = { Text(if (actor == INFOSET_USER_ACTOR_ID) "添加待办" else "添加 Aire 的待办") }
+                )
+                FilledTonalButton(enabled = !busy && title.isNotBlank(), onClick = {
+                    submit {
+                        repository.create(actor, draftId, title, scheduled = initialDay.takeIf { it.isNotBlank() }?.let(LocalDate::parse))
+                        title = ""
+                        draftId = UUID.randomUUID().toString()
+                        selected = TaskList.ALL
+                    }
+                }) { Text("添加") }
             }
-            OutlinedTextField(title, { title = it }, enabled = !busy, singleLine = true, label = { Text("任务名称") })
-            Button(enabled = !busy && title.isNotBlank(), onClick = {
-                submit {
-                    repository.create(actor, draftId, title,scheduled=initialDay.takeIf { it.isNotBlank() }?.let(LocalDate::parse))
-                    title = ""
-                    draftId = UUID.randomUUID().toString()
-                }
-            }) { Text("创建待办") }
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TaskList.entries.forEach { list ->
-                    FilterChip(modifier = Modifier.testTag(
-                        "todo.list." + list.name
-                    ), selected = selected == list, onClick = {
-                        selected =
-                            list
-                    }, label = { Text(list.label) })
-                }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("未完成  ${matching.count{it.completedAt == null}}   ·   共 ${matching.size}", Modifier.weight(1f), style = Infoset.type.label)
+                TextButton(onClick = { sortDue = !sortDue }) { Text(if (sortDue) "按截止时间" else "按创建时间") }
             }
             if (failed && editing == null) Text("未能确认保存结果，请核对列表。")
         }
         if (visible.isEmpty()) item { Text(if (tasks == null) "读取中…" else "暂无待办") }
         items(visible, key = { it.id }) { task ->
-            Column(Modifier.padding(start = (depths.getValue(task.id).coerceAtMost(4) * 10).dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val finished = task.completedAt != null
+            val tint = if (task.ownerId == INFOSET_USER_ACTOR_ID) p.accent else p.gold
+            val lit by androidx.compose.animation.core.animateFloatAsState(
+                if (finished) 1f else 0f,
+                androidx.compose.animation.core.tween(if (still) 0 else 380),
+                label = "完成划线"
+            )
+            val moved = if (still) Modifier else Modifier.animateItem()
+            Column(
+                moved.padding(start = (depths.getValue(task.id).coerceAtMost(4) * 12).dp)
+                    .drawBehind {
+                        val x = 8.dp.toPx()
+                        val y = 23.dp.toPx()
+                        drawLine(tint.copy(.25f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                        drawCircle(tint.copy(.11f + .17f * lit), 8.dp.toPx(), Offset(x, y))
+                        drawCircle(tint, (3 + lit * 2).dp.toPx(), Offset(x, y))
+                    }.padding(start = 24.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Top) {
                     val overdue = task.isOverdue(now)
-                    Column(Modifier.weight(1f)) {
-                        Text(task.title, color = if (overdue &&
-                            selected == TaskList.PLANNED) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        })
-                        task.details?.takeIf { it.isNotBlank() }?.let { Text(it) }
-                        task.repeatDays?.takeIf { it>0 }?.let { Text("每 $it 天") }
-                        task.remindMinutes?.let { Text("提前 $it 分钟提醒") }
-                        task.scheduledFor?.let { Text("计划 " + it) }
+                    Column(Modifier.weight(1f).padding(top = 9.dp)) {
+                        Text(
+                            task.title,
+                            Modifier.drawWithContent {
+                                drawContent()
+                                if (lit > 0f) drawLine(tint, Offset(0f, center.y), Offset(size.width * lit, center.y), 1.2.dp.toPx(), StrokeCap.Round)
+                            },
+                            style = Infoset.type.body,
+                            color = if (finished) p.ink2 else p.ink
+                        )
+                        Text(if (task.ownerId == INFOSET_USER_ACTOR_ID) "我" else "Aire", style = Infoset.type.label)
+                        task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
+                        task.repeatDays?.takeIf { it > 0 }?.let { Text("每 $it 天", style = Infoset.type.bodySmall) }
+                        task.remindMinutes?.let { Text("提前 $it 分钟提醒", style = Infoset.type.bodySmall) }
+                        task.scheduledFor?.let { Text("计划 " + it, style = Infoset.type.bodySmall) }
                         task.dueAt?.let {
-                            val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone))
+                            val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone ?: "UTC"))
                             Text((if (overdue) "已逾期 " else "截止 ") + time.toLocalDateTime().toString().replace('T', ' '))
                         }
                     }
-                    TextButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
+                    IconButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
                         failed = false
                         editTitle = task.title
-                        details=task.details.orEmpty()
-                        repeat=task.repeatDays?.takeIf { it>0 }?.toString().orEmpty()
-                        alert=task.remindMinutes?.toString().orEmpty()
+                        details = task.details.orEmpty()
+                        repeat = task.repeatDays?.takeIf { it > 0 }?.toString().orEmpty()
+                        alert = task.remindMinutes?.toString().orEmpty()
                         scheduled = task.scheduledFor.orEmpty()
                         zoneName = task.creationZone ?: ZoneId.systemDefault().id
                         deadline =
@@ -246,14 +300,14 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
                                 ).atZone(ZoneId.of(zoneName)).toLocalDateTime().toString().replace('T', ' ')
                             }.orEmpty()
                         editing = task.id
-                    }) { Text("编辑") }
+                    }) { Icon(HugeIcons.Edit01, "编辑", Modifier.size(18.dp), tint = p.ink2) }
                     if (task.completedAt != null) {
-                        Text("已完成", Modifier.testTag("todo.done." + task.id))
+                        Text("已完成", Modifier.testTag("todo.done." + task.id).padding(vertical = 14.dp), style = Infoset.type.label)
                     } else {
                         TextButton(
                             modifier = Modifier.testTag("todo.complete." + task.id),
                             enabled = !busy,
-                            onClick = { submit { repository.complete(actor, task.id) } }
+                            onClick = { submit { repository.complete(task.ownerId, task.id) } }
                         ) {
                             Text("完成")
                         }
@@ -271,19 +325,18 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
                         TextButton(
                             modifier = Modifier.testTag("todo.actions." + task.id),
                             onClick = { expanded = true }
-                        ) { Text("任务操作") }
+                        ) { Text("•••", Modifier.semantics { contentDescription = "任务操作" }, style = Infoset.type.label) }
                         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                             DropdownMenuItem(text = { Text("添加子项") }, onClick = {
                                 expanded = false
                                 childTitle = ""
                                 childId = UUID.randomUUID().toString()
-                                childParent =
-                                    task.id
+                                childParent = task.id
                             })
                             if (task.completedAt != null) {
                                 DropdownMenuItem(text = { Text("重新打开") }, onClick = {
                                     expanded = false
-                                    submit { repository.reopen(actor, task.id) }
+                                    submit { repository.reopen(task.ownerId, task.id) }
                                 })
                             }
                             val leaf = tasks.orEmpty().none { it.parentTaskId == task.id }
