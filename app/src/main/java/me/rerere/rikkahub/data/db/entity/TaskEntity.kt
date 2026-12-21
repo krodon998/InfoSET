@@ -23,6 +23,10 @@ data class TaskEntity(
     val repeatDays: Int? = null,
     val remindMinutes: Int? = null,
     val reminderId: String? = null,
+    val swatch: Int? = null,
+    val noticeAt: Long? = null,
+    val noticeDays: Int? = null,
+    val alarmTone: Boolean? = null,
 )
 
 @Entity(tableName = "todo_transition", indices = [Index("taskId")])

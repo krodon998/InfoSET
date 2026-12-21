@@ -57,13 +57,7 @@ internal fun DiarySharing(row: DiaryPageView, now: Long, busy: Boolean, choose: 
     val p = Infoset.palette
     var history by remember(row.id) { mutableStateOf(false) }
     FlowRow(Modifier.fillMaxWidth().padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        if (!mine) {
-            if (row.access.pending) {
-                TextButton(enabled = !busy, onClick = { choose(DiaryAction.WITHDRAW) }) { Text("撤回申请") }
-            } else if (!row.access.active(now)) {
-                TextButton(enabled = !busy, onClick = { choose(DiaryAction.REQUEST) }) { Text("申请查看") }
-            }
-        } else {
+        if (mine) {
             if (row.access.active(now)) {
                 TextButton(enabled = !busy, onClick = { choose(DiaryAction.REVOKE) }) { Text("收回分享") }
             } else {

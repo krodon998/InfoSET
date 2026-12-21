@@ -1,6 +1,15 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.*
+import dev.chrisbanes.haze.rememberHazeState
+import dev.chrisbanes.haze.hazeSource
+import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
+import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -28,19 +37,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.*
-import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.rikkahub.data.db.AppDatabase
-import me.rerere.rikkahub.data.db.entity.CalendarEvent
-import me.rerere.rikkahub.data.db.entity.TaskEntity
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.context.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import org.koin.compose.koinInject
 
@@ -56,267 +60,179 @@ internal fun AgendaPage(
     val user = INFOSET_USER_ACTOR_ID
     val actor = LocalSettings.current.assistantId.toString()
     val nav = LocalNavController.current
-    var showTasks by rememberSaveable { mutableStateOf(initialTasks || standalone) }
-    var dayKey by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
-    val day = LocalDate.parse(dayKey)
+    val direct = initialTasks || standalone
     val today by produceState(LocalDate.now()) {
-        while (true) {
-            value = LocalDate.now()
-            kotlinx.coroutines.delay(30000)
-        }
+        while (true) { value = LocalDate.now(); kotlinx.coroutines.delay(30000) }
     }
-    if (showTasks) {
-        fun back() {
-            if (initialTasks || standalone) nav.popBackStack() else showTasks = false
-        }
-        BackHandler { back() }
-        Column(Modifier.fillMaxSize().background(p.base).safeDrawingPadding().padding(bottom = LocalSoftwareDockInset.current)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundBack({ back() }, "返回")
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("待办", style = Infoset.type.section)
-                    Text(if (standalone) "全部任务" else dayKey, style = Infoset.type.label)
-                }
-                LunarDate(day)
-            }
-            key(actor) {
-                TaskPage(
-                    tasks,
-                    if (initialTasks) actor else user,
-                    if (standalone) "" else dayKey,
-                    scheduler,
-                    companionId = if (initialTasks) user else actor
-                )
-            }
-        }
-        return@SoftwareVisualHost
-    }
-    val scope = rememberCoroutineScope()
-    val dao = db.lifeDao()
-    val events by remember(actor) { dao.events(listOf(user, actor)) }.collectAsState(initial = emptyList())
-    val mine by remember(user) { tasks.observeOwned(user) }.collectAsState(initial = emptyList())
-    val theirs by remember(actor) { tasks.observeOwned(actor) }.collectAsState(initial = emptyList())
-    var editor by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf<CalendarEvent?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var mode by rememberSaveable { mutableIntStateOf(1) }
+    var dayKey by rememberSaveable { mutableStateOf(today.toString()) }
+    val day = LocalDate.parse(dayKey)
+    val month = YearMonth.from(day)
+    var mode by rememberSaveable { mutableIntStateOf(if (direct) 3 else 1) }
     var search by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    val month = YearMonth.from(day)
+    var filters by remember { mutableStateOf(false) }
+    var filter by rememberSaveable { mutableStateOf(TaskList.ALL) }
+    var byDate by rememberSaveable { mutableStateOf(true) }
+    val events by remember(actor) { db.lifeDao().events(listOf(user, actor)) }.collectAsState(initial = emptyList())
+    val mine by remember(user) { tasks.observeOwned(user) }.collectAsState(initial = emptyList())
+    val theirs by remember(actor) { tasks.observeOwned(actor) }.collectAsState(initial = emptyList())
     val rows = remember(mine, theirs, actor) { (mine + theirs).filter { it.ownerId == actor || it.ownerId == user } }
-    val planning = remember(events, rows, actor) {
-        CalendarProjection(events.filter { it.owner == user || it.owner == actor }, rows)
-    }
+    val owned = remember(events, actor) { events.filter { it.owner == user || it.owner == actor } }
+    val planning = remember(owned, rows) { CalendarProjection(owned, rows) }
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val glass = rememberHazeState()
     val list = rememberLazyListState()
-    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val haptic = LocalHapticFeedback.current
+    fun back() {
+        when {
+            search -> { search = false; query = "" }
+            filters -> filters = false
+            else -> nav.popBackStack()
+        }
+    }
+    BackHandler(enabled = filters || search) { back() }
     fun select(date: LocalDate, nextMode: Int = mode) {
         dayKey = date.toString()
         mode = nextMode
+        filters = false
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
     fun move(delta: Long) {
-        select(
-            when (mode) {
-                0 -> day.plusYears(delta)
-                1 -> day.plusMonths(delta)
-                2 -> day.plusDays(delta * 7)
-                else -> day.plusDays(delta)
-            }
-        )
+        select(when (mode) {
+            0 -> day.plusYears(delta)
+            1 -> day.plusMonths(delta)
+            else -> day.plusWeeks(delta)
+        })
     }
     val agenda = remember(planning, day, query, mode, search) {
-        if (search && query.isNotBlank()) {
-            planning.search(query.trim())
-        } else if (mode == 3) {
-            planning.upcoming(day)
-        } else {
-            listOf(day to planning.plan(day))
-        }
+        if (search && query.isNotBlank()) planning.search(query.trim())
+        else listOf(day to planning.plan(day))
     }
-    LaunchedEffect(day, mode, search, query) { list.scrollToItem(0) }
-    if (search) {
-        BackHandler {
-            search = false
-            query = ""
-        }
-    }
-    DayCanvas("日历", dayKey, {
-        LunarDate(day)
-        LifeAction(HugeIcons.Search01, "搜索日历") {
-            search = !search
-            query = ""
-        }
-        TextButton(onClick = {
-            select(today, 1)
-            search = false
-            query = ""
-        }) { Text("今天") }
-    }) {
-        if (search) {
-            OutlinedTextField(
-                query,
-                { query = it },
-                Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = CircleShape,
-                placeholder = { Text("搜索日程、待办或日期") }
-            )
-        } else {
-            LifeTabs(listOf("年", "月", "日", "日程"), mode, "calendar.tabs") { mode = it }
-        }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 98.dp)) {
-                if (!search) {
-                    item {
+    LaunchedEffect(day, mode, search, query) { if (mode != 3) list.scrollToItem(0) }
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().then(if (still) Modifier else Modifier.hazeSource(glass))
+            .background(Brush.linearGradient(listOf(p.accent.copy(.17f), p.base, p.base, p.gold.copy(.06f)))))
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)
+            .padding(bottom = LocalSoftwareDockInset.current)) {
+            SearchHeader(search, still) { active ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (active) {
+                        SearchCapsule(query, { query = it }, "搜索安排或日期", { back() }, active = search)
+                    } else {
+                        LifeBack { back() }
+                        Column(Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null,
+                            onClickLabel = "回到今天") {
+                            select(LocalDate.now(), if (direct) 3 else 1)
+                            filter = TaskList.ALL
+                        }.padding(start = 7.dp, top = 2.dp, bottom = 2.dp)) {
+                            Text(if (direct) "待办" else "日历", style = Infoset.type.section, fontSize = 22.sp, color = p.ink)
+                            Text(dayKey, style = Infoset.type.label, color = p.ink2)
+                        }
+                        LunarDate(day)
+                        Spacer(Modifier.width(8.dp))
+                        Row(Modifier.hairlineGlass(CircleShape, p, tint = .65f, elevation = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            LifeAction(HugeIcons.Search01, "搜索日历") { filters = false; search = true }
+                            if (mode == 3) IconButton(onClick = { filters = !filters }) {
+                                Canvas(Modifier.size(20.dp).semantics { contentDescription = "筛选和排序" }) {
+                                    for (i in 0..2) {
+                                        val y = size.height * (.22f + .28f*i)
+                                        drawLine(if (filter == TaskList.ALL) p.ink else p.accent, Offset(0f, y),
+                                            Offset(size.width * (1f - .28f*i), y), 1.5.dp.toPx(), StrokeCap.Round)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!direct && !search) {
+                LifeTabs(listOf("年", "月", "周", "日程"), mode, "calendar.tabs", if (still) null else glass, true) {
+                    mode = it
+                    filters = false
+                }
+            }
+            if (mode == 3) {
+                androidx.compose.animation.AnimatedVisibility(filters) {
+                    Column {
+                        LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", compact = true) {
+                            filter = TaskList.entries[it]
+                        }
+                        TextButton(onClick = { byDate = !byDate }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                            Text(if (byDate) "按日期排列" else "按创建时间排列")
+                        }
+                    }
+                }
+                key(actor) {
+                    AgendaBoard(owned, rows, day, today, query.trim(), filter, byDate, still, db, tasks, scheduler,
+                        if (initialTasks) actor else user) { filter = TaskList.ALL; query = ""; search = false }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
+                    if (!search) item {
                         val drag = Modifier.pointerInput(mode, day) {
                             var dx = 0f
                             detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
                                 if (kotlin.math.abs(dx) > 48.dp.toPx()) move(if (dx < 0) 1L else -1L)
-                            }) { change, x ->
-                                change.consume()
-                                dx += x
-                            }
+                            }) { change, x -> change.consume(); dx += x }
                         }
                         Column(drag.fillMaxWidth()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(top = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween) {
                                 LifeAction(HugeIcons.ArrowLeft01, "上一页") { move(-1) }
-                                Text(
-                                    if (mode == 0) "${day.year} 年" else "${day.year} 年   ${day.monthValue} 月",
-                                    Modifier.clickable { mode = if (mode == 0) 1 else 0 }.padding(8.dp),
-                                    style = Infoset.type.section
-                                )
+                                Text(if (mode == 0) day.year.toString() + " 年" else day.year.toString() + " 年   " + day.monthValue + " 月",
+                                    Modifier.clickable { mode = if (mode == 0) 1 else 0 }.padding(8.dp), style = Infoset.type.section)
                                 LifeAction(HugeIcons.ArrowRight01, "下一页") { move(1) }
                             }
-                            when (mode) {
-                                0 -> YearDial(day, today, planning) { select(it, 1) }
-
-                                1 -> AnimatedContent(month, label = "月历横移", transitionSpec = {
-                                    val sign = if (targetState > initialState) 1 else -1
-                                    val ms = if (still) 0 else 280
-                                    slideInHorizontally(tween(ms)) { it * sign } togetherWith slideOutHorizontally(tween(ms)) { -it * sign }
-                                }) { page ->
-                                    val first = page.atDay(1)
-                                    val start = first.minusDays(first.dayOfWeek.value - 1L)
-                                    val days = (first.dayOfWeek.value - 1 + page.lengthOfMonth() + 6) / 7 * 7
-                                    CalendarGrid(start, days, page, day, today, planning) { select(it) }
+                            val first = when (mode) {
+                                0 -> day.withDayOfYear(1)
+                                1 -> month.atDay(1)
+                                else -> day.minusDays(day.dayOfWeek.value - 1L)
+                            }
+                            AnimatedContent(mode to first, label = "年月周切换", transitionSpec = {
+                                val sign = if (targetState.second > initialState.second) 1 else -1
+                                val duration = if (still) 0 else 260
+                                slideInHorizontally(tween(duration)) { it * sign } togetherWith
+                                    slideOutHorizontally(tween(duration)) { -it * sign }
+                            }) { (view, start) ->
+                                when (view) {
+                                    0 -> YearDial(day.withYear(start.year), today, planning) { select(it, 1) }
+                                    1 -> {
+                                        val page = YearMonth.from(start)
+                                        val lead = start.dayOfWeek.value - 1
+                                        CalendarGrid(start.minusDays(lead.toLong()), (lead + page.lengthOfMonth() + 6) / 7 * 7,
+                                            page, day, today, planning) { select(it) }
+                                    }
+                                    else -> CalendarGrid(start, 7, null, day, today, planning) { select(it) }
                                 }
-
-                                2 -> CalendarGrid(day.minusDays(day.dayOfWeek.value - 1L), 7, null, day, today, planning) { select(it) }
                             }
                         }
                     }
-                }
-                if (mode != 0 || search) {
-                    if (failed) item { Text("待办保存失败，请核对列表", color = MaterialTheme.colorScheme.error) }
-                    if (agenda.isEmpty()) {
-                        item {
-                            Text(
-                                if (search) "没有匹配的安排" else "从这天起还没有安排",
-                                Modifier.padding(vertical = 18.dp),
-                                style = Infoset.type.bodySmall
-                            )
-                        }
-                    }
-                    agenda.forEach { (date, plan) ->
-                        item(key = date.toString()) {
-                            Row(
-                                Modifier.fillMaxWidth().clickable {
-                                    search = false
-                                    query = ""
-                                    select(date, 2)
+                    if (mode != 0 || search) {
+                        if (agenda.isEmpty()) item { Text("没有匹配的安排", Modifier.padding(16.dp), style = Infoset.type.bodySmall) }
+                        agenda.forEach { (date, plan) ->
+                            item(key = date.toString()) {
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    search = false; query = ""; filter = TaskList.ALL; select(date, 3)
+                                }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(date.monthValue.toString() + " 月 " + date.dayOfMonth + " 日  周" +
+                                        "一二三四五六日"[date.dayOfWeek.value - 1], style = Infoset.type.title, color = p.ink)
+                                    HorizontalDivider(Modifier.weight(1f).padding(horizontal = 12.dp), color = p.line)
+                                    Text(plan.size.toString() + " 项", style = Infoset.type.label)
                                 }
-                                    .padding(vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "${date.monthValue} 月 ${date.dayOfMonth} 日  周${"一二三四五六日"[date.dayOfWeek.value - 1]}",
-                                    style = Infoset.type.title,
-                                    color = p.ink
-                                )
-                                HorizontalDivider(Modifier.weight(1f).padding(horizontal = 12.dp), color = p.line)
-                                Text(if (date.year != day.year) "${date.year} 年" else "${plan.size} 项", style = Infoset.type.label)
+                                if (plan.size == 0) Text("这一天还没有安排", Modifier.padding(vertical = 12.dp), style = Infoset.type.bodySmall)
                             }
-                            if (plan.size == 0) Text("这一天还没有安排", Modifier.padding(vertical = 12.dp), style = Infoset.type.bodySmall)
-                        }
-                        items(plan.events, key = { "$date/event/" + it.id }) { e ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(p.sheet.copy(.66f))
-                                    .clickable {
-                                        edit = e
-                                        editor = true
-                                    }.padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    if (e.allDay) "全天" else e.localStart().format(DateTimeFormatter.ofPattern("HH:mm")),
-                                    Modifier.widthIn(min = 58.dp),
-                                    style = Infoset.type.title,
-                                    color = p.accent
-                                )
-                                Box(Modifier.width(3.dp).height(36.dp).background(if (e.owner == user) p.accent else p.gold, CircleShape))
-                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    Text(e.title, style = Infoset.type.bodyLong)
-                                    if (e.details.isNotBlank()) Text(e.details, style = Infoset.type.bodySmall, maxLines = 2)
-                                    Text(
-                                        listOfNotNull(
-                                            if (e.owner == user) "我" else "Aire",
-                                            e.originalTimeZoneId.takeIf { it != ZoneId.systemDefault().id },
-                                            if (e.repeatDays > 0) "每 ${e.repeatDays} 天" else null,
-                                            e.remindMinutes?.let { if (it == 0) "准时提醒" else "提前 $it 分钟" }
-                                        ).joinToString(" · "),
-                                        style = Infoset.type.label
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        items(plan.tasks, key = { "$date/task/" + it.id }) { t ->
-                            Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = t.completedAt != null, onCheckedChange = { done ->
-                                    scope.launch {
-                                        runCatching {
-                                            if (done) tasks.complete(t.ownerId, t.id) else tasks.reopen(t.ownerId, t.id)
-                                            scheduler.reconcile(RecoveryReconcileReason.APP_START)
-                                            failed = false
-                                        }.onFailure { failed = true }
-                                    }
-                                })
-                                Column(
-                                    Modifier.weight(1f).clickable {
-                                        dayKey = date.toString()
-                                        showTasks = true
-                                    }
-                                ) {
-                                    Text(t.title, style = Infoset.type.body)
-                                    val due = t.dueAt?.let {
-                                        Instant.ofEpochMilli(it).atZone(ZoneId.of(t.creationZone ?: "UTC"))
-                                            .format(DateTimeFormatter.ofPattern("MM/dd HH:mm"))
-                                    }
-                                    Text(listOfNotNull(if (t.ownerId == user) "我" else "Aire", "待办", due?.let { "截止 $it" }).joinToString(" · "), style = Infoset.type.label)
+                            items(plan.cards(date), key = { date.toString() + it.key }) { row ->
+                                AgendaPreview(row) {
+                                    search = false; query = ""; filter = TaskList.ALL; select(date, 3)
                                 }
                             }
                         }
                     }
                 }
-            }
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
-                    .hairlineGlass(CircleShape, p, tint = .85f, elevation = 7.dp).clip(CircleShape).padding(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TextButton(onClick = { showTasks = true }) { Text("待办") }
-                FilledTonalButton(onClick = {
-                    edit = null
-                    editor = true
-                }) { Text("＋  日程") }
             }
         }
     }
-    if (editor) EventSheet(edit, day, edit?.owner ?: user, db, scheduler) { editor = false }
 }
 
 @Composable
@@ -412,123 +328,6 @@ private fun YearDial(day: LocalDate, today: LocalDate, planning: CalendarProject
             }
         }
     }
-}
-
-@Composable
-private fun EventSheet(
-    old: CalendarEvent?,
-    day: LocalDate,
-    owner: String,
-    db: AppDatabase,
-    scheduler: RecoverySchedulerRepository,
-    close: () -> Unit
-) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val initial = old?.localStart()
-    var title by remember { mutableStateOf(old?.title.orEmpty()) }
-    var detail by remember { mutableStateOf(old?.details.orEmpty()) }
-    var date by remember { mutableStateOf((initial?.toLocalDate() ?: day).toString()) }
-    var time by remember { mutableStateOf(initial?.toLocalTime()?.toString()?.take(5) ?: "09:00") }
-    var all by remember { mutableStateOf(old?.allDay ?: false) }
-    var days by remember { mutableIntStateOf(old?.repeatDays ?: 0) }
-    var minutes by remember { mutableStateOf(old?.remindMinutes?.toString().orEmpty()) }
-    val zone = initial?.zone ?: ZoneId.systemDefault()
-    var confirm by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val request = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
-    SoftwareAlertDialog(
-        onDismissRequest = { if (!busy) close() },
-        title = { Text(if (confirm) "删除整项日程？" else "日程 · " + zone.id) },
-        text = {
-            if (confirm) {
-                Text(title)
-            } else {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(title, { title = it }, label = { Text("标题") }, singleLine = true)
-                    OutlinedTextField(detail, { detail = it }, label = { Text("详情") }, maxLines = 4)
-                    val picked = LocalDate.parse(date)
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-                    ) {
-                        OrbitChip(date, true) {
-                            android.app.DatePickerDialog(
-                                context,
-                                { _, y, m, d -> date = LocalDate.of(y, m + 1, d).toString() },
-                                picked.year,
-                                picked.monthValue - 1,
-                                picked.dayOfMonth
-                            ).show()
-                        }
-                        if (!all) {
-                            OrbitChip(time) {
-                                val hour = LocalTime.parse(time)
-                                android.app.TimePickerDialog(
-                                    context,
-                                    { _, h, m -> time = LocalTime.of(h, m).toString() },
-                                    hour.hour,
-                                    hour.minute,
-                                    true
-                                ).show()
-                            }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("全天")
-                        Switch(all, { all = it })
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-                        listOf(0, 1, 7).forEach { d ->
-                            FilterChip(
-                                selected = days == d,
-                                onClick = { days = d },
-                                label = {
-                                    Text(
-                                        when (d) {
-                                            1 -> "每天"
-                                            7 -> "每周"
-                                            else -> "不重复"
-                                        }
-                                    )
-                                }
-                            )
-                        }
-                    }
-                    OutlinedTextField(minutes, { minutes = it }, singleLine = true, label = { Text("提前分钟 · 0 准时，空为关闭") })
-                    if (old != null) TextButton(onClick = { confirm = true }) { Text("删除日程") }
-                    if (error) Text("检查日期、时间和提前量")
-                }
-            }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = { if (confirm) confirm = false else close() }) { Text("取消") } },
-        confirmButton = {
-            TextButton(enabled = !busy && title.isNotBlank(), onClick = {
-                if (!confirm && minutes.isNotBlank() && android.os.Build.VERSION.SDK_INT >= 33) {
-                    request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                }
-                busy = true
-                scope.launch {
-                    try {
-                        if (confirm) {
-                            check(db.lifeDao().remove(requireNotNull(old).id, owner) == 1)
-                        } else {
-                            db.saveEvent(owner, old?.id, title, detail, LocalDate.parse(date).atTime(if (all) LocalTime.MIDNIGHT else LocalTime.parse(time)), zone, all, days, minutes.takeIf { it.isNotBlank() }?.toInt())
-                        }
-                        scheduler.reconcile(RecoveryReconcileReason.APP_START)
-                        close()
-                    } catch (_: Exception) {
-                        error = true
-                        confirm = false
-                    } finally {
-                        busy = false
-                    }
-                }
-            }) { Text(if (confirm) "确认删除" else "保存") }
-        }
-    )
 }
 
 // Synodic phase from a reference new moon. It is decorative, not an ephemeris.

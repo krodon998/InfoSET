@@ -102,4 +102,20 @@ class TaskLifecycleTest {
             assertTrue(runCatching { db.setCompleted("a", "stable", true, 3) }.isFailure)
         }
     }
+
+    @Test fun repeatedTaskKeepsItsColorAndAdvancesOnlyRepeatingReminders() = runBlocking {
+        val db = Rows()
+        val due = 1_800_000_000_000L
+        val original = TaskEntity("t", "yin", "task", 1, dueAt = due, repeatDays = 7,
+            creationZone = "UTC", swatch = 3, noticeAt = due - 60000L, noticeDays = 7, alarmTone = true)
+        db.createTask(original)
+        db.setCompleted("yin", "t", true, due)
+        val next = db.tasks.getValue("t")
+        assertEquals(original.swatch, next.swatch)
+        assertEquals(AgendaNotice(due + 604800000L - 60000L, 7, true), next.notice())
+        assertNull(next.completedAt)
+        db.createTask(original.copy(id = "once", noticeDays = 0))
+        db.setCompleted("yin", "once", true, due)
+        assertNull(db.tasks.getValue("once").notice())
+    }
 }

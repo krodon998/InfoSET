@@ -53,7 +53,13 @@ abstract class TaskDAO {
             val zone = task.creationZone ?: "UTC"
             val next = me.rerere.rikkahub.data.repository.nextDue(requireNotNull(task.dueAt),zone,days,now)
             val day = java.time.Instant.ofEpochMilli(next).atZone(java.time.ZoneId.of(zone)).toLocalDate()
-            update(task.copy(dueAt=next,scheduledFor=day.toString()))
+            val notice = task.noticeAt?.let { at ->
+                if ((task.noticeDays ?: 0) > 0) {
+                    me.rerere.rikkahub.data.repository.nextDue(at, zone, checkNotNull(task.noticeDays), now)
+                } else null
+            }
+            update(task.copy(dueAt = next, scheduledFor = day.toString(), noticeAt = notice,
+                noticeDays = task.noticeDays.takeIf { notice != null }, alarmTone = task.alarmTone.takeIf { notice != null }))
             append(TaskTransition(taskId=task.id, actor=actor,timestamp=now,action="complete_repeat",source=source))
             return
         }
@@ -175,7 +181,7 @@ abstract class TaskDAO {
     open suspend fun retire(actor: String, id: String, delete: Boolean, now: Long) {
         val task = active(actor, id)
         require(children(actor, id).isEmpty())
-        update(if (delete) task.copy(deletedAt = now, title = "", details=null, repeatDays=null, remindMinutes=null, reminderId=null, scheduledFor = null, dueAt = null)
+        update(if (delete) task.copy(deletedAt = now, title = "", noticeAt=null, noticeDays=null, alarmTone=null, swatch=null, details=null, repeatDays=null, remindMinutes=null, reminderId=null, scheduledFor = null, dueAt = null)
             else task.copy(archivedAt = now))
         append(TaskTransition(taskId = id, actor = actor, timestamp = now,
             action = if (delete) "delete" else "archive", source = "manual"))

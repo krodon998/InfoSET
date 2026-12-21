@@ -38,6 +38,7 @@ data class RecoveryReconcileResult(
 
 fun interface RecoveryAlarmScheduler {
     fun replace(nextAt: Long?)
+    fun replaceRinging(nextAt: Long?) = replace(nextAt)
 }
 
 fun interface ReminderNotifier {
@@ -216,8 +217,9 @@ class RecoverySchedulerRepository(
         var delivered = 0
         var published = 0
         val postNotifications = mutableListOf<String>()
-        val nextAt = database.withTransaction {
-            database.rebuildLifeReminders(now)
+        val (nextAt, ringing) = database.withTransaction {
+            val muted = mutableMapOf<String, Set<java.time.LocalDate>>()
+            database.rebuildLifeReminders(now, muted)
             dao.clearDerivedPending()
 
             dynamicPostDao.getAllScheduled().forEach { post ->
@@ -291,7 +293,7 @@ class RecoverySchedulerRepository(
                     missed += outcome.missed
                     delivered += outcome.delivered
                 } else {
-                    val outcome = reconcileRecurring(reminder, interval, reason, now)
+                    val outcome = reconcileRecurring(reminder, interval, reason, now, muted[reminder.id].orEmpty())
                     pending += outcome.pending
                     waitingPermission += outcome.waitingPermission
                     waitingDependency += outcome.waitingDependency
@@ -307,7 +309,8 @@ class RecoverySchedulerRepository(
                 delivered += outcome.delivered
             }
 
-            var next = dao.getNextPending()?.scheduledAt
+            val first = dao.getNextPending()
+            var next = first?.scheduledAt
             for (waiting in dao.getWaitingDependencies()) {
                 if (!isBlocked(waiting.sourceKind, waiting.sourceObjectId)) {
                     val retryAt = now + 1_000L
@@ -315,12 +318,12 @@ class RecoverySchedulerRepository(
                     break
                 }
             }
-            next
+            next to (first != null && first.scheduledAt == next && first.sourceObjectId.startsWith("life:bell:"))
         }
         postNotifications.forEach {
             dynamicPostNotifier.notify(DynamicPostNotificationKind.NEW_POST, it)
         }
-        alarmScheduler.replace(nextAt)
+        if (ringing) alarmScheduler.replaceRinging(nextAt) else alarmScheduler.replace(nextAt)
         return RecoveryReconcileResult(
             pending,
             waitingPermission,
@@ -401,7 +404,10 @@ class RecoverySchedulerRepository(
         interval: Long,
         reason: RecoveryReconcileReason,
         now: Long,
+        muted: Set<java.time.LocalDate>,
     ): ReminderOutcome {
+        fun mutedAt(at: Long) = muted.isNotEmpty() &&
+            java.time.Instant.ofEpochMilli(at).atZone(ZoneId.of(reminder.originalTimeZoneId)).toLocalDate() in muted
         var delivered = 0
         val localDays = if (reminder.id.startsWith("life:")) (interval / 86400000L).toInt() else 0
         fun latest(): Long {
@@ -427,7 +433,7 @@ class RecoverySchedulerRepository(
                 reminder.id,
                 occurrenceId(currentAt),
             )
-            if (existing == null || existing.status !in SchedulerCheckpointStatuses.FINAL) {
+            if (!mutedAt(currentAt) && (existing == null || existing.status !in SchedulerCheckpointStatuses.FINAL)) {
                 val missingPermission = permissionGate.missingPermission(reminder)
                 if (missingPermission != null) {
                     dao.upsertCheckpoint(
@@ -460,9 +466,12 @@ class RecoverySchedulerRepository(
                 }
             }
         }
-        val nextAt = if (localDays > 0 && reminder.dueAt <= now)
+        var nextAt = if (localDays > 0 && reminder.dueAt <= now)
             nextDue(reminder.dueAt, reminder.originalTimeZoneId, localDays, now)
         else nextOccurrenceAfter(reminder.dueAt, interval, now)
+        while (localDays > 0 && mutedAt(nextAt)) {
+            nextAt = nextDue(reminder.dueAt, reminder.originalTimeZoneId, localDays, nextAt)
+        }
         dao.upsertCheckpoint(pendingCheckpoint(reminder, nextAt, now))
         return ReminderOutcome(
             pending = 1,

@@ -74,6 +74,8 @@ internal fun taskManageTool(
                 put("details", row.details.orEmpty())
                 put("repeatDays", row.repeatDays ?: 0)
                 put("remindMinutes", row.remindMinutes ?: -1)
+                put("swatch", row.swatch ?: -1)
+                row.noticeAt?.let { put("noticeAt", it); put("noticeDays", row.noticeDays ?: 0); put("alarmTone", row.alarmTone == true) }
                 row.parentTaskId?.let { put("parentId", it) }
                 row.scheduledFor?.let { put("scheduledFor", it) }
                 row.dueAt?.let { put("dueAt", it) }

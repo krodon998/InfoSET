@@ -6,10 +6,10 @@ import me.rerere.rikkahub.data.db.entity.*
 
 @Dao
 interface LifeDAO {
-    @Query("SELECT * FROM calendar_event WHERE remindMinutes IS NOT NULL")
+    @Query("SELECT * FROM calendar_event WHERE (completedOn IS NULL OR repeatDays > 0) AND (noticeAt IS NOT NULL OR remindMinutes IS NOT NULL)")
     suspend fun alerts(): List<CalendarEvent>
 
-    @Query("SELECT * FROM todo_task WHERE remindMinutes IS NOT NULL AND dueAt IS NOT NULL AND archivedAt IS NULL AND deletedAt IS NULL AND completedAt IS NULL")
+    @Query("SELECT * FROM todo_task WHERE (noticeAt IS NOT NULL OR (remindMinutes IS NOT NULL AND dueAt IS NOT NULL)) AND archivedAt IS NULL AND deletedAt IS NULL AND completedAt IS NULL")
     suspend fun taskAlerts(): List<TaskEntity>
 
     @Query("SELECT * FROM reminder_schedule WHERE id LIKE 'life:%'")

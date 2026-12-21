@@ -62,7 +62,9 @@ class TaskRepository(private val dao: TaskDAO) {
         val minutes = if(changeReminder) remindMinutes else task.remindMinutes
         validateSchedule(instant,days,minutes,task.parentTaskId)
         dao.reviseTask(task.copy(title=text,scheduledFor=scheduled?.toString(),dueAt=instant,creationZone=effectiveZone.id,
-            details=details?.trim() ?: task.details,repeatDays=days,remindMinutes=minutes),task)
+            details=details?.trim() ?: task.details,repeatDays=days,remindMinutes=minutes,
+            noticeAt = task.noticeAt.takeUnless { changeReminder }, noticeDays = task.noticeDays.takeUnless { changeReminder },
+            alarmTone = task.alarmTone.takeUnless { changeReminder }),task)
     }
 
     private fun validateSchedule(due:Long?,days:Int,minutes:Int?,parent:String?) {

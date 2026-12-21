@@ -11,7 +11,7 @@ internal fun TaskEntity.onDay(day: LocalDate): Boolean =
     scheduledFor == day.toString() || dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of(creationZone ?: "UTC")).toLocalDate() == day } == true
 
 internal suspend fun AppDatabase.saveEvent(owner: String, id: String?, title: String, details: String,
-    date: LocalDateTime, zone: ZoneId, allDay: Boolean, repeatDays: Int, minutes: Int?): String = withTransaction {
+    date: LocalDateTime, zone: ZoneId, allDay: Boolean, repeatDays: Int, minutes: Int?, changeReminder: Boolean = false): String = withTransaction {
     val dao = lifeDao()
     val prior = id?.let { requireNotNull(dao.event(it)) }
     require(prior == null || prior.owner == owner)
@@ -24,23 +24,38 @@ internal suspend fun AppDatabase.saveEvent(owner: String, id: String?, title: St
     }
     val key = id ?: UUID.randomUUID().toString()
     dao.save(CalendarEvent(key,owner,title.trim(),details.trim(),time.toInstant().toEpochMilli(),original.id,
-        allDay,repeatDays,minutes,minutes?.let { prior?.reminderId ?: UUID.randomUUID().toString() }))
+        allDay,repeatDays,minutes,minutes?.let { prior?.reminderId ?: UUID.randomUUID().toString() },
+        completedOn = prior?.takeIf { it.startAt == time.toInstant().toEpochMilli() && it.repeatDays == repeatDays }?.completedOn,
+        swatch = prior?.swatch, noticeAt = prior?.noticeAt.takeUnless { changeReminder || minutes != null },
+        noticeDays = prior?.noticeDays.takeUnless { changeReminder || minutes != null },
+        alarmTone = prior?.alarmTone.takeUnless { changeReminder || minutes != null }))
     key
 }
 
 // Rebuild the local alarm projections in the scheduler transaction, including after selective restore.
-internal suspend fun AppDatabase.rebuildLifeReminders(now: Long) {
+internal suspend fun AppDatabase.rebuildLifeReminders(
+    now: Long, muted: MutableMap<String, Set<LocalDate>> = mutableMapOf()
+) {
     val scheduler = recoveryScheduleDao()
     val desired = mutableMapOf<String,ReminderScheduleEntity>()
-    fun add(kind:String,owner:String,id:String,title:String,at:Long,minutes:Int,zone:String,days:Int) {
+    fun add(kind:String,owner:String,id:String,title:String,at:Long,minutes:Int,zone:String,days:Int,alarm:Boolean = false): String {
         val due = at - minutes*60000L
-        val key = "life:" + UUID.nameUUIDFromBytes("$kind/$owner/$id/$due/$days/$zone".toByteArray())
+        val key = (if (alarm) "life:bell:" else "life:") + UUID.nameUUIDFromBytes("$kind/$owner/$id/$due/$days/$zone".toByteArray())
         desired[key] = ReminderScheduleEntity(key,owner,title,due,(days*86400000L).takeIf { days>0 },
             zone,createdAt=now,updatedAt=now)
+        return key
     }
-    for (e in lifeDao().alerts()) add("event",e.owner,e.id,e.title,e.startAt,requireNotNull(e.remindMinutes),e.originalTimeZoneId,e.repeatDays)
-    for (t in lifeDao().taskAlerts()) add("task",t.ownerId,t.id,t.title,requireNotNull(t.dueAt),
-        requireNotNull(t.remindMinutes),t.creationZone ?: "UTC",0)
+    for (e in lifeDao().alerts()) {
+        val notice = e.notice() ?: continue
+        val skip = e.silencedOn()
+        if (notice.days == 0 && Instant.ofEpochMilli(notice.at).atZone(e.localStart().zone).toLocalDate() in skip) continue
+        val key = add("event", e.owner, e.id, e.title, notice.at, 0, e.originalTimeZoneId, notice.days, notice.alarm)
+        if (skip.isNotEmpty()) muted[key] = skip
+    }
+    for (t in lifeDao().taskAlerts()) {
+        val notice = t.notice() ?: continue
+        add("task", t.ownerId, t.id, t.title, notice.at, 0, t.creationZone ?: "UTC", notice.days, notice.alarm)
+    }
     val existing = lifeDao().lifeReminders()
     for (row in existing) {
         val plan=desired.remove(row.id)

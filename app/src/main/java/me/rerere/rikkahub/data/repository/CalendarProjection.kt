@@ -69,3 +69,74 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
         }
     }
 }
+
+/** A UI key includes the source table. An event and a task may share the same source ID. */
+internal data class AgendaRow(val day: LocalDate?, val event: CalendarEvent? = null, val task: TaskEntity? = null) {
+    init { require((event == null) != (task == null)) }
+    val id = event?.id ?: checkNotNull(task).id
+    val key = (if (event != null) "event/" else "task/") + id
+    val owner = event?.owner ?: checkNotNull(task).ownerId
+    val swatch = event?.swatch ?: task?.swatch ?: Math.floorMod(key.hashCode(), 5)
+    val done = task?.completedAt != null || (event != null && day.toString() in event.finishedDays())
+    val title = event?.title ?: checkNotNull(task).title
+    val details = event?.details ?: task?.details.orEmpty()
+    val zone = (event?.originalTimeZoneId ?: task?.creationZone)?.let(ZoneId::of) ?: ZoneId.systemDefault()
+    val due = event?.localStart()?.toLocalTime()?.let { checkNotNull(day).atTime(it) }
+        ?: task?.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime() }
+    val notice = event?.notice() ?: task?.notice()
+    val repeat = event?.repeatDays ?: task?.repeatDays ?: 0
+}
+
+internal fun DayPlan.cards(day: LocalDate) =
+    events.map { AgendaRow(day, event = it) } + tasks.map { AgendaRow(day, task = it) }
+
+internal fun scheduleCards(
+    events: List<CalendarEvent>, tasks: List<TaskEntity>, day: LocalDate,
+    query: String, filter: TaskList, now: Instant, byDate: Boolean
+): List<AgendaRow> {
+    val exact = runCatching { LocalDate.parse(query) }.getOrNull()
+    val anchor = exact ?: day
+    val records = events.map { e ->
+        val start = e.localStart()
+        val first = start.toLocalDate()
+        val target = when {
+            exact != null -> exact
+            filter == TaskList.TODAY -> now.atZone(start.zone).toLocalDate()
+            filter == TaskList.COMPLETED -> e.finishedDays().maxOrNull()?.let(LocalDate::parse) ?: day
+            else -> day
+        }
+        val interval = e.repeatDays.toLong()
+        val distance = ChronoUnit.DAYS.between(first, target).coerceAtLeast(0)
+        var occurrence = if (interval > 0) first.plusDays((distance + interval - 1) / interval * interval) else first
+        if (interval > 0 && exact == null && filter == TaskList.PLANNED) {
+            val marks = e.finishedDays()
+            while (occurrence.toString() in marks) occurrence = occurrence.plusDays(interval)
+        }
+        AgendaRow(occurrence, event = e)
+    } +
+        tasks.filter { it.archivedAt == null && it.deletedAt == null }.map { t ->
+            val zone = ZoneId.of(t.creationZone ?: "UTC")
+            val date = t.scheduledFor?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val due = t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+            val focus = if (exact == null && filter == TaskList.TODAY) now.atZone(zone).toLocalDate() else anchor
+            AgendaRow(if (focus == due) due else date ?: due, task = t)
+        }
+    val matched = records.filter { row ->
+        val include = row.task?.let { filter.includes(it, now) } ?: when (filter) {
+            TaskList.ALL -> true
+            TaskList.COMPLETED -> row.done
+            TaskList.PLANNED -> !row.done
+            TaskList.TODAY -> !row.done && row.day == now.atZone(row.zone).toLocalDate()
+        }
+        include && when {
+            exact != null -> row.day == exact
+            query.isBlank() -> true
+            else -> row.title.contains(query, true) || row.details.contains(query, true)
+        }
+    }
+    val ordered = if (byDate) matched.sortedWith(compareBy<AgendaRow>(
+        { when { it.day == day -> 0; it.day == null -> 1; it.day < day -> 2; else -> 3 } },
+        { it.day }, { it.due }, { it.key }
+    )) else matched.sortedByDescending { it.task?.createdAt ?: it.event?.startAt }
+    return ordered.sortedBy { it.done }
+}

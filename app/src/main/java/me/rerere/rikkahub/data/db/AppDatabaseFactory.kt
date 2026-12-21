@@ -53,6 +53,7 @@ internal object AppDatabaseFactory {
                 Migration_55_56,
                 Migration_56_57,
                 me.rerere.rikkahub.data.db.migrations.Migration_57_58,
+                me.rerere.rikkahub.data.db.migrations.Migration_58_59,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {

@@ -1,0 +1,423 @@
+package me.rerere.rikkahub.ui.pages.software
+
+import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Notification01
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.CalendarEvent
+import me.rerere.rikkahub.data.db.entity.TaskEntity
+import me.rerere.rikkahub.data.repository.*
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
+
+private val tones = listOf(Color(0xffe5c56b), Color(0xff7bbde0), Color(0xff87cda2), Color(0xffe6ac74), Color(0xffdc949f))
+private val toneNames = listOf("浅黄", "雾蓝", "薄荷", "杏橙", "淡粉")
+private enum class AgendaAction { EDIT, CHILD, ARCHIVE, COLOR, NOTICE, REMOVE, CREATE }
+
+@Composable
+internal fun AgendaPreview(row: AgendaRow, visit: () -> Unit) {
+    val p = Infoset.palette
+    val mine = row.owner == INFOSET_USER_ACTOR_ID
+    val ink = if (mine) p.accent else p.gold
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(18.dp))
+        .background(tones.getOrElse(row.swatch) { p.accent }.copy(if (p.night) .12f else .21f))
+        .clickable(onClickLabel = "前往日程") { visit() }.padding(horizontal = 13.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(if (row.event?.allDay == true) "全天" else row.due?.toLocalTime()?.toString()?.take(5) ?: "待办",
+            Modifier.widthIn(min = 58.dp), color = ink, style = Infoset.type.title)
+        Box(Modifier.width(3.dp).height(31.dp).background(ink, CircleShape))
+        Column(Modifier.weight(1f).padding(start = 11.dp)) {
+            Text(row.title, style = Infoset.type.body, color = if (row.done) p.ink2 else p.ink,
+                textDecoration = if (row.done) TextDecoration.LineThrough else null)
+            if (row.details.isNotBlank()) Text(row.details, maxLines = 2, style = Infoset.type.bodySmall)
+            Text(if (mine) "隐" else "Aire", style = Infoset.type.label, color = p.ink2)
+        }
+        if (row.notice != null) Icon(HugeIcons.Notification01, "有提醒", Modifier.size(17.dp), tint = ink)
+    }
+}
+
+@Composable
+internal fun AgendaBoard(
+    events: List<CalendarEvent>, tasks: List<TaskEntity>, day: LocalDate, today: LocalDate, query: String,
+    filter: TaskList, byDate: Boolean, still: Boolean, db: AppDatabase, repo: TaskRepository,
+    scheduler: RecoverySchedulerRepository, defaultOwner: String, reset: () -> Unit
+) {
+    val p = Infoset.palette
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val list = rememberLazyListState()
+    var action by remember { mutableStateOf<AgendaAction?>(null) }
+    var target by remember { mutableStateOf<AgendaRow?>(null) }
+    var reveal by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var noticeStatus by remember { mutableStateOf("") }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        noticeStatus = if (granted) "" else "提醒已保存，开启通知权限后才能收到"
+        if (granted) scope.launch { runCatching { scheduler.reconcile(RecoveryReconcileReason.APP_START) } }
+    }
+    val rows = remember(events, tasks, day, query, filter, today, byDate) {
+        scheduleCards(events, tasks, day, query, filter, Instant.now(), byDate)
+    }
+    val children = remember(tasks) { tasks.groupBy { it.parentTaskId } }
+    val tree = remember(rows, collapsed, query) {
+        val parents = rows.mapNotNull { it.task?.id }.toSet()
+        val groups = rows.filter { it.task != null }.groupBy { it.task?.parentTaskId }
+        val pending = ArrayDeque<Pair<AgendaRow, Int>>()
+        rows.asReversed().filter { it.task?.parentTaskId !in parents }.forEach { pending.addLast(it to 0) }
+        buildList {
+            while (pending.isNotEmpty()) {
+                val (row, depth) = pending.removeLast()
+                add(row to depth)
+                if (row.task != null && (query.isNotBlank() || row.id !in collapsed)) {
+                    groups[row.id].orEmpty().asReversed().forEach { pending.addLast(it to depth + 1) }
+                }
+            }
+        }
+    }
+    LaunchedEffect(day, query, filter, byDate) { reveal = null; list.scrollToItem(0) }
+    BackHandler(enabled = reveal != null) { reveal = null }
+    fun show(row: AgendaRow?, operation: AgendaAction) {
+        if (busy) return
+        reveal = null
+        target = row
+        failed = false
+        action = operation
+    }
+    fun dismiss() { if (!busy) { action = null; failed = false; target = null } }
+    fun submit(notifying: Boolean = false, block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        failed = false
+        scope.launch {
+            try {
+                block()
+                action = null
+                target = null
+                reveal = null
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (notifying && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                try {
+                    scheduler.reconcile(RecoveryReconcileReason.APP_START)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { noticeStatus = "内容已保存，提醒需要重新排程" }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { failed = true }
+            finally { busy = false }
+        }
+    }
+    val current = target
+    val which = action
+    if (which == AgendaAction.CREATE || which == AgendaAction.EDIT || which == AgendaAction.CHILD) {
+        val child = which == AgendaAction.CHILD
+        val old = current.takeIf { which == AgendaAction.EDIT }
+        val owner = current?.owner ?: defaultOwner
+        val draftId = remember(which, current?.key) { UUID.randomUUID().toString() }
+        AgendaEditor(old, owner, child, day, busy, failed, ::dismiss,
+            extra = if (old?.task == null) null else { op -> show(old, op) }
+        ) { title, detail, scheduled, due, zone, allDay, days, isEvent ->
+            submit {
+                if (isEvent) {
+                    db.saveEvent(owner, old?.id, title, detail, requireNotNull(due), zone, allDay, days, old?.event?.remindMinutes)
+                } else if (old == null) {
+                    repo.create(owner, draftId, title, parentId = current?.id.takeIf { child },
+                        scheduled = scheduled, due = due, zone = zone, details = detail, repeatDays = days)
+                    if (child && current != null) collapsed = collapsed - current.id
+                } else {
+                    repo.edit(owner, old.id, title, scheduled, due, zone, detail, days,
+                        changeReminder = due == null && old.task?.remindMinutes != null)
+                }
+                if (old == null) reset()
+            }
+        }
+    } else if (current != null) {
+        val row = current
+        when (which) {
+            AgendaAction.NOTICE -> NoticeWheel(row.notice, row.due ?: (row.day ?: day).atTime(9, 0), row.zone, busy, failed, ::dismiss) { next ->
+                submit(next != null) {
+                    db.updateAgenda(row.task != null, row.owner, row.id, changeNotice = true, notice = next, zone = row.zone)
+                }
+            }
+            AgendaAction.COLOR -> SoftwareAlertDialog(onDismissRequest = ::dismiss, title = { Text("换个颜色") },
+                text = {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        tones.forEachIndexed { i, color ->
+                            Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !busy) {
+                                submit { db.updateAgenda(row.task != null, row.owner, row.id, color = i) }
+                            }.semantics { contentDescription = toneNames[i]; selected = i == row.swatch }
+                                .padding(5.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+                                if (row.swatch == i) Text("✓", color = Color(0xff263045))
+                            }
+                        }
+                    }
+                    if (failed) Text("颜色保存失败")
+                }, confirmButton = { TextButton(onClick = ::dismiss) { Text("取消") } })
+            AgendaAction.REMOVE, AgendaAction.ARCHIVE -> {
+                val remove = which == AgendaAction.REMOVE
+                val label = if (remove) "删除" else "归档"
+                val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
+                SoftwareAlertDialog(onDismissRequest = ::dismiss,
+                    title = { Text(if (hasChildren) "请先处理子项" else label + if (row.repeat > 0) "整项重复安排？" else "这条安排？") },
+                    text = { Text(if (failed) "操作失败，请检查子项或重新打开" else row.title) },
+                    dismissButton = { TextButton(onClick = ::dismiss) { Text("取消") } },
+                    confirmButton = {
+                        if (!hasChildren) TextButton(enabled = !busy, onClick = {
+                            submit {
+                                if (row.task != null) repo.retire(row.owner, row.id, remove)
+                                else check(db.lifeDao().remove(row.id, row.owner) == 1)
+                            }
+                        }) { Text(label) }
+                    })
+            }
+            else -> Unit
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (failed && action == null) item { Text("保存失败，请再试一次", color = p.accent) }
+            if (noticeStatus.isNotBlank()) item { Text(noticeStatus, style = Infoset.type.bodySmall, color = p.accent) }
+            if (tree.isEmpty()) item {
+                Text(if (query.isNotEmpty()) "没有匹配的安排" else "这里还没有安排", Modifier.padding(16.dp), style = Infoset.type.body)
+            }
+            items(tree, key = { it.first.key }) { (row, depth) ->
+                Box((if (still) Modifier else Modifier.animateItem()).padding(start = (depth.coerceAtMost(4) * 12).dp)) {
+                    val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
+                    SwipePlan(row, still, busy, reveal == row.key, { reveal = if (it) row.key else null },
+                        toggle = {
+                            submit {
+                                if (row.task != null) {
+                                    if (row.done) repo.reopen(row.owner, row.id) else repo.complete(row.owner, row.id)
+                                } else db.updateAgenda(false, row.owner, row.id, occurrence = row.day, done = !row.done)
+                            }
+                        }, choose = { show(row, it) }, folded = if (hasChildren) row.id in collapsed else null,
+                        fold = { collapsed = if (row.id in collapsed) collapsed - row.id else collapsed + row.id })
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).size(56.dp)
+            .hairlineGlass(CircleShape, p, tint = .85f, elevation = 8.dp).clip(CircleShape)
+            .background(Brush.linearGradient(listOf(p.accent.copy(.85f), p.accent)))
+            .clickable(remember { MutableInteractionSource() }, GlassPress(still, p.gold), enabled = !busy) { show(null, AgendaAction.CREATE) }
+            .testTag("agenda.add").semantics { contentDescription = "添加待办"; role = Role.Button },
+            contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(21.dp)) {
+                drawLine(p.base, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx(), StrokeCap.Round)
+                drawLine(p.base, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx(), StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipePlan(
+    row: AgendaRow, still: Boolean, busy: Boolean, revealed: Boolean, reveal: (Boolean) -> Unit,
+    toggle: () -> Unit, choose: (AgendaAction) -> Unit, folded: Boolean?, fold: () -> Unit
+) {
+    val p = Infoset.palette
+    val haptic = LocalHapticFeedback.current
+    val color = tones.getOrElse(row.swatch) { p.accent }
+    val extent = with(LocalDensity.current) { 144.dp.toPx() }
+    var offset by remember { mutableFloatStateOf(Float.NaN) }
+    val slide by animateFloatAsState(if (offset.isFinite()) offset else if (revealed) -extent else 0f,
+        if (still || offset.isFinite()) snap() else spring(.79f, 510f), label = "左滑日程")
+    val shape = RoundedCornerShape(20.dp)
+    val mine = row.owner == INFOSET_USER_ACTOR_ID
+    val accent = if (mine) p.accent else p.gold
+    val overdue = row.task?.isOverdue(Instant.now()) == true
+    val time = row.due?.let {
+        when {
+            row.event != null -> it.format(DateTimeFormatter.ofPattern("HH:mm"))
+            it.toLocalDate() == row.day -> it.format(DateTimeFormatter.ofPattern("HH:mm")) + " 截止"
+            else -> it.format(DateTimeFormatter.ofPattern("MM/dd HH:mm")) + " 截止"
+        }
+    }
+    val meta = listOfNotNull(
+        if (mine) "隐" else "Aire", row.day?.toString(), if (row.event?.allDay == true) "全天" else time,
+        if (overdue) "已逾期" else null,
+        row.repeat.takeIf { it > 0 }?.let { "每 " + it + " 天" },
+        row.notice?.let {
+            (if (it.alarm) "闹钟 " else "提醒 ") + Instant.ofEpochMilli(it.at).atZone(row.zone).format(DateTimeFormatter.ofPattern("MM/dd HH:mm"))
+        }, row.zone.id.takeIf { it != ZoneId.systemDefault().id }
+    ).joinToString(" · ")
+    Box(Modifier.fillMaxWidth().clip(shape).background(color.copy(if (p.night) .31f else .50f))
+        .pointerInput(revealed, extent, busy) {
+            if (!busy) detectHorizontalDragGestures(
+                onDragStart = { offset = if (revealed) -extent else 0f },
+                onDragCancel = { offset = Float.NaN },
+                onDragEnd = {
+                    val open = offset < -extent * .36f
+                    if (revealed != open) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    reveal(open)
+                    offset = Float.NaN
+                }
+            ) { change, dx -> change.consume(); offset = (offset + dx).coerceIn(-extent, 0f) }
+        }) {
+        if (slide < -1f) Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { choose(AgendaAction.COLOR) }, enabled = revealed) {
+                Canvas(Modifier.size(23.dp).semantics { contentDescription = "换色" }) {
+                    tones.forEachIndexed { i, tint ->
+                        drawArc(tint, -90f + i*72f, 67f, false, style = Stroke(4.dp.toPx()))
+                    }
+                }
+            }
+            IconButton(onClick = { choose(AgendaAction.NOTICE) }, enabled = revealed) {
+                Icon(HugeIcons.Notification01, "设置提醒", tint = p.ink, modifier = Modifier.size(22.dp))
+            }
+            IconButton(onClick = { choose(AgendaAction.REMOVE) }, enabled = revealed) {
+                Canvas(Modifier.size(22.dp).semantics { contentDescription = "删除" }) {
+                    val w = size.width
+                    val line = 1.65.dp.toPx()
+                    drawLine(p.ink, Offset(w*.1f,w*.24f), Offset(w*.9f,w*.24f), line, StrokeCap.Round)
+                    drawLine(p.ink, Offset(w*.39f,w*.1f), Offset(w*.61f,w*.1f), line, StrokeCap.Round)
+                    drawRoundRect(p.ink, Offset(w*.22f,w*.24f), Size(w*.56f,w*.65f),
+                        androidx.compose.ui.geometry.CornerRadius(w*.09f), style = Stroke(line))
+                    for (x in listOf(.41f, .59f)) drawLine(p.ink, Offset(w*x,w*.42f), Offset(w*x,w*.73f), line)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().graphicsLayer { translationX = slide }.clip(shape).background(p.base)
+            .background(color.copy(if (p.night) .18f else .33f))
+            .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent), enabled = !busy) {
+                if (revealed) reveal(false) else choose(AgendaAction.EDIT)
+            }.semantics {
+                customActions = listOf(CustomAccessibilityAction("换色") { choose(AgendaAction.COLOR); true },
+                    CustomAccessibilityAction("设置提醒") { choose(AgendaAction.NOTICE); true },
+                    CustomAccessibilityAction("删除") { choose(AgendaAction.REMOVE); true })
+            }.padding(vertical = 9.dp, horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = toggle, enabled = !busy,
+                modifier = Modifier.testTag("todo.complete." + row.id).semantics {
+                    contentDescription = if (row.done) "重新打开" else "完成"
+                }) {
+                Canvas(Modifier.size(23.dp)) {
+                    drawCircle(if (row.done) accent else p.ink2, size.minDimension * .4f, style = Stroke(1.8.dp.toPx()))
+                    if (row.done) drawCircle(accent, size.minDimension * .25f)
+                }
+            }
+            Column(Modifier.weight(1f).padding(end = 10.dp, top = 3.dp, bottom = 3.dp)) {
+                Text(row.title, style = Infoset.type.title, color = if (row.done) p.ink2 else p.ink,
+                    textDecoration = if (row.done) TextDecoration.LineThrough else null)
+                if (row.details.isNotBlank()) Text(row.details, style = Infoset.type.bodySmall, maxLines = 3)
+                Text(meta, style = Infoset.type.label, color = if (overdue) p.gold else p.ink2)
+            }
+            if (folded != null) TextButton(onClick = fold) { Text(if (folded) "展开" else "收起") }
+        }
+    }
+}
+
+@Composable
+private fun AgendaEditor(
+    row: AgendaRow?, owner: String, child: Boolean, day: LocalDate, busy: Boolean, failed: Boolean,
+    close: () -> Unit, extra: ((AgendaAction) -> Unit)?,
+    save: (String, String, LocalDate?, LocalDateTime?, ZoneId, Boolean, Int, Boolean) -> Unit
+) {
+    val p = Infoset.palette
+    val context = LocalContext.current
+    val zone = row?.zone ?: ZoneId.systemDefault()
+    var title by remember { mutableStateOf(row?.title.orEmpty()) }
+    var description by remember { mutableStateOf(row?.details.orEmpty()) }
+    val initial = row?.event?.localStart()?.toLocalDateTime() ?: row?.due
+    var date by remember { mutableStateOf(initial?.toLocalDate() ?: row?.day ?: day) }
+    var planned by remember { mutableStateOf(row?.task?.scheduledFor?.let(LocalDate::parse) ?: if (row == null) day else null) }
+    var hour by remember { mutableStateOf(initial?.toLocalTime() ?: LocalTime.of(9, 0)) }
+    var timed by remember { mutableStateOf(initial != null) }
+    val event = row?.event != null
+    var allDay by remember { mutableStateOf(row?.event?.allDay == true) }
+    var days by remember { mutableIntStateOf(row?.repeat ?: 0) }
+    fun pickDate(start: LocalDate, onPick: (LocalDate) -> Unit) {
+        DatePickerDialog(context, { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) },
+            start.year, start.monthValue - 1, start.dayOfMonth).show()
+    }
+    SoftwareAlertDialog(onDismissRequest = close,
+        title = { Text(when { child -> "添加子项"; row == null -> "添加待办"; else -> "编辑日程" }) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text((if (owner == INFOSET_USER_ACTOR_ID) "隐" else "Aire") + "  ·  " + zone.id, style = Infoset.type.label)
+                OutlinedTextField(title, { title = it.take(300) }, label = { Text("标题") }, enabled = !busy,
+                    shape = RoundedCornerShape(17.dp), maxLines = 5, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(description, { description = it.take(20000) }, label = { Text("详情") }, enabled = !busy,
+                    shape = RoundedCornerShape(17.dp), maxLines = 6, modifier = Modifier.fillMaxWidth())
+                if (!event) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        OrbitChip(planned?.let { "计划  " + it } ?: "选计划日") { pickDate(planned ?: day) { planned = it } }
+                        if (planned != null) TextButton(onClick = { planned = null }) { Text("清除") }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (event) "全天" else "截止时间", color = p.ink)
+                    Switch(if (event) allDay else timed, {
+                        if (event) allDay = it else {
+                            timed = it
+                            if (!it) days = 0 else if (initial == null) date = planned ?: day
+                        }
+                    })
+                }
+                if (event || timed) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                        OrbitChip(date.toString()) { pickDate(date) { date = it } }
+                        if (!event || !allDay) OrbitChip(hour.toString().take(5)) {
+                            TimePickerDialog(context, { _, h, m -> hour = LocalTime.of(h, m) }, hour.hour, hour.minute, true).show()
+                        }
+                    }
+                    if (!child && row?.task?.parentTaskId == null) {
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
+                            listOfNotNull(0, 1, 7, row?.repeat).distinct().forEach { n ->
+                                OrbitChip(when (n) { 0 -> "不重复"; 1 -> "每天"; 7 -> "每周"; else -> "每 " + n + " 天" },
+                                    n == days) { days = n }
+                            }
+                        }
+                    }
+                }
+                if (extra != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        TextButton(onClick = { extra(AgendaAction.CHILD) }) { Text("添加子项") }
+                        TextButton(onClick = { extra(AgendaAction.ARCHIVE) }) { Text("归档") }
+                    }
+                }
+                if (failed) Text("未保存，请核对日期和时间", color = p.accent)
+            }
+        },
+        dismissButton = { TextButton(onClick = close, enabled = !busy) { Text("取消") } },
+        confirmButton = {
+            TextButton(enabled = !busy && title.isNotBlank(), onClick = {
+                val instant = if (event || timed) date.atTime(if (event && allDay) LocalTime.MIDNIGHT else hour) else null
+                save(title, description, planned, instant, zone, allDay, if (instant == null) 0 else days, event)
+            }) { Text("完成") }
+        })
+}

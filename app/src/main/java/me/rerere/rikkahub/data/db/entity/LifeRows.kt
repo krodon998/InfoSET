@@ -25,4 +25,9 @@ data class CalendarEvent(
     val repeatDays: Int,
     val remindMinutes: Int?,
     val reminderId: String?,
+    val completedOn: String? = null,
+    val swatch: Int? = null,
+    val noticeAt: Long? = null,
+    val noticeDays: Int? = null,
+    val alarmTone: Boolean? = null,
 )

@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.repository
 import java.time.*
 import org.junit.Assert.*
 import org.junit.Test
+import me.rerere.rikkahub.data.db.entity.CalendarEvent
+import me.rerere.rikkahub.data.db.entity.TaskEntity
 
 class LifeDatesTest {
     @Test fun diaryRequiresBody() {
@@ -49,5 +51,54 @@ class LifeDatesTest {
         assertEquals("actor", plan.search("MEET").single().second.events.single().owner)
         assertEquals("user", plan.search(day.toString()).single().second.tasks.single().ownerId)
         assertEquals(0, plan.plan(day.minusDays(7)).size)
+    }
+
+    @Test fun singleListKeepsUndatedAndSeparateSourceKeys() {
+        val day = LocalDate.parse("2026-12-21")
+        val now = Instant.parse("2026-12-21T04:00:00Z")
+        val created = now.toEpochMilli()
+        val event = CalendarEvent("one", "aire", "weekly", "", created, "Asia/Shanghai", false, 7, null, null)
+        val task = TaskEntity("one", "yin", "today", created, dueAt = created,
+            scheduledFor = day.toString(), creationZone = "Asia/Shanghai")
+        val inbox = TaskEntity("two", "yin", "inbox", created)
+        fun rows(query: String, filter: TaskList = TaskList.ALL) =
+            scheduleCards(listOf(event), listOf(task, inbox, inbox.copy(id = "gone", deletedAt = created)),
+                day.plusDays(7), query, filter, now, true)
+        assertEquals(3, rows("").size)
+        assertEquals(setOf("task/one", "event/one"), rows(day.toString()).map { it.key }.toSet())
+        assertNull(rows("BOX").single().day)
+        assertEquals(2, rows("", TaskList.TODAY).size)
+        assertEquals(1, rows(day.plusDays(14).toString()).size)
+        assertTrue(rows(day.minusDays(7).toString()).isEmpty())
+    }
+
+    @Test fun checkedOccurrencesCanReopenAndKeepEarlierWeeks() {
+        val day = LocalDate.parse("2026-12-21")
+        val now = Instant.parse("2026-12-20T16:05:00Z")
+        val event = CalendarEvent("event", "owner", "weekly", "", now.toEpochMilli(),
+            "Asia/Shanghai", false, 7, 15, "old")
+        val checked = event.completeOccurrence(day, true).completeOccurrence(day.plusDays(7), true)
+        assertEquals(event.startAt, checked.startAt)
+        assertEquals(2, checked.finishedDays().size)
+        assertTrue(day.minusDays(1) in checked.silencedOn())
+        assertTrue(CalendarProjection(listOf(checked), emptyList()).plan(day).cards(day).single().done)
+        val next = scheduleCards(listOf(checked), emptyList(), day, "", TaskList.PLANNED, now, true).single()
+        assertEquals(day.plusDays(14), next.day)
+        assertFalse(next.done)
+        assertTrue(runCatching { checked.completeOccurrence(day.plusDays(2), true) }.isFailure)
+        assertEquals(event, checked.completeOccurrence(day, false).completeOccurrence(day.plusDays(7), false))
+    }
+
+    @Test fun absoluteNoticeAndOldMinuteOffsetStayIndependent() {
+        val zone = ZoneId.of("America/New_York")
+        val stamp = localNotice(LocalDateTime.parse("2026-03-07T09:00"), zone, 1, true)
+        assertTrue(runCatching { localNotice(LocalDateTime.parse("2026-03-08T02:30"), zone, 1, false) }.isFailure)
+        assertTrue(runCatching { stamp.copy(days = -1) }.isFailure)
+        val due = stamp.at + 3600000
+        val task = TaskEntity("a", "owner", "title", stamp.at, dueAt = due, remindMinutes = 10)
+        assertEquals(AgendaNotice(due - 600000L, 0, false), task.notice())
+        val independent = task.copy(dueAt = null, remindMinutes = null, noticeAt = stamp.at, noticeDays = 1, alarmTone = true)
+        assertEquals(stamp, independent.notice())
+        assertNull(independent.copy(noticeAt = null).notice())
     }
 }
