@@ -409,6 +409,17 @@ private fun ShelfThread(
     var message by rememberSaveable(actor, note.annotationId) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var remove by remember(note.annotationId) { mutableStateOf(false) }
+    if(remove) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        title={Text("删除这一条批注？")},text={Text("将一并删除此条下的回复，保留原文和其他批注。")},
+        onDismissRequest={remove=false},confirmButton={
+            TextButton(onClick={
+                remove=false
+                scope.launch { runCatching { repository.removeAnnotation(INFOSET_USER_ACTOR_ID,note.annotationId) }
+                    .onFailure { failed=true } }
+            }) { Text("删除") }
+        },dismissButton={TextButton(onClick={remove=false}) {Text("取消")}}
+    )
     fun who(id: String) = if (id == INFOSET_USER_ACTOR_ID) "我" else "Aire"
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,6 +430,7 @@ private fun ShelfThread(
                 color = p.ink2,
                 fontSize = 14.sp,
             )
+            if(note.actorId==INFOSET_USER_ACTOR_ID) LeafAction(LeafGlyph.Close,"删除批注",p.ink2,enabled) { remove=true }
             LeafAction(
                 if (editing) LeafGlyph.Close else LeafGlyph.Reply,
                 if (editing) "收起回复" else "回复",

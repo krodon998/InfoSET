@@ -129,6 +129,7 @@ fun MailboxScreen(
     val t = Infoset.type
     val paper = archivePaper(p)
     val inboxList = rememberLazyListState()
+    var limit by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(10) }
     val upcomingList = rememberLazyListState()
     val archiveList = rememberLazyListState()
     Box(
@@ -175,10 +176,10 @@ fun MailboxScreen(
                             MailboxTab.Upcoming -> upcomingList
                             MailboxTab.Archive -> archiveList
                         }
-                        val entries = remember(tab, ready, upcoming, archive) {
+                        val entries = remember(tab, ready, upcoming, archive,limit) {
                             when (tab) {
                                 MailboxTab.Ready -> ready + archive
-                                MailboxTab.Upcoming -> upcoming
+                                MailboxTab.Upcoming -> upcoming.take(limit)
                                 MailboxTab.Archive -> archive
                             }
                         }
@@ -223,7 +224,7 @@ fun MailboxScreen(
                             ) {
                                 itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
                                     when {
-                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, illustrated = i < 5, first = i == 0, last =
+                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, illustrated = i < 3, first = i == 0, last =
                                             i == entries.lastIndex)
                                         e.id in readyIds -> EnvelopeCard(
                                             e,
@@ -241,6 +242,12 @@ fun MailboxScreen(
                                             onClick = { onOpen(e.id) }
                                         )
                                     }
+                                }
+                                if(tab==MailboxTab.Upcoming && upcoming.size>limit) item("future-more") {
+                                    QuietAction("继续展开 · ${minOf(10,upcoming.size-limit)} 封",onClick={limit+=10})
+                                }
+                                if(tab==MailboxTab.Upcoming && limit>10) item("future-fold") {
+                                    QuietAction("收起到最近十封",onClick={limit=10})
                                 }
                             }
                         }

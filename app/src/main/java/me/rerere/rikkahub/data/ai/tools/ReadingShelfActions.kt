@@ -10,7 +10,7 @@ internal val readingActions = listOf(
     "list_items", "list_removed", "list_groups", "sync_imported_sources",
     "import_known_aire_memory", "list_sections", "read_section", "search", "set_favorite",
     "create_group", "rename_group", "delete_group", "add_to_group", "remove_from_group", "remove_from_shelf", "restore_to_shelf",
-    "set_progress", "add_annotation", "reply", "create_series", "add_to_series",
+    "set_progress", "delete_annotation", "add_annotation", "reply", "create_series", "add_to_series",
 )
 
 /** Never interpret an empty selection as "all". Only the tool binding supplies the acting identity. */

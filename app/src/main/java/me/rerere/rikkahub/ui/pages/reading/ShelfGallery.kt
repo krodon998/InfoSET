@@ -435,11 +435,11 @@ internal fun ShelfScene(
                         FlowRow(Modifier.padding(horizontal = 14.dp).fillMaxWidth().heightIn(max = 158.dp)
                             .verticalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             choice("recent", "最近阅读")
+                            groups.forEach { choice(it.groupId, it.name) }
                             ShelfButton(ShelfTool.Group, enabled = !edit, name = "新建分组") {
                                 name = ""
                                 panel = "new"
                             }
-                            groups.forEach { choice(it.groupId, it.name) }
                         }
                     }
                 }

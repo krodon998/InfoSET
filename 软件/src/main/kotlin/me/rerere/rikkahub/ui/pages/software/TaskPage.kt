@@ -80,6 +80,8 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
     var childId by rememberSaveable { mutableStateOf("") }
     var retireId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleting by rememberSaveable { mutableStateOf(false) }
+    val requestPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val scope = rememberCoroutineScope()
     fun submit(action: suspend () -> Unit) {
         if (busy) return
@@ -159,6 +161,8 @@ internal fun TaskPage(repository: TaskRepository = koinInject(), actor:String=IN
             },
             confirmButton = {
                 TextButton(enabled = !busy && editTitle.isNotBlank(), onClick = {
+                    if (alert.isNotBlank() && android.os.Build.VERSION.SDK_INT>=33)
+                        requestPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     submit {
                         repository.edit(
                             actor,

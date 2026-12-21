@@ -117,6 +117,12 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId AND document_version = :version") suspend fun getProgress(actorId: String, itemId: String, version: Int): ReadingProgressEntity?
     @Query("SELECT * FROM reading_progress WHERE actor_id = :actorId AND reading_item_id = :itemId ORDER BY document_version DESC") suspend fun progressHistory(actorId: String, itemId: String): List<ReadingProgressEntity>
 
+    @Query("DELETE FROM reading_comment WHERE annotation_id=:id")
+    suspend fun clearThread(id:String)
+
+    @Query("DELETE FROM reading_annotation WHERE annotation_id=:id AND actor_id=:actor")
+    suspend fun deleteOwnedMark(id:String,actor:String):Int
+
     @Upsert suspend fun upsertAnnotation(annotation: ReadingAnnotationEntity)
     @Query("SELECT * FROM reading_annotation WHERE reading_item_id = :itemId AND document_version = :version ORDER BY section_id, start_offset, created_at") fun observeAnnotations(itemId: String, version: Int): Flow<List<ReadingAnnotationEntity>>
     @Query("SELECT * FROM reading_annotation WHERE reading_item_id = :itemId AND document_version = :version ORDER BY section_id, start_offset, created_at") suspend fun annotations(itemId: String, version: Int): List<ReadingAnnotationEntity>

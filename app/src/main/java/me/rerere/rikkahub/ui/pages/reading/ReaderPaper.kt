@@ -401,7 +401,7 @@ internal fun ReaderPaper(
             }
             LaunchedEffect(current, moving, rawOffset) {
                 if (moving) {
-                    if (selection != null) clear()
+                    if (selection != null && panel==ReaderPanel.Idle) clear()
                     return@LaunchedEffect
                 }
                 if (
@@ -541,6 +541,7 @@ internal fun ReaderPaper(
                             ), blendMode = BlendMode.DstIn)
                         },
                     state = list,
+                    userScrollEnabled = selection==null && panel==ReaderPanel.Idle,
                     verticalArrangement = Arrangement.spacedBy((14 * p.paragraphSpacing).dp),
                 ) {
                     itemsIndexed(leaves) { i, _ ->
@@ -554,7 +555,7 @@ internal fun ReaderPaper(
                 HorizontalPager(
                     state = pager,
                     modifier = viewport,
-                    userScrollEnabled = selection == null,
+                    userScrollEnabled = selection == null && panel == ReaderPanel.Idle,
                 ) { i ->
                     val depth =
                         if (quiet || style.turn.value != "仿真") Modifier
@@ -617,7 +618,7 @@ internal fun ReaderPaper(
             }
             val toolbarMax = maxHeight * .62f
             AnimatedVisibility(
-                panel != ReaderPanel.Idle && panel != ReaderPanel.Settings,
+                panel != ReaderPanel.Idle && panel != ReaderPanel.Settings && panel != ReaderPanel.Comment,
                 Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp),
                 enter = slideInVertically(tween(duration)) { it } + fadeIn(tween(duration)),
                 exit = slideOutVertically(tween(duration)) { it } + fadeOut(tween(duration)),
@@ -666,8 +667,7 @@ internal fun ReaderPaper(
                                     if (fixed) if (textLayer) "原版式" else "文字层" else "排版预览",
                             )
                         ReaderPanel.Styled -> StyledSection(currentSection, bodyStyle)
-                        ReaderPanel.Comment ->
-                            MarginNote(c, thread, repository, saving, partner) { save(it, null) }
+                        ReaderPanel.Comment -> Unit
                         ReaderPanel.Tools ->
                             Column(Modifier.verticalScroll(rememberScrollState()).padding(7.dp)) {
                                 Row(
@@ -785,12 +785,14 @@ internal fun ReaderPaper(
             }
         }
         // Keep scroll state, active touch and animations outside the pagination key.
-        if (panel == ReaderPanel.Settings) {
+        if (panel == ReaderPanel.Settings || panel == ReaderPanel.Comment) {
             Surface(Modifier.align(Alignment.BottomCenter).imePadding().padding(8.dp)
                 .widthIn(max = 750.dp).fillMaxWidth().heightIn(max = maxHeight * .62f)
                 .readingGlass(c, sample, origin, 24.dp), shape = RoundedCornerShape(24.dp),
                 color = Color.Transparent, contentColor = c.ink) {
-                ReaderEditor(style, full = openSettings, book = { editingBook = true })
+                if (panel==ReaderPanel.Comment)
+                    MarginNote(c,thread,repository,saving,partner) { save(it,null) }
+                else ReaderEditor(style, full = openSettings, book = { editingBook = true })
             }
         }
     }

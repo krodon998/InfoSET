@@ -2,7 +2,8 @@ package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.*
-import me.rerere.ai.core.*
+import me.rerere.ai.core.Tool
+import me.rerere.ai.core.InputSchema
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.db.dao.LifeDAO
 import me.rerere.rikkahub.data.repository.*

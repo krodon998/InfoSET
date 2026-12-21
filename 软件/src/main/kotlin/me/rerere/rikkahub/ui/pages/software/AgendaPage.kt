@@ -76,6 +76,7 @@ internal fun AgendaPage(db: AppDatabase=koinInject(), scheduler: RecoverySchedul
             item {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
                     OrbitChip("‹") {dayKey=day.minusMonths(1).toString()}
+                    LunarDate(day)
                     Text("${day.year} 年  ${day.monthValue} 月",Modifier.clickable { compact=!compact }.padding(8.dp),style=Infoset.type.section)
                     OrbitChip("›") {dayKey=day.plusMonths(1).toString()}
                     TextButton(onClick={dayKey=LocalDate.now().toString()}) {Text("今天")}
@@ -213,4 +214,32 @@ private fun EventSheet(old: CalendarEvent?, day: LocalDate, owner:String, db:App
                 } catch (_:Exception) {error=true;confirm=false} finally {busy=false}
             }
         }) {Text(if(confirm) "确认删除" else "保存")}})
+}
+
+// Synodic phase from a reference new moon. It is decorative, not an ephemeris.
+@Composable
+private fun LunarDate(day: LocalDate) {
+    val p = Infoset.palette
+    val age = ((day.toEpochDay()-LocalDate.of(2000,1,6).toEpochDay())/29.530588853)
+    val phase=(age-kotlin.math.floor(age))*2.0*Math.PI
+    Canvas(Modifier.size(32.dp)) {
+        val r=size.minDimension*.32f
+        drawCircle(Brush.radialGradient(listOf(p.accent.copy(.38f),p.accent.copy(0f)),center,r*1.55f),r*1.55f)
+        drawCircle(p.ink.copy(.13f),r)
+        val path=androidx.compose.ui.graphics.Path()
+        val side=if(phase<Math.PI) 1f else -1f
+        for (i in 0..64) {
+            val angle=i*Math.PI/64
+            val x=center.x+side*r*kotlin.math.sin(angle).toFloat()
+            val y=center.y-r*kotlin.math.cos(angle).toFloat()
+            if(i==0) path.moveTo(x,y) else path.lineTo(x,y)
+        }
+        for(i in 64 downTo 0) {
+            val angle=i*Math.PI/64
+            path.lineTo(center.x+side*r*(kotlin.math.sin(angle)*kotlin.math.cos(phase)).toFloat(),
+                center.y-r*kotlin.math.cos(angle).toFloat())
+        }
+        path.close()
+        drawPath(path, Brush.linearGradient(listOf(p.accent,p.ink)))
+    }
 }

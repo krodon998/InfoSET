@@ -90,7 +90,7 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { file(it,true) }
     val read = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file(it,false) }
-    AlertDialog(
+    me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         onDismissRequest = { if (!busy) close() },
         title = { Text("私密连续性") },

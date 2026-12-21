@@ -346,14 +346,15 @@ private fun ShelfSettings(repository: ReadingRepository) {
         }, containerColor = p.base) { padding ->
         Column(Modifier.padding(padding).padding(horizontal = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.padding(vertical = 10.dp).clip(CircleShape)
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(CircleShape)
                 .background(Brush.linearGradient(listOf(p.sheet, p.accent.copy(.08f), p.sheet)))
-                .wetEdge(p.night).horizontalScroll(rememberScrollState()).padding(4.dp),
+                .wetEdge(p.night).padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("阅读样式", "在架 · " + active.size, "已移除 · " + trash.size).forEachIndexed { i, text ->
-                    Text(text, Modifier.clip(CircleShape)
+                    Text(text, Modifier.weight(1f).clip(CircleShape)
                         .background(if (section == i) p.accent.copy(.18f) else Color.Transparent)
-                        .clickable { section = i }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        .clickable { section = i }.padding(horizontal = 2.dp, vertical = 12.dp),
+                        textAlign=androidx.compose.ui.text.style.TextAlign.Center,
                         color = if (section == i) p.accent else p.ink2, fontSize = 14.sp,
                         fontWeight = if (section == i) FontWeight.Bold else FontWeight.Medium)
                 }

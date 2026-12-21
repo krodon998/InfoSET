@@ -14,7 +14,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
     description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、全文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，删除进共享已移除。create_series 用同一 series_id 和 series_title 改书名。",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
             put("action", buildJsonObject {
@@ -148,6 +148,10 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 }
             }
             "set_progress"->{repository.saveProgress(actorId,req("item_id"),int("document_version")?:error("document_version is required"),req("section_id"),int("anchor_offset")?:0,a["progress"]?.jsonPrimitive?.floatOrNull?:error("progress is required"));buildJsonObject{put("ok",true)}}
+            "delete_annotation" -> {
+                repository.removeAnnotation(actorId,req("annotation_id"))
+                buildJsonObject {put("deleted",req("annotation_id"))}
+            }
             "add_annotation"->{val q=req("quote");val x=repository.addAnnotation(actorId,req("item_id"),int("document_version")?:error("document_version is required"),req("section_id"),int("start_offset")?:0,int("end_offset")?:q.length,q,t("note"));buildJsonObject{put("annotation_id",x.annotationId)}}
             "reply"->{val c=repository.reply(actorId,req("annotation_id"),req("body"));buildJsonObject{put("comment_id",c.commentId)}}
             "create_series"->{val s=repository.createSeries(actorId,req("series_title"),t("series_id")?:java.util.UUID.randomUUID().toString());buildJsonObject{put("series_id",s.seriesId);put("status",s.status)}}

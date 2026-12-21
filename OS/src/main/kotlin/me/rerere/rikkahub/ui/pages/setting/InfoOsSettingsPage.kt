@@ -324,7 +324,7 @@ fun InfoOsSettingsPage(
                             val currentAvatar = settings.displaySetting.userAvatar
                             val currentUrl = (currentAvatar as? Avatar.Image)?.url
                             val pastAvatars = orderPastAvatars(
-                                files = usedAvatarFiles,
+                                files = usedAvatarFiles.filter { it.relativePath.startsWith(FileFolders.AVATARS + "/") },
                                 currentUrl = currentUrl,
                                 resolveUrl = { filesManager.getFile(it).toUri().toString() },
                             )
@@ -379,6 +379,17 @@ fun InfoOsSettingsPage(
                                                 }
                                             },
                                             showEditBadge = isCurrent,
+                                            onForget = if (avatar is Avatar.Dummy) null else ({
+                                                val target = file ?: usedAvatarFiles.firstOrNull {
+                                                    filesManager.getFile(it).toUri().toString() == currentUrl
+                                                }
+                                                if (isCurrent) vm.updateSettings { latest ->
+                                                    if (latest.displaySetting.userAvatar != avatar) latest
+                                                    else latest.copy(displaySetting=latest.displaySetting.copy(userAvatar=Avatar.Dummy))
+                                                }
+                                                if(target!=null) scope.launch { filesManager.forgetProfileImage(target.id) }
+                                                Unit
+                                            }),
                                         )
                                     }
                                     if (rowEntries.size == 1) Spacer(Modifier.weight(1f))

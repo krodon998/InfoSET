@@ -131,8 +131,9 @@ fun HighlightCodeBlock(
             heading.bringIntoView()
         }
     }
-    val autoWrap = settings.displaySetting.codeBlockAutoWrap
-    val showLineNumbers = settings.displaySetting.showLineNumbers
+    val prose = normalizedLanguage.trim() in setOf("text","txt","plaintext","plain")
+    val autoWrap = prose || settings.displaySetting.codeBlockAutoWrap
+    val showLineNumbers = !prose && settings.displaySetting.showLineNumbers
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -217,6 +218,11 @@ fun HighlightCodeBlock(
 
                             // 如果显示行号且自动换行，需要逐行渲染以保持对齐
                             when {
+                                prose -> SelectableContent {
+                                    BetterText(text = AnnotatedString(displayCode),
+                                        style=textStyle.copy(fontSize=15.sp,lineHeight=25.sp,letterSpacing=.12.sp),
+                                        modifier=Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=4.dp))
+                                }
                                 showLineNumbers && autoWrap -> {
                                     CodeBlockWithLineNumbersWrapped(
                                         displayLines = displayLines,

@@ -655,6 +655,12 @@ class ReadingRepository(
         val a=ReadingAnnotationEntity(UUID.randomUUID().toString(),actorId,itemId,documentVersion,sectionId,startOffset,endOffset,quote,note?.trim()?.takeIf(String::isNotEmpty),now,now)
         dao.upsertAnnotation(a); return a
     }
+    suspend fun removeAnnotation(actor:String,id:String) = db.withTransaction {
+        check(dao.getAnnotation(id)?.actorId == actor)
+        dao.clearThread(id)
+        check(dao.deleteOwnedMark(id,actor)==1)
+    }
+
     suspend fun reply(actorId:String,annotationId:String,body:String,now:Long=System.currentTimeMillis()):ReadingCommentEntity {
         requireNotNull(dao.getAnnotation(annotationId)); val clean=body.trim(); require(clean.isNotEmpty())
         val c=ReadingCommentEntity(UUID.randomUUID().toString(),annotationId,actorId,clean,now); dao.upsertComment(c); return c

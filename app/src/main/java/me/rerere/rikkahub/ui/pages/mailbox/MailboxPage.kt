@@ -189,11 +189,12 @@ fun MailboxPage(
     val upcomingFlow = remember(now) { dao.observeUpcoming(now) }
     val archiveFlow = remember(dao, now) { dao.observeArchived(now) }
     val readyRows by readyFlow.collectAsStateWithLifecycle(emptyList())
-    val ready = readyRows.filterNot { it.id in MailTrash.ids(context) }
+    val trashedIds = MailTrash.ids(context).toHashSet()
+    val ready = readyRows.filterNot { it.id in trashedIds }
     val upcomingRows by upcomingFlow.collectAsStateWithLifecycle(emptyList())
-    val upcoming = upcomingRows.filterNot { it.id in MailTrash.ids(context) }
+    val upcoming = remember(upcomingRows,trashedIds) { upcomingRows.filterNot { it.id in trashedIds }.sortedBy { it.unlockAt } }
     val archiveRows by archiveFlow.collectAsStateWithLifecycle(emptyList())
-    val archive = archiveRows.filterNot { it.id in MailTrash.ids(context) }
+    val archive = archiveRows.filterNot { it.id in trashedIds }
     val mailboxNotification = settings.infoOsSettings.notifications["mailbox"]
     val internalReadyNotice = if (
         ready.isNotEmpty() &&
@@ -296,7 +297,9 @@ fun MailboxPage(
                 },
                 // Sealed letters expose only their arrival time to the UI.
                 ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt, writtenAt = it.writtenAt) },
-                upcoming = upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) },
+                upcoming = remember(upcoming, now) {
+                    upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) }
+                },
                 archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt, writtenAt = it.writtenAt) },
                 now = now,
                 strings = strings,
