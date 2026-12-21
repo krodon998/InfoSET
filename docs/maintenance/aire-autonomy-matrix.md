@@ -2,11 +2,16 @@
 
 基线：InfoSET PR #106 `195bc0ddcf062eedbb73098d8b731606c6c0fb53`；独立分支 `feature/aire-autonomy-v2`。
 产品权威：Aire-memory 全产品功能实现总表 blob `e5f20a22c00da46e6a5d642fd62689512659765e`，P1–P268、Q1–Q44。
-本文件与 [逐功能 ID 索引](aire-autonomy-feature-index.csv) 配套。索引保留产品表全部 560 行（560 个不同 ID），是逐项审核入口，不能把索引登记视为功能验收。产品表后续变化时同步更新索引。已有证据另见 [原验收矩阵](aire-tool-service-acceptance.md)；历史验收不得升级为本轮通过。
+本文件与 [逐功能 ID 索引](aire-autonomy-feature-index.csv) 配套。索引保留原表 560 行，补登 24 项历史功能并新增 WEB-001，共 585 个不同 ID，是逐项审核入口，不能把索引登记视为功能验收。产品表后续变化时同步更新索引。已有证据另见 [原验收矩阵](aire-tool-service-acceptance.md)；历史验收不得升级为本轮通过。
 
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| DIARY-001/002/004/005/006/007/009/011/013 | 天幕、同日纵拨、整页编辑、文字分享和逐篇删除。infoset_diary 新增 delete | 隐在系统分享面板选目标。Aire 共享篇删除须确认。DiaryStore 校验作者、ID、版本和来源，私密沿用原授权，迁入原件只读。列表随正本刷新，失败复查 | [软件 85 项 242–245、257](software-85.md) · LocalJournalTest、旧包和工具替身。OS 与游戏继续使用原 ID，待验视觉和真库 |
+| CAL-005/016、TODO-002/013 | 日历、今天列表和两个任务入口，infoset_tasks / infoset_agenda 沿用原动作 | TaskEntity 在原时区计算区间，CalendarProjection 去重，编辑仍校验 owner 与权限。没有逐日副本。重开与完成随原任务刷新 | [项 246–247](software-85.md) · LifeDatesTest。跨入口、提醒待真机 |
+| MEM-003/004/010/013/015/018/021/023 | 窗口与审阅手动或主线空闲触发。复核、归系、摘要沿用记忆和星系工具。最近天象限制显示范围 | AtomQueue 以窗口 ID 和锚点续读，核对来源与原句。MemoryConsolidationScheduler 按库串行，空闲只处理选中星，跳过受限与固定。保留已有结构提议、删除和合并边界，失败留状态 | [项 248–253](software-85.md) · IdleMemorySliceTest、MemoryOrganizationTest。合成 4000 颗轮换已测，真实模型用量、整理结果待验 |
+| DADDY-018/019/020/022/036、CHAT-028/032 | 自主活动可选交给叙说，工具按 infoset_tool_directory 搜索、展开和执行。窗口提取优先会话模型 | AireNudgeRuntime 核对角色、主窗、活动权限和每日次数，ChatService 投递系统事件。执行仍须原工具授权，投递成功只记投递。目录按版本减少重复参数 | [项 254–255](software-85.md) · ToolDirectoryCacheTest。跨模式沿用活动记录和真实工具回执。心跳全链与缓存命中待验 |
+| WEB-001 | 手机 Web 服务器与网页侧栏配对，显示前台应用和转发操作。仅设备本人开启，无 Agent 远程控制工具 | JWT、一次性码、前台租约。画面跟随本机角色与权限，原业务层处理写入。失焦暂停，退出、断线到期或结束后需重新配对。HTTP 限可信局域网 | [项 256](software-85.md) · ProjectionLeaseTest。OS 与游戏无需复制存储，弹窗在本机操作。浏览器联调待验 |
 | DIARY-001/002/006/009/010/011/013 | 天幕、同日吊牌、眼睛、搜索和设置。infoset_diary 继续按页申请、处理和收回。倾斜开关由本人控制 | DiaryStore / LocalJournal 按角色、作者与版本复核。页 ID 和来源不变。设备变更、前台恢复、到期重新过滤，失败保持锁定 | [软件 84 项 230–234](software-84.md) · JournalMoveTest、LocalJournalTest，传感器和实际模型待验 |
 | CAL-001–005/012/013/016/017 · TODO-001/004/010/011/013/015/016 | 周月预览与日程共用 CalendarProjection。infoset_agenda 的 color、set_notice、clear_notice 接受 task 或 event，complete、reopen 按日处理 event。任务生命周期走 infoset_tasks | AgendaActions、TaskRepository 和 RecoverySchedulerRepository 共用原表。工具默认当前角色，操作隐须 TASK_USER_MANAGE。原时区、类型、owner、ID 决定目标，日程删除需界面确认。Room 事务失败不改源，Flow 刷新，排程失败提示重试 | [软件 84 项 235–241](software-84.md) · LifeDatesTest、TaskLifecycleTest、HomeLifeRoomTest。Room 58 至 59 只加可空列。设备与多端刷新待验 |
 | VAULT-004 / DIARY-011 / MIG-002 | 搬家中心按序号核对，旧日记只显示回执，申请与正文在日记里 | LocalJournal 同一 ID。JRN 按 Aire 私密迁入，HOF / INT 保留原分类。私密工具只处理 Aire 私密对象 | JournalMoveTest、PrivatePagesTest，旧库真机待验 |
