@@ -448,6 +448,8 @@ fun SourceMigrationPage(
     vm: SourceMigrationVM = koinViewModel(),
 ) {
     val state by vm.state.collectAsState()
+    var privateMove by remember { mutableStateOf(false) }
+    if (privateMove) me.rerere.rikkahub.data.vault.VaultMovePanel { privateMove = false }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::selectLocalFile)
     }
@@ -592,6 +594,7 @@ fun SourceMigrationPage(
         topBar = {
             Column {
                 TopAppBar(title = { Text("搬家中心") }, navigationIcon = { BackButton() }, actions = {
+                    androidx.compose.material3.TextButton(onClick = { privateMove = true }, enabled = !state.busy) { Text("私密库") }
                     androidx.compose.material3.IconButton(onClick = { zipOpen = true }, enabled = !state.busy) {
                         androidx.compose.material3.Icon(HugeIcons.FileImport,
                             contentDescription = "导入 ZIP")

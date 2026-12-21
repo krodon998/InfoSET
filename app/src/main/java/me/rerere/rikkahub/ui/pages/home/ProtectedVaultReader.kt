@@ -274,7 +274,7 @@ fun HabitatPage(
             onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
             onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },
             onOpenVault = { open = true },
-            vaultLabel = "保险箱 · Aire 的私密记录",
+            vaultLabel = "保险箱 · 本地上锁",
             onBack = if (isAxisRoot) null else nav::popBackStack,
             statusInset = statusInset,
             bottomInset = navInset + me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset.current,
@@ -392,7 +392,7 @@ fun HabitatPage(
                 confirmButton = { TextButton(onClick = { selectedObjectId = null }) { Text("收好") } },
             )
         }
-        if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
+        if (open) me.rerere.rikkahub.data.vault.VaultMovePanel { open = false }
     }
 }
 
