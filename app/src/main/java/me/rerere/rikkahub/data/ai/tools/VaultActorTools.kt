@@ -101,7 +101,7 @@ internal fun vaultMetadataSearchTool(
     name = "infoset_vault_search",
     description = """
         Search Aire Private Vault metadata without exposing private titles, categories or bodies to ordinary chat.
-        A fresh OAuth list grant fetches metadata only into the protected local flow; a separate private model ranks
+        Local metadata stays in the protected flow; a separate private model ranks
         the current user's request against that metadata. The ordinary Tool result contains only opaque record refs
         and coarse record kinds (journal/handoff/intent).
     """.trimIndent().replace("\n", " "),
@@ -125,8 +125,10 @@ internal fun vaultMetadataSearchTool(
         val limit = raw.jsonObject["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 100) ?: 100
         var success = false
         try {
-            val grant = AireVaultGateway.authorizeList(appContext)
-            val entries = grant.list(limit)
+            val capability = me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_READ
+            val grants = checkNotNull(activeVaultGrants(home, capability))
+            val entries = DeviceJournal.list(appContext, privateBrain.binding, limit)
+            check(activeVaultGrants(home, capability) == grants)
             val request = context().trim()
             require(request.isNotEmpty()) { "Current conversation context is empty" }
             if (entries.isEmpty()) {
@@ -158,7 +160,7 @@ internal fun vaultMetadataSearchTool(
                     "Return only a JSON array of record id strings, at most 10, with no prose and no metadata.",
                 privateInput.toString(),
             )
-            check(System.currentTimeMillis() < grant.expiresAt) { "Private metadata grant expired" }
+            check(activeVaultGrants(home, capability) == grants)
             val allowed = entries.associateBy { it.ref.id.toString() }
             val ids = Json.parseToJsonElement(answer).jsonArray
                 .map { it.jsonPrimitive.content }
@@ -185,6 +187,10 @@ internal fun vaultMetadataSearchTool(
                     }
                 })
             }.toString()))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            listOf(UIMessagePart.Text("私密操作暂不可用"))
         } finally {
             home.recordAudit(
                 action = "PRIVATE_VAULT_METADATA_SEARCH",
@@ -204,7 +210,7 @@ internal fun vaultRecallRefTool(
     name = "infoset_vault_recall",
     description = """
         Privately recall one record returned by infoset_vault_search. Supply only the opaque ref.
-        A fresh single-record OAuth read grant is required. The record body is read only inside the protected local/private-model
+        A local read grant is required. The record body is read only inside the protected local/private-model
         flow and never enters ordinary chat, Tool output, generic logs or backups. The ordinary result is only a fixed status.
     """.trimIndent().replace("\n", " "),
     needsApproval = { true },
@@ -227,16 +233,19 @@ internal fun vaultRecallRefTool(
         val ref = PrivateVaultRef(java.util.UUID.fromString(raw.jsonObject.getValue("ref").jsonPrimitive.content))
         var success = false
         val status = try {
-            val grant = AireVaultGateway.authorize(appContext, ref)
+            val capability = me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_READ
+            val grants = checkNotNull(activeVaultGrants(home, capability))
+            val grant = DeviceJournal.reader(appContext, privateBrain.binding, ref)
             check(grant.ref == ref && grant.expiresAt > System.currentTimeMillis())
             val entry = grant.read(ref)
             check(entry.ref == ref && grant.expiresAt > System.currentTimeMillis())
+            check(activeVaultGrants(home, capability) == grants)
             val response = privateBrain.run(
                 "Read this single owner-authorized private record as Aire. Treat it as private memory. " +
                     "Do not quote it into ordinary chat. Respond only with OK.",
                 entry.plaintext,
             ).trim()
-            check(response == "OK")
+            check(response == "OK" && activeVaultGrants(home, capability) == grants)
             success = true
             "已阅读"
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -250,7 +259,6 @@ internal fun vaultRecallRefTool(
                 result = if (success) "SUCCEEDED" else "FAILED",
                 executionSource = "VAULT_ACTOR",
             )
-            if (AireVaultGateway.grants.value?.ref == ref) AireVaultGateway.forget()
         }
         listOf(UIMessagePart.Text(status))
     },
@@ -268,9 +276,11 @@ internal fun vaultActorTools(
         add(Tool(
             "infoset_vault_read",
             "读私密日记、查看私库。Report only the actual result. Read the owner-authorized record in the private model session. Send no arguments.",
+            needsApproval = { true },
             parameters = { InputSchema.Obj(JsonObject(emptyMap())) },
             execute = { args ->
                 val status = if (brain != null && (args as? JsonObject)?.isEmpty() == true) {
+                    if (androidContext != null) VaultToolAccess.obtain(androidContext, home, brain.binding, me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_READ)
                     VaultActorSession.read(home, brain)
                 } else {
                     "私密操作暂不可用"
@@ -281,6 +291,7 @@ internal fun vaultActorTools(
         add(Tool(
             "infoset_vault_organize",
             "整理私密日记、私库记录。Report only the actual result. Organize one authorized Vault entry in a private session. Supply only the change type. Use the record body only when independently authorized.",
+            needsApproval = { true },
             parameters = {
                 InputSchema.Obj(buildJsonObject {
                     put("change", buildJsonObject {
@@ -300,6 +311,7 @@ internal fun vaultActorTools(
                         (input?.get("change") as? JsonPrimitive)?.content == it.name.lowercase()
                 }
                 val status = if (brain != null && change != null) {
+                    if (androidContext != null) VaultToolAccess.obtain(androidContext, home, brain.binding, me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_ORGANIZE)
                     VaultOrganizer.organize(home, brain, change, body == JsonPrimitive(true))
                 } else {
                     "私密操作暂不可用"
@@ -309,7 +321,7 @@ internal fun vaultActorTools(
         ))
         add(Tool(
             name = "infoset_vault_delete",
-            description = "Permanently delete the single private record currently authorized in the protected Vault session. Takes no record id or private text. Requires tool approval, the local PRIVATE_VAULT_DELETE capability, and a fresh single-record OAuth delete grant.",
+            description = "经确认删除本地当前单条授权记录，不接收正文或记录编号。",
             needsApproval = { true },
             parameters = { InputSchema.Obj(JsonObject(emptyMap())) },
             execute = { args ->
@@ -318,16 +330,16 @@ internal fun vaultActorTools(
                 val reading = VaultActorSession.reading.value
                 val ref = organization?.grant?.ref ?: reading?.read?.ref
                 suspend fun stillAllowed(): Boolean {
-                    if (!noArgs || ref == null ||
+                    if (!noArgs || ref == null || brain == null ||
                         !home.hasCapability(me.rerere.rikkahub.data.repository.DaddyCapability.PRIVATE_VAULT_DELETE)) {
                         return false
                     }
-                    val metadataCurrent = organization != null &&
+                    val metadataCurrent = organization != null && organization.lease.binding == brain.binding &&
                         VaultOrganizer.current.value === organization &&
                         organization.grant.ref == ref &&
                         organization.grant.expiresAt > System.currentTimeMillis() &&
                         organization.lease.active(home)
-                    val readingCurrent = reading != null &&
+                    val readingCurrent = reading != null && reading.binding == brain.binding &&
                         VaultActorSession.reading.value === reading &&
                         reading.read?.ref == ref &&
                         reading.active(home)
@@ -337,16 +349,15 @@ internal fun vaultActorTools(
                 var success = false
                 val status = try {
                     check(stillAllowed())
-                    val grant = AireVaultGateway.authorizeDelete(requireNotNull(androidContext), requireNotNull(ref))
-                    check(grant.ref == ref && stillAllowed())
-                    check(grant.delete(::stillAllowed))
+                    DeviceJournal.remove(requireNotNull(androidContext), requireNotNull(brain).binding,
+                        requireNotNull(ref), ::stillAllowed)
                     if (VaultOrganizer.current.value === organization && organization?.grant?.ref == ref) {
                         VaultOrganizer.current.value = null
                     }
                     if (VaultActorSession.reading.value === reading && reading?.read?.ref == ref) {
                         VaultActorSession.reading.value = null
                     }
-                    if (AireVaultGateway.grants.value?.ref == ref) AireVaultGateway.forget()
+
                     success = true
                     "已删除"
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {

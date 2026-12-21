@@ -40,7 +40,8 @@
 | DADDY / workspace | project_context / workspace_list_files / workspace_search_files / workspace_inventory / workspace_read_file / workspace_write_file / workspace_edit_file / workspace_move_file / workspace_delete_file / workspace_text_batch / workspace_historical_import | ChatService.replaceProjectContext / WorkspaceRepository；工作区绑定、路径隔离、快照、回执 | 跨窗口项目和工作区全操作逐项验收 |
 | RUN | `task_runtime_profile` read/set/export/import/restore/rollback；`model_routing` / `memory_stage_models` / `configuration_transfer` | Runtime / 模型候选池 / Provider 授权实时门；任务与 attempt/usage/cost；profile mutation receipt 绑定 history tail | 临时任务档位可按 receipt 恢复上一档并拒绝覆盖后续修改；完整多轮自治、权限变化与错误恢复端到端仍待验。 |
 | SYS / XAPP | infoset_settings / domain_snapshot / domain_transfer / infoset_backup_scope / infoset_object_reference / infoset_cross_app_operation / infoset_navigation_path | Settings / Domain snapshots / ObjectRef / Recovery；安全字段与凭据隔离，事务回滚 | 所有可编辑 UI 安全字段、批次恢复与交叉引用核验 |
-| VAULT | infoset_vault_search/recall/read/append/organize/delete/sources | 原独立 OAuth scopes、opaque ref、记录级权限；不经普通导出泄露 | 保持既有独立授权；本轮不读取或操作真实私密数据 |
+| VAULT-005～016 · 早 A | 本机 JRN / HOF / INT，沿用原 Tool 与 capability、按 actor 分隔，单条读、整理和删除，普通面只见安全结果 | DeviceJournal / LocalJournal，noBackupFilesDir 内逐条 AES-GCM，普通导出不带走，搬运包待 C | JVM 4 项；Keystore、跨用户、普通导出与撤权待 CI。下行 OAuth 是旧库历史，不作为日常依赖 |
+| VAULT 历史 | infoset_vault_search/recall/read/append/organize/delete/sources | 原独立 OAuth scopes、opaque ref、记录级权限；不经普通导出泄露 | 保持既有独立授权；本轮不读取或操作真实私密数据 |
 | DIARY / PHOTO / WAL / MUSIC / PHONE / HEALTH / DEVICE | 按 CSV 原 ID 继续核对 | 现有业务才补能力；Later 不提前开发 | 逐项源码和测试未完成 |
 | FUT | 按最新产品裁决核实 Later；不提前实现 | OS/软件/Game 共用业务能力 | FUT-006 已有实际 Directory，旧 Later 标签需按最新裁决核对 |
 

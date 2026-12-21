@@ -53,7 +53,7 @@ jobs:
             --tests '*SkyPoolTest' --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' --tests '*BackupSettingsProjectionTest' \
             --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
-            --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
+            --tests '*LocalJournalTest' --tests '*VaultMessageBoundaryTest' --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
             --tests '*MemoryFeedbackTest' --tests '*GitLetterKeyTest' --tests '*Software63PolicyTest' \
             --tests '*MemoryPromptTest' --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \

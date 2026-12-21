@@ -21,7 +21,7 @@ internal const val JOURNAL_SCOPE = "infoset_vault_append:journal"
 
 // No text, key, or bearer token is retained. A cold start sees unresolved POSTs as uncertain.
 internal class DeviceWriteLedger(context: Context) : WriteLedger {
-    private val root = File(context.noBackupFilesDir, "vault-write-receipts")
+    private val root = File(context.noBackupFilesDir, "local-vault-write-receipts-v1")
 
     override fun lookup(id: UUID): StoredWrite? {
         val file = AtomicFile(File(root, id.toString()))
