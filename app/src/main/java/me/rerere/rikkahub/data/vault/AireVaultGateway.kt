@@ -266,6 +266,10 @@ internal object AireVaultGateway {
         return token
     }
 
+    suspend fun transfer(secret: String, request: JsonObject): JsonObject =
+        requestJson(Request.Builder().url("$BASE/transfer").header("x-aire-token", secret)
+            .post(request.toString().toRequestBody("application/json".toMediaType())).build())
+
     private suspend fun requestJson(request: Request): JsonObject = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use {
             check(it.isSuccessful)

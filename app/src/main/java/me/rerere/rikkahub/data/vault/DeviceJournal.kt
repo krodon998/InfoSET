@@ -16,7 +16,7 @@ internal object DeviceJournal {
     private const val alias = "infoset.private.journal.v1"
 
     @Synchronized
-    private fun open(context: Context, binding: VaultBrainBinding): LocalJournal {
+    internal fun open(context: Context, binding: VaultBrainBinding): LocalJournal {
         val base = File(context.noBackupFilesDir, "private-journal-v1")
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val key = store.getKey(alias, null) as? SecretKey ?: run {

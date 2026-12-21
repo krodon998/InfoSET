@@ -19,13 +19,45 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     private fun target(id: UUID) = File(root, "$id.a1")
     private fun aad(id: UUID) = "InfoSET/local/1/${root.name}/$id".toByteArray()
 
+    fun merge(rows: List<JsonObject>) = synchronized(lock) {
+        val existing = ids(Int.MAX_VALUE).associateBy { load(it).field("source_tag") }
+        for (row in rows) {
+            val id = UUID.fromString(row.field("id"))
+            check(existing[row.field("source_tag")]?.let { it == id } != false)
+            if (target(id).exists()) check(load(id) == row)
+        }
+        rows.forEach { accept(it) }
+    }
+
+    fun accept(row: JsonObject) = synchronized(lock) {
+        val id = UUID.fromString(row.field("id"))
+        if (!target(id).exists()) save(id, row)
+        val stored = load(id)
+        check(stored == row || (row["receipt"] != null && stored["receipt"] == row["receipt"] &&
+            listOf("id","body","source_tag","createdAt","kind").all { row[it] == stored[it] } &&
+            stored.field("version").toLong() > row.field("version").toLong()))
+    }
+
+    fun finishMigration(manifest: String, count: Int) = synchronized(lock) {
+        check(root.isDirectory || root.mkdirs())
+        File(root, "legacy.receipt").writeText("$manifest/$count")
+    }
+
+    fun status(): String = synchronized(lock) {
+        val files = root.listFiles()?.filter { it.extension == "a1" }.orEmpty()
+        val last = files.maxOfOrNull { it.lastModified() }?.let {
+            " · " + java.text.DateFormat.getDateTimeInstance(3, 3).format(java.util.Date(it))
+        }.orEmpty()
+        "本机 · ${files.size} 条$last" + if (File(root, "legacy.receipt").exists()) " · 已迁入" else ""
+    }
+
     private fun save(id: UUID, record: JsonObject) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad(id))
         val clear = record.toString().toByteArray()
         val sealedBytes = try { cipher.doFinal(clear) } finally { clear.fill(0) }
-        check(cipher.iv.size == 12)
+        check(cipher.iv.size == 12 && sealedBytes.size <= 16777204)
         check(root.isDirectory || root.mkdirs())
         val temp = File.createTempFile("pending", ".tmp", root)
         try {
@@ -42,7 +74,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun load(id: UUID): JsonObject = synchronized(lock) {
         val file = target(id)
-        check(file.length() in 29L..1048576L)
+        check(file.length() in 29L..16777216L)
         val bytes = file.readBytes()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, bytes, 0, 12))

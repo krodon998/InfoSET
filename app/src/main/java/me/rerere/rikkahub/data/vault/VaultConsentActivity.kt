@@ -49,6 +49,7 @@ class VaultConsentActivity : Activity() {
         active = request
         request.result.invokeOnCompletion { runOnUiThread { if (!isFinishing) finish() } }
         val label = when (request.scope) {
+            "transfer" -> "仅迁入旧库日记、交接和意图。凭据仅用于本次只读迁入，保留远端原件。"
             "read" -> "允许 Aire 读取这一条私密记录？"
             "archive" -> "允许 Aire 追加私密记录？"
             "list" -> "允许 Aire 读取私库目录？"
