@@ -46,6 +46,9 @@ class ToolDirectoryCacheTest {
         val top = first.call("search")["matches"]!!.jsonArray.first().jsonObject
         assertTrue(top["parameters"] is JsonObject)
         val version = top.getValue("schema_version")
+        val repeat = first.call("search", version)["matches"]!!.jsonArray.first().jsonObject
+        assertEquals(JsonPrimitive(true), repeat["not_modified"])
+        assertFalse("parameters" in repeat)
         assertEquals(0, calls)
         assertFalse(first.needsApproval(request("execute", version)))
         assertEquals(JsonPrimitive(1), first.call("execute", version)["count"])

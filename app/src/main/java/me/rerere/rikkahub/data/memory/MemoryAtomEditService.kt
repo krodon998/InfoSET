@@ -79,7 +79,13 @@ internal class MemoryAtomEditService(
             if (current.updatedAt != expectedUpdatedAt) {
                 return@withTransaction MemoryAtomEditResult.Conflict(current, draft)
             }
-            checkEditable(current)
+            if (current.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                check(current.state != MemoryAtomState.TOMBSTONED)
+                val original = MemoryAtomEditDraft.from(current)
+                check(draft.copy(tags = original.tags, pinned = original.pinned) == original) {
+                    "Edit ledger text at its source"
+                }
+            } else checkEditable(current)
             val statement = draft.statement.trim()
             require(statement.isNotEmpty()) { "statement must not be blank" }
             draft.importance?.let { require(it in 0.0..1.0) }

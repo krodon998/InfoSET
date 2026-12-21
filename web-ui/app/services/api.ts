@@ -293,4 +293,14 @@ async function sse<T>(
 }
 
 export { sse };
+export async function projectionRequest(op: "pair" | "frame" | "input", key: string, data?: unknown, signal?: AbortSignal) {
+  return kyInstance.post("projection/" + op, {
+    headers: { "X-InfoSET-Projection": key },
+    json: data,
+    signal,
+    retry: 0,
+    timeout: 6000,
+    throwHttpErrors: false,
+  });
+}
 export default api;

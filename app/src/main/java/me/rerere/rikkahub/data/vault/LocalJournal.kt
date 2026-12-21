@@ -326,6 +326,12 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             DiaryEntry(next).view(actor, now)
         }
 
+    fun deletePage(id: UUID, version: Long, actor: DiaryOwner) = synchronized(lock) {
+        val entry = DiaryEntry(load(id))
+        check(entry.owner == actor && entry.version == version && !entry.imported)
+        check(target(id).delete())
+    }
+
     fun remove(id: UUID) = synchronized(lock) {
         aireRecord(id)
         check(target(id).delete())

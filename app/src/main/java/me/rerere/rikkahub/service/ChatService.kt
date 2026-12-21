@@ -1696,6 +1696,10 @@ class ChatService(
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
                 if (!turn.assistant.atomizationEnabled && turn.assistant.enableMemory) {
                     memoryConsolidationScheduler.onTurnFinished(session.state.value)
+                } else if (turn.assistant.enableMemory && turn.assistant.autoConsolidateMemory &&
+                    turn.assistant.atomizationModelEnabled && turn.assistant.atomizationTrigger == "idle_main" &&
+                    turn.assistant.atomizationWindow == conversationId.toString()) {
+                    AtomQueue.enqueue(context, conversationId, force = true, trigger = "idle_main")
                 }
             }
             return TurnResult.Finished(reason)

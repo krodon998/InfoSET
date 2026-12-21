@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.ArrowLeft01
 import androidx.compose.foundation.*
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
@@ -46,7 +52,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import me.rerere.rikkahub.ui.context.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
-import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.paperGrain
 import org.koin.compose.koinInject
@@ -91,7 +96,14 @@ internal fun LifeTabs(labels: List<String>, selected: Int, tag: String, glass: H
 
 @Composable
 internal fun LifeAction(icon: ImageVector, label: String, click: () -> Unit) {
-    IconButton(onClick = click) { Icon(icon, label, Modifier.size(21.dp), tint = Infoset.palette.ink) }
+    LifePress(click) { Icon(icon, label, Modifier.size(21.dp), tint = Infoset.palette.ink) }
+}
+
+@Composable
+internal fun LifePress(click: () -> Unit, content: @Composable () -> Unit) {
+    Box(Modifier.size(48.dp).clip(CircleShape)
+        .clickable(remember { MutableInteractionSource() }, GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu,
+            Infoset.palette.accent), role = Role.Button, onClick = click), contentAlignment = Alignment.Center) { content() }
 }
 
 @Composable
@@ -142,6 +154,7 @@ private fun DiaryTimeline(book: DiaryStore) {
     var reload by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val searchList = rememberLazyListState()
     val overview = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -243,17 +256,51 @@ private fun DiaryTimeline(book: DiaryStore) {
     LaunchedEffect(hit, shown, searching) {
         if (searching) {
             expanded = hit?.let { shown[it.first].id }
-            if (hit == null && query.isBlank()) list.scrollToItem(0)
+            if (hit == null && query.isBlank()) searchList.scrollToItem(0)
         }
     }
     LaunchedEffect(expanded) { scroll.scrollTo(0) }
-    if (menu) {
+    val scene = when {
+        edit != null -> "paper"
+        menu -> "preferences"
+        searching || reading -> "reader"
+        else -> author?.name ?: "curtain"
+    }
+    val direction = author == DiaryOwner.AIRE
+    AnimatedContent(scene, modifier = Modifier.fillMaxSize().background(p.base), transitionSpec = {
+        val backToCover = targetState == "curtain"
+        val back = initialState == "preferences" || initialState == "paper" ||
+            (initialState == "reader" && targetState !in setOf("preferences", "paper")) || backToCover
+        val mirrored = (backToCover && initialState == "AIRE") || (initialState == "curtain" && direction)
+        pageTravel(back, mirrored, still, dockSwitch = true)
+    }, label = "日记悦动") { surface ->
+    val writing = remember(surface) { edit }
+    if (surface == "paper" && writing != null) {
+        DiaryEditor(book, writing.previous, { edit = null }) { id ->
+            edit = null
+            query = ""
+            searching = false
+            author = DiaryOwner.YIN
+            expanded = id
+            jumpTo = id
+        }
+        return@AnimatedContent
+    }
+    if (surface == "preferences") {
         DaybookPreferences(dense, tilt, { dense = it; prefs.edit().putBoolean("dense", it).apply() },
             { tilt = it; prefs.edit().putBoolean("tilt", it).apply() }) { menu = false }
-        return
+        return@AnimatedContent
     }
-    Box(Modifier.fillMaxSize().background(p.base).padding(bottom = LocalSoftwareDockInset.current)) {
-        val cover = !searching && !reading && author == null
+    val cover = surface == "curtain"
+    val side = when (surface) {
+        "AIRE" -> DiaryOwner.AIRE
+        "YIN" -> DiaryOwner.YIN
+        else -> author
+    }
+    val light = if (side == DiaryOwner.AIRE) p.gold else p.accent
+    Box(Modifier.fillMaxSize().background(p.base)
+        .background(Brush.horizontalGradient(listOf(light.copy(.09f), p.base, light.copy(.06f))))
+        .padding(bottom = LocalSoftwareDockInset.current)) {
         if (cover) {
             DiaryCurtain(visible, today, overview, tilt && !still, still, ::openOwner) {
                 edit = Writing()
@@ -303,10 +350,23 @@ private fun DiaryTimeline(book: DiaryStore) {
                     Text("Aire 想读你 ${request.day} 的一页")
                 }
             }
-            if (selected != null) {
+            if (selected != null && surface == "reader") {
                 key(selected.id) {
                     DiaryLeaf(book, selected, now, dense, still, busy, scroll, query.trim(), hit?.second ?: -1,
-                        { change(selected, it) }) {
+                        { change(selected, it) }, remove = {
+                            if (!busy) {
+                                busy = true
+                                scope.launch {
+                                    try {
+                                        book.delete(selected.id, selected.version, DiaryOwner.YIN)
+                                        expanded = null
+                                        jumpTo = null
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { error = "删除未完成，点这里核对这一页" }
+                                    finally { busy = false }
+                                }
+                            }
+                        }) {
                         scope.launch {
                             try {
                                 edit = Writing(book.page(selected.id, DiaryOwner.YIN))
@@ -319,10 +379,10 @@ private fun DiaryTimeline(book: DiaryStore) {
                     }
                 }
             } else if (!cover) {
-                val side = author
                 if (searching && shown.isEmpty() && loaded) Text("没有找到这一页", Modifier.padding(18.dp), style = Infoset.type.bodySmall)
                 else key(side, searching) {
-                    HangingDays(shown, side, list, jumpTo, still, { jumpTo = null }, { openOwner(null) }) {
+                    val rows = if (surface == "reader") shown else visible.filter { it.owner == side }
+                    HangingDays(rows, side, if (surface == "reader") searchList else list, jumpTo, still, { jumpTo = null }, { openOwner(null) }) {
                         jumpTo = it
                         expanded = it
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -331,15 +391,6 @@ private fun DiaryTimeline(book: DiaryStore) {
             }
         }
     }
-    edit?.let { writing ->
-        DiaryEditor(book, writing.previous, { edit = null }) { id ->
-            edit = null
-            query = ""
-            searching = false
-            author = DiaryOwner.YIN
-            expanded = id
-            jumpTo = id
-        }
     }
 }
 
@@ -347,7 +398,7 @@ private fun DiaryTimeline(book: DiaryStore) {
 internal fun LifeBack(click: () -> Unit) {
     Box(Modifier.hairlineGlass(CircleShape, Infoset.palette, tint = .72f, elevation = 4.dp),
         contentAlignment = Alignment.Center) {
-        RoundBack(click, "返回")
+        LifeAction(HugeIcons.ArrowLeft01, "返回", click)
     }
 }
 
@@ -366,19 +417,21 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
         }
         Text("阅读与天幕", Modifier.padding(14.dp), style = Infoset.type.label, color = p.ink2)
         val shape = RoundedCornerShape(22.dp)
-        Column(Modifier.hairlineGlass(shape, p).clip(shape)) {
+        val glass = Modifier.clip(shape).background(Brush.linearGradient(listOf(p.paper.copy(.68f), p.accent.copy(.065f))))
+            .border(1.dp, p.lineFaint, shape)
+        Column(glass) {
             listOf("紧凑排版" to dense, "倾斜手机看星空" to tilt).forEachIndexed { i, pair ->
                 val toggle = if (i == 0) density else motion
                 Row(Modifier.fillMaxWidth().clickable { toggle(!pair.second) }.padding(16.dp, 9.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(pair.first, Modifier.weight(1f), style = Infoset.type.body)
-                    Switch(pair.second, toggle)
+                    SetGlassSwitch(pair.second, toggle)
                 }
                 if (i == 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = p.lineFaint)
             }
         }
         Text("数据", Modifier.padding(14.dp), style = Infoset.type.label, color = p.ink2)
-        Row(Modifier.fillMaxWidth().hairlineGlass(shape, p).clip(shape).clickable { transfer = true }.padding(17.dp),
+        Row(Modifier.fillMaxWidth().then(glass).clickable { transfer = true }.padding(17.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("加密备份与迁入", style = Infoset.type.title)
@@ -392,11 +445,19 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
 @Composable
 private fun DiaryLeaf(
     book: DiaryStore, row: DiaryPageView, now: Long, dense: Boolean, still: Boolean, busy: Boolean,
-    scroll: ScrollState, word: String, match: Int, change: (DiaryAction) -> Unit, edit: () -> Unit
+    scroll: ScrollState, word: String, match: Int, change: (DiaryAction) -> Unit, remove: () -> Unit, edit: () -> Unit
 ) {
     val p = Infoset.palette
     val mine = row.owner == DiaryOwner.YIN
     val ink = if (mine) p.accent else p.gold
+    val context = LocalContext.current
+    var confirm by remember(row.id, row.version) { mutableStateOf(false) }
+    if (confirm && mine && !row.imported) {
+        AlertDialog(onDismissRequest = { confirm = false }, title = { Text("删除这一篇？") },
+            text = { Text("将从这台设备移除 " + row.day + " 的这一篇和其中的附件。") },
+            confirmButton = { TextButton(enabled = !busy, onClick = { confirm = false; remove() }) { Text("删除") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
+    }
     val paper = RoundedCornerShape(5.dp, 24.dp, 8.dp, 24.dp)
     val reveal = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { if (!still) reveal.animateTo(1f, tween(360)) }
@@ -417,6 +478,17 @@ private fun DiaryLeaf(
                 if (row.visibility == DiaryVisibility.PRIVATE) Text(row.sharingLabel(now, mine), style = Infoset.type.label, color = ink)
             }
             if (mine && row.day == diaryDay(now) && !row.imported) LifeAction(HugeIcons.Edit01, "编辑这一篇", edit)
+        }
+        if (mine && !row.imported) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically) {
+            TextButton(enabled = !busy, onClick = {
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, row.content?.body)
+                }
+                context.startActivity(android.content.Intent.createChooser(intent, "分享这篇日记的文字"))
+            }) { Text("分享文字") }
+            LifeAction(HugeIcons.Delete01, "删除这篇日记") { if (!busy) confirm = true }
         }
         val content = row.content
         if (content == null) {

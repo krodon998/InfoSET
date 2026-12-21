@@ -12,6 +12,22 @@ class LifeDatesTest {
         assertEquals("a\nb", diaryText(" a\nb "))
     }
 
+    @Test fun deadlinesStayVisibleBetweenCreationOrPlanAndDue() {
+        val day = LocalDate.parse("2026-12-21")
+        val start = day.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant()
+        val t = TaskEntity("one", "yin", "read", start.toEpochMilli(), creationZone = "Asia/Shanghai",
+            dueAt = start.plusSeconds(2 * 86400L).toEpochMilli())
+        val grid = CalendarProjection(emptyList(), listOf(t))
+        for (i in -1L..3L) assertEquals(if (i in 0L..2L) 1 else 0, grid.plan(day.plusDays(i)).size)
+        assertEquals(1, grid.upcoming(day.plusDays(1)).size)
+        assertTrue(TaskList.TODAY.includes(t, start.plusSeconds(86400)))
+        assertFalse(t.copy(scheduledFor = day.plusDays(1).toString()).onCalendar(day))
+        assertFalse(t.copy(completedAt = start.toEpochMilli()).onCalendar(day.plusDays(1)))
+        assertFalse(t.copy(archivedAt = 1).onCalendar(day))
+        assertEquals(1, scheduleCards(emptyList(), listOf(t), day, day.plusDays(1).toString(),
+            TaskList.ALL, start, true).size)
+    }
+
     @Test fun calendarDays() {
         val date = LocalDate.of(2028, 2, 29)
         assertTrue(appears(date, date, 0))

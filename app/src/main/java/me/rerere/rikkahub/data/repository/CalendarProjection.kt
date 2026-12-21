@@ -14,14 +14,10 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
     private val dates = events.associateWith { it.localStart() }
     private val singles = events.filter { it.repeatDays == 0 }.groupBy { dates.getValue(it).toLocalDate() }
     private val repeating = events.filter { it.repeatDays > 0 }
-    private val plans = tasks.flatMap { task ->
-        listOfNotNull(
-            task.scheduledFor?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
-            task.dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone ?: "UTC")).toLocalDate() }
-        )
-            .distinct().map { it to task }
+    private val spans = tasks.mapNotNull { t -> t.calendarRange()?.let { it to t } }
+    private val plans = spans.flatMap { (span, task) ->
+        listOf(span.start, span.endInclusive).distinct().map { it to task }
     }.groupBy({ it.first }, { it.second })
-
     fun plan(day: LocalDate): DayPlan {
         val entries = singles[day].orEmpty() + repeating.filter {
             appears(dates.getValue(it).toLocalDate(), day, it.repeatDays)
@@ -31,7 +27,7 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
                 compareByDescending<CalendarEvent> { it.allDay }
                     .thenBy { dates.getValue(it).toLocalTime() }
             ),
-            plans[day].orEmpty().sortedBy { it.dueAt ?: Long.MAX_VALUE }
+            spans.mapNotNull { (range, task) -> task.takeIf { day in range } }.sortedBy { it.dueAt ?: Long.MAX_VALUE }
         )
     }
 
@@ -47,10 +43,12 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
                 start.plusDays((gap + interval - 1) / interval * interval)
             }
         }
-        return (upcoming.keys + plans.keys).filter { it >= from }.sorted().map { date ->
+        val tasks = spans.filter { it.first.endInclusive >= from }
+            .groupBy({ maxOf(it.first.start, from) }, { it.second })
+        return (upcoming.keys + tasks.keys).filter { it >= from }.sorted().map { date ->
             date to DayPlan(
                 upcoming[date].orEmpty().sortedBy { dates.getValue(it).toLocalTime() },
-                plans[date].orEmpty().sortedBy { it.dueAt ?: Long.MAX_VALUE }
+                tasks[date].orEmpty().sortedBy { it.dueAt ?: Long.MAX_VALUE }
             )
         }
     }
@@ -115,11 +113,11 @@ internal fun scheduleCards(
         AgendaRow(occurrence, event = e)
     } +
         tasks.filter { it.archivedAt == null && it.deletedAt == null }.map { t ->
-            val zone = ZoneId.of(t.creationZone ?: "UTC")
+            val zone = t.taskZone()
             val date = t.scheduledFor?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             val due = t.dueAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
             val focus = if (exact == null && filter == TaskList.TODAY) now.atZone(zone).toLocalDate() else anchor
-            AgendaRow(if (focus == due) due else date ?: due, task = t)
+            AgendaRow(if (t.onCalendar(focus)) focus else date ?: due, task = t)
         }
     val matched = records.filter { row ->
         val include = row.task?.let { filter.includes(it, now) } ?: when (filter) {

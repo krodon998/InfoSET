@@ -69,11 +69,11 @@ internal fun InlineAtomTags(tags: List<String>, cancel: () -> Unit, save: (List<
     }
 }
 
-internal fun editableAtoms(atoms: List<MemoryAtom>, query: String, sourceWindow: String?): List<MemoryAtom> {
+internal fun editableAtoms(atoms: List<MemoryAtom>, query: String, sourceWindow: String?, includeLedger: Boolean = false): List<MemoryAtom> {
     val term = query.trim().removePrefix("#").trim()
     val matches = atoms.filter { atom ->
         atom.state != MemoryAtomState.TOMBSTONED &&
-            atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
+            (includeLedger || atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) &&
             (atom.statement.contains(term, true) || atom.tags.any { tag -> tag.contains(term, true) })
     }
     if (sourceWindow.isNullOrBlank()) return matches

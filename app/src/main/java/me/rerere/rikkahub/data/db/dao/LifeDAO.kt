@@ -30,6 +30,9 @@ interface LifeDAO {
     @Query("SELECT * FROM diary_segment WHERE id=:id")
     suspend fun segment(id: String): DiarySegment?
 
+    @Query("DELETE FROM diary_segment WHERE id=:id AND author=:author AND edited=:edited")
+    suspend fun removeSharedSegment(id: String, author: String, edited: Long): Int
+
     @Query("UPDATE diary_segment SET body=:body, edited=:now WHERE author=:author AND day=:day AND id=:id")
     suspend fun revise(id: String, author: String, day: String, body: String, now: Long): Int
 

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { PhoneProjection } from "./phone-projection";
 
 import dayjs from "dayjs";
 import type { TFunction } from "i18next";
@@ -1017,6 +1018,7 @@ export const ConversationSidebar = React.memo(
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter>
+          <PhoneProjection />
           <Dialog
             open={pickerOpen}
             onOpenChange={(open) => {

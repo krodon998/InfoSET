@@ -386,7 +386,8 @@ class AtomicMemoryRepository(
                 importedAt = old?.importedAt ?: importedAt,
                 topic = entry?.section ?: file.title.takeIf { it.isNotBlank() },
                 occurredAt = entry?.occurredAt,
-                tagsJson = entry?.let { listOf("长期账本", it.section).toJsonOrNull() },
+                tagsJson = if (!returning && old != null && old.statement == statement && (entry == null || entry.section == old.topic))
+                    old.tagsJson else entry?.let { listOf("长期账本", it.section).toJsonOrNull() },
                 sourceKind = MARKDOWN_SOURCE,
                 sourceRef = file.path,
                 sourceExcerpt = entry?.excerpt ?: statement,

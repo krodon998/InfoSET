@@ -1,6 +1,14 @@
 package me.rerere.rikkahub.ui.pages.software
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.semantics.*
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Link01
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,8 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.UUID
@@ -162,26 +168,35 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
             }
         }
     }
-    Dialog(onDismissRequest = { if (!busy) close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        val shape = RoundedCornerShape(30.dp)
-        Column(Modifier.safeDrawingPadding().imePadding().padding(14.dp).widthIn(max = 560.dp).fillMaxWidth()
-            .hairlineGlass(shape, p, tint = .94f, elevation = 10.dp).clip(shape).background(p.paper.copy(.93f))
+    BackHandler { if (!busy) close() }
+    Box(Modifier.fillMaxSize().background(p.paper).padding(bottom = LocalSoftwareDockInset.current),
+        contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 720.dp).fillMaxSize()
             .paperGrain(.03f, p.night).verticalScroll(rememberScrollState()).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                LifeBack { if (!busy) close() }
+                Spacer(Modifier.width(10.dp))
                 Text(if (previous == null) "写今天" else "修改这一段", Modifier.weight(1f), style = Infoset.type.section, color = p.ink)
-                TextButton(enabled = !busy, onClick = close) { Text("取消") }
-            }
-            if (previous == null) {
-                LifeTabs(listOf("我们都能读", "只给自己"), if (privatePage) 1 else 0, "diary.visibility") {
-                    if (!busy) privatePage = it == 1
+                LifePress({ if (!busy && previous == null) privatePage = !privatePage }) {
+                    val ink = if (privatePage) p.accent else p.ink2
+                    Canvas(Modifier.size(24.dp).semantics {
+                        contentDescription = if (privatePage) "私密日记" else "共享日记"
+                        stateDescription = if (previous == null) "轻点切换" else "已写入"
+                    }) {
+                        val d = size.width / 24f
+                        drawRoundRect(ink, Offset(4*d, 10*d), Size(16*d, 12*d), CornerRadius(3*d), style = Stroke(1.7f*d))
+                        drawArc(ink, 180f, 180f, false, Offset((if (privatePage) 7 else 12)*d, 2*d),
+                            Size(10*d, 14*d), style = Stroke(1.7f*d))
+                        drawCircle(ink, 1.5f*d, Offset(12*d, 16*d))
+                    }
                 }
-            } else {
-                Text(if (privatePage) previous.sharingLabel(System.currentTimeMillis(), true) else "我们都能读",
-                    color = p.accent, style = Infoset.type.label)
             }
+            Text(if (previous != null && privatePage) previous.sharingLabel(System.currentTimeMillis(), true)
+                else if (privatePage) "只给自己" else "我们都能读",
+                Modifier.align(Alignment.CenterHorizontally), style = Infoset.type.label, color = p.ink2)
             OutlinedTextField(draft, { if (it.length <= 60_000) draft = it }, Modifier.fillMaxWidth(),
-                minLines = 6, maxLines = 14, enabled = !busy, textStyle = Infoset.type.bodyLong,
+                minLines = 11, maxLines = 24, enabled = !busy, textStyle = Infoset.type.bodyLong,
                 placeholder = { Text("把今天留在这里…") }, shape = RoundedCornerShape(19.dp))
             OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
                 placeholder = { Text("标签，用空格分开") }, shape = CircleShape)
@@ -193,7 +208,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
             }
             if (error.isNotEmpty()) Text(error, style = Infoset.type.bodySmall, color = MaterialTheme.colorScheme.error)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !busy && files.size < 6, onClick = { attach.launch(arrayOf("*/*")) }) { Text("添加附件") }
+                LifeAction(HugeIcons.Link01, "添加附件") { if (!busy && files.size < 6) attach.launch(arrayOf("*/*")) }
                 FilledTonalButton(enabled = !busy && draft.isNotBlank(), onClick = {
                     busy = true
                     scope.launch {

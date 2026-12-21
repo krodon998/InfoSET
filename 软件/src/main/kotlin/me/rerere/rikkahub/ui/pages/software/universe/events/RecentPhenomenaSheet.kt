@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.software.universe.events
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -104,7 +108,9 @@ private fun PhenomenaRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable { onOpen(item) }
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(remember { MutableInteractionSource() },
+                GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent)) { onOpen(item) }
             .testTag("memory.phenomena.item.${item.eventId}")
             .ledgerEntry(p, filled = !item.seen),
         verticalArrangement = Arrangement.spacedBy(4.dp),

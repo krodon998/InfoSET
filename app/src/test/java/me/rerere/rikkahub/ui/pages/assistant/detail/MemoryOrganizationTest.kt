@@ -33,6 +33,7 @@ class MemoryOrganizationTest {
         val tombstone = source.copy(id = "b", state = MemoryAtomState.TOMBSTONED)
         val markdown = source.copy(id = "c", sourceKind = AtomicMemoryRepository.MARKDOWN_SOURCE)
         assertEquals(listOf(source), editableAtoms(listOf(tombstone, source, markdown), "", "same"))
+        assertEquals(listOf(source, markdown), editableAtoms(listOf(tombstone, source, markdown), "", "same", includeLedger = true))
     }
 
     @Test

@@ -347,7 +347,10 @@ class RouteActivity : ComponentActivity() {
                         }
                         .build()
                 }
-                AppRoutes()
+                Box(Modifier.fillMaxSize()) {
+                    AppRoutes()
+                    me.rerere.rikkahub.web.ProjectionBadge()
+                }
             }
         }
     }
@@ -362,6 +365,11 @@ class RouteActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onPause() {
+        me.rerere.rikkahub.web.ForegroundProjection.stop()
+        super.onPause()
     }
 
     override fun onStop() {

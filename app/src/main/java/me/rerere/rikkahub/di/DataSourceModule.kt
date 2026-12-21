@@ -392,6 +392,8 @@ val dataSourceModule = module {
             tasks = get(),
             sharedState = get(),
             runtimeModels = get(),
+            archive = get(),
+            chat = lazy { get<me.rerere.rikkahub.service.ChatService>() },
         )
     }
 

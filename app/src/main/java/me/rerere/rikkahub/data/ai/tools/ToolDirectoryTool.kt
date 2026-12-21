@@ -26,7 +26,8 @@ internal fun toolDirectoryCategory(name: String): String = when {
     name.startsWith("github_") || name.contains("_github") -> "github"
     name.startsWith("infoset_vault_") -> "private_vault"
     name.startsWith("mailbox_") -> "mailbox"
-    name == "infoset_tasks" -> "tasks"
+    name == "infoset_tasks" || name == "infoset_agenda" -> "tasks"
+    name == "infoset_diary" -> "diary"
     name.startsWith("infoset_now_") || name == "infoset_shared_state" || name == "activity_journal" ->
         "life_state"
     name == "infoset_reading" -> "reading"
@@ -130,7 +131,7 @@ internal fun toolDirectoryTool(
     val byName = grouped.filterValues { it.size == 1 }.mapValues { (_, tools) -> tools.single() }
     require("infoset_tool_directory" !in grouped)
 
-    val entries = byName.values.map {
+    val entries = byName.values.sortedBy { it.name }.map {
         ToolDirectoryEntry(
             name = it.name,
             category = toolDirectoryCategory(it.name),
@@ -197,7 +198,7 @@ internal fun toolDirectoryTool(
         name = "infoset_tool_directory",
         description = """
             InfoSET tools. Search by goal. Use inline parameters or describe the chosen name once.
-            Reuse its contract for execute calls with arguments and schema_version. On SCHEMA_CHANGED
+            Execute with arguments and schema_version. Pass known schema_version on repeat search. On SCHEMA_CHANGED
             describe again. Catalog lists categories. Discovery never grants permission.
         """.trimIndent().replace("\n", " "),
         systemPrompt = { _, messages ->
@@ -246,7 +247,7 @@ internal fun toolDirectoryTool(
                     })
                     put("schema_version", buildJsonObject {
                         put("type", "string")
-                        put("description", "Known version. On describe return not_modified if current. On execute reject stale versions.")
+                        put("description", "Known version. Search/describe omit unchanged schema. Execute rejects stale versions.")
                     })
                     put("arguments", buildJsonObject {
                         put("type", "object")
@@ -320,7 +321,8 @@ internal fun toolDirectoryTool(
                         "search needs query or category"
                     }
                     val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 4
-                    val matches = rankToolDirectory(entries, query.take(256), category, limit)
+                    val matches = rankToolDirectory(entries, query.take(256), category, maxOf(2, limit))
+                    val known = obj["schema_version"]
                     val top = matches.firstOrNull()?.first
                     // Resolve only the first hit. Large or private contracts still require explicit describe.
                     val tied = matches.size > 1 && matches[0].second == matches[1].second
@@ -335,15 +337,21 @@ internal fun toolDirectoryTool(
                     } else null
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("matches", buildJsonArray {
-                            matches.forEachIndexed { index, (entry, _) ->
+                            matches.take(limit).forEachIndexed { index, (entry, _) ->
                                 if (index == 0 && inline != null) {
-                                    add(inline.json)
+                                    if (inline.advertised && known == JsonPrimitive(inline.version)) {
+                                        add(buildJsonObject {
+                                            put("tool_name", entry.name)
+                                            put("schema_version", inline.version)
+                                            put("not_modified", true)
+                                        })
+                                    } else add(inline.json)
                                     inline.advertised = true
                                 } else {
                                     add(buildJsonObject {
                                         put("tool_name", entry.name)
                                         put("category", entry.category)
-                                        put("summary", entry.description.take(112))
+                                        if (query.isNotBlank()) put("summary", entry.description.take(96))
                                     })
                                 }
                             }

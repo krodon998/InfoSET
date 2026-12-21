@@ -578,8 +578,8 @@ class ChatToolFactory internal constructor(
             ).mapTo(linkedSetOf()) { it.name }
         // Only directly exposed tools contribute their systemPrompt to the existing Tool Contract.
         if (authorizedTools.any { it.name == "use_skill" }) directNames.add("use_skill")
-        val directTools = authorizedTools.filter { it.name in directNames }
-        val hiddenTools = authorizedTools.filterNot { it.name in directNames }
+        val directTools = authorizedTools.filter { it.name in directNames }.sortedBy { it.name }
+        val hiddenTools = authorizedTools.filterNot { it.name in directNames }.sortedBy { it.name }
         val schemas = DirectorySchemas.session(
             conversation = conversationId.toString(),
             actor = assistant.id.toString(),

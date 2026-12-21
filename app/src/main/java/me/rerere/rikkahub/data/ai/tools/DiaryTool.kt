@@ -19,14 +19,14 @@ internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository,
         append、edit 只传公开正文 body，tags 用空格分隔。私密新篇由你自主选择 infoset_vault_append 的 kind=journal，
         在私密模型里写进同一本日记，禁止向此工具传私密正文。私密 read 也只在私密模型内阅读。
         对隐的私密页可 request、withdraw。对自己的私密页可 deny、allow_hour 或 allow_always，亦可主动开放或 revoke。
-        修改和权限动作必须带刚读到的 segmentId、version。读取申请不等于同意，分享由你自己决定。
+        delete 仅逐篇删除自己写的共享页，私密删除沿用私密授权通道，须确认。删除、修改和权限动作必须带刚读到的 segmentId、version。读取申请不等于同意，分享由你自己决定。
     """.trimIndent().replace("\n", " "),
-    needsApproval = { raw -> raw.jsonObject["action"]?.jsonPrimitive?.content in setOf("append", "edit", "read") },
+    needsApproval = { raw -> raw.jsonObject["action"]?.jsonPrimitive?.content in setOf("append", "edit", "read", "delete") },
     parameters = {
         InputSchema.Obj(buildJsonObject {
             put("action", buildJsonObject {
                 put("type", "string")
-                put("enum", JsonArray((listOf("list", "read", "inbox", "append", "edit") + moves.keys).map(::JsonPrimitive)))
+                put("enum", JsonArray((listOf("list", "read", "inbox", "append", "edit", "delete") + moves.keys).map(::JsonPrimitive)))
             })
             for (k in listOf("day", "query", "body", "segmentId", "tags")) put(k, buildJsonObject { put("type", "string") })
             for (k in listOf("version", "offset")) put(k, buildJsonObject { put("type", "integer") })
@@ -68,6 +68,13 @@ internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository,
                     JsonArray(rows.drop(arg("offset")?.toIntOrNull() ?: 0).take(24).map(::summary)).toString()
                 }
                 "append" -> book.write(me, DiaryVisibility.SHARED, requireNotNull(arg("body")), tags().orEmpty(), emptyList()).toString()
+                "delete" -> {
+                    val row = book.page(id(), me)
+                    check(row.owner == me && row.version == version())
+                    check(row.visibility == DiaryVisibility.SHARED)
+                    book.delete(row.id, row.version, me)
+                    "已删除这一篇"
+                }
                 "edit" -> {
                     val row = book.page(id(), me)
                     check(row.owner == me && row.visibility == DiaryVisibility.SHARED)

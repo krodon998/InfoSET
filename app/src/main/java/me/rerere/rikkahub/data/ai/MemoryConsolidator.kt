@@ -176,6 +176,11 @@ class MemoryConsolidator(
         }
     }
 
+    override suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid) = withContext(Dispatchers.IO) {
+        require(selected.size in 1..32)
+        consolidateStore(memoryId, emptySet(), fullReview = false, selection = selected, owner = owner)
+    }
+
     override suspend fun organizeSelection(memoryId: String, selected: Set<String>) = withContext(Dispatchers.IO) {
         require(selected.isNotEmpty())
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected)
@@ -191,9 +196,14 @@ class MemoryConsolidator(
         fullReview: Boolean,
         driftOnly: Boolean = false,
         selection: Set<String>? = null,
+        owner: Uuid? = null,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
-        val assistants = settings.assistants.filter { it.enableMemory && it.memoryId == memoryId }
+        val assistants = settings.assistants.filter {
+            it.enableMemory && it.memoryId == memoryId &&
+                (owner == null || it.id == owner && it.atomizationEnabled && it.atomizationModelEnabled &&
+                    it.autoConsolidateMemory && it.atomizationTrigger == "idle_main")
+        }
         if (assistants.isEmpty()) return null
         val assistantIds = assistants.map { it.id }.toSet()
 
@@ -209,7 +219,8 @@ class MemoryConsolidator(
             .withinTranscriptBudget()
         val files = if (driftOnly) emptyList() else memoryRepository.getFiles(memoryId)
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
-        if (batches.isEmpty() && !fullReview) return null
+        val idle = !driftOnly && selection != null
+        if (batches.isEmpty() && !fullReview && !idle) return null
 
         val legacySelection = settings.consolidationModel(
             batches.firstOrNull()?.conversation,
@@ -346,7 +357,7 @@ class MemoryConsolidator(
                     ),
                     tools = tools,
                     stream = false,
-                    maxSteps = MAX_STEPS,
+                    maxSteps = if (idle) 10 else MAX_STEPS,
                     retry = RetryPolicy.NONE,
                 ),
                 hooks = hooks,
@@ -368,24 +379,26 @@ class MemoryConsolidator(
         memoryGalaxyService.ensureUniverseBootstrap(memoryId)
         val activeGalaxies = memoryGalaxyRepository.observe(memoryId).first()
         val placedBefore = activeGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
+        val scopes = atomicMemoryRepository.recallScopes(memoryId)
         val atoms = atomicMemoryRepository.observeAtoms(memoryId).first()
+            .filter { it.id !in scopes }
             .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
             .filter {
                 it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
-                    (driftOnly || it.sourceKind != "MARKDOWN") && (fullReview || it.id in changed ||
-                        it.sourceRef in chatSourcesByMessageId.values)
+                    (idle || fullReview || it.id in changed || it.sourceRef in chatSourcesByMessageId.values)
             }
         val drifting = atoms.map { it.id }.toSet() - placedBefore
-        if (driftOnly && atoms.isEmpty()) return MemoryConsolidationRun(
+        if ((idle || driftOnly) && atoms.isEmpty()) return MemoryConsolidationRun(
             memoryId, System.currentTimeMillis(), fullReview = false, driftOnly = true
         )
         if (batches.isEmpty() && files.isEmpty() && atoms.isEmpty()) return null
-        val groups = atoms.sortedWith(compareBy({ it.sourceRef?.substringBefore('#').orEmpty() }, { it.createdAt }, { it.id })).chunked(if (driftOnly) 16 else 40).ifEmpty {
+        val groups = atoms.sortedWith(compareBy({ it.sourceRef?.substringBefore('#').orEmpty() }, { it.createdAt }, { it.id })).chunked(16).ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
         fun organizationTools(ids: Set<String>) =
             (
-                (if (driftOnly) emptyList() else buildMemoryTools(memoryRepository, memoryId)) +
+                (if (driftOnly) emptyList() else buildMemoryTools(memoryRepository, memoryId)
+                    .filterNot { idle && it.name == MemoryToolNames.DELETE }) +
                     buildMemoryGalaxyTools(
                         assistant = assistants.first(),
                         repository = memoryGalaxyRepository,
@@ -399,7 +412,14 @@ class MemoryConsolidator(
                 }
             }
         val organized = groups.flatMapIndexed { index, group ->
-            val currentFiles = if (driftOnly || index == 0) files else memoryRepository.getFiles(memoryId)
+            if (owner != null) {
+                val current = requireNotNull(settingsStore.awaitLoaded().getAssistantById(owner))
+                check(current.enableMemory && current.memoryId == memoryId && current.atomizationModelEnabled &&
+                    current.atomizationEnabled && current.autoConsolidateMemory && current.atomizationTrigger == "idle_main")
+            }
+            val currentFiles = (if (driftOnly || index == 0) files else memoryRepository.getFiles(memoryId))
+                .filter { it.segmentEligible && it.segmentMatches(null, null, null) }
+                .sortedBy { it.path }
             val clocks = conversationRepo.sourceClocks(group.filter {
                 it.sourceKind ==
                     AtomicMemoryRepository.CHAT_SOURCE
@@ -407,7 +427,7 @@ class MemoryConsolidator(
             val evidence = group.joinToString(
                 "\n"
             ) {
-                "${it.id} drifting=${it.id in drifting} [${it.sourceRef.orEmpty()}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty()} tags=${it.tags.joinToString()} · ${it.statement}"
+                "${it.id} drifting=${it.id in drifting} [${it.sourceRef.orEmpty().take(128)}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty().take(64)} tags=${it.tags.joinToString().take(160)} · ${it.statement.take(900)}${if (it.statement.length > 900) " [节选，勿覆盖原文]" else ""}"
             }
             runStage(
                 ModelOperation.MEMORY_ORGANIZE,
@@ -415,9 +435,18 @@ class MemoryConsolidator(
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
                     if (selection != null) appendLine("本批是用户自选的原子，包含已有归属的星。保留原有归属，只补充合适的星系。")
-                    activeGalaxies.take(80).forEach { appendLine(it.id + " " + it.name.take(64)) }
+                    activeGalaxies.sortedBy { it.id }.take(80).forEach { appendLine(it.id + " " + it.name.take(64)) }
                     append(evidence)
-                } else buildMemoryConsolidationInput(currentFiles, emptyList()) + "\n" + evidence,
+                } else buildString {
+                    val indexText = buildMemoryConsolidationInput(currentFiles, emptyList())
+                    if (indexText.length <= 8000) appendLine(indexText)
+                    else {
+                        appendLine("记忆目录节选。改写前先用 memory_read 读取对应原文和版本。")
+                        appendLine(currentFiles.take(64).joinToString("\n") { it.path.take(80) + " " + it.description.take(80) })
+                    }
+                    if (idle) appendLine("空闲做梦。复核本组归属，补充分组，按证据精简摘要。保留原始记录和尚未确认的差异。")
+                    append(evidence)
+                },
                 organizationTools(group.mapTo(hashSetOf()) { it.id }),
                 batchIndex = index,
             ).message.getTools()

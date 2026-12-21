@@ -73,12 +73,9 @@ class MemoryUniverseViewModel(
             .createFlow("memory_universe_event")
             .conflate()
             .mapLatest {
-                universeDao.events(
-                    memoryId = memoryId,
-                    through = Long.MAX_VALUE,
-                    limit = Int.MAX_VALUE,
-                    offset = 0,
-                )
+                val now = System.currentTimeMillis()
+                universeDao.events(memoryId, now, 200, 0)
+                    .takeWhile { it.occurredAt >= now - 10L * 86_400_000L }
             }
 
     private val changes =

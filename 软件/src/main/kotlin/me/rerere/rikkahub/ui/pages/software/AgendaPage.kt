@@ -133,7 +133,7 @@ internal fun AgendaPage(
                         Row(Modifier.hairlineGlass(CircleShape, p, tint = .65f, elevation = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             LifeAction(HugeIcons.Search01, "搜索日历") { filters = false; search = true }
-                            if (mode == 3) IconButton(onClick = { filters = !filters }) {
+                            if (mode == 3) LifePress({ filters = !filters }) {
                                 Canvas(Modifier.size(20.dp).semantics { contentDescription = "筛选和排序" }) {
                                     for (i in 0..2) {
                                         val y = size.height * (.22f + .28f*i)
@@ -152,7 +152,10 @@ internal fun AgendaPage(
                     filters = false
                 }
             }
-            if (mode == 3) {
+            AnimatedContent(mode == 3, modifier = Modifier.fillMaxWidth().weight(1f),
+                transitionSpec = { pageTravel(!targetState, false, still, dockSwitch = true) }, label = "日程展开") { board ->
+              Column(Modifier.fillMaxSize()) {
+               if (board) {
                 androidx.compose.animation.AnimatedVisibility(filters) {
                     Column {
                         LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", compact = true) {
@@ -168,6 +171,7 @@ internal fun AgendaPage(
                         if (initialTasks) actor else user) { filter = TaskList.ALL; query = ""; search = false }
                 }
             } else {
+                val calendarMode = mode.coerceIn(0, 2)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
                     if (!search) item {
                         val drag = Modifier.pointerInput(mode, day) {
@@ -184,12 +188,12 @@ internal fun AgendaPage(
                                     Modifier.clickable { mode = if (mode == 0) 1 else 0 }.padding(8.dp), style = Infoset.type.section)
                                 LifeAction(HugeIcons.ArrowRight01, "下一页") { move(1) }
                             }
-                            val first = when (mode) {
+                            val first = when (calendarMode) {
                                 0 -> day.withDayOfYear(1)
                                 1 -> month.atDay(1)
                                 else -> day.minusDays(day.dayOfWeek.value - 1L)
                             }
-                            AnimatedContent(mode to first, label = "年月周切换", transitionSpec = {
+                            AnimatedContent(calendarMode to first, label = "年月周切换", transitionSpec = {
                                 val sign = if (targetState.second > initialState.second) 1 else -1
                                 val duration = if (still) 0 else 260
                                 slideInHorizontally(tween(duration)) { it * sign } togetherWith
@@ -230,6 +234,8 @@ internal fun AgendaPage(
                         }
                     }
                 }
+            }
+              }
             }
         }
     }

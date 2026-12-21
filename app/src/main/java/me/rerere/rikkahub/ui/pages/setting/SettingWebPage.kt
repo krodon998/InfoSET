@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.content.Intent
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.DisposableEffect
+import me.rerere.rikkahub.web.ForegroundProjection
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,7 +73,16 @@ import org.koin.compose.koinInject
 fun SettingWebPage() {
     val webServerManager: WebServerManager = koinInject()
     val settingsStore: SettingsStore = koinInject()
+    val activity = LocalActivity.current as? androidx.activity.ComponentActivity
+    DisposableEffect(Unit) {
+        ForegroundProjection.settingsOpen = true
+        onDispose { ForegroundProjection.settingsOpen = false }
+    }
+    val projection = ForegroundProjection.label
     val settings = LocalSettings.current
+    LaunchedEffect(settings.webServerJwtEnabled, settings.webServerAccessPassword) {
+        ForegroundProjection.stop()
+    }
     val serverState by webServerManager.state.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
@@ -313,6 +325,25 @@ fun SettingWebPage() {
                     }
                     if (serverState.isRunning) {
                         val port = serverState.port
+                        val available = activity != null && settings.webServerJwtEnabled && accessPasswordText.isNotBlank()
+                        item(
+                            onClick = {
+                                if (projection.isNotEmpty()) ForegroundProjection.stop()
+                                else if (available && activity != null) {
+                                    passwordVisible = false
+                                    ForegroundProjection.offer(activity)
+                                }
+                            },
+                            headlineContent = { Text(projection.ifEmpty { "投射到电脑或 iPad" }) },
+                            supportingContent = {
+                                Text(when {
+                                    !available -> "请设置密码，开启身份验证并重启服务。"
+                                    projection == "投射中" -> "返回离开设置即可显示画面。轻点这里结束。"
+                                    projection.isNotEmpty() -> "网页侧栏打开「手机投射」，输入配对码。轻点这里取消。"
+                                    else -> "仅限可信局域网，HTTP 明文传输。配对后可查看并操作本应用，切到后台自动断开。"
+                                })
+                            }
+                        )
                         if (!serverState.localhostOnly) {
                             val lanUrl = "http://${serverState.address ?: "localhost"}:$port"
                             item(

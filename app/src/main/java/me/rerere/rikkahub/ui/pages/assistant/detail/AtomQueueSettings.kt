@@ -218,6 +218,20 @@ internal fun AtomQueueSettings(
                     result?.let { (list, cursors) ->
                         val ids = list.items.map { it.id.toString() }
                         val totals by remember(ids) { archive.atomizationSizes(ids) }.collectAsState(initial = emptyMap())
+                        fun progress(id: String, cursor: AtomCursor): String {
+                            val key = "atomize/$id"
+                            val range = work.firstOrNull { key in it.tags && it.state == WorkInfo.State.RUNNING }
+                                ?.progress?.getString("reading")
+                            return when {
+                                range != null && key in running -> range
+                                cursor.paused -> cursor.status
+                                key in running -> range ?: "进行中"
+                                key in queued && cursor.status.contains("重试") -> "等待自动重试"
+                                key in queued -> "等待开始"
+                                cursor.status == "已排队" || cursor.status == "提取中" -> "等待继续"
+                                else -> cursor.status
+                            }
+                        }
                         fun count(id: String, cursor: AtomCursor): String {
                             val n = totals[id] ?: 0
                             return if (cursor.position > n) "原文已变 · $n 条" else "${cursor.position}/$n 条"
@@ -242,7 +256,7 @@ internal fun AtomQueueSettings(
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                         Text((page + number + 1).toString().padStart(2, '0') + "    " + (if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
-                                        Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${count(id, cursor)}",
+                                        Text("${progress(id, cursor)}   ·   待审 ${cursor.pending.size}   ·   已读 ${count(id, cursor)}",
                                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -287,7 +301,7 @@ internal fun AtomQueueSettings(
                                         Text("待审 ${cursor.pending.size}", color = colors.primary,
                                             style = MaterialTheme.typography.labelLarge)
                                     }
-                                    Text("${cursor.status} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                    Text("${progress(id, cursor)} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
@@ -302,27 +316,48 @@ internal fun AtomQueueSettings(
                                 verticalAlignment = Alignment.CenterVertically) {
                             TextButton({
                                 change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
-                            }, enabled = !busy) { Text("每批 ${cursor.windowLimit} 条") }
-                                val active = "atomize/$id" in queued && !cursor.paused
+                            }, enabled = !busy && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
+                                val active = "atomize/$id" in queued && (!cursor.paused || "atomize/$id" in running)
                                 FilledTonalButton({
                                     runAction {
                                         AtomQueue.lock.withLock {
                                             val latest = AtomQueue.read(context, actor, id)
                                             if (active) {
                                                 WorkManager.getInstance(context).cancelUniqueWork("atomize/$id")
+                                                WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
                                                 AtomQueue.save(context, actor, id, latest.copy(paused = true, status = "已暂停"))
                                             } else {
-                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "已排队"))
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "等待开始"))
                                                 AtomQueue.enqueue(context, window.id, true)
                                             }
                                         }
-                                        if (active) "已暂停" else "已排队"
+                                        ""
                                     }
                                 }, enabled = !busy && (active || enabled)) {
                                     Icon(if (active) HugeIcons.Pause else HugeIcons.Play, null, Modifier.size(17.dp))
                                     Spacer(Modifier.width(5.dp))
                                     Text(if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理")
                                 }
+                            }
+                            if (cursor.digest.isNotBlank()) {
+                                var openDigest by remember(id) { mutableStateOf(false) }
+                                TextButton(onClick = { openDigest = !openDigest }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                                    Text(if (openDigest) "收起前情" else "前情摘要 · 已读 ${cursor.position} 条")
+                                }
+                                if (openDigest) Text(cursor.digest, Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium)
+                            }
+                            if (window.id == mainWindow && actor.enableMemory && actor.atomizationEnabled && actor.atomizationModelEnabled) {
+                                val linked = actor.atomizationTrigger == "idle_main" && actor.atomizationWindow == id
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("主时间线 · 空闲做梦", Modifier.weight(1f))
+                                    Switch(linked, { on ->
+                                        update(actor.copy(atomizationTrigger = if (on) "idle_main" else "manual",
+                                            atomizationWindow = if (on) id else null,
+                                            autoConsolidateMemory = on || actor.autoConsolidateMemory))
+                                        if (!on) WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
+                                    })
+                                }
+                                Text("开启后，新对话结束两分钟从上次断点继续，包含未处理的历史。每轮归类和复核一小组星，再整理记忆文件。会使用模型额度。", style = MaterialTheme.typography.bodySmall)
                             }
                             Text((if (actor.atomizationModelEnabled) "优先使用叙说模型，沿用记忆模型授权范围" else "仅本机提取") +
                                 " · 开始后自动保存高置信新记忆，账本差异优先复核。每窗复核最多占新增和复核总数的 5%，超出时只保留聊天原文。",

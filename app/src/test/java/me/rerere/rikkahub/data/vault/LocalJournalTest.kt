@@ -14,6 +14,18 @@ class LocalJournalTest {
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
 
+    @Test fun onlyWriterCanDeleteTheReviewedPage() {
+        for (owner in DiaryOwner.entries) for (visibility in DiaryVisibility.entries) {
+            val id = journal.writePage(owner, visibility, "a", emptyList(), emptyList())
+            val version = journal.page(id, owner).version
+            val other = DiaryOwner.entries.first { it != owner }
+            assertTrue(runCatching { journal.deletePage(id, version, other) }.isFailure)
+            assertTrue(runCatching { journal.deletePage(id, version + 1, owner) }.isFailure)
+            journal.deletePage(id, version, owner)
+            assertFalse(id in journal.ids(100))
+        }
+    }
+
     @Test fun durableAndIdempotent() {
         for (prefix in listOf("JRN", "HOF", "INT")) {
             val req = UUID.randomUUID()

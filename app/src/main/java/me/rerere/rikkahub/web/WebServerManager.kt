@@ -112,6 +112,7 @@ class WebServerManager(
     }
 
     fun stop() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { ForegroundProjection.stop() }
         _state.value =
             _state.value.copy(isRunning = false, isLoading = true, hostname = null, address = null, error = null)
         appScope.launch {

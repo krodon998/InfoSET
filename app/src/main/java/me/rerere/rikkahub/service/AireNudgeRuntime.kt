@@ -30,6 +30,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.model.isAwaitingToolApproval
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.ai.UsageTag
@@ -285,6 +290,8 @@ class AireNudgeRuntime(
     private val tasks: TaskRepository,
     private val sharedState: SharedStateRepository,
     private val runtimeModels: RuntimeModelExecutor,
+    private val archive: ConversationRepository? = null,
+    private val chat: Lazy<ChatService>? = null,
 ) {
     private val mutexes = ConcurrentHashMap<String, Mutex>()
     private val _state = MutableStateFlow<Map<String, AireNudgeRuntimeSnapshot>>(emptyMap())
@@ -396,6 +403,40 @@ class AireNudgeRuntime(
             roomSeenRecently = recent.any { it.startedAt >= recentSince && it.summary == roomSummary },
             tasksSeenRecently = recent.any { it.startedAt >= recentSince && it.summary == taskSummary },
         )
+
+        // Separate, device-local opt-in. Existing quiet heartbeats never turn into a chat by upgrading.
+        val bridge = context.getSharedPreferences("narration-wake", Context.MODE_PRIVATE)
+        if (bridge.getBoolean(assistantId, false) && assistant.id == settings.assistantId &&
+            policy.allowedKinds.isNotEmpty() && archive != null && chat != null &&
+            home.hasCapability(DaddyCapability.ARCHIVE_READ) && home.hasCapability(DaddyCapability.TOOL_EXECUTE)) {
+            val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$assistantId")
+                ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+            val main = narrationMain(assistant.id, trusted, archive.observeBranchMetadata(assistant.id).first())
+            val window = main?.let { chat.value.getConversation(it) }
+            val current = settingsStore.awaitLoaded()
+            if (main != null && window != null && window.assistantId == assistant.id &&
+                !window.isAwaitingToolApproval && chat.value.getGenerationJobStateFlow(main).first()?.isActive != true &&
+                bridge.getBoolean(assistantId, false) && current.assistantId == assistant.id &&
+                current.activityPolicyFor(assistant.id) == policy &&
+                !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                val options = policy.allowedKinds.sortedBy { it.name }.joinToString("、") { kind ->
+                    when (kind) {
+                        AutonomousActivityKind.PLAY -> "玩游戏、阅读或丰富抽奖池"
+                        AutonomousActivityKind.ORGANIZE -> "整理记忆、星系、栖所收藏室或信箱"
+                        AutonomousActivityKind.CREATE -> "叙说、此刻状态与动态、日记、写信或创作小说"
+                        AutonomousActivityKind.MAINTAIN -> "日历、待办、GitHub 和已授权的 MCP"
+                    }
+                }
+                chat.value.postNotice(main, "infoset.autonomy.$assistantId", UIMessagePart.Notice(
+                    title = "街机轻轻拍醒",
+                    text = "<infoset_heartbeat>这是应用定时事件，隐没有发送消息。Aire 可以休息，或从获准范围里自主选择一件事：$options。" +
+                        "需要时通过工具目录找工具，遵守当前授权和确认流程，按回执判断完成。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
+                ))
+                recordAction(assistantId, ActivityCategory.SYSTEM, "已将轻拍交给主时间线", modelUsed = false)
+                mark(assistantId, AireNudgeRuntimeState.SCHEDULED, "已送到叙说，实际行动见对应回执")
+                return
+            }
+        }
 
         val firstDecision = decideAireNudgeAction(facts, policy.allowedKinds)
         var modelUsed = false

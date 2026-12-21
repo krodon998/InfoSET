@@ -56,16 +56,17 @@ internal fun AgendaPreview(row: AgendaRow, visit: () -> Unit) {
     val ink = if (mine) p.accent else p.gold
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(18.dp))
         .background(tones.getOrElse(row.swatch) { p.accent }.copy(if (p.night) .12f else .21f))
-        .clickable(onClickLabel = "前往日程") { visit() }.padding(horizontal = 13.dp, vertical = 12.dp),
+        .clickable(remember { MutableInteractionSource() }, GlassPress(Infoset.env.reducedMotion, ink), onClickLabel = "前往日程") { visit() }.padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(if (row.event?.allDay == true) "全天" else row.due?.toLocalTime()?.toString()?.take(5) ?: "待办",
+        Text(if (row.event?.allDay == true) "全天" else if (row.task != null && row.day != row.due?.toLocalDate()) "进行中" else row.due?.toLocalTime()?.toString()?.take(5) ?: "待办",
             Modifier.widthIn(min = 58.dp), color = ink, style = Infoset.type.title)
         Box(Modifier.width(3.dp).height(31.dp).background(ink, CircleShape))
         Column(Modifier.weight(1f).padding(start = 11.dp)) {
             Text(row.title, style = Infoset.type.body, color = if (row.done) p.ink2 else p.ink,
                 textDecoration = if (row.done) TextDecoration.LineThrough else null)
             if (row.details.isNotBlank()) Text(row.details, maxLines = 2, style = Infoset.type.bodySmall)
-            Text(if (mine) "隐" else "Aire", style = Infoset.type.label, color = p.ink2)
+            val deadline = row.due?.takeIf { row.task != null }?.format(DateTimeFormatter.ofPattern("M 月 d 日 HH:mm 截止"))
+            Text(listOfNotNull(if (mine) "隐" else "Aire", deadline).joinToString(" · "), style = Infoset.type.label, color = p.ink2)
         }
         if (row.notice != null) Icon(HugeIcons.Notification01, "有提醒", Modifier.size(17.dp), tint = ink)
     }

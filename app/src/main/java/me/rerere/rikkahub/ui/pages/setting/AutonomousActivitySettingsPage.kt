@@ -11,6 +11,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -53,6 +56,9 @@ fun AutonomousActivitySettingsPage(
         if (assistantId == null) it.id == settings.assistantId else it.id.toString() == assistantId
     } ?: return
     val policy = settings.activityPolicyFor(target.id)
+    val context = LocalContext.current
+    val bridge = remember(context) { context.getSharedPreferences("narration-wake", android.content.Context.MODE_PRIVATE) }
+    var wake by remember(target.id) { mutableStateOf(bridge.getBoolean(target.id.toString(), false)) }
     val runtimeStates by activityVm.runtimeState.collectAsStateWithLifecycle()
     val runtimeSnapshot = runtimeStates[target.id.toString()]
     val recentFlow = remember(target.id) { activityVm.recent(target.id.toString()) }
@@ -89,6 +95,16 @@ fun AutonomousActivitySettingsPage(
                         onCheckedChange = { value -> update { it.copy(enabled = value) } },
                         headlineContent = { Text("允许自主活动") },
                         supportingContent = { Text("heartbeat 只在 InfoSET 内部提供一次行动机会，不产生 Android 通知。") },
+                    )
+                    switchItem(
+                        checked = wake,
+                        enabled = policy.enabled || wake,
+                        onCheckedChange = { value ->
+                            bridge.edit().putBoolean(target.id.toString(), value).apply()
+                            wake = value
+                        },
+                        headlineContent = { Text("轻拍时唤醒叙说") },
+                        supportingContent = { Text("仅此设备。当前助手可在主时间线发起一轮对话，使用已授权工具，可能产生消息、通知与模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
                     )
                     switchItem(
                         checked = policy.paused,
@@ -229,7 +245,7 @@ fun AutonomousActivitySettingsPage(
 
             item("note") {
                 Text(
-                    "同一时刻只允许一个自主活动。聊天、人工接管、设备忙等运行条件由 heartbeat runtime 统一判断；Android 只提供近似后台时机，不常驻，也不发送通知。",
+                    "空闲时轻拍。前台使用、正在生成、暂停、休息时段、省电或达到今日上限时跳过。此处记录唤醒是否送达，实际操作请看叙说和工具回执。",
                 )
             }
         }

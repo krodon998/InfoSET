@@ -1,6 +1,11 @@
 package me.rerere.rikkahub.web
 
 import android.content.Context
+import io.ktor.http.ContentType
+import io.ktor.server.response.respondBytes
+import io.ktor.server.response.header
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
@@ -154,6 +159,36 @@ fun Application.configureWebApi(
 
             if (jwtEnabled) {
                 authenticate(WEB_AUTH_PROVIDER) {
+                    post("/projection/{op}") {
+                        call.response.header("Cache-Control", "no-store")
+                        if (!settingsStore.settingsFlow.value.webServerJwtEnabled ||
+                            extractBearerToken(call.request.headers[HttpHeaders.Authorization]) == null
+                        ) throw UnauthorizedException("Sign in to project")
+                        val key = call.request.headers["X-InfoSET-Projection"].orEmpty()
+                        when (call.parameters["op"]) {
+                            "pair" -> {
+                                val ticket = withContext(Dispatchers.Main.immediate) { ForegroundProjection.pair(key) }
+                                if (ticket == null) call.respond(HttpStatusCode.Forbidden)
+                                else call.respond(mapOf("ticket" to ticket))
+                            }
+                            "frame" -> {
+                                val bytes = ForegroundProjection.frame(key)
+                                when {
+                                    bytes == null -> call.respond(HttpStatusCode.Forbidden)
+                                    bytes.isEmpty() -> call.respond(HttpStatusCode.NoContent)
+                                    else -> call.respondBytes(bytes, ContentType.Image.JPEG)
+                                }
+                            }
+                            "input" -> {
+                                val event = call.receive<ProjectionInput>()
+                                val accepted = withContext(Dispatchers.Main.immediate) {
+                                    ForegroundProjection.input(key, event)
+                                }
+                                call.respond(if (accepted) HttpStatusCode.NoContent else HttpStatusCode.Conflict)
+                            }
+                            else -> call.respond(HttpStatusCode.NotFound)
+                        }
+                    }
                     conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
                     folderRoutes(chatService, folderRepo, settingsStore)
                     eventsRoutes(chatService, conversationRepo, folderRepo, settingsStore)

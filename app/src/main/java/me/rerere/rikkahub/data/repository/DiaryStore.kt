@@ -86,6 +86,28 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         }
     }
 
+    suspend fun delete(id: UUID, version: Long, writer: DiaryOwner) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val journal = prepare()
+            val row = journal.page(id, writer)
+            check(row.owner == writer && row.version == version && !row.imported)
+            if (row.visibility == DiaryVisibility.SHARED) {
+                val author = if (writer == DiaryOwner.YIN) human else aire
+                if (dao.segment(id.toString()) != null) {
+                    check(dao.removeSharedSegment(id.toString(), author, row.edited) == 1)
+                }
+            }
+            try {
+                journal.deletePage(id, version, writer)
+            } catch (e: Exception) {
+                project(journal.page(id, writer))
+                throw e
+            }
+            DeviceJournal.changed()
+            if (writer == DiaryOwner.AIRE) signal(journal.pages(writer).any { it.owner == writer && it.access.pending })
+        }
+    }
+
     suspend fun change(id: UUID, version: Long, viewer: DiaryOwner, action: DiaryAction) = withContext(Dispatchers.IO) {
         serial.withLock {
             val journal = prepare()

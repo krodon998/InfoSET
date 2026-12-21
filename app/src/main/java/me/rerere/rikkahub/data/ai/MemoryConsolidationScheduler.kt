@@ -84,6 +84,9 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        organizeSelection(memoryId, selected)
+
     suspend fun organizeSelection(memoryId: String, selected: Set<String>): MemoryConsolidationRun? =
         error("未配置选择整理")
     suspend fun organizeDrifters(memoryId: String): MemoryConsolidationRun? = error("未配置星系整理")
@@ -146,6 +149,11 @@ class MemoryConsolidationScheduler(
     private val failed = mutableSetOf<String>()
 
     private val status = MutableStateFlow<Map<String, MemoryConsolidationStatus>>(emptyMap())
+
+    internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
+        if (selection.isEmpty()) return null
+        return run(memoryId, manual = false, selection = selection, owner = owner)
+    }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =
         status.map { it[memoryId] ?: MemoryConsolidationStatus() }.distinctUntilChanged()
@@ -255,11 +263,12 @@ class MemoryConsolidationScheduler(
         manual: Boolean,
         driftOnly: Boolean = false,
         selection: Set<String>? = null,
+        owner: Uuid? = null,
     ): MemoryConsolidationRun? = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
-        if (!manual && synchronized(lock) { memoryId in failed }) return null
-        if (!manual && pendingOf(memoryId, manual).isEmpty()) return null
+        if (!manual && selection == null && synchronized(lock) { memoryId in failed }) return null
+        if (!manual && selection == null && pendingOf(memoryId, manual).isEmpty()) return null
 
         updateStatus(memoryId) { it.copy(running = true) }
         var run: MemoryConsolidationRun? = null
@@ -268,10 +277,10 @@ class MemoryConsolidationScheduler(
         try {
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, if (driftOnly) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly, selection)
+                val pass = runOnce(memoryId, if (driftOnly || selection != null) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly, selection, owner)
                 reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
-                if (driftOnly || pass?.error != null) break
+                if (selection != null || driftOnly || pass?.error != null) break
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
                 val automaticLeft = mergePending(memoryId, worker.findPending(memoryId))
                 // 一批没推进任何对话（进度写不进数据库）就停下，否则同一批会一直被交给模型
@@ -300,10 +309,12 @@ class MemoryConsolidationScheduler(
         fullReview: Boolean,
         driftOnly: Boolean,
         selection: Set<String>?,
+        owner: Uuid?,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
             when {
+                selection != null && !driftOnly -> worker.organizeCycle(memoryId, selection, requireNotNull(owner))
                 selection != null -> worker.organizeSelection(memoryId, selection)
                 driftOnly -> worker.organizeDrifters(memoryId)
                 else -> worker.consolidate(memoryId, ids, fullReview)
@@ -334,7 +345,7 @@ class MemoryConsolidationScheduler(
                 error = e.message ?: e.toString(),
             )
         }?.copy(duration = started.elapsedNow(), driftOnly = driftOnly)
-        if (driftOnly) return result
+        if (driftOnly || selection != null) return result
         synchronized(lock) {
             if (result?.error != null) {
                 failed += memoryId

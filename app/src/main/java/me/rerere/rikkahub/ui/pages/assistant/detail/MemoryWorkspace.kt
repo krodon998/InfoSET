@@ -235,9 +235,10 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     var target by remember { mutableStateOf<MemoryGalaxy?>(null) }
     var selection by remember(library) { mutableStateOf(emptyList<MemoryAtom>()) }
     val rows = remember(atoms, galaxies, filter, query, source, duplicates) {
-        filterWorkspaceAtoms(editableAtoms(atoms, query, source), galaxies, filter, duplicates)
+        filterWorkspaceAtoms(editableAtoms(atoms, query, source, includeLedger = true), galaxies, filter, duplicates)
     }
     val picked = rows.filter { it.id in selected }
+    val ledgerPicked = picked.any { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE }
     val choices = listOf("all" to "全部", "placed" to "已分类", "drifting" to "漂流星", "important" to "重要") +
         galaxies.map { it.id to it.name }
     fun start(op: String, items: List<MemoryAtom> = picked) {
@@ -270,11 +271,13 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     Text("已选 ${picked.size}/${rows.size} · " + if (duplicates) "仅显示文字相同的原子" else "点选原子，长按编辑标签",
         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (picked.isNotEmpty()) {
+        if (ledgerPicked) Text("账本星可打标、置顶和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
         listOf("标签", "归属", "归类", "合并", "重要", "删除").chunked(3).forEach { line ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 line.forEach { op ->
                     TextButton({ start(op) }, enabled = !busy && when (op) {
-                        "合并" -> picked.size > 1
+                        "合并" -> picked.size > 1 && !ledgerPicked
+                        "删除" -> !ledgerPicked
                         "归类" -> enabled && !running
                         "归属" -> galaxies.isNotEmpty()
                         else -> true
@@ -285,7 +288,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     }
     if (running || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
-    if (rows.isEmpty()) Text(if (duplicates) "当前范围没有相同原文" else "当前范围没有可编辑的原子")
+    if (rows.isEmpty()) Text(if (duplicates) "当前范围没有相同原文" else "当前范围没有可整理的原子")
     rows.take(count).forEach { atom ->
         val memberships = galaxies.filter { atom.id in it.atomIds }.map { it.name }
         MemoryTile(atom.statement, (memberships.ifEmpty { listOf("漂流星") } + atom.tags.map { "#$it" }).joinToString(" · "),
@@ -319,7 +322,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                         galaxies.forEach { g -> FilterChip(g.id == destination?.id,
                             { target = g }, { Text(g.name + " · " + group.count { it.id in g.atomIds }) }) }
                     }
-                    "归类" -> Text("只把所选原子交给记忆模型补充星系归属，保留现有分类和长期摘要。")
+                    "归类" -> Text("约 ${(group.size + 15) / 16} 批，每批最多 16 颗。每批可能多次调用模型。只补充星系归属，保留现有分类和长期摘要。")
                     "删除" -> Text("从记忆库删除所选原子，保留聊天原文。")
                     "重要" -> Text(if (unpin) "取消所选原子的置顶？" else "置顶所选原子，供记忆决策复核？")
                 }
@@ -397,6 +400,12 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     val scope = rememberCoroutineScope()
     val library = source.memoryId
     var options by remember { mutableStateOf<List<StarReview>?>(null) }
+    var offset by remember(source.id) { mutableIntStateOf(0) }
+    var portion by remember(source.id) { mutableIntStateOf(80) }
+    val ordered = remember(source.id, source.atomIds, atoms) {
+        atoms.filter { it.id in source.atomIds }.sortedWith(compareBy({ it.statement.trim().lowercase() }, { it.id }))
+    }
+    val page = ordered.drop(offset).take(portion)
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var applying by remember { mutableStateOf(false) }
@@ -415,9 +424,30 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
         text = {
             Column(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!enabled) Text("请先在原子提取设置中开启记忆和模型处理。")
-                else if (options == null && !busy) Text("将选中星系的可整理原子分批交给模型，对照其他星系名称检查归属、标签和重复内容。勾选确认后才写入。固定星系和受保护的内容会跳过。")
+                else if (options == null && !busy) {
+                    Text("每批最多 16 颗，当前范围约 ${(page.size + 15) / 16} 批。模型按批调用，可随时停止。勾选后才改动，跳过固定星系。")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(enabled = offset > 0, onClick = { offset = (offset - portion).coerceAtLeast(0) }) { Text("上一组") }
+                        TextButton(onClick = {
+                            portion = when (portion) { 80 -> 16; 16 -> Int.MAX_VALUE; else -> 80 }
+                            offset = 0
+                        }) { Text(if (portion == Int.MAX_VALUE) "全星系" else "每组 $portion 颗") }
+                        TextButton(enabled = offset + page.size < ordered.size,
+                            onClick = { offset += page.size }) { Text("下一组") }
+                    }
+                    Text("第 ${if (page.isEmpty()) 0 else offset + 1}–${offset + page.size} 颗，共 ${ordered.size} 颗")
+                }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                if (options != null && !busy && offset + page.size < ordered.size) {
+                    TextButton(onClick = {
+                        offset += page.size
+                        options = null
+                        chosen = emptySet()
+                        status = ""
+                    }) { Text("跳过本组建议，看下一组") }
+                }
                 if (changes.isNotEmpty()) {
                     TextButton(onClick = { chosen = if (chosen.size == changes.size) emptySet()
                         else changes.mapTo(mutableSetOf()) { it.atom.id } }, enabled = !busy) {
@@ -458,7 +488,8 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                     job = scope.launch {
                         try {
                             val result = withContext(Dispatchers.IO) {
-                                auditGalaxy(runtime, store, assistant.id, source, rows, atoms) { page, count ->
+                                val scopes = repository.recallScopes(library)
+                                auditGalaxy(runtime, store, assistant.id, source, rows, page.filter { it.id !in scopes }) { page, count ->
                                     withContext(Dispatchers.Main) { status = "Aire 正在复核 · 第 $page / $count 批" }
                                 }
                             }
