@@ -944,6 +944,7 @@ class RouteActivity : ComponentActivity() {
                                 }
                             }
                             entry<Screen.Diary> { me.rerere.rikkahub.ui.pages.software.DiaryPage() }
+                            entry<Screen.AireTasks> { me.rerere.rikkahub.ui.pages.software.AgendaPage(initialTasks=true) }
                             entry<Screen.Agenda> { me.rerere.rikkahub.ui.pages.software.AgendaPage() }
                             entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage(scheduler = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.RecoverySchedulerRepository>()) }
 
@@ -1668,6 +1669,7 @@ sealed interface Screen : NavKey {
     @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
 
     @Serializable data object Diary : Screen
+    @Serializable data object AireTasks : Screen
     @Serializable data object Agenda : Screen
     @Serializable data object Todo : Screen
 
