@@ -7,6 +7,8 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| DIARY-001/002/006/009/010/011/013 | 天幕、同日吊牌、眼睛、搜索和设置。infoset_diary 继续按页申请、处理和收回。倾斜开关由本人控制 | DiaryStore / LocalJournal 按角色、作者与版本复核。页 ID 和来源不变。设备变更、前台恢复、到期重新过滤，失败保持锁定 | [软件 84 项 230–234](software-84.md) · JournalMoveTest、LocalJournalTest，传感器和实际模型待验 |
+| CAL-001–005/012/013/016/017 · TODO-001/004/010/011/013/015/016 | 周月预览与日程共用 CalendarProjection。infoset_agenda 的 color、set_notice、clear_notice 接受 task 或 event，complete、reopen 按日处理 event。任务生命周期走 infoset_tasks | AgendaActions、TaskRepository 和 RecoverySchedulerRepository 共用原表。工具默认当前角色，操作隐须 TASK_USER_MANAGE。原时区、类型、owner、ID 决定目标，日程删除需界面确认。Room 事务失败不改源，Flow 刷新，排程失败提示重试 | [软件 84 项 235–241](software-84.md) · LifeDatesTest、TaskLifecycleTest、HomeLifeRoomTest。Room 58 至 59 只加可空列。设备与多端刷新待验 |
 | VAULT-004 / DIARY-011 / MIG-002 | 搬家中心按序号核对，旧日记只显示回执，申请与正文在日记里 | LocalJournal 同一 ID。JRN 按 Aire 私密迁入，HOF / INT 保留原分类。私密工具只处理 Aire 私密对象 | JournalMoveTest、PrivatePagesTest，旧库真机待验 |
 | CAL-001 / CAL-005 / CAL-016 / TODO-001 | 合并展示两个作者的日程和待办，用原 owner 和 ID 操作 | CalendarProjection 只读，编辑仍经 saveEvent 和 TaskRepository，infoset_agenda 与 infoset_tasks 权限保持 | LifeDatesTest，真机动效待验 |
 | VAULT-005～018 / MIG-001～005 | 本地读写、确认删除、分类，旧库一次性加密迁入，独立口令包 | LocalJournal / JournalMove / JournalPack；导入导出限定人手明确选择，模型无权批量搬运 | JournalMoveTest，真机迁入和换机待验 |
