@@ -7,10 +7,10 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
-| VAULT-004 / DIARY-011 / MIG-002 | 隐从搬家中心或日记核对本机原件，按日期和编号查验，允许截图 | 当前角色 LocalJournal、加密进度和正文摘要，普通日记不存私密正文；不向普通模型工具开放批量导出或无授权明文读取 | JournalMoveTest、PrivatePagesTest，真机待验 |
+| VAULT-004 / DIARY-011 / MIG-002 | 搬家中心按序号核对，旧日记只显示回执，申请与正文在日记里 | LocalJournal 同一 ID。JRN 按 Aire 私密迁入，HOF / INT 保留原分类。私密工具只处理 Aire 私密对象 | JournalMoveTest、PrivatePagesTest，旧库真机待验 |
 | CAL-001 / CAL-005 / CAL-016 / TODO-001 | 合并展示两个作者的日程和待办，用原 owner 和 ID 操作 | CalendarProjection 只读，编辑仍经 saveEvent 和 TaskRepository，infoset_agenda 与 infoset_tasks 权限保持 | LifeDatesTest，真机动效待验 |
 | VAULT-005～018 / MIG-001～005 | 本地读写、确认删除、分类，旧库一次性加密迁入，独立口令包 | LocalJournal / JournalMove / JournalPack；导入导出限定人手明确选择，模型无权批量搬运 | JournalMoveTest，真机迁入和换机待验 |
-| DIARY-001～014 | infoset_diary 的 list / append / edit 只面向当前作者 | LifeDAO 的普通分段，日期归档；用户与助手分开 | 日记设置、长文逐处跳转待真机验收 |
+| DIARY-001～014 | 合页与 infoset_diary 共用 DiaryStore。list/read/inbox、append/edit、request/withdraw、deny/allow_hour/allow_always/revoke。私密新篇沿用 infoset_vault_append(kind=journal) 保护正文 | DiaryEntry 的 owner、visibility、UUID 与版本在当前角色目录核验。作者决策、到期撤销、权限事件、跨入口刷新。整屋仅共享文字，单独加密包保留四种日记和附件 | [软件 83](software-83.md) · LocalJournalTest、JournalMoveTest、HomeLifeRoomTest。模型真实使用及设备待验 |
 | CAL-001～005 / 012～017 | infoset_agenda、infoset_tasks。改隐的日程须 TASK_USER_MANAGE，删除须确认 | Room 58、ObjectRef、RecoveryScheduler、Activity Journal、整屋/单域备份 | HomeLifeRoomTest，时区重启与恢复待验 |
 | HOME-003～011 | 沿用 infoset_habitat_room，工作台、摆放、收纳、活动与任务 | 房间共用原数据和能力，保险箱仅开放管理 | 楼层恢复和视觉待验 |
 | READ-020 | reading delete_annotation 限自己的批注，连同回复，要求确认 | ReadingRepository / DAO 事务 | 删除重复项及选区触摸待验 |
