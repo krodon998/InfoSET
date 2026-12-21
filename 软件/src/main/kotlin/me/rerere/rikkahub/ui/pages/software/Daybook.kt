@@ -59,6 +59,11 @@ internal fun DayCanvas(title: String, subtitle: String, action: @Composable () -
 internal fun DiaryPage(db: AppDatabase = koinInject()) = SoftwareVisualHost {
     val p = Infoset.palette
     val actor = LocalSettings.current.assistantId.toString()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("ordinary-diary",android.content.Context.MODE_PRIVATE) }
+    var dense by remember { mutableStateOf(prefs.getBoolean("dense",false)) }
+    var menu by remember { mutableStateOf(false) }
+    val nav = LocalNavController.current
     val user = INFOSET_USER_ACTOR_ID
     val dao = db.lifeDao()
     val segments by remember(actor) { dao.journal(listOf(user,actor)) }.collectAsState(initial=emptyList())
@@ -78,13 +83,43 @@ internal fun DiaryPage(db: AppDatabase = koinInject()) = SoftwareVisualHost {
     }
     val list = rememberLazyListState()
     LaunchedEffect(query,author) { list.scrollToItem(0) }
+    val hits=remember(shown,query) {
+        val word=query.trim()
+        buildList<Pair<Int,Int>> {
+            if(word.isNotEmpty()) shown.forEachIndexed { i,row ->
+                var at=row.body.indexOf(word,ignoreCase=true)
+                if(at<0 && row.day.contains(word)) add(i to -1)
+                while(at>=0) {
+                    add(i to at)
+                    at=row.body.indexOf(word,at+word.length,true)
+                }
+            }
+        }
+    }
+    var cursor by remember(hits) { mutableIntStateOf(0) }
+    val hit=hits.getOrNull(cursor)
+    LaunchedEffect(hit) { if(hit!=null) list.scrollToItem(hit.first) }
+    if(menu) SoftwareAlertDialog(onDismissRequest={menu=false},title={Text("日记设置")},
+        text={Column {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("紧凑排版",Modifier.weight(1f))
+                Switch(dense,{dense=it;prefs.edit().putBoolean("dense",it).apply()})
+            }
+            TextButton(onClick={menu=false;nav.navigate(me.rerere.rikkahub.Screen.Backup)}) {Text("数据管理与单独备份")}
+        }},confirmButton={TextButton(onClick={menu=false}) {Text("完成")}})
     DayCanvas("日记",today,{
         OrbitChip("写今天",true) { draft=""; edit=""; failed=false }
     }) {
         OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,
             placeholder={Text("搜索文字或日期  ·  2026-12-21")},shape=CircleShape)
-        Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)) {
+        if(hit!=null) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
+            TextButton(onClick={cursor=(cursor+hits.size-1)%hits.size}) {Text("上一处")}
+            Text("${cursor+1} / ${hits.size}",style=Infoset.type.label)
+            TextButton(onClick={cursor=(cursor+1)%hits.size}) {Text("下一处")}
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)) {
             listOf("全部","我","Aire").forEachIndexed { i,s -> OrbitChip(s,author==i) { author=i } }
+            OrbitChip("设置") {menu=true}
         }
         LazyColumn(state=list,contentPadding=PaddingValues(bottom=60.dp)) {
             if (shown.isEmpty()) item {
@@ -107,17 +142,24 @@ internal fun DiaryPage(db: AppDatabase = koinInject()) = SoftwareVisualHost {
                             if(row.day==today && row.author==user) TextButton(onClick={edit=row.id;draft=row.body;failed=false}) { Text("编辑") }
                         }
                         val word=query.trim()
+                        var layout by remember(row.body,dense) { mutableStateOf<TextLayoutResult?>(null) }
+                        LaunchedEffect(hit,layout) {
+                            if(hit!=null && hit.first==i && hit.second>=0) {
+                                val y=layout?.getBoundingBox(hit.second)?.top ?: return@LaunchedEffect
+                                list.scrollToItem(i,y.toInt())
+                            }
+                        }
                         androidx.compose.foundation.text.selection.SelectionContainer {
                             Text(buildAnnotatedString {
                                 append(row.body)
                                 if(word.isNotEmpty()) {
                                     var at=row.body.indexOf(word,ignoreCase=true)
                                     while(at>=0) {
-                                        addStyle(SpanStyle(background=p.accent.copy(.2f)),at,at+word.length)
+                                        addStyle(SpanStyle(background=p.accent.copy(if(hit?.first==i && hit.second==at) .46f else .16f)),at,at+word.length)
                                         at=row.body.indexOf(word,at+word.length,true)
                                     }
                                 }
-                            },style=Infoset.type.bodyLong)
+                            },style=if(dense) Infoset.type.body else Infoset.type.bodyLong,onTextLayout={ layout=it })
                         }
                     }
                 }

@@ -53,7 +53,7 @@ jobs:
             --tests '*SkyPoolTest' --tests '*PoolCardsTest' --tests '*WindowDigestTest' --tests '*VaultFormTest' --tests '*BackupSettingsProjectionTest' \
             --tests '*AdultPermissionTest' --tests '*ConversationForkTest' --tests '*SelectedMigrationTest' --tests '*LifeScanTest' \
             --tests '*Release32Test' --tests '*Release32UiTest' --tests '*NowDiscussionTest' \
-            --tests '*LocalJournalTest' --tests '*VaultMessageBoundaryTest' --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
+            --tests '*JournalMoveTest' --tests '*LifeDatesTest' --tests '*ReaderAnchorTest' --tests '*BackupScopeTest' --tests '*LocalJournalTest' --tests '*VaultMessageBoundaryTest' --tests '*VaultEndpointTest' --tests '*VaultWriteEngineTest' --tests '*SettingsFieldsTest' \
             --tests '*MemoryFeedbackTest' --tests '*GitLetterKeyTest' --tests '*Software63PolicyTest' \
             --tests '*MemoryPromptTest' --tests '*LifeZipTest' --tests '*LifeClassificationTest' --tests '*SettingsStoreTest' \
             --tests '*HistoryPressureTest' --tests '*RuntimeToolDispatchTest' --tests '*MemoryOrganizationTest' \
@@ -98,9 +98,9 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1212 preview. Normal pushes still run the migration suite.
+  # Single approved 1213 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1212 APK · Build and sign ARM64 release
+    name: 1213 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
@@ -110,7 +110,7 @@ jobs:
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1212-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1213-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -195,8 +195,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1211-rc.1
-          baseline_sha=d8b08e57586fe0f6e9a92a556c81bb8cada7e0f0f7f1471dd89392010163fdc1
+          old=v0.1.0-preview.1212-rc.1
+          baseline_sha=1c70e142ed51e49ced73d1f8e38814a368c4624ba271f0f73e5398cca982b381
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -237,7 +237,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1212 APK · Publish GitHub Release
+    name: 1213 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&

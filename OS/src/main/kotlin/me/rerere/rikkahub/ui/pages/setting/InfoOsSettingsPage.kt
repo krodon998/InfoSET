@@ -458,6 +458,12 @@ fun InfoOsSettingsPage(
 
                 InfoOsSettingSection.DATA_MANAGEMENT -> item {
                     CardGroup {
+                        item(onClick = { navController.navigate(Screen.Diary) },
+                            headlineContent = { Text("日记") },supportingContent={Text("显示与普通日记数据")},
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                        item(onClick = { navController.navigate(Screen.SourceMigration) },
+                            headlineContent = { Text("搬家中心") },supportingContent={Text("旧库迁入与私密迁移包")},
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
                         item(
                             onClick = { navController.navigate(Screen.Backup) },
                             headlineContent = { Text(stringResource(R.string.setting_page_data_backup)) },

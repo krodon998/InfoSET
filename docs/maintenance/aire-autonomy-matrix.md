@@ -7,6 +7,11 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| VAULT-005～018 / MIG-001～005 | 本地读写、确认删除、分类，旧库一次性加密迁入，独立口令包 | LocalJournal / JournalMove / JournalPack；导入导出限定人手明确选择，模型无权批量搬运 | JournalMoveTest，真机迁入和换机待验 |
+| DIARY-001～014 | infoset_diary 的 list / append / edit 只面向当前作者 | LifeDAO 的普通分段，日期归档；用户与助手分开 | 日记设置、长文逐处跳转待真机验收 |
+| CAL-001～005 / 012～017 | infoset_agenda、infoset_tasks。改隐的日程须 TASK_USER_MANAGE，删除须确认 | Room 58、ObjectRef、RecoveryScheduler、Activity Journal、整屋/单域备份 | HomeLifeRoomTest，时区重启与恢复待验 |
+| HOME-003～011 | 沿用 infoset_habitat_room，工作台、摆放、收纳、活动与任务 | 房间共用原数据和能力，保险箱仅开放管理 | 楼层恢复和视觉待验 |
+| READ-020 | reading delete_annotation 限自己的批注，连同回复，要求确认 | ReadingRepository / DAO 事务 | 删除重复项及选区触摸待验 |
 | MAIL-015/016、MIG-005 | 搬家中心与 historical_import_github、infoset_source_migration，类型发现、扫描、预检、导入回读和按操作号撤销 | 共用 HistoricalImportService、SourceMigrationRepository、Room 和消息回执。助手和绑定限定，执行时重验范围，拒绝版本变化。旧版、已打开或已修改内容受保护 | ce622ac8，MonthlyLetterGitHubTest、SourcePreflightTest，设备事务待验 |
 | CHAT-024/028/032/034、RUN-020/021、DADDY-007/018/036 | 通知定位、目录缓存、授权、审批与插话。决定只归用户 | ChatService、RuntimeExecutionStore、ToolGrants、原会话与加密待发，按回合和调用认领。重验撤权，迟到结果仅审计，跨模式刷新同一分支 | ce622ac8、a87e0520，RuntimeToolDispatchTest、ChatRecoveryTest、ScopedGrantTest。进程强停及设备待验 |
 | MEM-010/011/012/013、CHAT-029/037、NOW-010 | 做梦重试、原子打标、摘要阅读、单段恢复与状态历史 | 复用原子服务、记忆工具、上下文编排、消息、状态可见性和原审核流程。查看位置和审批动画不提供代用户操作 | a35376cc、a87e0520、612efa8f，[逐项核对](software-71-32-audit.md)，设备与跨模式待验 |
