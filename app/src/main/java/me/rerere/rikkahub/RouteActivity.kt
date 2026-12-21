@@ -847,6 +847,7 @@ class RouteActivity : ComponentActivity() {
                                             backStack.add(Screen.Mailbox)
                                         }
                                     },
+                                    onOpenDiary = { backStack.add(Screen.Diary) },
                                     onOpenReading = {
                                         if (backStack.lastOrNull() == Screen.Desktop) {
                                             backStack.add(Screen.Reading)
@@ -941,6 +942,7 @@ class RouteActivity : ComponentActivity() {
                                     if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
                                 }
                             }
+                            entry<Screen.Diary> { me.rerere.rikkahub.ui.pages.software.DiaryPage() }
                             entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage() }
 
                             entry<Screen.SetMoments> {
@@ -1663,6 +1665,7 @@ sealed interface Screen : NavKey {
 
     @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
 
+    @Serializable data object Diary : Screen
     @Serializable data object Todo : Screen
 
     @Serializable data object SetMoments : Screen

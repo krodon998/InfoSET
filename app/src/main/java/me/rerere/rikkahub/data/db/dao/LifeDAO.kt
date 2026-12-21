@@ -1,0 +1,32 @@
+package me.rerere.rikkahub.data.db.dao
+
+import androidx.room.*
+import kotlinx.coroutines.flow.Flow
+import me.rerere.rikkahub.data.db.entity.*
+
+@Dao
+interface LifeDAO {
+    @Query("SELECT * FROM diary_segment WHERE author IN (:authors) ORDER BY day DESC, created, id")
+    fun journal(authors: List<String>): Flow<List<DiarySegment>>
+
+    @Insert
+    suspend fun append(row: DiarySegment)
+
+    @Query("SELECT * FROM diary_segment WHERE id=:id")
+    suspend fun segment(id: String): DiarySegment?
+
+    @Query("UPDATE diary_segment SET body=:body, edited=:now WHERE author=:author AND day=:day AND id=:id")
+    suspend fun revise(id: String, author: String, day: String, body: String, now: Long): Int
+
+    @Query("SELECT * FROM calendar_event WHERE owner IN (:owners) ORDER BY startAt, id")
+    fun events(owners: List<String>): Flow<List<CalendarEvent>>
+
+    @Query("SELECT * FROM calendar_event WHERE id=:id")
+    suspend fun event(id: String): CalendarEvent?
+
+    @Upsert
+    suspend fun save(event: CalendarEvent)
+
+    @Query("DELETE FROM calendar_event WHERE id=:id AND owner=:owner")
+    suspend fun remove(id: String, owner: String): Int
+}

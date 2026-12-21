@@ -105,7 +105,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 57
+const val APP_DATABASE_VERSION = 58
 
 @Database(
     entities = [
@@ -140,6 +140,8 @@ const val APP_DATABASE_VERSION = 57
         ActivityJournalEntity::class,
         SharedStateEventEntity::class,
         TaskEntity::class,
+        me.rerere.rikkahub.data.db.entity.DiarySegment::class,
+        me.rerere.rikkahub.data.db.entity.CalendarEvent::class,
         me.rerere.rikkahub.data.db.entity.TaskTransition::class,
         DynamicPostEntity::class,
         DynamicPostObjectEntity::class,
@@ -256,6 +258,7 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun sharedStateDao(): SharedStateDAO
 
+    abstract fun lifeDao(): me.rerere.rikkahub.data.db.dao.LifeDAO
     abstract fun taskDao(): TaskDAO
 
     abstract fun dynamicPostDao(): DynamicPostDAO

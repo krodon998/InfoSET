@@ -400,6 +400,7 @@ class ChatToolFactory internal constructor(
                 repository = navigationOriginRepository,
                 home = daddyHome,
             ))
+            add(diaryTool(assistant.id.toString(),database.lifeDao(),daddyHome))
             add(taskManageTool(
                 assistant.id.toString(),
                 me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()),
