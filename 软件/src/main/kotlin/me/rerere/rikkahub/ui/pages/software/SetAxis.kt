@@ -548,13 +548,13 @@ private fun ArmillaryInstrument(
             OrbitNode("信箱", 2, 12) { open(Screen.Mailbox) },
             OrbitNode("此间", 2, 96) { switch(SetAxis.HOME) },
             OrbitNode("日记", 2, -103) { open(Screen.Diary) },
-            OrbitNode("日历", 2, 151) { open(Screen.Agenda) },
             OrbitNode("书架", 3, -48) { open(Screen.Reading) },
             OrbitNode("天象台", 3, 40) { shake() },
             OrbitNode("栖所", 3, -161) { switch(SetAxis.CORE) },
+            OrbitNode("日历", 3, 151) { open(Screen.Agenda) },
         )
         val groups = nodes.groupBy { it.ring }
-        val groupNames = listOf("运行", "对话与记忆", "共同生活", "空间")
+        val groupNames = listOf("运行", "对话与记忆", "共同生活", "时空")
         val compactRadii = remember { List(4, ArmillaryMotion::planRadius) }
         val ringTime = ArmillaryMotion.trackTime(progress)
         val phase = remember(ringTime) { FloatArray(4) { ArmillaryMotion.ringProgress(ringTime, it) } }

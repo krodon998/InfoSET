@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.Clipboard
@@ -131,9 +132,8 @@ fun HighlightCodeBlock(
             heading.bringIntoView()
         }
     }
-    val prose = normalizedLanguage.trim() in setOf("text","txt","plaintext","plain")
-    val autoWrap = prose || settings.displaySetting.codeBlockAutoWrap
-    val showLineNumbers = !prose && settings.displaySetting.showLineNumbers
+    val autoWrap = settings.displaySetting.codeBlockAutoWrap
+    val showLineNumbers = settings.displaySetting.showLineNumbers
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -161,7 +161,7 @@ fun HighlightCodeBlock(
             modifier = Modifier
                 .fillMaxWidth().bringIntoViewRequester(heading)
                 .background(MaterialTheme.colorScheme.onSurface.copy(alpha = .035f))
-                .padding(horizontal = 12.dp, vertical = 3.dp)
+                .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
             HighlightCodeActions(
                 language = language,
@@ -218,11 +218,6 @@ fun HighlightCodeBlock(
 
                             // 如果显示行号且自动换行，需要逐行渲染以保持对齐
                             when {
-                                prose -> SelectableContent {
-                                    BetterText(text = AnnotatedString(displayCode),
-                                        style=textStyle.copy(fontSize=15.sp,lineHeight=25.sp,letterSpacing=.12.sp),
-                                        modifier=Modifier.fillMaxWidth().padding(horizontal=5.dp,vertical=4.dp))
-                                }
                                 showLineNumbers && autoWrap -> {
                                     CodeBlockWithLineNumbersWrapped(
                                         displayLines = displayLines,
@@ -258,7 +253,7 @@ fun HighlightCodeBlock(
                                     Row(
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .padding(vertical = 4.dp),
+                                            .padding(vertical = 10.dp),
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -266,7 +261,7 @@ fun HighlightCodeBlock(
                                             imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                            modifier = Modifier.size(textStyle.fontSize.toDp())
+                                            modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = if (expanded) {
@@ -408,26 +403,36 @@ private fun HighlightCodeActions(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (fold != null) Icon(
-            imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-            contentDescription = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).onClick { fold() }.padding(7.dp)
-        )
+        if (fold != null) {
+            val turn by androidx.compose.animation.core.animateFloatAsState(
+                if (expanded) 180f else 0f, tween(210), label = "折叠箭头"
+            )
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).onClick { fold() },
+                contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = HugeIcons.ArrowDown01,
+                    contentDescription = stringResource(if (expanded) R.string.code_block_collapse else R.string.code_block_expand),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f),
+                    modifier = Modifier.size(19.dp).rotate(turn)
+                )
+            }
+        } else Spacer(Modifier.size(8.dp))
         Text(
             text = language,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             fontSize = 12.sp,
-            lineHeight = 12.sp,
+            lineHeight = 16.sp,
             fontFamily = JetbrainsMono,
             color = MaterialTheme.colorScheme.onSurfaceVariant
                 .copy(alpha = 0.5f),
         )
-        Spacer(Modifier.weight(1f))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val iconSize = 16.dp
+            val iconSize = 18.dp
             val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
 
             Icon(
@@ -462,7 +467,7 @@ private fun HighlightCodeActions(
                             }.$extension"
                         )
                     }
-                    .padding(4.dp)
+                    .padding(11.dp)
                     .size(iconSize)
             )
 
@@ -485,7 +490,7 @@ private fun HighlightCodeActions(
                             copied++
                         }
                     }
-                    .padding(4.dp)
+                    .padding(11.dp)
                     .size(iconSize)
             )
 
@@ -500,7 +505,7 @@ private fun HighlightCodeActions(
                         .onClick {
                             onTogglePreviewMode()
                         }
-                        .padding(4.dp)
+                        .padding(11.dp)
                         .size(iconSize)
                 )
             }
@@ -517,7 +522,7 @@ private fun HighlightCodeActions(
                             val contentId = WebViewContentCache.store(context.cacheDir, content)
                             navController.navigate(Screen.WebView(contentId = contentId))
                         }
-                        .padding(4.dp)
+                        .padding(11.dp)
                         .size(iconSize)
                 )
             }
