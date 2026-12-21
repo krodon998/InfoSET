@@ -272,6 +272,14 @@ internal object AireVaultGateway {
 
     private suspend fun requestJson(request: Request): JsonObject = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use {
+            if (!it.isSuccessful && request.url.encodedPath.endsWith("/native/transfer")) {
+                throw MigrationIssue(when (it.code) {
+                    401,403 -> "旧库未接受访问令牌，请核对 AIRE_ACCESS_TOKEN"
+                    409 -> "旧库已变化或版本不一致，请重新核对目录"
+                    429 -> "旧库请求频繁，请稍后续接"
+                    else -> "旧库返回 HTTP ${it.code}，请稍后续接"
+                })
+            }
             check(it.isSuccessful)
             Json.parseToJsonElement(it.body.string()).jsonObject
         }

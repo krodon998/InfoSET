@@ -13,6 +13,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal object DeviceJournal {
+    private val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val changes: kotlinx.coroutines.flow.StateFlow<Long> get() = revision
+    @Synchronized fun changed() { revision.value += 1L }
+
     private const val alias = "infoset.private.journal.v1"
 
     @Synchronized
@@ -35,7 +39,7 @@ internal object DeviceJournal {
         request: UUID, body: String, allowed: suspend () -> Boolean): PrivateVaultRef = withContext(Dispatchers.IO) {
         val journal = open(context, binding)
         check(allowed())
-        PrivateVaultRef(journal.append(request, kind.prefix, body))
+        PrivateVaultRef(journal.append(request, kind.prefix, body)).also { changed() }
     }
 
     suspend fun remove(context: Context, binding: VaultBrainBinding, ref: PrivateVaultRef,
@@ -43,6 +47,7 @@ internal object DeviceJournal {
         val journal = open(context, binding)
         check(allowed())
         journal.remove(ref.id)
+        changed()
     }
 
     suspend fun list(context: Context, binding: VaultBrainBinding, limit: Int) = withContext(Dispatchers.IO) {

@@ -75,7 +75,7 @@ class VaultConsentActivity : Activity() {
             })
         } else {
             layout.addView(TextView(this).apply {
-                text = "这次操作需要私库部署时设置的访问令牌（vault_token）。从你的私库配置或密码管理器复制。ChatGPT 密码、模型 API Key 和 Supabase 项目密钥都用不上。\n\n若由他人维护私库，请向维护者索取专用令牌。请在 5 分钟内确认。此页可以截图，令牌始终以圆点显示。截图前请先收起输入法，避免拍到剪贴板。"
+                text = "请在 5 分钟内粘贴旧私库的访问令牌 AIRE_ACCESS_TOKEN。用之前能显示旧库条数的那一串即可。只在本页输入，令牌会以圆点显示。"
                 setPadding(0, gap, 0, gap)
                 textSize = 14f
             })
