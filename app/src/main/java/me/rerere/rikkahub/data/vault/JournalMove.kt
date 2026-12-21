@@ -32,6 +32,7 @@ internal fun verifiedJournal(row: JsonObject, legacy: Boolean): JsonObject {
     val digest = journalHash(body)
     if (legacy) {
         check(row.field("digest") == digest)
+        require(row.keys.none { it in setOf("diarySchema", "visibility", "owner", "events", "attachments") })
     } else {
         check(row.field("kind") == kind && row.field("version").toLong() > 0)
     }

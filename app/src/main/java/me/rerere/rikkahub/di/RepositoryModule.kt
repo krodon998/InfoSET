@@ -257,7 +257,7 @@ val repositoryModule = module {
         ObjectSourceResolverRegistry(
             listOf(
                 DynamicPostObjectResolver(get()),
-                me.rerere.rikkahub.data.repository.DiaryResolver(get<AppDatabase>().lifeDao()),
+                me.rerere.rikkahub.data.repository.DiaryResolver(get<Context>(), get<AppDatabase>().lifeDao(), get()),
                 me.rerere.rikkahub.data.repository.EventResolver(get<AppDatabase>().lifeDao()),
                 MailboxLetterObjectResolver(get()),
                 SourceDocumentObjectResolver(get<AppDatabase>().sourceMigrationDao()),

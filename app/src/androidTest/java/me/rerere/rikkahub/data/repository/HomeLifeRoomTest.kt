@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import androidx.room.Room
+import me.rerere.rikkahub.data.vault.*
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
@@ -17,10 +18,27 @@ class HomeLifeRoomTest {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         try {
             val dao=db.lifeDao()
-            val id=dao.writeToday("one","first")
-            assertTrue(runCatching {dao.writeToday("two","forbidden",id)}.isFailure)
-            dao.writeToday("one","updated",id)
-            assertEquals("updated",dao.journal(listOf("one")).first().single().body)
+            val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+            val actor = kotlin.uuid.Uuid.random()
+            val book = DiaryStore(app, actor, dao)
+            val old = java.util.UUID.randomUUID().toString()
+            val now = System.currentTimeMillis()
+            dao.append(me.rerere.rikkahub.data.db.entity.DiarySegment(old, INFOSET_USER_ACTOR_ID, diaryDay(now), now, now, "first"))
+            val page = book.pages(DiaryOwner.AIRE).single()
+            assertEquals(old, page.id.toString())
+            assertTrue(runCatching {
+                book.write(DiaryOwner.AIRE, DiaryVisibility.SHARED, "forbidden", emptyList(), emptyList(), page.id, page.version)
+            }.isFailure)
+            book.write(DiaryOwner.YIN, DiaryVisibility.SHARED, "updated", emptyList(), emptyList(), page.id, page.version)
+            assertEquals("updated", dao.segment(old)?.body)
+            val locked = book.write(DiaryOwner.AIRE, DiaryVisibility.PRIVATE, "secret", emptyList(), emptyList())
+            assertNull(dao.segment(locked.toString()))
+            book.change(locked, 1, DiaryOwner.YIN, DiaryAction.REQUEST)
+            assertTrue(DiaryStore.hasNotice(app, actor))
+            book.change(locked, 2, DiaryOwner.AIRE, DiaryAction.ALLOW_ALWAYS)
+            assertFalse(DiaryStore.hasNotice(app, actor))
+            assertEquals("secret", DiaryStore(app, actor, dao).page(locked, DiaryOwner.YIN).content?.body)
+            assertTrue(DiaryStore(app, kotlin.uuid.Uuid.random(), dao).pages(DiaryOwner.YIN).isEmpty())
             val time=LocalDate.now().plusDays(2).atTime(8,0)
             val zone=ZoneId.of("Asia/Shanghai")
             val tasks=TaskRepository(db.taskDao())

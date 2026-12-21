@@ -24,6 +24,9 @@ interface LifeDAO {
     @Insert
     suspend fun append(row: DiarySegment)
 
+    @Upsert
+    suspend fun backupSharedSegment(row: DiarySegment)
+
     @Query("SELECT * FROM diary_segment WHERE id=:id")
     suspend fun segment(id: String): DiarySegment?
 

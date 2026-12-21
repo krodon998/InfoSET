@@ -1,27 +1,141 @@
 package me.rerere.rikkahub.data.repository
 
+import android.content.Context
+import java.io.File
+import java.util.UUID
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.dao.LifeDAO
 import me.rerere.rikkahub.data.db.entity.DiarySegment
-import java.time.LocalDate
-import java.util.UUID
+import me.rerere.rikkahub.data.vault.*
 
-internal suspend fun LifeDAO.writeToday(author: String, text: String, segment: String? = null): String {
-    val now = System.currentTimeMillis()
-    val today = LocalDate.now().toString()
-    val body = diaryText(text)
-    val id = segment ?: UUID.randomUUID().toString()
-    if (segment == null) append(DiarySegment(id,author,today,now,now,body))
-    else check(revise(id,author,today,body,now)==1) { "只能修改自己当天的段落" }
-    return id
+/** One book per pair. Room v58 is only the legacy input and shared-text backup projection. */
+internal class DiaryStore(context: Context, private val actor: Uuid, private val dao: LifeDAO) {
+    private val app = context.applicationContext
+    private val binding = VaultBrainBinding(actor, Uuid.random(), "local", "device")
+    private val book get() = DeviceJournal.open(app, binding)
+    private val human = "diary/$actor/yin"
+    private val aire = "diary/$actor/aire"
+
+    companion object {
+        private val serial = Mutex()
+        private fun marker(context: Context, actor: Uuid) = File(context.noBackupFilesDir, "diary-request-$actor")
+        suspend fun hasNotice(context: Context, actor: Uuid) = withContext(Dispatchers.IO) {
+            marker(context, actor).exists()
+        }
+    }
+
+    private fun signal(waiting: Boolean) {
+        // A boolean hint only. Requests live in the encrypted page, never in an ordinary notification.
+        val file = marker(app, actor)
+        if (waiting) file.createNewFile() else file.delete()
+    }
+
+    private suspend fun project(page: DiaryPageView) {
+        if (page.visibility != DiaryVisibility.SHARED) return
+        val row = DiarySegment(page.id.toString(), if (page.owner == DiaryOwner.YIN) human else aire,
+            page.day, page.created, page.edited, checkNotNull(page.content).body)
+        val previous = dao.segment(row.id)
+        check(previous == null || previous.author in setOf(human, aire, actor.toString(), INFOSET_USER_ACTOR_ID))
+        if (previous != row) dao.backupSharedSegment(row)
+    }
+
+    private suspend fun prepare(): LocalJournal {
+        val journal = book
+        val rows = dao.journal(listOf(human, aire, INFOSET_USER_ACTOR_ID, actor.toString())).first()
+        val existing = journal.ids(Int.MAX_VALUE).toHashSet()
+        rows.forEach { row ->
+            val id = UUID.fromString(row.id)
+            if (id !in existing || row.author == INFOSET_USER_ACTOR_ID || row.author == actor.toString()) {
+                val writer = if (row.author == human || row.author == INFOSET_USER_ACTOR_ID) DiaryOwner.YIN else DiaryOwner.AIRE
+                journal.importShared(newDiary(writer, DiaryVisibility.SHARED, row.body, emptyList(), emptyList(),
+                    id, row.created, row.day, row.edited, "room"))
+                project(journal.page(id, writer))
+            }
+        }
+        return journal
+    }
+
+    suspend fun pages(viewer: DiaryOwner) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val pages = prepare().pages(viewer)
+            signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
+            pages
+        }
+    }
+
+    suspend fun page(id: UUID, viewer: DiaryOwner) = withContext(Dispatchers.IO) {
+        serial.withLock { prepare().page(id, viewer) }
+    }
+
+    suspend fun write(
+        author: DiaryOwner, visibility: DiaryVisibility, body: String, tags: List<String>, files: List<DiaryFile>,
+        id: UUID? = null, version: Long? = null,
+    ) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val journal = prepare()
+            val key = journal.writePage(author, visibility, diaryText(body), tags, files, id, version)
+            DeviceJournal.changed()
+            project(journal.page(key, author))
+            key
+        }
+    }
+
+    suspend fun change(id: UUID, version: Long, viewer: DiaryOwner, action: DiaryAction) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val journal = prepare()
+            val page = journal.share(id, version, viewer, action)
+            DeviceJournal.changed()
+            if (page.owner == DiaryOwner.AIRE) {
+                signal(page.access.pending || journal.pages(DiaryOwner.YIN).any { it.owner == DiaryOwner.AIRE && it.access.pending })
+            }
+            page
+        }
+    }
+
+    suspend fun export(pass: CharArray, target: java.io.OutputStream, diaryOnly: Boolean) = withContext(Dispatchers.IO) {
+        serial.withLock { JournalPack.write(prepare(), pass, target, diaryOnly) }
+    }
+
+    suspend fun restore(pass: CharArray, source: java.io.InputStream, diaryOnly: Boolean) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val journal = prepare()
+            val count = JournalPack.restore(journal, pass, source, diaryOnly)
+            DeviceJournal.changed()
+            val pages = journal.pages(DiaryOwner.YIN)
+            pages.forEach { project(it) }
+            signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
+            count
+        }
+    }
 }
 
-internal class DiaryResolver(private val dao: LifeDAO) : ObjectSourceResolver {
+internal class DiaryResolver(private val context: Context, private val dao: LifeDAO, private val settings: SettingsStore) : ObjectSourceResolver {
     override val sourceAppId = "infoset.diary"
     override val objectType = "segment"
     override suspend fun resolve(ref: ObjectRef, requestingActorId: String): ObjectResolution? {
-        val row = dao.segment(ref.objectId) ?: return null
-        if (requestingActorId != INFOSET_USER_ACTOR_ID && row.author != requestingActorId) return null
-        return ObjectResolution(ref,ObjectAvailability.AVAILABLE,row.day+" · 日记",row.body.take(64))
+        val actor = settings.awaitLoaded().assistantId
+        val viewer = when (requestingActorId) {
+            INFOSET_USER_ACTOR_ID -> DiaryOwner.YIN
+            actor.toString() -> DiaryOwner.AIRE
+            else -> return null
+        }
+        val id = runCatching { UUID.fromString(ref.objectId) }.getOrNull() ?: return null
+        val row = try {
+            DiaryStore(context, actor, dao).page(id, viewer)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        // Cross-app summaries may be persisted. A temporary diary grant never authorizes a copy.
+        if (row.visibility == DiaryVisibility.PRIVATE) return ObjectResolution(ref, ObjectAvailability.RESTRICTED, "私密日记")
+        return ObjectResolution(ref, ObjectAvailability.AVAILABLE, row.day + " · 日记", row.content?.body?.take(64), row.edited)
     }
 }
 

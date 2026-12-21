@@ -10,7 +10,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.serialization.json.*
 
-/** One authenticated envelope per object. Always called on IO, never indexed by Room. */
+/** One encrypted envelope per diary segment, for both writers and both visibility levels. */
 internal class LocalJournal(private val root: File, private val key: SecretKey) {
     companion object {
         private val lock = Any()
@@ -19,7 +19,12 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     private fun target(id: UUID) = File(root, "$id.a1")
     private fun aad(id: UUID) = "InfoSET/local/1/${root.name}/$id".toByteArray()
 
-    fun merge(rows: List<JsonObject>) = synchronized(lock) {
+    fun merge(incoming: List<JsonObject>) = synchronized(lock) {
+        val rows = incoming.map { it.withDiaryDefaults() }
+        rows.filter { it.field("kind") == "JRN" }.forEach {
+            val entry = DiaryEntry(it)
+            entry.view(entry.owner, System.currentTimeMillis())
+        }
         val existing = ids(Int.MAX_VALUE).associateBy { load(it).field("source_tag") }
         for (row in rows) {
             val id = UUID.fromString(row.field("id"))
@@ -29,15 +34,19 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         rows.forEach { accept(it) }
     }
 
-    fun accept(row: JsonObject) = synchronized(lock) {
+    fun accept(raw: JsonObject) = synchronized(lock) {
+        val row = raw.withDiaryDefaults()
         val id = UUID.fromString(row.field("id"))
-        if (!target(id).exists()) save(id, row)
+        if (!target(id).exists()) {
+            if (row.field("kind") == "JRN") DiaryEntry(row)
+            save(id, row)
+        }
         val stored = load(id)
         check(
             stored == row || (
                 row["receipt"] != null && stored["receipt"] == row["receipt"] &&
                     listOf("id", "body", "source_tag", "createdAt", "kind").all { row[it] == stored[it] } &&
-                    stored.field("version").toLong() > row.field("version").toLong()
+                    stored.field("version").toLong() >= row.field("version").toLong()
                 )
         )
     }
@@ -99,13 +108,14 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         }.orEmpty()
         ids(Int.MAX_VALUE).map { id ->
             val row = load(id)
+            val hidden = row.field("kind") == "JRN"
             JournalStamp(
                 id,
                 row.field("kind"),
                 row.field("createdAt").toLong(),
                 row["receipt"] != null,
-                row.field("title"),
-                row.field("source_tag"),
+                if (hidden) "" else row.field("title"),
+                if (hidden) "" else row.field("source_tag"),
                 sequence[id.toString()],
                 row["digest"]?.jsonPrimitive?.content?.let { it == journalHash(row.field("body")) }
             )
@@ -114,6 +124,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun inspect(id: UUID): String = synchronized(lock) {
         val row = load(id)
+        check(row.field("kind") != "JRN")
         val body = row.field("body")
         if ("receipt" in row) check(row.field("digest") == journalHash(body))
         body
@@ -167,7 +178,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun load(id: UUID): JsonObject = synchronized(lock) {
-        loadFrom(id, target(id))
+        loadFrom(id, target(id)).withDiaryDefaults()
     }
 
     private fun loadFrom(id: UUID, file: File): JsonObject {
@@ -192,7 +203,9 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         require(prefix in setOf("JRN", "HOF", "INT") && body.isNotBlank() && body.length <= 80000)
         val id = UUID.nameUUIDFromBytes("local-v1/$request".toByteArray())
         if (target(id).exists()) {
-            check(load(id).getValue("kind").jsonPrimitive.content == prefix)
+            val existing = load(id)
+            check(existing.getValue("kind").jsonPrimitive.content == prefix)
+            if (prefix == "JRN") check(existing.field("owner") == "aire" && existing.field("visibility") == "private")
         } else {
             save(
                 id,
@@ -205,14 +218,116 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
                     put("title", "")
                     put("category", prefix)
                     put("body", body)
-                }
+                }.withDiaryDefaults()
             )
         }
         id
     }
 
+    // Legacy Vault tools are restricted to the original author's private objects.
+    fun aireRecord(id: UUID): JsonObject = load(id).also {
+        if (it.field("kind") == "JRN") {
+            val entry = DiaryEntry(it)
+            check(entry.owner == DiaryOwner.AIRE && entry.privatePage)
+        }
+    }
+
+    private fun isSharedProjection(existing: JsonObject, full: JsonObject): Boolean {
+        // A v58 whole-house restore may precede the diary pack. Only enrich its exact projection.
+        if (existing["origin"] != JsonPrimitive("room") || existing.field("version") != "1" ||
+            existing["visibility"] != JsonPrimitive("shared") || existing["events"] != JsonArray(emptyList()) ||
+            existing["tags"] != JsonArray(emptyList()) || existing["attachments"] != JsonArray(emptyList())) return false
+        return listOf("id", "kind", "owner", "visibility", "day", "body", "createdAt", "editedAt").all {
+            existing[it] == full[it]
+        }
+    }
+
+    // Use the device key for staging so even an interrupted restore leaves no plaintext on disk.
+    fun restoreStaged(receive: (LocalJournal) -> Int): Int {
+        check(root.isDirectory || root.mkdirs())
+        val staging = Files.createTempDirectory(root.toPath(), "incoming-").toFile()
+        try {
+            val other = LocalJournal(staging, key)
+            val count = receive(other)
+            synchronized(lock) {
+                val incoming = other.ids(Int.MAX_VALUE)
+                check(incoming.size == count)
+                val known = legacyIdentities().toMutableMap()
+                val enrich = hashSetOf<UUID>()
+                incoming.forEach { id ->
+                    val row = other.load(id)
+                    check(known.put(row.field("source_tag"), id.toString())?.let { it == id.toString() } != false)
+                    if (target(id).exists()) {
+                        val existing = load(id)
+                        if (existing != row) {
+                            check(isSharedProjection(existing, row))
+                            enrich.add(id)
+                        }
+                    }
+                }
+                incoming.forEach { id ->
+                    val row = other.load(id)
+                    if (id in enrich) save(id, row) else accept(row)
+                }
+            }
+            return count
+        } finally {
+            staging.deleteRecursively()
+        }
+    }
+
+    fun exportRows(diaryOnly: Boolean, begin: (Int) -> Unit, emit: (JsonObject) -> Unit): Int = synchronized(lock) {
+        val selected = ids(Int.MAX_VALUE).filter { !diaryOnly || load(it).field("kind") == "JRN" }
+        begin(selected.size)
+        selected.forEach { emit(load(it)) }
+        selected.size
+    }
+
+    // Keep names in the timeline. Read attachment bytes only when editing or saving one page.
+    fun pages(viewer: DiaryOwner, now: Long = System.currentTimeMillis()): List<DiaryPageView> = synchronized(lock) {
+        ids(Int.MAX_VALUE).mapNotNull { id ->
+            val row = load(id)
+            if (row.field("kind") == "JRN") DiaryEntry(row).view(viewer, now, metadataOnly = true) else null
+        }.sortedWith(compareByDescending<DiaryPageView> { it.day }.thenBy { it.created }.thenBy { it.id })
+    }
+
+    fun page(id: UUID, viewer: DiaryOwner, now: Long = System.currentTimeMillis()) =
+        DiaryEntry(load(id)).view(viewer, now)
+
+    fun importShared(row: JsonObject) = synchronized(lock) {
+        val incoming = DiaryEntry(row)
+        check(!incoming.privatePage)
+        if (!target(incoming.id).exists()) accept(row)
+        val current = DiaryEntry(load(incoming.id))
+        check(!current.privatePage && current.owner == incoming.owner && current.created == incoming.created)
+        check(current.edited > incoming.edited || current.row.field("body") == row.field("body"))
+    }
+
+    fun writePage(actor: DiaryOwner, visibility: DiaryVisibility, body: String, tags: List<String>, files: List<DiaryFile>,
+        id: UUID? = null, version: Long? = null): UUID = synchronized(lock) {
+        if (id == null) {
+            val row = newDiary(actor, visibility, body, tags, files)
+            accept(row)
+            UUID.fromString(row.field("id"))
+        } else {
+            val current = DiaryEntry(load(id))
+            check(current.version == version && current.visibility == visibility)
+            save(id, current.edit(actor, body, tags, files, System.currentTimeMillis()))
+            id
+        }
+    }
+
+    fun share(id: UUID, version: Long, actor: DiaryOwner, action: DiaryAction, now: Long = System.currentTimeMillis()) =
+        synchronized(lock) {
+            val current = DiaryEntry(load(id))
+            check(current.version == version)
+            val next = current.change(actor, action, now)
+            save(id, next)
+            DiaryEntry(next).view(actor, now)
+        }
+
     fun remove(id: UUID) = synchronized(lock) {
-        load(id)
+        aireRecord(id)
         check(target(id).delete())
     }
 
@@ -223,7 +338,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun revise(id: UUID, version: String, patch: JsonObject?) = synchronized(lock) {
-        val old = load(id)
+        val old = aireRecord(id)
         check(old.getValue("version").jsonPrimitive.content == version)
         val previous = JsonObject(old.filterKeys { it == "title" || it == "category" })
         val edits = patch ?: old.getValue("previous").jsonObject

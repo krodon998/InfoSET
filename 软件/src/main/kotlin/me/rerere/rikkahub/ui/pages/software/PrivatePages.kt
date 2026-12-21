@@ -36,7 +36,7 @@ internal fun journalIndex(actor: Uuid): PrivateIndex {
             value = withContext(Dispatchers.IO) {
                 try {
                     val binding = VaultBrainBinding(actor, Uuid.random(), "local", "device")
-                    PrivateIndex(DeviceJournal.open(context, binding).stamps())
+                    PrivateIndex(DeviceJournal.open(context, binding).stamps().filter { it.imported || it.kind != "JRN" })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -95,7 +95,7 @@ internal fun PrivatePages(actor: Uuid, initial: UUID?, close: () -> Unit) = key(
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoundBack({ back() }, "返回")
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text("私密库", style = Infoset.type.section)
+                        Text("迁入核对", style = Infoset.type.section)
                         Text("已迁入 $imported 条   ·   本机共 ${index.rows.size} 条", style = Infoset.type.label)
                     }
                     TextButton(onClick = close) { Text("关闭") }
@@ -136,7 +136,7 @@ internal fun PrivatePages(actor: Uuid, initial: UUID?, close: () -> Unit) = key(
                                     style = Infoset.type.label
                                 )
                                 Text(
-                                    row.title.ifBlank { row.tag },
+                                    if (row.kind == "JRN") "Aire 的私密日记" else row.title.ifBlank { row.tag },
                                     style = Infoset.type.body,
                                     maxLines = 2,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -144,6 +144,14 @@ internal fun PrivatePages(actor: Uuid, initial: UUID?, close: () -> Unit) = key(
                             }
                             HorizontalDivider(color = p.lineFaint)
                         }
+                    }
+                } else if (entry.kind == "JRN") {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Aire 的私密日记", style = Infoset.type.section)
+                        Text(listOfNotNull(entry.position?.let { "#$it" }, entry.day, entry.created.clockLabel()).joinToString("  ·  "))
+                        Text(if (entry.matches == true) "已迁入，正文摘要一致" else "待核验")
+                        Text("在日记的合页里找到这一天，就能向 Aire 申请查看。", style = Infoset.type.body)
+                        TextButton(onClick = { back() }) { Text("返回核对") }
                     }
                 } else {
                     key(entry.id) {

@@ -35,13 +35,16 @@ private class Transfer(val secret: String, val receiver: JournalReceiver, val co
 }
 
 @Composable
-internal fun VaultMovePanel(close: () -> Unit) {
+internal fun VaultMovePanel(close: () -> Unit) = VaultMovePanel(false, close)
+
+@Composable
+internal fun VaultMovePanel(diaryOnly: Boolean, close: () -> Unit) {
     val actor = LocalSettings.current.assistantId
-    key(actor) { VaultMoveContent(actor, close) }
+    key(actor) { VaultMoveContent(actor, diaryOnly, close) }
 }
 
 @Composable
-private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
+private fun VaultMoveContent(actor: Uuid, diaryOnly: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     val binding = remember { VaultBrainBinding(actor, Uuid.random(), "local", "device") }
     val scope = rememberCoroutineScope()
@@ -54,7 +57,9 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
     var total by remember { mutableStateOf<Int?>(null) }
     var processed by remember { mutableIntStateOf(0) }
     var inspect by remember { mutableStateOf(false) }
-    var portable by remember { mutableStateOf(false) }
+    val db = org.koin.compose.koinInject<me.rerere.rikkahub.data.db.AppDatabase>()
+    val book = remember(actor) { me.rerere.rikkahub.data.repository.DiaryStore(context, actor, db.lifeDao()) }
+    var portable by remember { mutableStateOf(diaryOnly) }
     suspend fun refresh() {
         status = withContext(Dispatchers.IO) {
             val store = DeviceJournal.open(context, binding)
@@ -115,14 +120,13 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
         start {
             try {
                 val n = withContext(Dispatchers.IO) {
-                    val journal = DeviceJournal.open(context, binding)
                     if (write) {
                         requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use {
-                            JournalPack.write(journal, pass, it)
+                            book.export(pass, it, diaryOnly)
                         }
                     } else {
                         requireNotNull(context.contentResolver.openInputStream(uri)).use {
-                            JournalPack.restore(journal, pass, it)
+                            book.restore(pass, it, diaryOnly)
                         }
                     }
                 }
@@ -141,10 +145,10 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
     me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOff),
         onDismissRequest = { if (!busy) close() },
-        title = { Text("私密库") },
+        title = { Text(if (diaryOnly) "把日记带走" else "旧库迁入与备份") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(status)
+                if (diaryOnly) Text("两个人的普通与私密日记一起加密，保留附件、原编号和开放期限。") else Text(status)
                 if (!busy && !portable && session == null) {
                     androidx.compose.material3.FilledTonalButton(onClick = { inspect = true }) { Text("逐条核对") }
                 }
@@ -184,7 +188,7 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
                             "授权仅限本次操作"
                         }
                     }) { Text("迁入旧 Aire Private Vault") }
-                    Text("点「逐条核对」查看已存的编号和全文，也可从日记打开。", style = MaterialTheme.typography.bodySmall)
+                    Text("逐条核对迁入进度。日记正文请在合页中按作者的分享范围阅读。", style = MaterialTheme.typography.bodySmall)
                     TextButton(enabled = !busy, onClick = {
                         portable = true
                         message = ""
@@ -210,7 +214,7 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
                     Row {
                         TextButton(
                             enabled = !busy && password.length >= 12 && password == confirmation,
-                            onClick = { save.launch("Aire-${System.currentTimeMillis()}.airevault") }
+                            onClick = { save.launch((if (diaryOnly) "Diary-" else "InfoSET-") + "${System.currentTimeMillis()}.airevault") }
                         ) { Text("加密导出") }
                         TextButton(
                             enabled = !busy && password.length >= 12,
@@ -219,7 +223,7 @@ private fun VaultMoveContent(actor: Uuid, close: () -> Unit) {
                     }
                 }
                 if (!busy && message.isNotBlank()) Text(message)
-                if (portable && !busy) {
+                if (portable && !busy && !diaryOnly) {
                     TextButton(onClick = {
                         portable = false
                         password = ""

@@ -52,10 +52,13 @@ internal object DeviceJournal {
 
     suspend fun list(context: Context, binding: VaultBrainBinding, limit: Int) = withContext(Dispatchers.IO) {
         val journal = open(context, binding)
-        journal.ids(limit).map { id ->
+        journal.ids(Int.MAX_VALUE).asSequence().mapNotNull { id ->
             val data = journal.load(id)
+            if (data.field("kind") == "JRN" && (data.field("owner") != "aire" || data.field("visibility") != "private")) {
+                return@mapNotNull null
+            }
             AireVaultGateway.MetadataEntry(PrivateVaultRef(id), data.text("source_tag"), data.text("title"), data.text("category"))
-        }
+        }.take(limit).toList()
     }
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
@@ -65,7 +68,7 @@ internal object DeviceJournal {
         override val expiresAt = System.currentTimeMillis() + 120_000L
         override suspend fun read(ref: PrivateVaultRef): PrivateVaultEntry = withContext(Dispatchers.IO) {
             check(ref == target && System.currentTimeMillis() < expiresAt)
-            val data = open(context, binding).load(ref.id)
+            val data = open(context, binding).aireRecord(ref.id)
             PrivateVaultEntry(ref, data.text("version"), data.text("body"), data.text("title"), data.text("category"))
         }
     }
@@ -75,11 +78,12 @@ internal object DeviceJournal {
         override val expiresAt = System.currentTimeMillis() + 120_000L
         override suspend fun inspect(): JsonObject = withContext(Dispatchers.IO) {
             check(System.currentTimeMillis() < expiresAt)
-            JsonObject(open(context, binding).load(ref.id).filterKeys { it in setOf("title", "version", "category") })
+            JsonObject(open(context, binding).aireRecord(ref.id).filterKeys { it in setOf("title", "version", "category") })
         }
         private suspend fun update(version: String, patch: JsonObject?) = withContext(Dispatchers.IO) {
             check(System.currentTimeMillis() < expiresAt)
             open(context, binding).revise(ref.id, version, patch)
+            changed()
         }
         override suspend fun revise(version: String, patch: JsonObject) = update(version, patch)
         override suspend fun rollback(version: String) = update(version, null)

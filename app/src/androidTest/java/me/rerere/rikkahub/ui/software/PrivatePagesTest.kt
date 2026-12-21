@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 class PrivatePagesTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun visibleReceiptAndOriginalText() {
+    @Test fun receiptWithoutPrivateText() {
         val actor = Uuid.random()
         val app = ApplicationProvider.getApplicationContext<Context>()
         val journal = DeviceJournal.open(app, VaultBrainBinding(actor, Uuid.random(), "test", "device"))
@@ -51,10 +51,11 @@ class PrivatePagesTest {
         }
         compose.waitUntil(10000L) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasSetTextAction()).performTextInput("#29")
-        awaitText("测试页 29")
-        compose.onNodeWithText("测试页 29").performClick()
-        awaitText("fixture body 29")
-        compose.onNodeWithText("AIRE-JRN-样本 29+08").assertExists()
-        compose.onNodeWithText("正文摘要一致", substring = true).assertExists()
+        awaitText("Aire 的私密日记")
+        compose.onNodeWithText("测试页 29").assertDoesNotExist()
+        compose.onNodeWithText("Aire 的私密日记").performClick()
+        awaitText("已迁入，正文摘要一致")
+        compose.onNodeWithText("fixture body 29").assertDoesNotExist()
+        compose.onNodeWithText("AIRE-JRN-样本 29+08").assertDoesNotExist()
     }
 }

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import me.rerere.rikkahub.data.vault.vaultDispatch
+import me.rerere.rikkahub.data.repository.DiaryStore
 
 import android.content.Context
 import android.util.Log
@@ -400,7 +401,6 @@ class ChatToolFactory internal constructor(
                 repository = navigationOriginRepository,
                 home = daddyHome,
             ))
-            add(diaryTool(assistant.id.toString(),database.lifeDao(),daddyHome))
             add(agendaTool(assistant.id.toString(),database,recoverySchedulerRepository,daddyHome))
             add(taskManageTool(
                 assistant.id.toString(),
@@ -421,6 +421,7 @@ class ChatToolFactory internal constructor(
             ) {
                 settingsStore.settingsFlow.value
             }
+            add(diaryTool(assistant.id, DiaryStore(context, assistant.id, database.lifeDao()), daddyHome, vaultBrain))
             add(vaultMetadataSearchTool(
                 daddyHome,
                 vaultBrain,
@@ -588,7 +589,11 @@ class ChatToolFactory internal constructor(
             model = model.id.toString(),
             names = hiddenTools.mapTo(hashSetOf()) { it.name },
         )
-        val directory = toolDirectoryTool(hiddenTools, model, schemas)
+        val baseDirectory = toolDirectoryTool(hiddenTools, model, schemas)
+        val directory = if (DiaryStore.hasNotice(context, assistant.id)) {
+            baseDirectory.copy(description = baseDirectory.description +
+                " 隐申请读你的私密日记。用 infoset_diary 的 inbox 查看，由你决定是否开放。")
+        } else baseDirectory
         return ChatToolRegistry(
             tools = listOf(directory) + directTools,
             alwaysAvailable = directNames + directory.name,
