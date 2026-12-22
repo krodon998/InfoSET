@@ -105,7 +105,7 @@ import me.rerere.rikkahub.data.db.migrations.Migration_28_29
 import me.rerere.rikkahub.data.db.migrations.Migration_8_9
 import me.rerere.rikkahub.utils.JsonInstant
 
-const val APP_DATABASE_VERSION = 59
+const val APP_DATABASE_VERSION = 60
 
 @Database(
     entities = [
@@ -139,6 +139,7 @@ const val APP_DATABASE_VERSION = 59
         GitHubRepositoryBindingEntity::class,
         ActivityJournalEntity::class,
         SharedStateEventEntity::class,
+        me.rerere.rikkahub.data.db.entity.AireInboxEventEntity::class,
         TaskEntity::class,
         me.rerere.rikkahub.data.db.entity.DiarySegment::class,
         me.rerere.rikkahub.data.db.entity.CalendarEvent::class,

@@ -8,12 +8,22 @@ import me.rerere.ai.core.validIntentArguments
 import me.rerere.ai.core.VaultWriteError
 import me.rerere.ai.core.validAppendArguments
 
+internal fun validSharedStateTarget(args: JsonObject): Boolean {
+    if ((args["action"] as? JsonPrimitive)?.content?.trim() == "read_partner") {
+        return args.size == 1 && args["action"] == JsonPrimitive("read_partner")
+    }
+    return args.keys.none { it.lowercase().replace("_", "") in setOf("actor", "actorid", "target", "targetid", "partnerid", "assistantid") }
+}
+
 // Validate without coercion. Preserve the original JSON (including nested MCP parameters).
 internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?): String? {
     if (name == VAULT_APPEND && (args == null || !validAppendArguments(args))) {
         return VaultWriteError.INVALID_ARGUMENT.json()
     }
     if (name == VAULT_INTENT && (args == null || !validIntentArguments(args))) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
+    }
+    if (name == "infoset_shared_state" && args != null && !validSharedStateTarget(args)) {
         return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
     }
     if (name == "infoset_diary" && args != null && !validDiaryRecycleArguments(args)) {

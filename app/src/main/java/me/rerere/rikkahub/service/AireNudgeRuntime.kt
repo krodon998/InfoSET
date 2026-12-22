@@ -424,7 +424,7 @@ class AireNudgeRuntime(
         val openTaskCount = tasks.snapshotAll(assistantId).count {
             it.completedAt == null && it.archivedAt == null && it.deletedAt == null
         }
-        val sharedContext = sharedState.contextForAssistant(assistantId)
+        val sharedContext = sharedState.forAssistant(assistantId)
         val recentWindowMs = maxOf(
             60L * 60L * 1000L,
             policy.heartbeatIntervalMinutes.toLong() * 2L * 60L * 1000L,
@@ -435,7 +435,7 @@ class AireNudgeRuntime(
         val facts = AireNudgeStateFacts(
             roomObjectCount = roomCount,
             openTaskCount = openTaskCount,
-            hasSharedState = sharedContext.isNotBlank(),
+            hasSharedState = sharedContext.hasCurrent,
             roomSeenRecently = recent.any { it.startedAt >= recentSince && it.summary == roomSummary },
             tasksSeenRecently = recent.any { it.startedAt >= recentSince && it.summary == taskSummary },
         )

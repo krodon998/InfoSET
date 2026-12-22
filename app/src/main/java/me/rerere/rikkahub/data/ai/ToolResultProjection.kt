@@ -84,3 +84,26 @@ internal fun List<UIMessage>.projectRepeatedResults(): List<UIMessage> {
         if (changed) message.copy(parts = parts) else message
     }
 }
+
+/** Only the active tool step may receive a fresh partner reading. Older turns and summaries
+ * keep call/result pairing without copying a temporary observation into permanent memory. */
+internal fun UIMessage.projectPartnerReads(current: String = "[]"): UIMessage {
+    if (role != MessageRole.ASSISTANT) return this
+    var changed = false
+    val safe = parts.map { part ->
+        if (part !is UIMessagePart.Tool || !part.isExecuted) return@map part
+        if (part.toolName != "infoset_shared_state" && part.toolName != "infoset_tool_directory") return@map part
+        val value = part.output.singleOrNull() as? UIMessagePart.Text ?: return@map part
+        if (!value.text.startsWith("[") || value.text == "[]") return@map part
+        val input = runCatching { Json.parseToJsonElement(part.input) as? JsonObject }.getOrNull() ?: return@map part
+        val args = if (part.toolName == "infoset_tool_directory") {
+            if (input["action"] != JsonPrimitive("execute") ||
+                input["tool_name"] != JsonPrimitive("infoset_shared_state")) return@map part
+            input["arguments"] as? JsonObject ?: return@map part
+        } else input
+        if (args["action"] != JsonPrimitive("read_partner") || value.text == current) return@map part
+        changed = true
+        part.copy(output = listOf(value.copy(text = current)))
+    }
+    return if (changed) copy(parts = safe) else this
+}

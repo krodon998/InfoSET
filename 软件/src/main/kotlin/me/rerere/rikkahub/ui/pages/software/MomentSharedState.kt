@@ -264,7 +264,7 @@ private fun SharedStateHistoryDialog(
 }
 
 @Composable
-private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
+private fun SharedStateHistoryRow(row: SharedStateEventEntity, delivery: String? = null) {
     val ended = row.endedAt ?: row.expectedEndAt
     Column(Modifier.fillMaxWidth()) {
         IText(
@@ -274,6 +274,7 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
             },
             Infoset.type.body,
         )
+        if (delivery != null) IText(delivery, Infoset.type.bodySmall)
         IText(
             sharedStateHistoryTime(row.startedAt) + " → " + sharedStateHistoryTime(ended),
             Infoset.type.bodySmall,
@@ -365,6 +366,9 @@ internal fun MomentSharedStateSummary(
         val assistantRows by remember(repo, assistantId) {
             repo.observeHistory(assistantId, limit = Int.MAX_VALUE)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val receipts by remember(repo, assistantId) {
+            repo.observeNotices(assistantId)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
         val partnerRows = remember(assistantRows) { assistantRows.filter { it.visibleToPartner } }
         SharedStateOverviewDialog(
             assistantMood = aireMood,
@@ -372,6 +376,7 @@ internal fun MomentSharedStateSummary(
             repo = repo,
             authorLabel = userLabel.ifBlank { "我" },
             assistantLabel = assistantLabel,
+            delivery = remember(receipts) { receipts.associate { it.eventId to it.status } },
             userRows = userRows,
             assistantRows = partnerRows,
             activeMood = userMood,
@@ -389,6 +394,7 @@ private fun SharedStateOverviewDialog(
     repo: SharedStateRepository,
     authorLabel: String,
     assistantLabel: String,
+    delivery: Map<String, String>,
     userRows: List<SharedStateEventEntity>,
     assistantRows: List<SharedStateEventEntity>,
     activeMood: SharedStateEventEntity?,
@@ -606,7 +612,17 @@ private fun SharedStateOverviewDialog(
                                 if (recent.isEmpty()) IText("暂无历史", Infoset.type.bodySmall)
                                 recent.forEach { (_, batch) ->
                                     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        batch.forEach { SharedStateHistoryRow(it) }
+                                        batch.forEach { row ->
+                                            val label = when (delivery[row.id]) {
+                                                "ACKNOWLEDGED", "DELIVERED" -> "已送达 $assistantLabel"
+                                                "PENDING" -> if (row.endedAt == null && row.expectedEndAt > now &&
+                                                    row.visibleToPartner && row.affectsContext
+                                                ) "待送达 $assistantLabel" else "提醒已失效"
+                                                "RETRACTED" -> "提醒已失效"
+                                                else -> null
+                                            }
+                                            SharedStateHistoryRow(row, label)
+                                        }
                                     }
                                 }
                             }

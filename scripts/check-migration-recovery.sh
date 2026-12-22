@@ -20,6 +20,7 @@ run_case() {
 run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
 run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both
+run_case me.rerere.rikkahub.data.db.dao.SharedStateDAOTest both
 run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
 run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
 run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both

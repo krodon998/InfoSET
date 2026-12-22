@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.di
 
 import android.content.Context
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
@@ -222,7 +223,11 @@ val repositoryModule = module {
     }
 
     single {
-        SharedStateRepository(get())
+        val settings = get<SettingsStore>()
+        SharedStateRepository(get()) {
+            val current = settings.awaitLoaded()
+            current.assistants.firstOrNull { it.id == current.assistantId }?.id?.toString()
+        }
     }
 
     single<RecoveryAlarmScheduler> { AndroidRecoveryAlarmScheduler(get()) }

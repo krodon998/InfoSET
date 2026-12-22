@@ -82,7 +82,9 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.PartnerState
 import me.rerere.rikkahub.data.repository.SharedStateRepository
+import me.rerere.rikkahub.data.repository.StateDelivery
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
@@ -120,7 +122,6 @@ class ChatTurnContext(
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     val windowTokenBudget: Int? = null,
-    val liveSharedState: String = "",
 ) {
     internal val continuation = ApprovalContinuation<TextGenerationParams>()
 }
@@ -229,7 +230,6 @@ class ChatRequestFactory(
         val configuredSharedState = conversation.config?.currentSharedState
             ?.takeIf { it.isNotBlank() }
             ?: assistant.currentSharedState
-        val sharedState = sharedStateRepository.contextForAssistant(assistant.id.toString())
         val resolvedStyleProfile = StyleProfileResolver.resolve(
             userDefault = settings.styleProfile,
             conversationMode = assistant.styleProfileOverride,
@@ -272,7 +272,6 @@ class ChatRequestFactory(
                 )
             },
             currentSharedState = configuredSharedState,
-            liveSharedState = sharedState,
             projectContext = projectContext,
             resolvedStyleProfile = resolvedStyleProfile,
             recallQuery = cueText,
@@ -320,13 +319,16 @@ class ChatRequestFactory(
         var routedStepIndex = 0
         var activeTurn = turn
         var resume = approvedMessage
+        var pendingDelivery: StateDelivery? = null
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
+                pendingDelivery = null
                 turn.toolRegistry.wake?.checkLive(step = true)
+                val state = sharedStateRepository.forAssistant(turn.assistant.id.toString())
                 if (runtimeTaskId == null) {
                     activeTurn = turn
                     Log.i(TAG, "prepareStep: ${turn.model.id}")
-                    return buildStep(turn, messages, processingStatus)
+                    return buildStep(turn, messages, state, { pendingDelivery = it }, processingStatus)
                 }
                 val prepared = runtimeModelExecutor.prepareStep(
                     taskId = runtimeTaskId,
@@ -363,11 +365,12 @@ class ChatRequestFactory(
                     turn.conversationId, runtimeTaskId, activeTurn.assistant.id, activeTurn.projectContext,
                     prepared.providerSetting.id, prepared.model.id, profile,
                     settingsStore.awaitLoaded().contextConfiguration.reloadGeneration,
+                    state.context, state.current, state.selfContext,
                 )
                 val restored = resume?.let { turn.continuation.resume(key, messages, it) }
                 resume = null
                 val assembled = if (restored == null) {
-                    buildStep(activeTurn, messages, processingStatus, profile) { projected, params ->
+                    buildStep(activeTurn, messages, state, { pendingDelivery = it }, processingStatus, profile) { projected, params ->
                         turn.continuation.retain(key, messages, projected, params)
                     }
                 } else {
@@ -431,6 +434,15 @@ class ChatRequestFactory(
             }
 
             override suspend fun onStepCommitted(message: UIMessage) {
+                val batch = pendingDelivery?.takeIf { message.interruption == null }
+                pendingDelivery = null
+                if (batch != null) sharedStateRepository.delivered(batch)
+                commitStep(message)
+                // Only a successful response with a committed step earns a durable acknowledgement.
+                if (batch != null) sharedStateRepository.acknowledge(batch, message.id.toString())
+            }
+
+            private suspend fun commitStep(message: UIMessage) {
                 val taskId = runtimeTaskId ?: return
                 val attemptId = routedAttemptId ?: return
                 message.modelCalls.lastOrNull { it.attemptId == attemptId }?.let { evidence ->
@@ -616,6 +628,8 @@ class ChatRequestFactory(
     private suspend fun buildStep(
         turn: ChatTurnContext,
         messages: List<UIMessage>,
+        state: PartnerState,
+        onSelected: (StateDelivery) -> Unit,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         profile: TaskRequestProfile? = null,
         retain: ((List<UIMessage>, TextGenerationParams) -> Unit)? = null,
@@ -635,8 +649,13 @@ class ChatRequestFactory(
         } else {
             minOf(hardBudget, profile?.contextTokens ?: hardBudget)
         }
+        val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
         val modelHistory = messages
-            .map { it.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectToolResults() }
+            .mapIndexed { index, message ->
+                message.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope()
+                    .projectPartnerReads(if (index > lastUser && lastUser >= 0) state.current else "[]")
+                    .projectToolResults()
+            }
             .withContinuationHint()
         val currentQuery = modelHistory.lastOrNull { it.role == MessageRole.USER }?.toText().orEmpty()
         val activeToolNames = modelHistory.activeTurnToolNames()
@@ -1154,7 +1173,8 @@ class ChatRequestFactory(
             source = "request_runtime",
             selectionReason = "ephemeral request state; excluded from durable memory",
             items = listOfNotNull(
-                liveSharedStateItem(coreBondSlot, turn.liveSharedState, turn.contextSegmentId),
+                pendingStateItem(coreBondSlot, state),
+                liveSharedStateItem(coreBondSlot, state.selfContext, turn.contextSegmentId),
                 ContextComposer.item(
                     id = "runtime:${turn.contextSegmentId}:${turn.model.id}",
                     layer = ContextLayerKind.RUNTIME_STATE,
@@ -1238,6 +1258,12 @@ class ChatRequestFactory(
             contextSegmentId = turn.contextSegmentId,
             contextBlocks = compiled.toSnapshots(projection.mappings),
         )
+        // A muted, budget-dropped or transformed-away event remains pending.
+        state.delivery?.let { batch ->
+            if (compiled.selectedItems.any { it.id == "aire-state:" + batch.batchId } &&
+                requestMessages.any { message -> message.parts.any { it is UIMessagePart.Text && batch.batchId in it.text } }
+            ) onSelected(batch)
+        }
         retain?.invoke(projection.messages, params)
         return StepRequest(requestMessages, params, toolSelectionApplied = true)
     }
@@ -1325,6 +1351,27 @@ class ChatRequestFactory(
     }
 }
 
+/** The inbox is independent of a custom bond text. Never truncate a notification and then receipt it. */
+internal fun pendingStateItem(slot: ContextSlot?, state: PartnerState): ContextItem? {
+    val batch = state.delivery ?: return null
+    if (slot == null || !slot.enabled) return null
+    val limit = slot.contentLimitTokens()
+    if (limit != null && ContextComposer.estimateTextTokens(state.context) > limit) return null
+    return ContextComposer.item(
+        id = "aire-state:" + batch.batchId,
+        layer = ContextLayerKind.RUNTIME_STATE,
+        contentKind = ContextContentKind.RAW,
+        source = "aire_pending_events",
+        selectionReason = "unacknowledged partner status change",
+        provenance = ContextProvenance("aire_pending_events", batch.batchId),
+        slotId = "runtime_state",
+        insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER,
+        mappedRole = ContextSlotRole.USER,
+        cachePolicy = ContextCachePolicy.NO_CACHE,
+        messages = listOf(UIMessage.user(state.context).copy(isSynthetic = true)),
+    )
+}
+
 /** Mood and activity are observations, never part of the stable developer prefix.
  * Respect the original bond switch, explicit override and the runtime layer's own budget. */
 internal fun liveSharedStateItem(slot: ContextSlot?, state: String, segment: String): ContextItem? {
@@ -1391,7 +1438,6 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     archiveRecall = archiveRecall,
     toolRegistry = if (ModelAbility.TOOL in model.abilities) toolRegistry else ChatToolRegistry(wake = toolRegistry.wake),
     currentSharedState = currentSharedState,
-    liveSharedState = liveSharedState,
     projectContext = projectContext,
     resolvedStyleProfile = if (projectContext == this.projectContext) resolvedStyleProfile else {
         StyleProfileResolver.resolve(
@@ -1629,7 +1675,7 @@ internal fun toolRelevance(tool: Tool, query: String, projectActive: Boolean): F
             "备份记忆"
         ).any(normalizedQuery::contains) -> 1f
         tool.name == "infoset_shared_state" &&
-            listOf("当前心情", "以往心情", "心情记录", "历史状态", "此刻状态").any(normalizedQuery::contains) -> 1f
+            listOf("当前心情", "我的心情", "伴侣心情", "伴侣状态", "以往心情", "心情记录", "历史状态", "此刻状态").any(normalizedQuery::contains) -> 1f
         tool.name == "task_runtime_profile" && listOf("工作模式", "工作配置", "日常模式", "最强的脑子", "别烧太多钱",
             "上下文", "推理程度", "本次任务", "模型池", "工作预算", "省钱模式", "deep work").any(normalizedQuery::contains) -> 1f
         tool.name == "window_timeline_visibility" && (
@@ -1794,7 +1840,7 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
         for (source in messages) {
             if (source.developerInstruction || (!source.isContextCheckpoint &&
                     (source.isSynthetic || source.role == MessageRole.SYSTEM))) continue
-            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope()
+            val message = source.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope().projectPartnerReads()
             val label = if (message.isContextCheckpoint) "previous summary" else message.role.name.lowercase()
             appendLine("[$label]")
             for (part in message.parts) when (part) {
