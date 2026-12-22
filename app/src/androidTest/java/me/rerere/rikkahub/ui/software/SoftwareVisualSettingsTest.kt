@@ -18,6 +18,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -179,6 +181,38 @@ class SoftwareVisualSettingsTest {
             activity.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             waitFor(hasTestTag("memory.settings.recall"))
             compose.onNode(hasTestTag("memory.settings.recall")).assertIsDisplayed()
+        }
+    }
+
+    @Test fun ledgerRecallSearchRevealsIndependentSwitch() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val before = runBlocking { store.awaitLoaded() }.assistants.associate { it.id to it.recallPolicy }
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                openSoftwareSetting("召回星系账本条目", "memory.recall.ledgers")
+                val row = hasTestTag("memory.recall.ledgers")
+                waitFor(row)
+                compose.waitForIdle()
+                val wasOn = compose.onAllNodes(row and isOn()).fetchSemanticsNodes().isNotEmpty()
+                compose.onNode(row).assertIsDisplayed().assertIsEnabled().performClick()
+                waitFor(row and (if (wasOn) isOff() else isOn()))
+                val changed = runBlocking { store.awaitLoaded() }.assistants.single {
+                    it.id in before && it.recallPolicy != before[it.id]
+                }
+                val previous = before.getValue(changed.id).current
+                org.junit.Assert.assertEquals(previous.copy(includeGalaxyLedgers = !wasOn), changed.recallPolicy.current)
+            }
+        } finally {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(assistants = settings.assistants.map { assistant ->
+                        assistant.copy(recallPolicy = before[assistant.id] ?: assistant.recallPolicy)
+                    })
+                }
+            }
         }
     }
 

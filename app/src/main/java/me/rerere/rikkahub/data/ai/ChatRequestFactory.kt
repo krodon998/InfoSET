@@ -81,6 +81,7 @@ import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.PartnerState
 import me.rerere.rikkahub.data.repository.SharedStateRepository
@@ -136,6 +137,7 @@ class ChatRequestFactory(
     private val chatToolFactory: ChatToolFactory,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val conversationRepository: ConversationRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val runtimeModelExecutor: RuntimeModelExecutor,
@@ -183,7 +185,16 @@ class ChatRequestFactory(
         val projectContext = conversation.config?.projectContext
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
-        val excluded = branchMetadata.mapNotNull { it.join?.archiveId?.toString() }.toSet()
+        val excluded = branchMetadata.mapNotNullTo(mutableSetOf()) { it.join?.archiveId?.toString() }
+        if (assistant.enableMemory && legacyMemories.any { isMemoryProjection(it.path) }) {
+            // A shared library can contain evidence from another assistant's archived branches.
+            for (other in settings.assistants) {
+                if (other.id != assistant.id && other.memoryId == memoryId) {
+                    conversationRepository.observeBranchMetadata(other.id).first()
+                        .mapNotNullTo(excluded) { it.join?.archiveId?.toString() }
+                }
+            }
+        }
         val cueText = recallQuery?.parts.orEmpty().filterIsInstance<UIMessagePart.Text>()
             .joinToString("\n") { it.text }
         val intent = RecallIntent(cueText, excluded)
@@ -200,24 +211,57 @@ class ChatRequestFactory(
         } else {
             emptyList()
         }
-        val wantAtoms = assistant.enableMemory && recallPrefs.includeAtoms && !intent.quiet
+        val available = recallPrefs.budget(assistant.contextRecallTokenBudget)
+        val atomicBudget = (minOf(intent.budget, available) -
+            ContextComposer.estimateTextTokens(ATOMIC_EVIDENCE_CONTRACT) - 4).coerceAtLeast(0)
+        val wantAtoms = assistant.enableMemory && recallPrefs.includeAtoms && atomicBudget > 0
+        val configuration = settings.contextConfiguration
+        val ledgerFiles = if (assistant.enableMemory && recallPrefs.includeGalaxyLedgers &&
+            atomicBudget > 0 && !configuration.minimalMode) {
+            val slot = configuration.previewSlots().firstOrNull { it.id == "retrieved_memory" }
+            if (slot?.enabled == false || slot?.contentLimitTokens() == 0) emptyList()
+            else legacyMemories.filter { it.path.startsWith(GALAXY_LEDGER_DIR) }
+        } else emptyList()
+        val galaxies = if (ledgerFiles.isEmpty()) emptyList() else memoryGalaxyRepository.observe(memoryId).first()
         var atoms = if (wantAtoms) atomicMemoryRepository.getAtoms(memoryId) else emptyList()
         if (wantAtoms && atoms.isEmpty() && legacyMemories.isNotEmpty()) {
             atomicMemoryRepository.importMarkdownFiles(memoryId, legacyMemories)
             atoms = atomicMemoryRepository.getAtoms(memoryId)
         }
+        // The standing decision belongs to the summary slot, independent of on-demand sources.
+        val decision = if (assistant.enableMemory && recallPrefs.includeSegments && available > 0 &&
+            !intent.declinesMemory && !configuration.minimalMode) {
+            liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
+                atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null)
+        } else ""
+        // Only reserve deduplication for a standing summary already active without a recall.
+        // buildStep resolves conditional slots again with the actual tools and model.
+        val standingDecision = if (decision.isEmpty() || galaxies.isEmpty()) "" else {
+            val environment = ContextSlotEnvironment(
+                assistantId = assistant.id.toString(),
+                conversationId = conversation.id.toString(),
+                projectId = projectContext?.projectId,
+                modeIds = assistant.modeInjectionIds.mapTo(linkedSetOf()) { it.toString() },
+                providerId = provider.id.toString(),
+                modelId = model.modelId,
+                activeToolNames = emptySet(),
+                memoryRecallHappened = false,
+            )
+            val summary = configuration.effectiveSlots(environment).firstOrNull { it.id == "memory_summary" }
+            if (summary != null && summary.contentLimitTokens() != 0) decision else ""
+        }
         val passiveSurface = recallQuery?.takeIf {
-            wantAtoms && atoms.isNotEmpty()
+            (wantAtoms && atoms.isNotEmpty()) || galaxies.isNotEmpty()
         }?.let { cue ->
-            val atomicBudget = (
-                minOf(intent.budget, recallPrefs.budget(assistant.contextRecallTokenBudget)) -
-                    ContextComposer.estimateTextTokens(ATOMIC_EVIDENCE_CONTRACT) - 4
-                ).coerceAtLeast(0)
             atomicMemoryRepository.passiveSurface(
                 memoryId = memoryId,
                 query = cueText,
                 intent = intent,
                 tokenBudget = atomicBudget,
+                includeAtoms = wantAtoms,
+                ledgerFiles = ledgerFiles,
+                galaxies = galaxies,
+                standingDecision = standingDecision,
                 conversationId = conversation.id.toString(),
                 traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
                     if (assistant.recallPolicy.revision ==
@@ -247,9 +291,7 @@ class ChatRequestFactory(
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
-            decision = if (assistant.enableMemory && recallPrefs.includeSegments && recallPrefs.includeAtoms &&
-                recallPrefs.budget(assistant.contextRecallTokenBudget) > 0 && !intent.declinesMemory) liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
-                    atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null) else "",
+            decision = decision,
             memories = legacyMemories.filter { file ->
                 if (isMemoryProjection(file.path)) return@filter false
                 if (intent.quiet || intent.short || intent.sensitive(file.path) || intent.sensitive(file.content)) return@filter false
@@ -1021,7 +1063,9 @@ class ChatRequestFactory(
                 turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
             )
         } else null
-        val decision = turn.decision.takeIf { activeSlot("memory_summary") != null && it.isNotBlank() }
+        val decision = turn.decision.takeIf {
+            activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
+        }
         val integrated = if (decision == null) overview else MemoryOverview(
             continuity = "<memory_decision>\n以下是长期背景资料，冲突时以当前原话为准。\n" +
                 decision + "\n</memory_decision>",
@@ -1031,16 +1075,16 @@ class ChatRequestFactory(
             .configured("memory_summary")
 
         val retrievedItems = buildList {
-            val surfaced = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
-            val sources = surfaced.map { it.atom.sourceRef.orEmpty().substringBefore('#') }.toSet()
+            val selected = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
+            val surfaced = selected.filterNot { it.galaxyLedger != null && it.atom.repeatsDecision(decision) }
+            val sources = selected.map { it.atom.sourceRef.orEmpty().substringBefore('#') }.toSet()
             addAll(turn.archiveRecall.filter { raw ->
                 raw.provenance.conversationId !in sources &&
-                    surfaced.none { sameRecallEvidence(it.atom.statement, raw.content) }
+                    selected.none { sameRecallEvidence(it.atom.statement, raw.content) }
             }.distinctBy { it.content.trim().lowercase() }
                 .take((minOf(focus.limit, assistant.recallPolicy.current.topK ?: Int.MAX_VALUE) - surfaced.size).coerceAtLeast(0)))
-            if (assistant.enableMemory && turn.atomicMemoryActive) {
-                val injectedCandidates = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
-                if (injectedCandidates.isEmpty()) {
+            if (assistant.enableMemory && (turn.atomicMemoryActive || surfaced.isNotEmpty())) {
+                if (selected.isEmpty()) {
                     val cachedSurface = turn.passiveSurface?.injectedContent.orEmpty()
                     if (cachedSurface.isNotBlank()) {
                         add(
@@ -1062,7 +1106,7 @@ class ChatRequestFactory(
                             )
                         )
                     }
-                } else {
+                } else if (surfaced.isNotEmpty()) {
                     add(
                         ContextComposer.item(
                             id = "atomic-contract:${turn.passiveSurface?.traceId}",
@@ -1081,7 +1125,7 @@ class ChatRequestFactory(
                             insertionOrder = size,
                         )
                     )
-                    injectedCandidates.forEach { candidate ->
+                    surfaced.forEach { candidate ->
                         val atom = candidate.atom
                         val sourceRef = atom.sourceRef.orEmpty()
                         val chatConversationId = sourceRef.substringBefore('#').takeIf {
@@ -1098,8 +1142,9 @@ class ChatRequestFactory(
                                 sourceTimestamp = atom.updatedAt,
                                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
                                 contentKind = ContextContentKind.SUMMARY,
-                                source = "memory_atom_recall",
-                                selectionReason = "当前意图匹配 · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore,
+                                source = if (candidate.galaxyLedger == null) "memory_atom_recall" else "galaxy_ledger_recall",
+                                selectionReason = (candidate.galaxyLedger?.let { "星系账本 · $it" } ?: "当前意图匹配") +
+                                    " · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore,
                                 provenance = ContextProvenance(
                                     sourceType = "memory_atom",
                                     sourceId = atom.id,
@@ -1108,7 +1153,7 @@ class ChatRequestFactory(
                                     fileRef = fileRef,
                                 ),
                                 messages = listOf(
-                                    UIMessage.system("<memory_atom id=\"${atom.id}\">${atom.statement}</memory_atom>")
+                                    UIMessage.system(candidate.recallMessage())
                                         .copy(isSynthetic = true)
                                 ),
                                 priority = ContextLayerKind.RETRIEVED_EVIDENCE.retentionPriority - 40 +

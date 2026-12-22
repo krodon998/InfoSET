@@ -458,7 +458,7 @@ fun AssistantMemoryPage(
                                 modifier = Modifier.testTag("memory.recall.inspector"),
                                 onClick = { navController.navigate(Screen.MemoryRecallInspector(vm.memoryId)) },
                                 headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
-                                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+                                supportingContent = { Text(stringResource(R.string.memory_recall_inspector_selection_desc)) },
                                 trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
                             )
                         }
@@ -508,7 +508,7 @@ private fun MemoryManagementItems(
         item(
             onClick = onOpenRecall,
             headlineContent = { Text(stringResource(R.string.memory_recall_inspector)) },
-            supportingContent = { Text(stringResource(R.string.memory_recall_inspector_desc)) },
+            supportingContent = { Text(stringResource(R.string.memory_recall_inspector_selection_desc)) },
             trailingContent = { Text(stringResource(R.string.memory_universe_open)) },
         )
     }
@@ -767,6 +767,15 @@ private fun MemorySettingsTab(
                 },
                 modifier = anchor("atoms"),
                 headlineContent = { Text(stringResource(R.string.memory_recall_atoms_control)) },
+            )
+            switchItem(
+                checked = assistant.recallPolicy.current.includeGalaxyLedgers,
+                onCheckedChange = { enabled ->
+                    onRecallEdit { it.change(it.revision, it.current.copy(includeGalaxyLedgers = enabled)) }
+                },
+                modifier = anchor("ledgers"),
+                headlineContent = { Text(stringResource(R.string.memory_recall_ledgers_control)) },
+                supportingContent = { Text(stringResource(R.string.memory_recall_ledgers_desc)) },
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,

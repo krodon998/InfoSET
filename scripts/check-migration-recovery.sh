@@ -74,6 +74,8 @@ run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTit
 run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork' both
 run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
+run_case me.rerere.rikkahub.data.repository.GalaxyLedgerRoomTest both
+run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#ledgerRecallSearchRevealsIndependentSwitch' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredBooksKeepVersionsOrderAndOwnership' both
 run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#boundedHistoryKeepsManualRemovalAndFilteredPageOrder' both

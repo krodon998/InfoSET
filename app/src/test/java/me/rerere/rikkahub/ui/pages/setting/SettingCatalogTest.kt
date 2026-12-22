@@ -59,7 +59,12 @@ class SettingCatalogTest {
         assertEquals("memory.recall", index.search("召回").first().id)
         assertTrue(index.search("召回").size >= 5)
         for ((q, route) in mapOf(
+            "召回星系账本条目" to "recall/ledgers",
+            "星系账本召回" to "recall/ledgers",
+            "galaxy ledger recall" to "recall/ledgers",
+            "星系账本" to "galaxies",
             "原子记忆最低匹配分" to "recall/score",
+            "原子与账本最低匹配分" to "recall/score",
             "最低匹配分" to "recall/score",
             "召回条数" to "recall/count",
             "召回预算上限" to "recall/limit",

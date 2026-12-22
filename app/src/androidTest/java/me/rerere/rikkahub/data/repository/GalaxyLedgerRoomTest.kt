@@ -1,0 +1,182 @@
+package me.rerere.rikkahub.data.repository
+
+import androidx.room.Room
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.ai.RecallIntent
+import me.rerere.rikkahub.data.ai.galaxyLedgerPath
+import me.rerere.rikkahub.data.ai.ledgerDocument
+import me.rerere.rikkahub.data.ai.ledgerFact
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.model.MemoryRecallResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.Closeable
+
+@RunWith(AndroidJUnit4::class)
+class GalaxyLedgerRoomTest {
+    @Test
+    fun switchesAreIndependentOnTheSameTurn() = runBlocking {
+        World().use { w ->
+            w.seed()
+            val files = listOf(w.report(w.first))
+            assertTrue(w.recall(emptyList()).hits().isEmpty())
+            val atoms = w.recall(emptyList(), atoms = true)
+            assertEquals(setOf("a", "b"), atoms.hits())
+            assertTrue(atoms.candidates.all { it.galaxyLedger == null })
+            val ledger = w.recall(files)
+            assertEquals(setOf("a"), ledger.hits())
+            assertEquals("当前关注", ledger.candidates.single().galaxyLedger)
+            val both = w.recall(files, atoms = true)
+            assertEquals(setOf("a", "b"), both.hits())
+            assertEquals(setOf("a"), both.candidates.filter { it.galaxyLedger != null }.map { it.atom.id }.toSet())
+        }
+    }
+
+    @Test
+    fun overlappingGalaxiesAndAtomsShareOneRankingOneCounterAndOneReplay() = runBlocking {
+        World().use { w ->
+            w.seed()
+            val files = listOf(w.report(w.first), w.report(w.first, id = "other"))
+            val galaxies = listOf(w.galaxy, w.galaxy.copy(id = "other", name = "其他"))
+            val result = w.recall(files, atoms = true, galaxies = galaxies, topK = 1)
+            val replay = w.recall(files.reversed(), atoms = true, galaxies = galaxies.reversed(), topK = 1)
+            assertEquals(result.traceId, replay.traceId)
+            assertEquals(setOf("a"), result.hits())
+            assertEquals(result.hits(), replay.hits())
+            val stored = w.dao.getCandidates(result.traceId)
+            assertEquals(listOf("a", "b"), stored.map { it.atomId })
+            assertEquals(listOf(1, 2), stored.map { it.rank })
+            assertTrue(stored.single { it.injected }.sourceSummary.orEmpty().contains("星系账本"))
+            assertEquals(1, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(0, w.dao.getAtom("b")?.surfaceCount)
+        }
+    }
+
+    @Test
+    fun standingFactLeavesShortQuerySlotForAnotherDetail() = runBlocking {
+        World().use { w ->
+            w.seed()
+            val files = listOf(w.report(w.first, w.second))
+            val result = w.recall(files, query = "待办提醒", topK = 1, decision = "- " + w.first.statement)
+            assertEquals(setOf("b"), result.hits())
+            assertEquals(0, w.dao.getAtom("a")?.surfaceCount)
+            assertEquals(1, w.dao.getAtom("b")?.surfaceCount)
+            val withoutDecision = w.recall(files, query = "待办提醒", topK = 1)
+            assertEquals(setOf("a"), withoutDecision.hits())
+        }
+    }
+
+    @Test
+    fun oldReportOnlyKeepsVerifiedLiveMembersAndNeverUsesRemoteBody() = runBlocking {
+        World().use { w ->
+            w.seed()
+            val report = w.report(w.first, w.second)
+            val forged = report.copy(content = report.content.replace(w.first.statement, "伪造的待办提醒时间"))
+            val result = w.recall(listOf(forged))
+            assertEquals(setOf("a", "b"), result.hits())
+            assertFalse(result.injectedContent.contains("伪造"))
+            val files = listOf(report)
+            w.repository.upsert(w.first.copy(statement = "待办提醒时间改成十点"))
+            assertEquals(setOf("b"), w.recall(files).hits())
+            assertTrue(w.recall(files, galaxies = listOf(w.galaxy.copy(atomIds = setOf("a")))).hits().isEmpty())
+            assertTrue(w.recall(files, galaxies = listOf(w.galaxy.copy(status = "ARCHIVED"))).hits().isEmpty())
+            w.repository.upsert(w.second.copy(state = MemoryAtomState.TOMBSTONED))
+            val deleted = w.recall(files)
+            assertTrue(deleted.hits().isEmpty())
+            assertEquals("", deleted.injectedContent)
+        }
+    }
+
+    @Test
+    fun refreshedReportWithSameIdsInvalidatesOldWinnerAndStoredText() = runBlocking {
+        World().use { w ->
+            w.seed()
+            val old = w.recall(listOf(w.report(w.first, w.second)), topK = 1)
+            assertEquals(setOf("a"), old.hits())
+            val changed = w.second.copy(statement = "待办提醒时间改成十点", pinned = true)
+            w.repository.upsert(changed)
+            val fresh = w.recall(listOf(w.report(w.first, changed)), topK = 1)
+            assertNotEquals(old.traceId, fresh.traceId)
+            assertEquals(setOf("b"), fresh.hits())
+            assertEquals(changed.statement, w.dao.getCandidates(fresh.traceId).single { it.injected }.statement)
+        }
+    }
+
+    @Test
+    fun archivedSecondarySourceAndScopedRecordStayOutOfSharedLedger() = runBlocking {
+        World().use { w ->
+            w.repository.upsert(w.first.copy(sourceRef = "archive#message"))
+            w.seed()
+            w.db.objectReferenceDao().replaceOwnerSlot(
+                ObjectReferenceEdgeEntity(
+                    id = "scope-b", ownerActorId = LIBRARY, ownerAppId = "infoset.memory",
+                    ownerObjectType = "memory_atom", ownerObjectId = "b", slotKey = "recall_scope",
+                    sourceAppId = "infoset.memory", sourceObjectType = "atom_recall_scope",
+                    sourceObjectId = "conversation:here", createdByActorId = LIBRARY, createdAt = NOW,
+                )
+            )
+            val files = listOf(w.report(w.first, w.second))
+            assertEquals(setOf("a"), w.recall(files).hits())
+            assertTrue(w.recall(files, excluded = setOf("archive")).hits().isEmpty())
+            val allowed = w.recall(files, atoms = true, excluded = setOf("archive"))
+            assertEquals(setOf("b"), allowed.hits())
+            assertTrue(allowed.candidates.all { it.galaxyLedger == null })
+        }
+    }
+
+    private fun MemoryRecallResult.hits() = candidates.filter { it.injected }.map { it.atom.id }.toSet()
+
+    private class World : Closeable {
+        val db = Room.inMemoryDatabaseBuilder(
+            InstrumentationRegistry.getInstrumentation().targetContext, AppDatabase::class.java,
+        ).allowMainThreadQueries().build()
+        val dao = db.memoryAtomDao()
+        val repository = AtomicMemoryRepository(dao, db.objectReferenceDao()) { NOW }
+        val first = MemoryAtom(
+            "a", LIBRARY, "待办提醒时间改成了 8 点", sourceKind = "CHAT",
+            sourceRef = "one#msg", createdAt = NOW, updatedAt = NOW,
+        )
+        val second = first.copy(id = "b", statement = "待办提醒时间改成了 9 点", sourceRef = "two#msg")
+        val galaxy = MemoryGalaxy("g", LIBRARY, "当前关注", null, null, "user", NOW, NOW, setOf("a", "b"))
+
+        suspend fun seed() {
+            repository.upsert(first)
+            repository.upsert(second)
+        }
+
+        fun report(vararg rows: MemoryAtom, id: String = "g") = MemoryFile(
+            galaxyLedgerPath(id), ledgerDocument("旧标题", "basis", rows.map { requireNotNull(it.ledgerFact()) }), NOW,
+        )
+
+        suspend fun recall(
+            files: List<MemoryFile>,
+            atoms: Boolean = false,
+            galaxies: List<MemoryGalaxy> = listOf(galaxy),
+            topK: Int = 3,
+            query: String = "待办提醒时间最近经常被改动",
+            decision: String = "",
+            excluded: Set<String> = emptySet(),
+        ) = repository.passiveSurface(
+            memoryId = LIBRARY, query = query, tokenBudget = 640, conversationId = "here",
+            traceKey = "same-turn", topK = topK, intent = RecallIntent(query, excluded),
+            includeAtoms = atoms, ledgerFiles = files, galaxies = galaxies, standingDecision = decision,
+        )
+
+        override fun close() = db.close()
+    }
+
+    private companion object {
+        const val LIBRARY = "ledger-room"
+        const val NOW = 1_790_000_000_000L
+    }
+}

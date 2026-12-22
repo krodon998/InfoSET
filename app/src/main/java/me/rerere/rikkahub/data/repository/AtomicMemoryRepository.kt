@@ -5,6 +5,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import me.rerere.rikkahub.data.ai.GalaxyLedgerRecall
+import me.rerere.rikkahub.data.ai.recallSummary
+import me.rerere.rikkahub.data.ai.repeatsDecision
 import me.rerere.rikkahub.data.ai.RecallIntent
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
@@ -491,12 +494,20 @@ class AtomicMemoryRepository(
         weights: RecallWeights = RecallWeights(),
         scopeKeys: Set<String> = emptySet(),
         intent: RecallIntent? = null,
+        includeAtoms: Boolean = true,
+        ledgerFiles: List<MemoryFile> = emptyList(),
+        galaxies: List<MemoryGalaxy> = emptyList(),
+        standingDecision: String = "",
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
         tokenBudget = tokenBudget,
         conversationId = conversationId,
         destination = "PASSIVE_SURFACE",
+        standingDecision = standingDecision,
+        includeAtoms = includeAtoms,
+        ledgers = if (intent != null && ledgerFiles.isNotEmpty() && galaxies.isNotEmpty())
+            GalaxyLedgerRecall(memoryId, galaxies, ledgerFiles, intent) else null,
         traceKey = traceKey,
         mode = MemoryAccessMode.PASSIVE_SURFACE, scopeKeys = scopeKeys, intent = intent,
         weights = weights,
@@ -617,6 +628,8 @@ class AtomicMemoryRepository(
         includeAtoms: Boolean = true,
         scopeKeys: Set<String> = emptySet(),
         intent: RecallIntent? = null,
+        ledgers: GalaxyLedgerRecall? = null,
+        standingDecision: String = "",
     ): MemoryRecallResult {
         val now = clock()
         if (includeAtoms) refreshDormancy(memoryId, now)
@@ -627,27 +640,35 @@ class AtomicMemoryRepository(
         } else {
             digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
         }
+        suspend fun eligibleRows(): List<MemoryAtom> {
+            if (!includeAtoms && ledgers == null) return emptyList()
+            val blocked = excludedSources(memoryId, intent)
+            val rows = filterRecallAtoms(memoryId, getAtoms(memoryId), scopes, effectiveKeys, filters)
+            return if (blocked.isEmpty()) rows else rows.filterNot { it.id in blocked }
+        }
+        // Both sources share one ranking, trace and feedback row per real atom.
+        val live = if (ledgers == null) null else eligibleRows()
+        val sources = ledgers?.sources(live.orEmpty(), scopes.keys).orEmpty()
         val traceId = traceKey?.let {
             val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())
-            stableTraceId(memoryId, mode, it + scopeStamp + policyStamp)
+            val ledgerStamp = when {
+                ledgers != null -> digest("ledger-v1|$includeAtoms|$standingDecision|" +
+                    Json.encodeToString(sources.toSortedMap().mapValues { (_, hit) -> listOf(hit.ref, hit.name) }))
+                !includeAtoms && mode == MemoryAccessMode.PASSIVE_SURFACE -> "no-atoms"
+                else -> ""
+            }
+            stableTraceId(memoryId, mode, it + scopeStamp + policyStamp + ledgerStamp)
         } ?: Uuid.random().toString()
         if (intent == null) dao.getTrace(traceId)?.let { return it.toRecallResult() }
-        val atoms = if (!includeAtoms) {
-            emptyList()
-        } else {
-            filterRecallAtoms(
-                memoryId = memoryId,
-                atoms = getAtoms(memoryId),
-                scopes = scopes,
-                effectiveKeys = effectiveKeys,
-                filters = filters,
-            )
+        val eligible = live ?: eligibleRows()
+        // Deduplicate before topK so a recurring fact cannot use up the only short-turn slot.
+        val pool = if (ledgers == null) eligible else eligible.filter { atom ->
+            if (atom.id in sources) !atom.repeatsDecision(standingDecision) else includeAtoms
         }
-        val excluded = excludedSources(memoryId, intent)
-        val selection = AtomicMemoryRecallEngine.recall(
+        val ranked = AtomicMemoryRecallEngine.recall(
             intent = intent,
-            atoms = if (excluded.isEmpty()) atoms else atoms.filterNot { it.id in excluded },
+            atoms = pool,
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
@@ -655,6 +676,11 @@ class AtomicMemoryRepository(
             threshold = threshold,
             weights = weights,
             now = now,
+        )
+        val selection = if (sources.isEmpty()) ranked else ranked.copy(
+            candidates = ranked.candidates.map { candidate ->
+                sources[candidate.atom.id]?.let { candidate.copy(galaxyLedger = it.name) } ?: candidate
+            }
         )
         if (intent != null) dao.getTrace(traceId)?.let { prior ->
             val priorIds = dao.getInjectedAtomIds(traceId).toSet()
@@ -681,7 +707,7 @@ class AtomicMemoryRepository(
                     atomId = candidate.atom.id,
                     rank = candidate.rank,
                     statement = candidate.atom.statement,
-                    sourceSummary = candidate.atom.sourceSummary,
+                    sourceSummary = candidate.recallSummary(),
                     totalScore = candidate.totalScore,
                     lexicalScore = candidate.lexicalScore,
                     activationScore = candidate.activationScore,

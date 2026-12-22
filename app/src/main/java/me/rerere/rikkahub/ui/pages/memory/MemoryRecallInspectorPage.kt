@@ -80,7 +80,7 @@ fun MemoryRecallInspectorPage(memoryId: String) {
                 enabled = query.isNotBlank() && !running,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(if (running) R.string.memory_recall_running else R.string.memory_recall_run))
+                Text(stringResource(if (running) R.string.memory_recall_running else R.string.memory_recall_simulate_atoms))
             }
 
             inspection?.let { selected ->
@@ -97,7 +97,7 @@ internal fun RecallInspectionResult(
     onFeedback: (MemoryRecallFeedback) -> Unit,
     onMark: (String, String) -> Unit = { _, _ -> },
 ) {
-    CardGroup(title = { Text(stringResource(R.string.memory_recall_injected)) }) {
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_selection)) }) {
         item(
             overlineContent = {
                 Text(
@@ -108,14 +108,17 @@ internal fun RecallInspectionResult(
             headlineContent = {
                 Text(
                     selected.injectedContent.ifBlank {
-                        stringResource(R.string.memory_recall_nothing_injected)
+                        stringResource(R.string.memory_recall_selection_empty)
                     }
                 )
             },
-            supportingContent = if (selected.mode == MemoryAccessMode.SIMULATION) {
-                { Text(stringResource(R.string.memory_recall_simulation_notice)) }
-            } else {
-                null
+            supportingContent = {
+                val notice = if (selected.mode == MemoryAccessMode.SIMULATION) {
+                    R.string.memory_recall_simulation_notice
+                } else {
+                    R.string.memory_recall_selection_notice
+                }
+                Text(stringResource(notice))
             },
         )
         if (selected.canFeedback) {
@@ -149,7 +152,7 @@ internal fun RecallRecentTraces(
     onInspect: (MemoryRecallTraceEntity) -> Unit,
 ) {
     if (recent.isEmpty()) return
-    CardGroup(title = { Text(stringResource(R.string.memory_recall_recent)) }) {
+    CardGroup(title = { Text(stringResource(R.string.memory_recall_recent_selections)) }) {
         recent.forEach { trace ->
             item(
                 onClick = { onInspect(trace) },
@@ -188,7 +191,7 @@ private fun CandidateCard(
             overlineContent = {
                 Text(
                     if (candidate.injected) {
-                        stringResource(R.string.memory_recall_selected)
+                        stringResource(R.string.memory_recall_shortlisted)
                     } else {
                         candidate.filteredReason ?: stringResource(R.string.memory_recall_filtered)
                     }

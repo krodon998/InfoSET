@@ -42,6 +42,7 @@ data class RecallPreferences(
     val weights: RecallWeights = RecallWeights(),
     val includeSegments: Boolean = true,
     val evidencePreference: EvidencePreference = EvidencePreference.BALANCED,
+    val includeGalaxyLedgers: Boolean = true,
 ) {
     init {
         require(topK == null || topK in 1..12)
