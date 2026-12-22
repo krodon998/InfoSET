@@ -284,12 +284,18 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     // Keep names in the timeline. Read attachment bytes only when editing or saving one page.
-    fun pages(viewer: DiaryOwner, now: Long = System.currentTimeMillis()): List<DiaryPageView> = synchronized(lock) {
+    fun pages(
+        viewer: DiaryOwner, now: Long = System.currentTimeMillis(), hidePrivate: Boolean = false,
+    ): List<DiaryPageView> = synchronized(lock) {
         ids(Int.MAX_VALUE).mapNotNull { id ->
             val row = load(id)
-            if (row.field("kind") == "JRN") DiaryEntry(row).view(viewer, now, metadataOnly = true) else null
+            if (row.field("kind") != "JRN") return@mapNotNull null
+            val entry = DiaryEntry(row)
+            if (hidePrivate && entry.privatePage) entry.header() else entry.view(viewer, now, metadataOnly = true)
         }.sortedWith(compareByDescending<DiaryPageView> { it.day }.thenBy { it.created }.thenBy { it.id })
     }
+
+    fun access(id: UUID) = DiaryEntry(load(id)).header()
 
     fun page(id: UUID, viewer: DiaryOwner, now: Long = System.currentTimeMillis()) =
         DiaryEntry(load(id)).view(viewer, now)
@@ -320,10 +326,13 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     fun share(id: UUID, version: Long, actor: DiaryOwner, action: DiaryAction, now: Long = System.currentTimeMillis()) =
         synchronized(lock) {
             val current = DiaryEntry(load(id))
-            check(current.version == version)
+            if (current.version != version) throw DiaryVersionChanged()
             val next = current.change(actor, action, now)
             save(id, next)
-            DiaryEntry(next).view(actor, now)
+            // Check the stored event and revision before acknowledging a permission change.
+            val stored = load(id)
+            check(stored == next)
+            DiaryEntry(stored).view(actor, now)
         }
 
     fun deletePage(id: UUID, version: Long, actor: DiaryOwner) = synchronized(lock) {

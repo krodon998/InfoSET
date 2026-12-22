@@ -11,10 +11,14 @@ internal enum class DiaryOwner { YIN, AIRE }
 internal enum class DiaryVisibility { SHARED, PRIVATE }
 internal enum class DiaryAction { REQUEST, WITHDRAW, DENY, ALLOW_HOUR, ALLOW_ALWAYS, REVOKE }
 internal data class DiaryEvent(val action: DiaryAction, val actor: DiaryOwner, val at: Long)
+internal class DiaryVersionChanged : IllegalStateException()
 internal const val DIARY_HOUR = 3_600_000L
 
 internal data class DiaryAccess(val pending: Boolean = false, val until: Long? = null) {
     fun active(now: Long) = until != null && now < until
+
+    fun canRead(owner: DiaryOwner, visibility: DiaryVisibility, viewer: DiaryOwner, now: Long) =
+        viewer == owner || visibility == DiaryVisibility.SHARED || active(now)
 
     fun apply(owner: DiaryOwner, event: DiaryEvent): DiaryAccess {
         val mine = event.actor == owner
@@ -164,10 +168,15 @@ internal class DiaryEntry(val row: JsonObject) {
         }
     }
 
-    fun canRead(viewer: DiaryOwner, now: Long) = viewer == owner || !privatePage || access.active(now)
+    fun canRead(viewer: DiaryOwner, now: Long) = access.canRead(owner, visibility, viewer, now)
 
-    fun view(viewer: DiaryOwner, now: Long, metadataOnly: Boolean = false) = DiaryPageView(
-        id, version, owner, visibility, day, created, edited, access, events,
+    // An access lookup never needs the author's text, tags or attachment data.
+    fun header() = snapshot(null)
+
+    private fun snapshot(content: DiaryContent?) =
+        DiaryPageView(id, version, owner, visibility, day, created, edited, access, events, content, imported)
+
+    fun view(viewer: DiaryOwner, now: Long, metadataOnly: Boolean = false) = snapshot(
         if (canRead(viewer, now)) {
             val tags = row.getValue("tags").jsonArray.map { it.jsonPrimitive.content }
             val attachments = row.getValue("attachments").jsonArray
@@ -180,8 +189,7 @@ internal class DiaryEntry(val row: JsonObject) {
                 },
                 row.field("source_tag"), row.field("category")
             )
-        } else null,
-        imported
+        } else null
     )
 
     fun change(actor: DiaryOwner, action: DiaryAction, now: Long): JsonObject {

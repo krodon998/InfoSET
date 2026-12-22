@@ -61,12 +61,16 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         return journal
     }
 
-    suspend fun pages(viewer: DiaryOwner) = withContext(Dispatchers.IO) {
+    suspend fun pages(viewer: DiaryOwner, hidePrivate: Boolean = false) = withContext(Dispatchers.IO) {
         serial.withLock {
-            val pages = prepare().pages(viewer)
+            val pages = prepare().pages(viewer, hidePrivate = hidePrivate)
             signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
             pages
         }
+    }
+
+    suspend fun access(id: UUID) = withContext(Dispatchers.IO) {
+        serial.withLock { prepare().access(id) }
     }
 
     suspend fun page(id: UUID, viewer: DiaryOwner) = withContext(Dispatchers.IO) {
@@ -104,7 +108,7 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
                 throw e
             }
             DeviceJournal.changed()
-            if (writer == DiaryOwner.AIRE) signal(journal.pages(writer).any { it.owner == writer && it.access.pending })
+            if (writer == DiaryOwner.AIRE) signal(journal.pages(writer, hidePrivate = true).any { it.owner == writer && it.access.pending })
         }
     }
 
@@ -114,7 +118,7 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
             val page = journal.share(id, version, viewer, action)
             DeviceJournal.changed()
             if (page.owner == DiaryOwner.AIRE) {
-                signal(page.access.pending || journal.pages(DiaryOwner.YIN).any { it.owner == DiaryOwner.AIRE && it.access.pending })
+                signal(page.access.pending || journal.pages(DiaryOwner.YIN, hidePrivate = true).any { it.owner == DiaryOwner.AIRE && it.access.pending })
             }
             page
         }

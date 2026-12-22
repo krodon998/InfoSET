@@ -166,6 +166,8 @@ private fun DiaryTimeline(book: DiaryStore) {
     var loaded by remember { mutableStateOf(false) }
     val revision by DeviceJournal.changes.collectAsState()
     var reload by remember { mutableIntStateOf(0) }
+    var verifiedRevision by remember { mutableLongStateOf(-1L) }
+    var verifiedReload by remember { mutableIntStateOf(-1) }
     val scope = rememberCoroutineScope()
     val aireList = rememberLazyListState()
     val yinList = rememberLazyListState()
@@ -182,11 +184,17 @@ private fun DiaryTimeline(book: DiaryStore) {
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val today = diaryDay(now)
-    LaunchedEffect(revision, reload) {
-        // Remove stale grants before doing any disk work, including on return from background.
-        pages = pages.filterNot { it.owner == DiaryOwner.AIRE && it.visibility == DiaryVisibility.PRIVATE && it.content != null }
+    val currentRevision = revision
+    val currentReload = reload
+    LaunchedEffect(currentRevision, currentReload) {
+        // Keep the selected page in place while the refreshed permission is being checked.
+        pages = pages.map { if (it.owner == DiaryOwner.AIRE && it.visibility == DiaryVisibility.PRIVATE) it.locked() else it }
         try {
-            pages = book.pages(DiaryOwner.YIN)
+            val fresh = book.pages(DiaryOwner.YIN)
+            now = System.currentTimeMillis()
+            pages = fresh
+            verifiedRevision = currentRevision
+            verifiedReload = currentReload
             error = ""
             loaded = true
         } catch (e: CancellationException) {
@@ -203,9 +211,11 @@ private fun DiaryTimeline(book: DiaryStore) {
             delay(minOf(30_000L, (end ?: Long.MAX_VALUE) - now).coerceAtLeast(1L))
         }
     }
-    val visible = remember(pages, now) {
+    val refreshing = verifiedRevision != currentRevision || verifiedReload != currentReload
+    val visible = remember(pages, now, refreshing) {
         pages.map { row ->
-            if (row.owner == DiaryOwner.AIRE && row.visibility == DiaryVisibility.PRIVATE && !row.access.active(now)) {
+            if (row.owner == DiaryOwner.AIRE && row.visibility == DiaryVisibility.PRIVATE &&
+                (refreshing || !row.access.active(now))) {
                 row.locked()
             } else row
         }
@@ -433,7 +443,7 @@ private fun DiaryTimeline(book: DiaryStore) {
             }
             if (selected != null && (surface == "reader" || searching)) {
                 key(selected.id) {
-                    DiaryLeaf(book, selected, now, dense, still, busy, scroll, query.trim(), hit?.second ?: -1) {
+                    DiaryLeaf(book, selected, now, dense, still, busy || refreshing, scroll, query.trim(), hit?.second ?: -1) {
                         change(selected, it)
                     }
                 }

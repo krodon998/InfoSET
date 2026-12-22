@@ -4,6 +4,8 @@ import java.nio.file.Files
 import java.util.UUID
 import javax.crypto.KeyGenerator
 import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.ai.tools.diaryAccessReceipt
+import me.rerere.rikkahub.data.ai.tools.diaryToolPage
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -13,6 +15,102 @@ class LocalJournalTest {
     private val journal = LocalJournal(root, key)
 
     @org.junit.After fun cleanup() { root.deleteRecursively() }
+
+    @Test fun requestFromYinIsVerifiableAfterGrantReopenAndRevocation() {
+        val date = "2026-12-22"
+        val time = java.time.Instant.parse("2026-12-22T08:00:00Z").toEpochMilli()
+        val me = DiaryOwner.AIRE
+        val yin = DiaryOwner.YIN
+        val id = UUID.randomUUID()
+        val second = UUID.randomUUID()
+        for (key in listOf(id, second)) {
+            journal.accept(newDiary(me, DiaryVisibility.PRIVATE, "synthetic-body", listOf("hidden-tag"),
+                listOf(DiaryFile("hidden-file", "YWJj")), key, time, date))
+        }
+        fun reopen() = LocalJournal(root, key)
+        fun fetch(t: Long) = reopen().access(id).diaryAccessReceipt(t)
+        fun inbox() = diaryToolPage(reopen().pages(me, time, hidePrivate = true), true, date, "", null, 0, time)
+        fun verify(t: Long, state: String, visible: Boolean) {
+            val receipt = fetch(t)
+            assertEquals(state, receipt.field("access_state"))
+            assertEquals(JsonPrimitive(visible), receipt["yin_readable"])
+            assertEquals(JsonPrimitive(true), receipt["aire_readable"])
+            assertEquals(receipt["aire_readable"], receipt["readable"])
+            val view = reopen().page(id, yin, t)
+            assertEquals(visible, view.content != null)
+            assertEquals(visible, view.matches("hidden-tag"))
+            assertEquals(visible, view.matches("hidden-file"))
+            assertNull(reopen().page(second, yin, t).content)
+            assertNull(reopen().access(id).content)
+            assertTrue(receipt.keys.none { it in setOf("body", "tags", "files", "source", "title") })
+        }
+
+        verify(time, "private", false)
+        journal.share(id, 1, yin, DiaryAction.REQUEST, time)
+        verify(time, "pending", false)
+        val request = inbox().getValue("items").jsonArray.single().jsonObject
+        assertEquals(id.toString(), request.field("segmentId"))
+        assertEquals("2", request.field("version"))
+        assertEquals(time.toString(), request.field("requested_at"))
+        assertFalse(inbox().toString().contains("synthetic-body"))
+        val grant = reopen().share(id, request.field("version").toLong(), me, DiaryAction.ALLOW_HOUR, time + 1)
+        assertEquals(fetch(time + 1), grant.diaryAccessReceipt(time + 1))
+        assertEquals("0", inbox().field("total"))
+        val end = time + 1 + DIARY_HOUR
+        assertEquals(end.toString(), fetch(time + 1).field("until"))
+        verify(time + 1, "hour", true)
+        assertEquals("synthetic-body", reopen().page(id, yin, time + 1).content?.body)
+        assertEquals("YWJj", reopen().page(id, yin, time + 1).content?.files?.single()?.encoded)
+        verify(end - 1, "hour", true)
+        verify(end, "expired", false)
+        assertFalse("until" in fetch(end))
+        val stale = runCatching { reopen().share(id, 2, me, DiaryAction.REVOKE, time + 2) }.exceptionOrNull()
+        assertTrue(stale is DiaryVersionChanged)
+        val revoke = reopen().share(id, grant.version, me, DiaryAction.REVOKE, time + 2)
+        assertEquals(4L, revoke.version)
+        assertEquals(fetch(time + 2), revoke.diaryAccessReceipt(time + 2))
+        verify(time + 2, "revoked", false)
+        assertFalse("until" in fetch(time + 2))
+        assertEquals("synthetic-body", reopen().page(id, me, time + 2).content?.body)
+        assertEquals(setOf(id, second), reopen().ids(10).toSet())
+    }
+
+    @Test fun inboxPaginatesOnlyPendingRequestsForAireAndFiltersByExactPage() {
+        val me = DiaryOwner.AIRE
+        val yin = DiaryOwner.YIN
+        val now = System.currentTimeMillis()
+        val ids = List(25) { i ->
+            val id = journal.append(UUID.randomUUID(), "JRN", "sensitive-request-$i")
+            journal.share(id, 1, yin, DiaryAction.REQUEST, now + i)
+            id
+        }
+        val mine = journal.writePage(yin, DiaryVisibility.PRIVATE, "private-yin", emptyList(), emptyList())
+        journal.share(mine, 1, me, DiaryAction.REQUEST, now)
+        journal.writePage(yin, DiaryVisibility.SHARED, "shared", emptyList(), emptyList())
+        val pages = journal.pages(me, now + 100, hidePrivate = true)
+        assertTrue(pages.filter { it.visibility == DiaryVisibility.PRIVATE }.all { it.content == null })
+        fun batch(offset: Int = 0, id: UUID? = null, day: String = "", query: String = "") =
+            diaryToolPage(pages, true, day, query, id, offset, now + 100)
+        val first = batch()
+        assertEquals("25", first.field("total"))
+        assertEquals("true", first.field("has_more"))
+        val second = batch(first.field("next_offset").toInt())
+        assertEquals("false", second.field("has_more"))
+        assertFalse("next_offset" in second)
+        val results = first.getValue("items").jsonArray + second.getValue("items").jsonArray
+        assertEquals(ids.reversed().map { it.toString() }, results.map { it.jsonObject.field("segmentId") })
+        assertFalse(results.toString().contains("sensitive-request"))
+        assertEquals("1", batch(id = ids.first()).field("total"))
+        assertEquals("0", batch(id = mine).field("total"))
+        assertEquals("0", batch(day = "1901").field("total"))
+        assertEquals("0", batch(query = "sensitive-request").field("total"))
+        assertTrue(batch(Int.MAX_VALUE).getValue("items").jsonArray.isEmpty())
+        assertTrue(runCatching { batch(-1) }.isFailure)
+        val listing = diaryToolPage(pages, false, "", "", mine, 0, now + 100)
+        assertEquals("1", listing.field("total"))
+        assertEquals("true", listing.getValue("items").jsonArray.single().jsonObject.field("yin_readable"))
+        assertFalse(listing.toString().contains("private-yin"))
+    }
 
     @Test fun onlyWriterCanDeleteTheReviewedPage() {
         for (owner in DiaryOwner.entries) for (visibility in DiaryVisibility.entries) {

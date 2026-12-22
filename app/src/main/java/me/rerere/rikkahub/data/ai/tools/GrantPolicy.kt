@@ -264,6 +264,15 @@ internal fun danger(name: String, raw: JsonElement): Boolean =
                 val target = args.scopeField("tool_name") ?: return true
                 return target == name || danger(target, args["arguments"] ?: JsonObject(emptyMap()))
             }
+            // Closing a single diary page removes the reader's access. The diary still
+            // checks the caller, author, private visibility and exact version under its lock.
+            if (name == "infoset_diary" && args.scopeField("action") == "revoke" &&
+                args.keys == setOf("action", "segmentId", "version")) {
+                val id = args.scopeField("segmentId") ?: return true
+                val version = args["version"] as? JsonPrimitive ?: return true
+                return !java.util.UUID.fromString(id).toString().equals(id, ignoreCase = true) ||
+                    version.isString || (version.longOrNull ?: 0L) <= 0L
+            }
             if (
                 name == "memory_atom_commit" &&
                     action == "commit" &&

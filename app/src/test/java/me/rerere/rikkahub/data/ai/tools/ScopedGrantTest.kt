@@ -13,6 +13,33 @@ import org.junit.Test
 
 class ScopedGrantTest {
     @Test
+    fun onlyAnExactDiaryRevokeCanRelockWithoutASecondPrompt() {
+        val request = buildJsonObject {
+            put("action", "revoke")
+            put("segmentId", java.util.UUID.randomUUID().toString())
+            put("version", 3)
+        }
+        val name = "infoset_diary"
+        assertFalse(danger(name, request))
+        assertNull(grantTarget(name, request))
+        assertFalse(danger("infoset_tool_directory", buildJsonObject {
+            put("action", "execute")
+            put("tool_name", name)
+            put("arguments", request)
+        }))
+        for (bad in listOf(
+            JsonObject(request - "version"),
+            JsonObject(request - "segmentId"),
+            JsonObject(request + ("version" to JsonPrimitive(0))),
+            JsonObject(request + ("version" to JsonPrimitive("3"))),
+            JsonObject(request + ("segmentId" to JsonPrimitive("bad-id"))),
+            JsonObject(request + ("owner" to JsonPrimitive("yin"))),
+            JsonObject(request + ("action" to JsonPrimitive("delete"))),
+        )) assertTrue(danger(name, bad))
+        assertTrue(danger("infoset_settings", request))
+    }
+
+    @Test
     fun searchPermitsOnlyItsOwnQueryAndPages() {
         fun grant(query: String, page: String) =
             grantTarget("github_project_files", buildJsonObject {
