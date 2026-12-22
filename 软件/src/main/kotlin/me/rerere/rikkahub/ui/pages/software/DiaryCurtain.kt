@@ -6,15 +6,12 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -112,7 +109,7 @@ private fun curtainBeat(still: Boolean): State<Float> {
 @Composable
 internal fun DiaryCurtain(
     pages: List<DiaryPageView>, today: String, overview: LazyListState, tilt: Boolean, still: Boolean,
-    open: (DiaryOwner?, UUID?) -> Unit, write: () -> Unit
+    side: Float, open: (DiaryOwner?, UUID?) -> Unit, write: () -> Unit
 ) {
     val p = Infoset.palette
     val dates = remember(pages, today) { (pages.groupBy { it.day } + mapOf(today to pages.filter { it.day == today })).toSortedMap(reverseOrder()) }
@@ -122,19 +119,8 @@ internal fun DiaryCurtain(
     val scope = rememberCoroutineScope()
     val stars = remember(still) { Random(2061).run { List(if (still) 200 else 660) { Triple(nextFloat(), nextFloat(), nextFloat()) } } }
     var apex by remember { mutableFloatStateOf(.67f) }
-    var pull by remember { mutableFloatStateOf(0f) }
-    val side by animateFloatAsState(pull, if (still) snap() else spring(.85f, 580f), label = "侧幕")
     val seam by animateFloatAsState(apex, if (still) snap() else spring(.82f, 550f), label = "拉链")
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().pointerInput(Unit) {
-        detectHorizontalDragGestures(onDragStart = { pull = 0f }, onDragCancel = { pull = 0f },
-            onDragEnd = {
-                if (abs(pull) >= .13f) open(if (pull > 0) DiaryOwner.AIRE else DiaryOwner.YIN, null)
-                pull = 0f
-            }) { change, amount ->
-                change.consume()
-                pull = (pull + amount / size.width.coerceAtLeast(1)).coerceIn(-.48f, .48f)
-            }
-    }.testTag("diary.curtain")) {
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("diary.curtain")) {
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight.coerceAtLeast(1)
         val hinge = maxHeight * seam
@@ -317,87 +303,47 @@ private fun Seal(privatePage: Boolean, ink: Color, pending: Boolean) {
 @Composable
 internal fun HangingDays(
     pages: List<DiaryPageView>, side: DiaryOwner?, list: LazyListState, jumpTo: UUID?, still: Boolean,
-    onJump: () -> Unit, close: () -> Unit, read: (UUID) -> Unit
+    onJump: () -> Unit, read: (UUID) -> Unit
 ) {
     val p = Infoset.palette
-    val days = remember(pages) { pages.groupBy { it.day }.toList().sortedByDescending { it.first } }
-    val target = remember(jumpTo, days) { days.indexOfFirst { (_, rows) -> rows.any { it.id == jumpTo } } }
+    val target = remember(jumpTo, pages) { pages.indexOfFirst { it.id == jumpTo } }
     LaunchedEffect(target, jumpTo) {
-        if (target >= 0) list.scrollToItem(target)
+        if (target >= 0) { list.scrollToItem(target); onJump() }
     }
-    val scope = rememberCoroutineScope()
-    val ink = if (side == DiaryOwner.AIRE) p.gold else p.accent
-    var backPull by remember { mutableFloatStateOf(0f) }
-    val retreat by animateFloatAsState(backPull, if (still) snap() else spring(.86f, 500f), label = "回到拉链")
-    LazyColumn(Modifier.fillMaxSize().graphicsLayer {
-        translationX = size.width * retreat
-        if (!still) {
-            rotationY = retreat * -12f
-            cameraDistance = 24f * density
-            scaleY = 1f - abs(retreat) * .09f
-        }
-    }
-        .pointerInput(side) {
-            var dx = 0f
-            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragCancel = { backPull = 0f }, onDragEnd = {
-                if ((side == DiaryOwner.AIRE && dx < -58.dp.toPx()) || (side == DiaryOwner.YIN && dx > 58.dp.toPx())) close()
-                backPull = 0f
-            }) { change, amount ->
-                change.consume()
-                dx += amount
-                val fraction = dx / size.width.coerceAtLeast(1)
-                backPull = if (side == DiaryOwner.AIRE) fraction.coerceIn(-.5f, 0f) else fraction.coerceIn(0f, .5f)
-            }
-        }, state = list, contentPadding = PaddingValues(bottom = 72.dp)) {
-        if (days.isEmpty()) item {
+    LazyColumn(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 21.dp.toPx()),
+                blendMode = BlendMode.DstIn)
+        }, state = list, contentPadding = PaddingValues(top = 22.dp, bottom = 78.dp)) {
+        if (pages.isEmpty()) item {
             Text((side?.signature ?: "") + "还没写下第一篇", Modifier.padding(24.dp), style = Infoset.type.bodySmall)
         }
-        items(days, key = { it.first }) { (day, rows) ->
-            val pager = rememberPagerState(initialPage = rows.indexOfFirst { it.id == jumpTo }.coerceAtLeast(0)) { rows.size }
-            LaunchedEffect(jumpTo, rows) {
-                val index = rows.indexOfFirst { it.id == jumpTo }
-                if (index >= 0) { pager.scrollToPage(index); onJump() }
+        itemsIndexed(pages, key = { _, page -> page.id.toString() }) { index, row ->
+            val mine = row.owner == DiaryOwner.YIN
+            val accent = if (mine) p.accent else p.gold
+            val secret = row.visibility == DiaryVisibility.PRIVATE
+            if (index == 0 || pages[index - 1].day != row.day) {
+                Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(row.day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
+                    HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = accent.copy(.32f))
+                }
             }
-            Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
-                HorizontalDivider(Modifier.weight(1f).padding(horizontal = 10.dp), color = ink.copy(.32f))
-                if (rows.size > 1) Text((pager.currentPage + 1).toString() + " / " + rows.size, style = Infoset.type.label, color = ink)
-            }
-            VerticalPager(state = pager,
-                modifier = Modifier.fillMaxWidth().height(if (rows.size > 1) 197.dp else 167.dp).padding(horizontal = 24.dp),
-                contentPadding = PaddingValues(vertical = if (rows.size > 1) 16.dp else 2.dp),
-                pageSpacing = 2.dp, key = { rows[it].id.toString() }, userScrollEnabled = rows.size > 1) { i ->
-                val row = rows[i]
-                val mine = row.owner == DiaryOwner.YIN
-                val accent = if (mine) p.accent else p.gold
-                val secret = row.visibility == DiaryVisibility.PRIVATE
-                val shape = RoundedCornerShape(6.dp, 6.dp, 22.dp, 22.dp)
-                Box(Modifier.fillMaxWidth().graphicsLayer {
-                    if (!still) {
-                        val diff = (i - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
-                        transformOrigin = TransformOrigin(.5f, 0f)
-                        cameraDistance = 20f * density
-                        rotationX = diff * 29f
-                        rotationZ = diff * 1.7f
-                        scaleX = 1f - .07f * abs(diff)
-                        translationY = -diff * size.height * .05f
-                        alpha = 1f - .65f * abs(diff)
-                    }
-                }.padding(bottom = 14.dp)) {
-                    Canvas(Modifier.fillMaxWidth().height(35.dp)) {
-                        for (x in listOf(.18f, .82f)) {
-                            val at = Offset(size.width * x, size.height)
-                            drawLine(accent.copy(.58f), Offset(at.x, 0f), at, .9.dp.toPx())
-                            drawCircle(accent, 2.2.dp.toPx(), Offset(at.x, 2.dp.toPx()))
-                        }
-                    }
-                    Column(Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 104.dp).hairlineGlass(shape, p, tint = .63f, elevation = 5.dp)
-                        .clip(shape).background(Brush.linearGradient(listOf(accent.copy(if (secret) .17f else .04f), p.paper.copy(.61f))))
-                        .paperGrain(.028f, p.night)
-                        .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent)) {
-                            if (i == pager.currentPage) read(row.id)
-                            else scope.launch { if (still) pager.scrollToPage(i) else pager.animateScrollToPage(i) }
-                        }.padding(horizontal = 19.dp, vertical = 16.dp)) {
+            val shape = RoundedCornerShape(
+                topStart = if (mine) 24.dp else 6.dp, topEnd = if (mine) 6.dp else 24.dp,
+                bottomStart = if (mine) 24.dp else 6.dp, bottomEnd = if (mine) 6.dp else 24.dp
+            )
+            Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)
+                .then(if (still) Modifier else Modifier.animateItem()),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (mine) Spacer(Modifier.width(28.dp)) else SideTie(accent, false)
+                Column(Modifier.weight(1f).heightIn(min = 106.dp).hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
+                    .clip(shape).background(Brush.horizontalGradient(
+                        if (mine) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
+                    .paperGrain(.028f, p.night)
+                    .testTag("diary.leaf." + row.id)
+                    .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent)) { read(row.id) }
+                    .padding(horizontal = 16.dp, vertical = 15.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Seal(secret, accent, row.access.pending)
                             Text(row.owner.signature + "   " + row.created.clockLabel(), Modifier.weight(1f).padding(start = 6.dp),
@@ -416,9 +362,22 @@ internal fun HangingDays(
                             Text(content.title.ifBlank { content.body }, Modifier.padding(top = 10.dp), maxLines = 2,
                                 overflow = TextOverflow.Ellipsis, style = Infoset.type.bodyLong, color = p.ink)
                         }
-                    }
                 }
+                if (mine) SideTie(accent, true) else Spacer(Modifier.width(28.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun SideTie(ink: Color, right: Boolean) {
+    Canvas(Modifier.width(25.dp).height(76.dp)) {
+        for (f in listOf(.2f, .8f)) {
+            val y = size.height * f
+            drawLine(ink.copy(.57f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+            val at = Offset(if (right) 3.dp.toPx() else size.width - 3.dp.toPx(), y)
+            drawCircle(ink, 2.dp.toPx(), at)
+            drawCircle(ink.copy(.48f), 4.dp.toPx(), at, style = Stroke(.65.dp.toPx()))
         }
     }
 }

@@ -816,7 +816,7 @@ function ConversationsPageInner() {
       setActiveId(null);
       resetDetail();
       if (routeId) {
-        navigate("/", { replace: true });
+        navigate("/chat", { replace: true });
       }
       refreshList();
     },
@@ -975,7 +975,7 @@ function ConversationsPageInner() {
         resetDetail();
         setHomeDraftId(createHomeDraftId());
         if (routeId === conversationId) {
-          navigate("/", { replace: true });
+          navigate("/chat", { replace: true });
         }
       }
       refreshList();
@@ -1001,7 +1001,7 @@ function ConversationsPageInner() {
         resetDetail();
         setHomeDraftId(createHomeDraftId());
         if (routeId === conversationId) {
-          navigate("/", { replace: true });
+          navigate("/chat", { replace: true });
         }
       }
       refreshList();
@@ -1053,7 +1053,7 @@ function ConversationsPageInner() {
     setHomeDraftId(createHomeDraftId());
 
     if (routeId) {
-      navigate("/");
+      navigate("/chat");
     }
   }, [closePanel, navigate, resetDetail, routeId, setActiveId]);
 

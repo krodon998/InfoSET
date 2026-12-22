@@ -71,6 +71,7 @@ internal class MemoryAtomEditService(
         atomId: String,
         expectedUpdatedAt: Long,
         draft: MemoryAtomEditDraft,
+        reviewActor: String? = null,
     ): MemoryAtomEditResult =
         database.withTransaction {
             val current =
@@ -135,10 +136,10 @@ internal class MemoryAtomEditService(
                 database.daddyHomeDao().upsertAuditEvent(
                     ActorAuditEventEntity(
                         id = operationId.toString(),
-                        actorId = USER_ACTOR_ID,
+                        actorId = reviewActor ?: USER_ACTOR_ID,
                         action = ACTION_UPDATE,
                         capability = DaddyCapability.MEMORY_WRITE.name,
-                        executionSource = EXECUTION_SOURCE,
+                        executionSource = if (reviewActor == null) EXECUTION_SOURCE else "GALAXY_REVIEW",
                         sourceRef = memoryId,
                         targetRef = atomId,
                         result = "SUCCEEDED",

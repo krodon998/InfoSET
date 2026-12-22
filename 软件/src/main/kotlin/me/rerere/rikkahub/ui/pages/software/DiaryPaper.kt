@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -7,8 +9,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.semantics.*
-import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Link01
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -146,7 +146,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
     val scope = rememberCoroutineScope()
     val old = previous?.content
     var draft by remember { mutableStateOf(old?.body.orEmpty()) }
-    var tags by remember { mutableStateOf(old?.tags.orEmpty().joinToString(" ")) }
+    val tags = old?.tags.orEmpty()
     var files by remember { mutableStateOf(old?.files.orEmpty()) }
     var privatePage by remember { mutableStateOf(previous?.visibility == DiaryVisibility.PRIVATE) }
     var error by remember { mutableStateOf("") }
@@ -172,7 +172,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
     Box(Modifier.fillMaxSize().background(p.paper).padding(bottom = LocalSoftwareDockInset.current),
         contentAlignment = Alignment.TopCenter) {
         Column(Modifier.safeDrawingPadding().imePadding().widthIn(max = 720.dp).fillMaxSize()
-            .paperGrain(.03f, p.night).verticalScroll(rememberScrollState()).padding(18.dp),
+            .paperGrain(.03f, p.night).padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LifeBack { if (!busy) close() }
@@ -192,38 +192,55 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                     }
                 }
             }
-            Text(if (previous != null && privatePage) previous.sharingLabel(System.currentTimeMillis(), true)
-                else if (privatePage) "只给自己" else "我们都能读",
-                Modifier.align(Alignment.CenterHorizontally), style = Infoset.type.label, color = p.ink2)
-            OutlinedTextField(draft, { if (it.length <= 60_000) draft = it }, Modifier.fillMaxWidth(),
-                minLines = 11, maxLines = 24, enabled = !busy, textStyle = Infoset.type.bodyLong,
-                placeholder = { Text("把今天留在这里…") }, shape = RoundedCornerShape(19.dp))
-            OutlinedTextField(tags, { tags = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
-                placeholder = { Text("标签，用空格分开") }, shape = CircleShape)
+            BasicTextField(
+                value = draft, onValueChange = { if (it.length <= 60_000) draft = it },
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 5.dp, vertical = 10.dp)
+                    .semantics { contentDescription = "日记正文" },
+                enabled = !busy, textStyle = Infoset.type.bodyLong.copy(color = p.ink), cursorBrush = SolidColor(p.accent),
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxSize()) {
+                        if (draft.isEmpty()) Text("把今天留在这里…", style = Infoset.type.bodyLong, color = p.ink3)
+                        inner()
+                    }
+                },
+            )
+            if (files.isNotEmpty()) Column(Modifier.heightIn(max = 96.dp).verticalScroll(rememberScrollState())) {
             files.forEachIndexed { i, file ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(file.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = p.ink)
                     TextButton(enabled = !busy, onClick = { files = files.filterIndexed { j, _ -> j != i } }) { Text("移除") }
                 }
             }
+            }
             if (error.isNotEmpty()) Text(error, style = Infoset.type.bodySmall, color = MaterialTheme.colorScheme.error)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                LifeAction(HugeIcons.Link01, "添加附件") { if (!busy && files.size < 6) attach.launch(arrayOf("*/*")) }
+                LifePress({ if (!busy && files.size < 6) attach.launch(arrayOf("*/*")) }) {
+                    val ink = if (busy || files.size >= 6) p.ink3 else p.ink
+                    Canvas(Modifier.size(28.dp).semantics { contentDescription = "添加附件" }) {
+                        val r = size.minDimension * .46f
+                        val arm = r * .46f
+                        val stroke = 1.65.dp.toPx()
+                        drawCircle(ink, r, style = Stroke(stroke))
+                        for (axis in listOf(Offset(arm, 0f), Offset(0f, arm))) {
+                            drawLine(ink, center - axis, center + axis, stroke, androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
+                    }
+                }
                 FilledTonalButton(enabled = !busy && draft.isNotBlank(), onClick = {
                     busy = true
                     scope.launch {
                         try {
                             val visibility = if (privatePage) DiaryVisibility.PRIVATE else DiaryVisibility.SHARED
-                            val id = book.write(DiaryOwner.YIN, visibility, draft, tags.split(Regex("[，,\\s]+")), files,
+                            val id = book.write(DiaryOwner.YIN, visibility, draft, tags, files,
                                 previous?.id, previous?.version)
                             saved(id)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            error = "没能写入。请检查日期、标签长度或这一页是否刚有改动。"
+                            error = "没能写入，请检查日期或重新打开这一页。"
                         } finally { busy = false }
                     }
-                }) { Text(if (privatePage) "收进日记" else "写入合页") }
+                }) { Text("完成") }
             }
         }
     }

@@ -166,6 +166,7 @@ fun Application.configureWebApi(
                         ) throw UnauthorizedException("Sign in to project")
                         val key = call.request.headers["X-InfoSET-Projection"].orEmpty()
                         when (call.parameters["op"]) {
+                            "status" -> call.respond(HttpStatusCode.NoContent)
                             "pair" -> {
                                 val ticket = withContext(Dispatchers.Main.immediate) { ForegroundProjection.pair(key) }
                                 if (ticket == null) call.respond(HttpStatusCode.Forbidden)
@@ -197,6 +198,7 @@ fun Application.configureWebApi(
                     assetsRoutes(context)
                 }
             } else {
+                post("/projection/status") { call.respond(HttpStatusCode.Conflict) }
                 conversationRoutes(chatService, conversationRepo, folderRepo, settingsStore)
                 folderRoutes(chatService, folderRepo, settingsStore)
                 eventsRoutes(chatService, conversationRepo, folderRepo, settingsStore)

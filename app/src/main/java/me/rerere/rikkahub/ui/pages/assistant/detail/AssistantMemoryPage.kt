@@ -226,11 +226,6 @@ fun AssistantMemoryPage(
     if (management && initialSection in listOf("windows", "grants")) {
         AtomQueueSettings(
             assistant, initialSection.orEmpty(), { navController.popBackStack() },
-            onOrganize = { window ->
-                navController.navigate(Screen.AssistantMemory(id, true, "organize/tags/$window")) {
-                    launchSingleTop = true
-                }
-            },
         ) { vm.update(it) }
         return
     }

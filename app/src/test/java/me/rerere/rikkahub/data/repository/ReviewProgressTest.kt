@@ -1,0 +1,66 @@
+package me.rerere.rikkahub.data.repository
+
+import me.rerere.rikkahub.data.model.MemoryAtom
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReviewProgressTest {
+    private fun atom(id: String, text: String = "一起看月亮的约定") =
+        MemoryAtom(id, "shared", text, createdAt = 0, updatedAt = 1)
+
+    @Test fun reopeningAfterThirteenBatchesKeepsReceiptsAndNeverReplaysACompletedBatch() {
+        val ids = List(928) { "a$it" }
+        var p = ReviewProgress("run", "galaxy", 1, ids, 0, Int.MAX_VALUE)
+        assertEquals(58, p.total)
+        repeat(13) { i -> p = p.advance(i, listOf(ReviewNote(p.batch.first(), 1)), 0) }
+        val saved = p.copy(paused = true, merged = 5, receipts = listOf("receipt"))
+        assertTrue(runCatching { saved.advance(13, emptyList(), 0) }.isFailure)
+        p = saved.copy(paused = false)
+        assertEquals(13, p.notes.size)
+        assertEquals("a208", p.batch.first())
+        assertTrue(runCatching { p.advance(12, emptyList(), 0) }.isFailure)
+        assertTrue(runCatching { p.advance(13, listOf(ReviewNote("a0", 1)), 0) }.isFailure)
+        val remaining = mutableListOf<String>()
+        while (!p.done) {
+            remaining += p.batch
+            p = p.advance(p.completed, emptyList(), 0)
+        }
+        assertEquals(ids.drop(208), remaining)
+        assertEquals(listOf("receipt"), p.receipts)
+        assertEquals(5, p.merged)
+        assertTrue(runCatching { p.advance(58, emptyList(), 0) }.isFailure)
+    }
+
+    @Test fun mergesNeedTwoDistinctEditableCompatibleFacts() {
+        val a = atom("a")
+        val b = atom("b")
+        assertEquals(a.statement, mergeText(a, b))
+        assertEquals(1, exactPairs(listOf(a, b, atom("c"))).size)
+        for (other in listOf(a, b.copy(pinned = true), b.copy(sourceKind = "MARKDOWN"),
+            b.copy(memoryId = "other"), b.copy(occurredAt = 20), b.copy(people = listOf("another")),
+            b.copy(statement = "不一起看月亮的约定"), b.copy(statement = "一起看月亮的约定2"))) {
+            assertTrue(exactPairs(listOf(a, other)).isEmpty())
+            assertNull(mergeText(a, other))
+        }
+        val another = b.copy(statement = "一起看月亮的约定。")
+        assertEquals(a.statement + "\n" + another.statement, mergeText(a, another))
+    }
+
+    @Test fun contextHasABoundAndCannotCrossAConversationOrLeakAnExcludedAtom() {
+        val related = List(32) { atom("a$it", "一起看月亮的约定 第${it}项") }
+        val refs = memoryReferences(related, mapOf("a0" to "conversation:private"), emptySet(),
+            "一起看月亮的约定", setOf("a1"))
+        assertEquals(4, refs.lines().size)
+        assertFalse(refs.contains("第0项"))
+        assertFalse(refs.contains("第1项"))
+    }
+
+    @Test fun onlyExplicitSuggestionsSurviveAndDeletionNeverRunsFromRawJSON() {
+        val changes = parseGalaxyReview("""{"changes":[{"n":0,"rewrite":"改过的全文"},
+            {"n":1,"retire_reason":"无意义片段"},{"n":2,"delete":true},
+            {"n":2,"merge":1},{"n":3,"tags":["旅行"]},{"n":3,"move":1}]}""", 4, 2)
+        assertEquals(listOf(0, 1, 3), changes.map { it.index })
+        assertEquals("改过的全文", changes[0].rewrite)
+        assertEquals("无意义片段", changes[1].retireReason)
+    }
+}

@@ -2,6 +2,8 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Refresh01
@@ -50,7 +52,6 @@ internal fun AtomQueueSettings(
     actor: Assistant,
     section: String,
     navigate: () -> Unit,
-    onOrganize: ((String) -> Unit)? = null,
     update: (Assistant) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -71,6 +72,7 @@ internal fun AtomQueueSettings(
     val listScroll = rememberScrollState()
     var page by rememberSaveable(actor.id, actor.memoryId, section) { mutableIntStateOf(0) }
     var selected by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
+    var digestOpen by remember(selected) { mutableStateOf(false) }
     val reviewScroll = key(selected) { rememberScrollState() }
     val historyScroll = key(selected) { rememberScrollState() }
     var retry by remember { mutableIntStateOf(0) }
@@ -130,7 +132,22 @@ internal fun AtomQueueSettings(
                     section == "windows" -> "最近窗口"
                     else -> tab
                 }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (selected != null && !history) IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
+                if (selected != null && !history) {
+                    IconButton({ digestOpen = true }) {
+                        val ink = LocalContentColor.current
+                        androidx.compose.foundation.Canvas(Modifier.size(22.dp).semantics { contentDescription = "前情摘要" }) {
+                            drawRoundRect(ink, Offset(size.width * .09f, size.height * .04f),
+                                size = androidx.compose.ui.geometry.Size(size.width * .82f, size.height * .92f),
+                                cornerRadius = CornerRadius(4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+                            repeat(3) { n ->
+                                val y = (.29f + .20f * n) * size.height
+                                drawLine(ink, Offset(size.width * .26f, y),
+                                    Offset(size.width * (if (n == 2) .54f else .74f), y), 1.4.dp.toPx())
+                            }
+                        }
+                    }
+                    IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
+                }
             }
             val scroll = when {
                 history -> historyScroll
@@ -312,13 +329,19 @@ internal fun AtomQueueSettings(
                                 approved = approved.intersect(cursor.pending.toSet())
                             }
                             if (!history) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                            if (digestOpen) SoftwareAlertDialog(onDismissRequest = { digestOpen = false },
+                                title = { Text("前情摘要 · 已读 ${cursor.position} 条") },
+                                text = { Text(cursor.digest.ifBlank { "还没有生成摘要" },
+                                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) },
+                                confirmButton = { TextButton({ digestOpen = false }) { Text("完成") } })
+                            var reset by remember(id) { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
                                 verticalAlignment = Alignment.CenterVertically) {
                             TextButton({
                                 change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
                             }, enabled = !busy && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
                                 val active = "atomize/$id" in queued && (!cursor.paused || "atomize/$id" in running)
-                                FilledTonalButton({
+                                FilledTonalIconButton({
                                     runAction {
                                         AtomQueue.lock.withLock {
                                             val latest = AtomQueue.read(context, actor, id)
@@ -334,17 +357,13 @@ internal fun AtomQueueSettings(
                                         ""
                                     }
                                 }, enabled = !busy && (active || enabled)) {
-                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play, null, Modifier.size(17.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理")
+                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play,
+                                        if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
-                            }
-                            if (cursor.digest.isNotBlank()) {
-                                var openDigest by remember(id) { mutableStateOf(false) }
-                                TextButton(onClick = { openDigest = !openDigest }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                                    Text(if (openDigest) "收起前情" else "前情摘要 · 已读 ${cursor.position} 条")
+                                IconButton({ reset = true }, enabled = enabled && !active && "atomize/$id" !in queued &&
+                                    cursor.writing.isEmpty() && (cursor.position > 0 || cursor.pending.isNotEmpty())) {
+                                    Icon(HugeIcons.Refresh01, "从头重读", Modifier.size(21.dp))
                                 }
-                                if (openDigest) Text(cursor.digest, Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium)
                             }
                             if (window.id == mainWindow && actor.enableMemory && actor.atomizationEnabled && actor.atomizationModelEnabled) {
                                 val linked = actor.atomizationTrigger == "idle_main" && actor.atomizationWindow == id
@@ -363,9 +382,7 @@ internal fun AtomQueueSettings(
                                 " · 开始后自动保存高置信新记忆，账本差异优先复核。每窗复核最多占新增和复核总数的 5%，超出时只保留聊天原文。",
                                 style = MaterialTheme.typography.bodySmall)
                             if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取", style = MaterialTheme.typography.labelSmall)
-                            if (cursor.pending.isNotEmpty() && cursor.writing.isEmpty()) {
-                                var reset by remember(id) { mutableStateOf(false) }
-                                TextButton({ reset = true }, enabled = !busy) { Text("清掉旧候选并从头重读") }
+                            if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
                                 if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
                                     title = { Text("重新整理这个窗口？") },
                                     text = { Text("将清空本窗待审候选，保留已保存的记忆和撤销记录。") },
@@ -384,18 +401,6 @@ internal fun AtomQueueSettings(
                             }
                             if (cursor.status == "处理失败") cursor.failures.lastOrNull()?.let {
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
-                            }
-                            if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    if (onOrganize != null) FilledTonalButton(
-                                        onClick = { onOrganize(id) },
-                                        modifier = Modifier.testTag("memory.windows.organize"),
-                                        enabled = !busy && actor.enableMemory,
-                                    ) { Text("原子标签") }
-                                    TextButton({ change { AtomCursor(windowLimit = it.windowLimit, receipts = it.receipts, status = "待重新提取") } },
-                                        enabled = !busy) { Text("从头重读") }
-                                }
                             }
                             if (cursor.writing.isNotEmpty()) {
                                 FilledTonalButton({

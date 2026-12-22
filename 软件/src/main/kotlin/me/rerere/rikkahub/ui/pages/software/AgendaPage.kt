@@ -27,6 +27,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -180,12 +182,15 @@ internal fun AgendaPage(
                                 if (kotlin.math.abs(dx) > 48.dp.toPx()) move(if (dx < 0) 1L else -1L)
                             }) { change, x -> change.consume(); dx += x }
                         }
-                        Column(drag.fillMaxWidth()) {
+                        Column(drag.fillMaxWidth().padding(top = 8.dp)
+                            .hairlineGlass(RoundedCornerShape(26.dp), p, tint = .48f, elevation = 4.dp)
+                            .padding(horizontal = 5.dp, vertical = 7.dp)) {
                             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween) {
                                 LifeAction(HugeIcons.ArrowLeft01, "上一页") { move(-1) }
                                 Text(if (mode == 0) day.year.toString() + " 年" else day.year.toString() + " 年   " + day.monthValue + " 月",
-                                    Modifier.clickable { mode = if (mode == 0) 1 else 0 }.padding(8.dp), style = Infoset.type.section)
+                                    Modifier.clip(CircleShape).clickable(remember { MutableInteractionSource() },
+                                        GlassPress(still, p.accent)) { mode = if (mode == 0) 1 else 0 }.padding(8.dp), style = Infoset.type.section)
                                 LifeAction(HugeIcons.ArrowRight01, "下一页") { move(1) }
                             }
                             val first = when (calendarMode) {
@@ -216,7 +221,8 @@ internal fun AgendaPage(
                         if (agenda.isEmpty()) item { Text("没有匹配的安排", Modifier.padding(16.dp), style = Infoset.type.bodySmall) }
                         agenda.forEach { (date, plan) ->
                             item(key = date.toString()) {
-                                Row(Modifier.fillMaxWidth().clickable {
+                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+                                    .clickable(remember { MutableInteractionSource() }, GlassPress(still, p.accent)) {
                                     search = false; query = ""; filter = TaskList.ALL; select(date, 3)
                                 }.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(date.monthValue.toString() + " 月 " + date.dayOfMonth + " 日  周" +
@@ -227,8 +233,10 @@ internal fun AgendaPage(
                                 if (plan.size == 0) Text("这一天还没有安排", Modifier.padding(vertical = 12.dp), style = Infoset.type.bodySmall)
                             }
                             items(plan.cards(date), key = { date.toString() + it.key }) { row ->
+                                Box(if (still) Modifier else Modifier.animateItem()) {
                                 AgendaPreview(row) {
                                     search = false; query = ""; filter = TaskList.ALL; select(date, 3)
+                                }
                                 }
                             }
                         }
@@ -270,9 +278,15 @@ private fun CalendarGrid(
                     val date = start.plusDays((w * 7 + d).toLong())
                     val plan = remember(date, planning) { planning.plan(date) }
                     val current = month == null || YearMonth.from(date) == month
-                    val lit by androidx.compose.animation.core.animateFloatAsState(if (date == selected) 1f else 0f, tween(if (still) 0 else 230), label = "选日光晕")
+                    val isChosen = date == selected
+                    val lit by androidx.compose.animation.core.animateFloatAsState(if (isChosen) 1f else 0f, tween(if (still) 0 else 230), label = "选日光晕")
                     Box(
-                        Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).clickable { pick(date) },
+                        Modifier.weight(1f).heightIn(min = 48.dp).graphicsLayer {
+                            scaleX = 1f + .065f * lit
+                            scaleY = scaleX
+                        }.clip(CircleShape).clickable(remember { MutableInteractionSource() },
+                            GlassPress(still, p.accent), role = Role.Button) { pick(date) }
+                            .semantics { this.selected = isChosen; contentDescription = date.toString() },
                         contentAlignment = Alignment.Center
                     ) {
                         val mine = plan.events.any { it.owner == INFOSET_USER_ACTOR_ID } || plan.tasks.any { it.ownerId == INFOSET_USER_ACTOR_ID }
@@ -282,6 +296,11 @@ private fun CalendarGrid(
                             if (lit > 0f) {
                                 drawCircle(Brush.radialGradient(listOf(p.accent.copy(.23f * lit), p.accent.copy(.04f * lit)), center, r), r)
                                 drawArc(p.accent.copy(.84f * lit), -90f, 360f * lit, false, center - Offset(r, r), Size(2 * r, 2 * r), style = Stroke(1.dp.toPx()))
+                            }
+                            if (lit > 0f) {
+                                val angle = (1f - lit) * 3.14159f
+                                drawCircle(p.gold.copy(lit), 2.1.dp.toPx(),
+                                    center + Offset(kotlin.math.sin(angle) * r, -kotlin.math.cos(angle) * r))
                             }
                             if (date == today) drawCircle(p.accent, 1.7.dp.toPx(), center - Offset(0f, r * .68f))
                             val dot = 1.85.dp.toPx()
@@ -316,7 +335,8 @@ private fun YearDial(day: LocalDate, today: LocalDate, planning: CalendarProject
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
                             .background(if (m == YearMonth.from(day)) p.lineFaint else androidx.compose.ui.graphics.Color.Transparent)
-                            .clickable { pick(m.atDay(day.dayOfMonth.coerceAtMost(m.lengthOfMonth()))) }
+                            .clickable(remember { MutableInteractionSource() },
+                                GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent)) { pick(m.atDay(day.dayOfMonth.coerceAtMost(m.lengthOfMonth()))) }
                             .padding(horizontal = 8.dp, vertical = 8.dp)
                     ) {
                         Text("${m.monthValue} 月", style = Infoset.type.title, color = if (m == YearMonth.from(today)) p.accent else p.ink)

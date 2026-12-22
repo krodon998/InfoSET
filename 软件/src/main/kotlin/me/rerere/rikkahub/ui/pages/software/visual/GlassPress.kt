@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** A single touch light. Click, long press, focus and scroll arbitration stay with the caller. */
-internal data class GlassPress(val still: Boolean, val tint: Color, val lift: Boolean = true) : IndicationNodeFactory {
+internal data class GlassPress(val still: Boolean, val tint: Color, val lift: Boolean = true, val edgeToEdge: Boolean = false) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = GlassPressNode(interactionSource, this)
 }
 
@@ -120,6 +120,18 @@ private class GlassPressNode(
         val displacement = if (point.isSpecified) depth.value.coerceIn(-.11f, 1.1f) else 0f
         // A small overshoot is useful for the silhouette, never for an opacity.
         val amount = displacement.coerceIn(0f, 1f)
+        if (style.edgeToEdge) {
+            drawContent()
+            if (amount > 0f && point.isSpecified && size.minDimension > 0f) {
+                val radius = size.maxDimension * (.22f + .70f * amount)
+                drawRect(Brush.radialGradient(listOf(style.tint.copy(.26f), style.tint.copy(.08f), Color.Transparent),
+                    point, radius), alpha = amount)
+                drawLine(style.tint, Offset(0f, point.y - size.height * amount),
+                    Offset(0f, point.y + size.height * amount), 3.dp.toPx(), alpha = amount)
+            }
+            if (focus) drawRect(style.tint, style = Stroke(1.5.dp.toPx()))
+            return
+        }
         val radiusLimit = if (size.width > 3f * size.height) 16.dp.toPx() else 32.dp.toPx()
         val round = CornerRadius(minOf(size.minDimension * .5f, radiusLimit))
         if (abs(displacement) <= .001f || size.minDimension <= 0f) {

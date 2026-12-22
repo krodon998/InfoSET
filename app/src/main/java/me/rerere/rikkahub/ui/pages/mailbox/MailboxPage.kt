@@ -350,7 +350,7 @@ fun MailboxPage(
 }
 
 @Composable
-private fun Modifier.mailGlass(shape: RoundedCornerShape, frosted: Boolean = false): Modifier {
+internal fun Modifier.mailGlass(shape: RoundedCornerShape, frosted: Boolean = false): Modifier {
     val p = Infoset.palette
     val light = Color.White.copy(if (p.night) .36f else .96f)
     val edge = p.accent.copy(if (p.night) .48f else .30f)

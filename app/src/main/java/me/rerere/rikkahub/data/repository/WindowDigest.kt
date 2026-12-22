@@ -73,6 +73,8 @@ internal data class ReviewChoice(
     val destination: Int? = null,
     val tags: List<String>? = null,
     val duplicate: Int? = null,
+    val rewrite: String? = null,
+    val retireReason: String? = null,
 )
 
 internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): List<ReviewChoice> {
@@ -82,6 +84,10 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         val obj = element as? JsonObject ?: return@mapNotNull null
         val index = (obj["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
         if (index !in 0 until count || index in used || obj.size != 2) return@mapNotNull null
+        fun safeText(key: String, limit: Int) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }
+            ?.content?.trim()?.takeIf { it.length in 1..limit && extractableMemory(it) }
+        val rewrite = safeText("rewrite", 800)
+        val retire = safeText("retire_reason", 160)
         val dest = (obj["move"] as? JsonPrimitive)?.intOrNull
         val other = (obj["merge"] as? JsonPrimitive)?.intOrNull
         val tags = (obj["tags"] as? JsonArray)?.map {
@@ -90,6 +96,8 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
             text
         }?.distinct()
         val choice = when {
+            rewrite != null -> ReviewChoice(index, rewrite = rewrite)
+            retire != null -> ReviewChoice(index, retireReason = retire)
             dest != null && dest in 0 until destinations -> ReviewChoice(index, destination = dest)
             other != null && other in 0 until count && other != index && other !in used -> {
                 used.add(other)

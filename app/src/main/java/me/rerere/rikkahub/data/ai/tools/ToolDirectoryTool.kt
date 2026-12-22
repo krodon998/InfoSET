@@ -321,14 +321,17 @@ internal fun toolDirectoryTool(
                         "search needs query or category"
                     }
                     val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 4
-                    val matches = rankToolDirectory(entries, query.take(256), category, maxOf(2, limit))
+                    val ranked = rankToolDirectory(entries, query.take(256), category, maxOf(2, limit))
+                    val matches = if (ranked.firstOrNull()?.first?.name == query.trim()) ranked.take(1) else ranked
                     val known = obj["schema_version"]
                     val top = matches.firstOrNull()?.first
                     // Resolve only the first hit. Large or private contracts still require explicit describe.
                     val tied = matches.size > 1 && matches[0].second == matches[1].second
                     val inline = if (top != null && !tied && query.isNotBlank() && !isPrivateVaultTool(top.name)) {
                         try {
-                            documents.getValue(top.name).value.takeIf { it.text.length <= 2048 }
+                            documents.getValue(top.name).value.takeIf {
+                                it.text.length <= 2048 || (it.advertised && known == JsonPrimitive(it.version))
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {

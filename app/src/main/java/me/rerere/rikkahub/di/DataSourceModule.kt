@@ -216,7 +216,13 @@ val dataSourceModule = module {
     }
 
     single {
+        val merge = get<me.rerere.rikkahub.data.repository.AtomMergeService>()
+        val home = get<DaddyHomeRepository>()
         MemoryConsolidator(
+            mergeExact = { library, group ->
+                if (home.hasCapability(me.rerere.rikkahub.data.repository.DaddyCapability.MEMORY_WRITE))
+                    merge.mergeExactSlice(library, group) else emptySet()
+            },
             runtimeModelExecutor = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),

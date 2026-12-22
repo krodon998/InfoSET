@@ -2,8 +2,6 @@ package me.rerere.rikkahub.ui.pages.software.universe.events
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -55,7 +54,7 @@ internal fun RecentPhenomenaSheet(
         modifier
             .fillMaxSize()
             .background(p.base.copy(alpha = .62f))
-            .clickable(onClick = onDismiss)
+            .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss)
             .testTag("memory.phenomena.scrim"),
         contentAlignment = Alignment.BottomCenter,
     ) {
@@ -65,7 +64,7 @@ internal fun RecentPhenomenaSheet(
                 .fillMaxHeight(if (LocalDensity.current.fontScale >= 1.6f) .90f else .72f)
                 .folioDrawer()
                 .background(p.sheet)
-                .clickable {}
+                .clickable(remember { MutableInteractionSource() }, null) {}
                 .testTag("memory.phenomena.sheet"),
         ) {
             Row(
@@ -108,9 +107,9 @@ private fun PhenomenaRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clipToBounds()
             .clickable(remember { MutableInteractionSource() },
-                GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent)) { onOpen(item) }
+                GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent, lift = false, edgeToEdge = true)) { onOpen(item) }
             .testTag("memory.phenomena.item.${item.eventId}")
             .ledgerEntry(p, filled = !item.seen),
         verticalArrangement = Arrangement.spacedBy(4.dp),

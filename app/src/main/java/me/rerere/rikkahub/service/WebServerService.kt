@@ -120,8 +120,8 @@ class WebServerService : Service() {
                 when {
                     state.isRunning -> {
                         wasRunning = true
-                        val host = if (state.localhostOnly) "localhost" else (state.address ?: "localhost")
-                        val url = "http://$host:${state.port}"
+                        val url = if (state.localhostOnly) "仅本机 · http://127.0.0.1:${state.port}/"
+                            else state.lanUrls.firstOrNull() ?: "在 Web 服务器中查看连接方式"
                         updateNotification(buildRunningNotification(url))
                     }
 

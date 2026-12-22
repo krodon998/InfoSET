@@ -168,6 +168,35 @@ internal data class AireNudgeStateFacts(
     val tasksSeenRecently: Boolean,
 )
 
+internal fun heartbeatAgenda(
+    allowed: Set<AutonomousActivityKind>, facts: AireNudgeStateFacts, diaryInbox: Boolean, turn: Int,
+): String {
+    val ideas = buildList {
+        if (AutonomousActivityKind.CREATE in allowed) {
+            add("在叙说主动说句话，或更新此刻状态、发动态")
+            add("用 infoset_diary 写日记，私密内容走专用入口；也可以写信")
+            add("用 infoset_reading 续写小说或新开一本")
+        }
+        if (AutonomousActivityKind.ORGANIZE in allowed) {
+            add("查 memory_atom_receipt、memory_atom_read 核对来源，整理重复记忆和星系归属")
+            add("整理栖所收藏室（${facts.roomObjectCount} 件）或信箱")
+        }
+        if (AutonomousActivityKind.PLAY in allowed) {
+            add("玩游戏，或用 infoset_reading 读一章")
+            add("用 infoset_add_prize 丰富抽奖池")
+        }
+        if (AutonomousActivityKind.MAINTAIN in allowed) {
+            add("用 infoset_agenda 看日历，infoset_tasks 处理待办（${facts.openTaskCount} 件未完成）")
+            add("查看 GitHub 项目进展，按授权维护文件或使用已连接的 MCP")
+        }
+    }
+    if (ideas.isEmpty()) return ""
+    val start = turn.coerceAtLeast(0) % ideas.size
+    val priority = if (diaryInbox && AutonomousActivityKind.CREATE in allowed)
+        listOf("用 infoset_diary 的 inbox 看日记申请，自主决定是否分享，保留私密正文") else emptyList()
+    return (priority + ideas.drop(start) + ideas.take(start)).take(3).joinToString("；")
+}
+
 internal fun decideAireNudgeAction(
     facts: AireNudgeStateFacts,
     allowedKinds: Set<AutonomousActivityKind>,
@@ -419,18 +448,13 @@ class AireNudgeRuntime(
                 bridge.getBoolean(assistantId, false) && current.assistantId == assistant.id &&
                 current.activityPolicyFor(assistant.id) == policy &&
                 !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                val options = policy.allowedKinds.sortedBy { it.name }.joinToString("、") { kind ->
-                    when (kind) {
-                        AutonomousActivityKind.PLAY -> "玩游戏、阅读或丰富抽奖池"
-                        AutonomousActivityKind.ORGANIZE -> "整理记忆、星系、栖所收藏室或信箱"
-                        AutonomousActivityKind.CREATE -> "叙说、此刻状态与动态、日记、写信或创作小说"
-                        AutonomousActivityKind.MAINTAIN -> "日历、待办、GitHub 和已授权的 MCP"
-                    }
-                }
+                val pending = AutonomousActivityKind.CREATE in policy.allowedKinds &&
+                    me.rerere.rikkahub.data.repository.DiaryStore.hasNotice(context, assistant.id)
+                val options = heartbeatAgenda(policy.allowedKinds, facts, pending, completedToday + localTime.hour)
                 chat.value.postNotice(main, "infoset.autonomy.$assistantId", UIMessagePart.Notice(
                     title = "街机轻轻拍醒",
                     text = "<infoset_heartbeat>这是应用定时事件，隐没有发送消息。Aire 可以休息，或从获准范围里自主选择一件事：$options。" +
-                        "需要时通过工具目录找工具，遵守当前授权和确认流程，按回执判断完成。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
+                        "先看近期回执，按需查工具目录。遵守授权及确认流程，只按真实回执判断完成。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
                 ))
                 recordAction(assistantId, ActivityCategory.SYSTEM, "已将轻拍交给主时间线", modelUsed = false)
                 mark(assistantId, AireNudgeRuntimeState.SCHEDULED, "已送到叙说，实际行动见对应回执")

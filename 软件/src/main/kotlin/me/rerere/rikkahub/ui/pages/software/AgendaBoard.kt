@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.text.BasicTextField
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -258,7 +260,10 @@ private fun SwipePlan(
     var offset by remember { mutableFloatStateOf(Float.NaN) }
     val slide by animateFloatAsState(if (offset.isFinite()) offset else if (revealed) -extent else 0f,
         if (still || offset.isFinite()) snap() else spring(.79f, 510f), label = "左滑日程")
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
+    val done by animateFloatAsState(if (row.done) 1f else 0f,
+        if (still) snap() else tween(265), label = "完成待办")
+    val exposure = (-slide / extent).coerceIn(0f, 1f)
     val mine = row.owner == INFOSET_USER_ACTOR_ID
     val accent = if (mine) p.accent else p.gold
     val overdue = row.task?.isOverdue(Instant.now()) == true
@@ -290,7 +295,12 @@ private fun SwipePlan(
                 }
             ) { change, dx -> change.consume(); offset = (offset + dx).coerceIn(-extent, 0f) }
         }) {
-        if (slide < -1f) Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+        if (slide < -1f) Row(Modifier.align(Alignment.CenterEnd).graphicsLayer {
+            alpha = exposure
+            translationX = size.width * .28f * (1f - exposure)
+            scaleX = .75f + .25f * exposure
+            scaleY = scaleX
+        }, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { choose(AgendaAction.COLOR) }, enabled = revealed) {
                 Canvas(Modifier.size(23.dp).semantics { contentDescription = "换色" }) {
                     tones.forEachIndexed { i, tint ->
@@ -313,8 +323,12 @@ private fun SwipePlan(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().graphicsLayer { translationX = slide }.clip(shape).background(p.base)
-            .background(color.copy(if (p.night) .18f else .33f))
+        Row(Modifier.fillMaxWidth().graphicsLayer {
+            translationX = slide
+            scaleY = 1f - exposure * .035f
+        }.hairlineGlass(shape, p, tint = .68f, elevation = 2.dp).clip(shape).background(p.base)
+            .background(Brush.linearGradient(listOf(color.copy((if (p.night) .21f else .30f) * (1f - .55f * done)),
+                p.paper.copy(.58f), color.copy(.115f))))
             .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent), enabled = !busy) {
                 if (revealed) reveal(false) else choose(AgendaAction.EDIT)
             }.semantics {
@@ -322,13 +336,24 @@ private fun SwipePlan(
                     CustomAccessibilityAction("设置提醒") { choose(AgendaAction.NOTICE); true },
                     CustomAccessibilityAction("删除") { choose(AgendaAction.REMOVE); true })
             }.padding(vertical = 9.dp, horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = toggle, enabled = !busy,
+            IconButton(onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                toggle()
+            }, enabled = !busy,
                 modifier = Modifier.testTag("todo.complete." + row.id).semantics {
                     contentDescription = if (row.done) "重新打开" else "完成"
                 }) {
                 Canvas(Modifier.size(23.dp)) {
                     drawCircle(if (row.done) accent else p.ink2, size.minDimension * .4f, style = Stroke(1.8.dp.toPx()))
-                    if (row.done) drawCircle(accent, size.minDimension * .25f)
+                    if (done > 0f) {
+                        val r = size.minDimension * .40f
+                        drawCircle(accent.copy(.15f * done), r)
+                        drawArc(accent, -90f, done * 360f, false, center - Offset(r, r), Size(2*r, 2*r),
+                            style = Stroke(2.dp.toPx()))
+                        val v = center + Offset(-r * .14f, r * .26f)
+                        drawLine(accent, v, v - Offset(r * .33f, r * .34f) * (done * 2f).coerceAtMost(1f), 1.8.dp.toPx(), StrokeCap.Round)
+                        drawLine(accent, v, v + Offset(r * .60f, -r * .64f) * (done * 2f - 1f).coerceAtLeast(0f), 1.8.dp.toPx(), StrokeCap.Round)
+                    }
                 }
             }
             Column(Modifier.weight(1f).padding(end = 10.dp, top = 3.dp, bottom = 3.dp)) {
@@ -370,10 +395,12 @@ private fun AgendaEditor(
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text((if (owner == INFOSET_USER_ACTOR_ID) "隐" else "Aire") + "  ·  " + zone.id, style = Infoset.type.label)
-                OutlinedTextField(title, { title = it.take(300) }, label = { Text("标题") }, enabled = !busy,
-                    shape = RoundedCornerShape(17.dp), maxLines = 5, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(description, { description = it.take(20000) }, label = { Text("详情") }, enabled = !busy,
-                    shape = RoundedCornerShape(17.dp), maxLines = 6, modifier = Modifier.fillMaxWidth())
+                Column(Modifier.fillMaxWidth().hairlineGlass(RoundedCornerShape(20.dp), p, tint = .60f, elevation = 2.dp)
+                    .padding(horizontal = 15.dp, vertical = 8.dp)) {
+                    AgendaText(title, "标题", 5, busy) { title = it.take(300) }
+                    HorizontalDivider(color = p.lineFaint)
+                    AgendaText(description, "详情", 6, busy) { description = it.take(20000) }
+                }
                 if (!event) {
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         OrbitChip(planned?.let { "计划  " + it } ?: "选计划日") { pickDate(planned ?: day) { planned = it } }
@@ -382,7 +409,7 @@ private fun AgendaEditor(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (event) "全天" else "截止时间", color = p.ink)
-                    Switch(if (event) allDay else timed, {
+                    SetGlassSwitch(if (event) allDay else timed, {
                         if (event) allDay = it else {
                             timed = it
                             if (!it) days = 0 else if (initial == null) date = planned ?: day
@@ -420,5 +447,20 @@ private fun AgendaEditor(
                 val instant = if (event || timed) date.atTime(if (event && allDay) LocalTime.MIDNIGHT else hour) else null
                 save(title, description, planned, instant, zone, allDay, if (instant == null) 0 else days, event)
             }) { Text("完成") }
+        })
+}
+
+@Composable
+private fun AgendaText(value: String, label: String, lines: Int, busy: Boolean, update: (String) -> Unit) {
+    val p = Infoset.palette
+    val style = if (label == "标题") Infoset.type.title else Infoset.type.body
+    BasicTextField(value, update, Modifier.fillMaxWidth().heightIn(min = 46.dp)
+        .semantics { contentDescription = label }.padding(vertical = 10.dp), enabled = !busy,
+        maxLines = lines, textStyle = style.copy(color = p.ink), cursorBrush = SolidColor(p.accent),
+        decorationBox = { inner ->
+            Box {
+                if (value.isEmpty()) Text(label, color = p.ink3, style = style)
+                inner()
+            }
         })
 }

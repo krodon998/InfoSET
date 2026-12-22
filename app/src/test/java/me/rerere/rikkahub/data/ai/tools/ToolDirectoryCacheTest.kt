@@ -144,6 +144,18 @@ class ToolDirectoryCacheTest {
     }
 
     @Test
+    fun exactSearchDoesNotRepeatKnownLargeContractsOrSimilarHits() = runBlocking {
+        val large = Tool(name, "x".repeat(4096), parameters = { schema }, execute = { emptyList() })
+        val directory = toolDirectoryTool(listOf(large, large.copy(name = "fixture_read_all")), model)
+        val first = directory.call("search").getValue("matches").jsonArray.single().jsonObject
+        assertFalse("parameters" in first)
+        val version = directory.call("describe").getValue("schema_version")
+        val repeat = directory.call("search", version).getValue("matches").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(true), repeat["not_modified"])
+        assertFalse("parameters" in repeat)
+    }
+
+    @Test
     fun liveGrantRevocationIsForwardedToTheAgent() = runBlocking {
         val tool = Tool(name, "fixture", execute = { throw ToolApprovalRequiredException() })
         val directory = toolDirectoryTool(listOf(tool), model)

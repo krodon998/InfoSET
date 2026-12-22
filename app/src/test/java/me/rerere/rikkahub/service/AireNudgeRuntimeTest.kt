@@ -9,6 +9,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AireNudgeRuntimeTest {
+    @Test fun wakeRotatesOnlyPermittedActionsAndKeepsDetailsPrivate() {
+        val facts = AireNudgeStateFacts(11, 9, true, false, false)
+        val create = heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), facts, true, 3)
+        assertTrue(create.startsWith("用 infoset_diary"))
+        assertFalse(create.contains("待办"))
+        val maintain = heartbeatAgenda(setOf(AutonomousActivityKind.MAINTAIN), facts, true, 0)
+        assertTrue(maintain.contains("9 件"))
+        assertFalse(maintain.contains("日记"))
+        assertFalse(maintain == heartbeatAgenda(setOf(AutonomousActivityKind.MAINTAIN), facts, true, 1))
+        assertEquals("", heartbeatAgenda(emptySet(), facts, true, 0))
+    }
+
     private fun gate(
         enabled: Boolean = true,
         paused: Boolean = false,

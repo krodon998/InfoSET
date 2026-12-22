@@ -36,6 +36,35 @@ internal class AtomMergeService(
     private suspend fun capture(memoryId: String, ids: Collection<String>): Map<String, MergeAtomState> =
         ids.associateWith { id -> MergeAtomState(atoms.revision(memoryId, id), galaxy.getMembershipsForAtom(id)) }
 
+    /** Only identical, unpinned facts inside the current dream slice qualify for unattended merging. */
+    internal suspend fun mergeExactSlice(library: String, slice: List<me.rerere.rikkahub.data.model.MemoryAtom>): Set<String> {
+        val removed = mutableSetOf<String>()
+        val pairs = exactPairs(slice.filter { it.reviewable() })
+        for (pair in pairs) {
+            val donor = requireNotNull(pair.merge)
+            try {
+                val receipt = database.withTransaction {
+                    val a = atoms.getAtom(library, pair.id) ?: return@withTransaction null
+                    val b = atoms.getAtom(library, donor) ?: return@withTransaction null
+                    if (a.updatedAt != pair.version || b.updatedAt != pair.mergeVersion || !sameFact(a, b)) return@withTransaction null
+                    val scopes = atoms.recallScopes(library)
+                    if (a.id in scopes || b.id in scopes) return@withTransaction null
+                    val fixed = database.memoryGalaxyDao().getGalaxies(library)
+                        .filter { it.lockLevel == "FIXED" || it.status != "ACTIVE" }.mapTo(hashSetOf()) { it.id }
+                    if (listOf(a, b).any { atom -> galaxyService.memberships(library, atom.id).any { it.galaxyId in fixed } })
+                        return@withTransaction null
+                    if (atoms.getAtoms(library).any { it.id != a.id && it.id != b.id && b.id in it.relations })
+                        return@withTransaction null
+                    merge(library, a.id, listOf(b.id), a.statement)
+                }
+                if (receipt != null) removed += donor
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: IllegalStateException) { /* A newer reference or lock wins. */ }
+            catch (_: IllegalArgumentException) { /* Incompatible source metadata. */ }
+        }
+        return removed
+    }
+
     suspend fun merge(memoryId: String, target: String, donors: List<String>, statement: String): String = database.withTransaction {
         require(statement.isNotBlank() && donors.isNotEmpty() && target !in donors && donors.distinct() == donors)
         check(donors.chunked(400).none { database.objectReferenceDao().referencesMemoryAtoms(it) }) {
