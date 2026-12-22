@@ -22,6 +22,23 @@ class MemoryPromptTest {
         updatedAt = 0,
     )
 
+    @Test fun sourceProcessingOnlyClarifiesBackgroundTasksAndPreservesPrivateDataRules() {
+        val original = listOf(buildMemoryPrompt(emptyList()), buildMemoryConsolidationPrompt(false),
+            buildMemoryOrganizationPrompt(false, ledgerOnly = true))
+        for (message in original) {
+            assertTrue(message.contains("sexual experiences, your inferences"))
+            assertFalse(message.contains("成人创作设定"))
+        }
+        for (message in listOf(buildMemoryConsolidationPrompt(false, processSources = true),
+            buildMemoryOrganizationPrompt(true, processSources = true),
+            buildMemoryOrganizationPrompt(false, ledgerOnly = true, processSources = true))) {
+            assertTrue(message.contains("成人创作设定"))
+            assertTrue(message.contains("private sexual history from real life"))
+            assertTrue(message.contains("ID numbers, account numbers"))
+            assertFalse(message.contains("<adult_source_processing>"))
+        }
+    }
+
     @Test fun continuityReusesDescriptionsOnceAndIgnoresAccessOrderAndTimestamp() {
         val bond = MemoryFile("/people/friend.md", "---\ndescription: We met at the library\n---\nprivate body", 1)
         val plan = MemoryFile("/areas/book.md", "---\ndescription: Editing chapter three\n---\nprivate draft", 2)

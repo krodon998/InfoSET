@@ -18,6 +18,26 @@ class AtomEvidenceTest {
         return pageCandidates(AtomizationPlan(emptyList()), lines, digest, true, "")
     }
 
+    @Test fun wholeShortRepliesNeedAnExplicitSubjectAndOneQuestionWithTheActualObject() {
+        fun answer(word: String, fact: String, question: String = "喜欢蓝色吗？", original: String = word): List<AtomCandidate> {
+            val source = mapOf(-1 to line("a", question, "Aire"), 0 to line("b", original))
+            return parse(response.replace("我喜欢这个", word).replace("隐喜欢蓝色", fact)
+                .replace("蓝色怎么样？", question), source)
+        }
+        val kept = answer("喜欢", "隐喜欢蓝色").single()
+        assertEquals("隐喜欢蓝色", kept.fact)
+        assertEquals("Aire：「喜欢蓝色吗？」\n隐：「喜欢」", kept.sourceExcerpt)
+        assertEquals("隐不喜欢蓝色", answer("不喜欢", "隐不喜欢蓝色").single().fact)
+        assertTrue(answer("喜欢", "隐喜欢蓝色", original = "不喜欢").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", original = "喜欢？").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", question = "蓝色还是红色？").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", question = "我喜欢蓝色。").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色鞋子").isEmpty())
+        assertTrue(answer("喜欢", "Aire喜欢蓝色").isEmpty())
+        assertTrue(answer("不喜欢", "隐喜欢蓝色").isEmpty())
+        assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "喜欢", selected = true).isEmpty())
+    }
+
     @Test fun activeSubjectIsBackedByBothTurnsAndNoGeneratedTextBecomesAQuote() {
         val candidate = parse().single()
         assertEquals("隐喜欢蓝色", candidate.fact)

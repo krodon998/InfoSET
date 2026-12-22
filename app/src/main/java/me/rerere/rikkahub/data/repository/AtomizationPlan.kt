@@ -183,13 +183,14 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
         val parts = if (selected || context.isNotEmpty()) listOf(text) else text.split('。', '\n', '！', '；')
         return parts.mapNotNull { raw ->
             val value = raw.trim()
-            if ((value.length !in 4..240 && value != "我爱你") || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
+            if (!primaryQuoteLength(value) || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
                 findForbiddenMemoryContent(value) != null) {
                 return@mapNotNull null
             }
-            if (context.isEmpty() && needsAntecedent(value)) return@mapNotNull null
+            if (context.isEmpty() && (needsAntecedent(value) || shortPreference(value))) return@mapNotNull null
             val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
                 interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }), stamp = stamp)
+            if (shortPreference(value) && (!selected || proposed.interpretation == null)) return@mapNotNull null
             if (proposed.fact.length > 2000 || proposed.sourceExcerpt?.let { !extractableMemory(it) } == true) return@mapNotNull null
             // The same primary evidence can receive a different paraphrase after a reset or a page overlap.
             if (proposed.sourceExcerpt != null && excerpts[source].orEmpty().any { existing ->

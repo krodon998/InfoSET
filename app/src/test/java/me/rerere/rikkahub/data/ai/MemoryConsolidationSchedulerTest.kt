@@ -42,9 +42,18 @@ class MemoryConsolidationSchedulerTest {
                 error = failure?.message)
         }
 
-        override suspend fun organizeDrifters(memoryId: String) = MemoryConsolidationRun(
-            memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37
-        )
+        val requesters = mutableListOf<Uuid?>()
+
+        override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?): MemoryConsolidationRun {
+            requesters += requestedBy
+            return MemoryConsolidationRun(memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37)
+        }
+
+        override suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid?): MemoryConsolidationRun {
+            requesters += requestedBy
+            order += selected.single()
+            return MemoryConsolidationRun(memoryId, 1L, false)
+        }
         val pending = mutableMapOf<Uuid, Int>()
 
         // 不在这里的对话都属于 memoryId
@@ -94,7 +103,9 @@ class MemoryConsolidationSchedulerTest {
             memoryId: String,
             conversationIds: Set<Uuid>,
             fullReview: Boolean,
+            requestedBy: Uuid?,
         ): MemoryConsolidationRun? {
+            requesters += requestedBy
             calls += Call(conversationIds, fullReview)
             gate?.await()
             failure?.let { throw it }
@@ -118,6 +129,23 @@ class MemoryConsolidationSchedulerTest {
     }
 
     private val worker = FakeWorker()
+
+    @Test fun manualStepsKeepTheRequestingAssistantAcrossSelectionsAndSubsequentPages() = runTest {
+        val scheduler = scheduler()
+        val first = chat.assistantId
+        val second = otherChat.assistantId
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = first)
+        runCurrent()
+        scheduler.organize(memoryId, driftOnly = true, selectedAtoms = setOf("star"), requestedBy = second)
+        runCurrent()
+        worker.pending[chat.id] = 3
+        worker.turnsPerRun = 1
+        scheduler.organize(memoryId, requestedBy = first)
+        runCurrent()
+        assertEquals(listOf("star"), worker.order)
+        assertEquals(listOf(first, second, first, first, first), worker.requesters)
+        assertEquals(listOf(true, false, false), worker.calls.map { it.fullReview })
+    }
 
     @Test fun handoffYieldsBetweenPagesAndRechecksTheSelectionAfterWaiting() = runTest {
         val scheduler = scheduler()

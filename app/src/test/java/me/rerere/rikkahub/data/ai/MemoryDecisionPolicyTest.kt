@@ -4,13 +4,44 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import org.junit.Assert.*
 import org.junit.Test
 
 class MemoryDecisionPolicyTest {
     private fun atom(id: Int = 0) = MemoryAtom("a$id", "local", "隐喜欢蓝色 $id", createdAt = 1, updatedAt = 2)
+
+    @Test fun explicitRequesterWinsAndLossOfAccessNeverFallsThroughToAnotherOwner() {
+        val a = Assistant(enableMemory = true, useGlobalMemory = true)
+        val b = Assistant(enableMemory = true, useGlobalMemory = true)
+        val other = Assistant(enableMemory = true)
+        val settings = Settings(assistantId = a.id, assistants = listOf(a, b, other))
+        assertEquals(b, settings.stageActor(a.memoryId, b.id))
+        assertEquals(a, settings.stageActor(a.memoryId, null))
+        assertEquals(other, settings.stageActor(other.memoryId, null))
+        assertNull(settings.stageActor(other.memoryId, a.id))
+        assertNull(settings.copy(assistantId = other.id).stageActor(a.memoryId, null))
+        assertNull(settings.copy(assistants = listOf(a, b.copy(enableMemory = false))).stageActor(a.memoryId, b.id))
+        assertNull(settings.copy(assistants = listOf(a, b.copy(useGlobalMemory = false))).stageActor(a.memoryId, b.id))
+    }
+
+    @Test fun standaloneStagesRejectStaleScopedArchivedOrRemovedMaterial() {
+        val guard = RecallIntent("", setOf("old"))
+        val a = atom().copy(sourceRef = "active#1")
+        fun allowed(row: MemoryAtom, excluded: Set<String> = emptySet()) =
+            row.availableForStage("local", a.statement, excluded, guard)
+        assertTrue(allowed(a))
+        assertFalse(allowed(a.copy(statement = "changed")))
+        assertFalse(allowed(a, setOf(a.id)))
+        assertFalse(allowed(a.copy(memoryId = "sibling")))
+        assertFalse(allowed(a.copy(sourceRef = "old#1")))
+        assertFalse(allowed(a.copy(sourceExcerpt = "私密日记")))
+        assertFalse(allowed(a.copy(state = MemoryAtomState.TOMBSTONED)))
+    }
 
     @Test fun reviewVisitsAllFiveThousandStarsWithoutGrowingThePrompt() = runBlocking {
         val facts = List(5000) { atom(it).ledgerFact()!! }
@@ -116,6 +147,21 @@ class MemoryDecisionPolicyTest {
         assertNull(page.submitted(listOf(atom().copy(statement = "已经更改").ledgerFact()!!), "new", sibling = true))
         assertNull(page.copy(refs = emptyList()).submitted(larger, "new", sibling = true))
         assertEquals(emptyList<LedgerFact>(), page.copy(refs = emptyList()).submitted(larger, "old", sibling = true))
+    }
+
+    @Test fun bothReviewRoutesKeepTheAnswerAfterLongQuotesAndSplitOnlyBetweenStars() {
+        val source = List(4) { "Aire：「" + "原".repeat(350) + "蓝色？」" }.joinToString("\n") + "\n隐：「我喜欢这个」"
+        val input = List(31) { atom(it).copy(sourceExcerpt = source) }
+        val pages = input.memoryPages()
+        assertEquals(input, pages.flatten())
+        for (page in pages) {
+            assertTrue(page.sumOf { it.statement.length + it.reviewEvidence()!!.length + 640 } <= 12500)
+            assertTrue(page.all { it.reviewEvidence() == source })
+        }
+        val old = atom().copy(sourceExcerpt = "🌙".repeat(3000)).reviewEvidence()!!
+        assertTrue(old.length <= MAX_ATOM_EVIDENCE && old.endsWith("…[节选]"))
+        assertFalse(old.substringBefore("…").last().isHighSurrogate())
+        assertFalse(ledgerDocument("星系", "basis", listOf(input.first().ledgerFact()!!)).contains("我喜欢这个"))
     }
 
     @Test fun evidencePagesHonourLengthAndCount() {

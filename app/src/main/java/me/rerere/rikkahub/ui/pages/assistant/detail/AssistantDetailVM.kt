@@ -263,11 +263,11 @@ class AssistantDetailVM internal constructor(
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */
     fun organizeSelected(ids: Set<String>) {
-        if (ids.isNotEmpty()) memoryConsolidationScheduler.organize(memoryId, driftOnly = true, selectedAtoms = ids)
+        if (ids.isNotEmpty()) memoryConsolidationScheduler.organize(memoryId, driftOnly = true, selectedAtoms = ids, requestedBy = assistantId)
     }
 
     fun organizeDrifters() {
-        runCatching { memoryConsolidationScheduler.organize(memoryId, driftOnly = true) }
+        runCatching { memoryConsolidationScheduler.organize(memoryId, driftOnly = true, requestedBy = assistantId) }
             .onFailure { diagnosticCenter.report(it, title = "漂流星整理启动失败") }
     }
 
@@ -306,7 +306,7 @@ class AssistantDetailVM internal constructor(
     }
 
     fun organizeMemory() {
-        runCatching { memoryConsolidationScheduler.organize(memoryId) }
+        runCatching { memoryConsolidationScheduler.organize(memoryId, requestedBy = assistantId) }
             .onFailure { diagnosticCenter.report(it, title = "记忆整理启动失败") }
     }
 

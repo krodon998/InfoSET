@@ -166,7 +166,7 @@ internal class MemorySegmentService(
             } else {
                 check(generationEvidence(library, sourceIds) == generatedFrom) { "Source atoms changed during generation" }
                 meta["generatedByModel"] = requireNotNull(generatedBy)
-                meta["promptVersion"] = "segment-synthesis-1"
+                meta["promptVersion"] = "segment-synthesis-2"
             }
             SkillFrontmatterParser.compose(meta, body)
         }) { old, next -> record(library, normalized, "memory_segment_write", old, next) }

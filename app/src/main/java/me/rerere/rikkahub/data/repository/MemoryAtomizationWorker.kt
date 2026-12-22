@@ -11,6 +11,7 @@ import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.ai.memoryCacheSession
 import me.rerere.rikkahub.data.ai.memoryPages
+import me.rerere.rikkahub.data.ai.reviewEvidence
 import me.rerere.rikkahub.data.ai.backgroundTextGenerationParams
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
@@ -600,7 +601,7 @@ internal suspend fun auditGalaxy(
             put("stars", buildJsonArray {
                 batch.forEachIndexed { index, atom -> add(buildJsonObject {
                     put("n", index); put("text", atom.statement.take(800))
-                    put("quotes", atom.sourceExcerpt?.take(400))
+                    put("quotes", atom.reviewEvidence())
                     put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
                     put("event", atom.occurredAt)
                 }) }

@@ -281,3 +281,11 @@ DIARY-001、DIARY-002、DIARY-009。软件日记从拉链进入任一作者，�
 Aire 的 infoset_diary 和各模式继续读取同一批原件，沿用作者、来源、开放审批、私密封存与错误处理。没有新增工具或存储。查看卡片不改变授权。其他模式无需迁移。
 
 [试玩 413–418](software-1232.md)。DiaryGestureTest、DiaryLeavesTest 和桌面补测覆盖时间顺序、点选、延迟加载、换焦点、重开及私密遮挡，Android 和真机待验。
+
+## 12 月 23 日 · 记忆处理与原文定位
+
+MEM-003、MEM-004、MEM-009、MEM-010、MEM-013、MEM-015、MEM-018、MEM-023。记忆设置中的选中整理、归类漂流星和统合整理从 AssistantDetailVM 经 MemoryConsolidationScheduler 传递发起助手 ID。MemoryConsolidator 用该助手选择模型、背景、缓存、用量、星系工具、主动整理与后续决策。记忆库仍用同一组原子、来源与版本。关停或切库时不借用同库其他助手。
+
+Aire 查看 memory_regenerate_segment 后按来源 ID 和文件版本重写片段，保留 TOOL_EXECUTE、MEMORY_READ、MEMORY_WRITE 和指定模型时的 MODEL_SWITCH。命名与重写由 MemoryStageReader 校验来源和助手，跨库、专属、已归档、已删除或变动时停止使用旧结果。星系命名失败沿用本地候选，片段写入保留原回执与撤销。memory_dream_tidy、memory_galaxy_assign 保留本轮选择和独立删除开关，固定项、原文与审批规则不变。OS、软件和游戏共用业务层，无新增存储或全局授权。
+
+[试玩 419–425](software-1233.md)。AtomEvidenceTest、MemoryPromptTest、MemoryDecisionPolicyTest 和 MemoryConsolidationSchedulerTest 覆盖提取、分批与权限范围。本地模拟另验两条模型路径。线上模型、设备与 GitHub 跨端待验。

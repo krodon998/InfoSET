@@ -96,11 +96,11 @@ interface MemoryConsolidationWorker {
         error("未配置星系账本整理")
 
     suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
-        organizeSelection(memoryId, selected)
+        organizeSelection(memoryId, selected, owner)
 
-    suspend fun organizeSelection(memoryId: String, selected: Set<String>): MemoryConsolidationRun? =
+    suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid? = null): MemoryConsolidationRun? =
         error("未配置选择整理")
-    suspend fun organizeDrifters(memoryId: String): MemoryConsolidationRun? = error("未配置星系整理")
+    suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid? = null): MemoryConsolidationRun? = error("未配置星系整理")
 
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
     suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation?
@@ -125,6 +125,7 @@ interface MemoryConsolidationWorker {
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        requestedBy: Uuid? = null,
     ): MemoryConsolidationRun?
 }
 
@@ -279,7 +280,9 @@ class MemoryConsolidationScheduler(
     }
 
     /** 用户手动整理整个记忆库：先处理所有待整理的对话，再把记忆库清理一遍 */
-    fun organize(memoryId: String, driftOnly: Boolean = false, selectedAtoms: Set<String>? = null) {
+    fun organize(
+        memoryId: String, driftOnly: Boolean = false, selectedAtoms: Set<String>? = null, requestedBy: Uuid? = null,
+    ) {
         require(selectedAtoms == null || (driftOnly && selectedAtoms.isNotEmpty()))
         val selection = selectedAtoms?.toSet()
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
@@ -294,7 +297,7 @@ class MemoryConsolidationScheduler(
                 // 进程重启后内存里的待整理列表可能是空的，把数据库里的也算上
                 if (!driftOnly) mergePending(memoryId, worker.findPending(memoryId))
                 started = true
-                run(memoryId, manual = true, driftOnly = driftOnly, selection = selection)
+                run(memoryId, manual = true, driftOnly = driftOnly, selection = selection, owner = requestedBy)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -386,9 +389,9 @@ class MemoryConsolidationScheduler(
         val result = try {
             when {
                 selection != null && !driftOnly -> worker.organizeCycle(memoryId, selection, requireNotNull(owner))
-                selection != null -> worker.organizeSelection(memoryId, selection)
-                driftOnly -> worker.organizeDrifters(memoryId)
-                else -> worker.consolidate(memoryId, ids, fullReview)
+                selection != null -> worker.organizeSelection(memoryId, selection, owner)
+                driftOnly -> worker.organizeDrifters(memoryId, owner)
+                else -> worker.consolidate(memoryId, ids, fullReview, owner)
             }
         } catch (e: CancellationException) {
             throw e

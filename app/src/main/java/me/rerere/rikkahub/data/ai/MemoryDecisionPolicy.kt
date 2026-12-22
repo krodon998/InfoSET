@@ -149,12 +149,22 @@ internal suspend fun rollLedger(
 }
 
 
+// Keep the same full, verified bundle that evidenceExcerpt stores. The last speaker's
+// reply can follow four long quotes. Split between stars, never at a fixed 400-character
+// prefix of a conversation. Older, oversized imports are explicitly marked as excerpts.
+internal const val MAX_ATOM_EVIDENCE = 4800
+
+internal fun MemoryAtom.reviewEvidence(): String? = sourceExcerpt?.let {
+    if (it.length <= MAX_ATOM_EVIDENCE) it
+    else it.take(MAX_ATOM_EVIDENCE - 8).dropLastWhile(Char::isHighSurrogate) + "…[节选]"
+}
+
 /** Bound the evidence before building prompts. Never drop the tail of a selection. */
 internal fun List<MemoryAtom>.memoryPages(): List<List<MemoryAtom>> = buildList {
     var page = mutableListOf<MemoryAtom>()
     var size = 0
     for (atom in this@memoryPages) {
-        val estimate = minOf(900, atom.statement.length) + minOf(440, atom.sourceExcerpt.orEmpty().length) + 640
+        val estimate = minOf(900, atom.statement.length) + minOf(MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640
         if (page.isNotEmpty() && (size + estimate > 12500 || page.size == 16)) {
             add(page)
             page = mutableListOf()

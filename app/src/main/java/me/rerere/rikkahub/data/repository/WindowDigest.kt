@@ -59,7 +59,7 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
         if (i < 0) return@mapNotNull null // Prior turns can support this page, never become new anchors.
         val text = evidence[i] ?: return@mapNotNull null
         val quote = (row["quote"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-        if ((quote.length !in 4..240 && quote != "我爱你") || !text.contains(quote)) return@mapNotNull null
+        if (!primaryQuoteLength(quote) || !text.contains(quote)) return@mapNotNull null
         if (!extractableMemory(quote)) return@mapNotNull null
         val extra = row["context"] ?: JsonArray(emptyList())
         if (extra !is JsonArray || extra.size > 4) return@mapNotNull null

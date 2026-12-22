@@ -185,9 +185,10 @@ class MemoryConsolidator(
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        requestedBy: Uuid?,
     ): MemoryConsolidationRun? = withContext(Dispatchers.IO) {
         try {
-            consolidateStore(memoryId, conversationIds, fullReview)
+            consolidateStore(memoryId, conversationIds, fullReview, requestedBy = requestedBy)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -206,13 +207,13 @@ class MemoryConsolidator(
         consolidateStore(memoryId, emptySet(), fullReview = false, selection = selected, owner = owner)
     }
 
-    override suspend fun organizeSelection(memoryId: String, selected: Set<String>) = withContext(Dispatchers.IO) {
+    override suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid?) = withContext(Dispatchers.IO) {
         require(selected.isNotEmpty())
-        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected)
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected, requestedBy = requestedBy)
     }
 
-    override suspend fun organizeDrifters(memoryId: String) = withContext(Dispatchers.IO) {
-        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true)
+    override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?) = withContext(Dispatchers.IO) {
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, requestedBy = requestedBy)
     }
 
     private suspend fun consolidateStore(
@@ -223,12 +224,18 @@ class MemoryConsolidator(
         selection: Set<String>? = null,
         owner: Uuid? = null,
         review: Boolean = false,
+        requestedBy: Uuid? = null,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter {
             it.enableMemory && it.memoryId == memoryId &&
                 (owner == null || it.id == owner && it.atomizationModelEnabled &&
                     (review || it.atomizationEnabled && it.autoConsolidateMemory && it.atomizationTrigger == "idle_main"))
+        }
+        // Manual runs belong to the settings page that started them, even after queueing.
+        // The library may be shared. Never borrow another assistant's identity or grants.
+        val requester = requestedBy?.let { id ->
+            checkNotNull(settings.stageActor(memoryId, id)) { "发起整理的助手已停用记忆或切换记忆库" }
         }
         if (assistants.isEmpty()) return null
         val assistantIds = assistants.map { it.id }.toSet()
@@ -252,9 +259,11 @@ class MemoryConsolidator(
         val idle = !driftOnly && selection != null
         if (batches.isEmpty() && !fullReview && !idle) return null
 
+        val actor = requester ?: assistants.firstOrNull { it.id == batches.firstOrNull()?.conversation?.assistantId }
+            ?: assistants.firstOrNull { it.id == settings.assistantId } ?: assistants.first()
         val legacySelection = settings.consolidationModel(
-            batches.firstOrNull()?.conversation,
-            assistants.first(),
+            batches.firstOrNull { it.conversation.assistantId == actor.id }?.conversation,
+            actor,
         )
         val preferredModel = legacySelection?.first
         val preferredProvider = preferredModel?.findProvider(settings.providers)
@@ -305,8 +314,7 @@ class MemoryConsolidator(
         }
         val runScope = selection?.sorted()?.joinToString("|").orEmpty()
         val runtimeRunKey =
-            "memory:$memoryId:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
-        val cacheActor = owner ?: assistants.minBy { it.id.toString() }.id
+            "memory:$memoryId:${actor.id}:${(progressSignature + runScope).hashCode()}:${if (driftOnly) 2 else if (fullReview) 1 else 0}"
         val cacheScope = when {
             review -> "galaxy-ledger"
             driftOnly -> "drift"
@@ -316,11 +324,11 @@ class MemoryConsolidator(
         }
         val usageTag = UsageTag(
             source = UsageSource.MEMORY,
-            assistantId = assistants.first().id,
-            conversationId = batches.firstOrNull()?.conversation?.id,
+            assistantId = actor.id,
+            conversationId = batches.firstOrNull { it.conversation.assistantId == actor.id }?.conversation?.id,
         )
         val reviewRows = if (review) atomicMemoryRepository.getAtoms(memoryId) else null
-        val stageContext = memoryStageContext(memoryRepository, assistants.first { it.id == cacheActor },
+        val stageContext = memoryStageContext(memoryRepository, actor,
             "原子提取与星系整理", settings = settings, atoms = atomicMemoryRepository, archived = archived,
             rows = reviewRows)
         suspend fun runStage(
@@ -335,6 +343,9 @@ class MemoryConsolidator(
             var routedPrepared: RuntimePreparedModelStep? = null
 
             suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
+                check(settingsStore.awaitLoaded().stageActor(memoryId, actor.id) != null) {
+                    "发起整理的助手已停用记忆或切换记忆库"
+                }
                 val taskId = "$runtimeRunKey:${operation.name}:$batchIndex:$routedStepIndex"
                 if (retry.shouldRestart(taskId, runtimeModelExecutor.activeTask(operation, taskId))) {
                     runtimeModelExecutor.abandonTask(taskId, "memory_stage_retry")
@@ -368,7 +379,7 @@ class MemoryConsolidator(
                     val level = if (reasoningLevel == ReasoningLevel.OFF &&
                         requestModel.modelId.contains("gpt-6.3-astra", ignoreCase = true)
                     ) ReasoningLevel.LOW else reasoningLevel
-                    val runtimeSessionId = memoryCacheSession(cacheActor, memoryId, operation.name,
+                    val runtimeSessionId = memoryCacheSession(actor.id, memoryId, operation.name,
                         cacheScope, requestModel.id.toString())
                     val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, level)
                     runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
@@ -428,12 +439,13 @@ class MemoryConsolidator(
             check(finished.reason != AgentFinishReason.StepLimitReached) { "记忆处理达到本步调用上限" }
             return finished
         }
+        val processSources = settings.contextConfiguration.adultPermissionEnabled()
         val extracted = if (batches.isEmpty()) {
             emptyList()
         } else {
             runStage(
                 ModelOperation.MEMORY_EXTRACT,
-                buildMemoryConsolidationPrompt(false),
+                buildMemoryConsolidationPrompt(false, processSources),
                 buildMemoryConsolidationInput(emptyList(), batches.map { it.input }),
                 extractionTools.filter { it.name !in MemoryToolNames.WRITES },
             ).message.getTools()
@@ -475,7 +487,7 @@ class MemoryConsolidator(
                     .filterNot { idle && it.name == MemoryToolNames.DELETE }
                     .map { if (review) it.forReviewLedger() else it }) +
                     if (review) emptyList() else buildMemoryGalaxyTools(
-                        assistant = assistants.first(),
+                        assistant = actor,
                         repository = memoryGalaxyRepository,
                         service = memoryGalaxyService,
                         organizeOnly = true,
@@ -487,7 +499,6 @@ class MemoryConsolidator(
                 }
             }
         val maintained = linkedSetOf<String>()
-        val dreamOwner = owner ?: assistants.first().id
         val cleaner = maintenance?.takeUnless { review }
         var carryIds = emptyList<String>()
         val organized = groups.flatMapIndexed { index, original ->
@@ -496,15 +507,15 @@ class MemoryConsolidator(
                 check(current.enableMemory && current.memoryId == memoryId && current.atomizationModelEnabled &&
                     (review || current.atomizationEnabled && current.autoConsolidateMemory && current.atomizationTrigger == "idle_main"))
             }
-            val auto = cleaner?.sweep(memoryId, dreamOwner, original).orEmpty()
+            val auto = cleaner?.sweep(memoryId, actor.id, original).orEmpty()
             maintained += auto
             val group = original.mapNotNull { row ->
                 if (row.id !in auto) row else atomicMemoryRepository.getAtom(memoryId, row.id)
                     ?.takeUnless { it.state == me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
             }
             if (original.isNotEmpty() && group.isEmpty()) return@flatMapIndexed emptyList<UIMessagePart.Tool>()
-            val canTidy = cleaner != null && group.isNotEmpty() && cleaner.allowed(memoryId, dreamOwner)
-            val optional = if (canTidy) listOf(requireNotNull(cleaner).tool(memoryId, dreamOwner, group, maintained))
+            val canTidy = cleaner != null && group.isNotEmpty() && cleaner.allowed(memoryId, actor.id)
+            val optional = if (canTidy) listOf(requireNotNull(cleaner).tool(memoryId, actor.id, group, maintained))
                 else emptyList()
             val context = me.rerere.rikkahub.data.repository.memoryReferences(eligible, scopes, emptySet(),
                 group.joinToString(" ") { it.statement.take(320) }, original.mapTo(hashSetOf()) { it.id } + maintained)
@@ -527,12 +538,12 @@ class MemoryConsolidator(
                 "\n"
             ) {
                 "${it.id} galaxy=${membership[it.id].orEmpty().joinToString("、").take(160)} drifting=${it.id in drifting} [${it.sourceRef.orEmpty().take(128)}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty().take(64)} tags=${it.tags.joinToString().take(160)} · ${it.statement.take(900)}${if (it.statement.length > 900) " [节选，勿覆盖原文]" else ""}" +
-                    (it.sourceExcerpt?.takeIf { quote -> !privacy.maintenanceRestricted(quote) }
-                        ?.take(440)?.let { quote -> " 证据 " + quote }.orEmpty())
+                    (it.takeUnless { row -> privacy.maintenanceRestricted(row) }?.reviewEvidence()
+                        ?.let { quote -> " 证据 " + quote }.orEmpty())
             }
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
-                if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview, review),
+                if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview, review, processSources),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
                     if (canTidy) appendLine("允许 memory_dream_tidy 精简、改写、打标、合并、移除错误提取和调整归属。引用本组原话核对。")
@@ -582,8 +593,8 @@ class MemoryConsolidator(
             carryIds = group.takeLast(5).map { it.id }
             outcome.getTools()
         }
-        if (!idle && assistants.any { it.atomizationModelEnabled }) {
-            publishLedger(memoryId, assistants.first { it.atomizationModelEnabled }.id, null, true)
+        if (!idle && actor.atomizationModelEnabled) {
+            publishLedger(memoryId, actor.id, null, true)
         }
 
         // 生成中途失败会抛出，走不到这里：进度不推进，下次连同新的轮次一起重试
