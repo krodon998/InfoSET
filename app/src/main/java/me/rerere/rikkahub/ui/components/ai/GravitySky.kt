@@ -97,56 +97,25 @@ internal fun DrawScope.accretion(
     val heading = -15f + sin(a * .39f) * 5f + sin(longitude) * 8f + pitch * 13f + 23f * newborn
     rotate(heading, at) {
         val tilt = .199f + mass * .042f + .031f * sin(a * .56f) + pitch * .107f
-        fun ring(f: Float, start: Float, sweep: Float, width: Float, alpha: Float) {
-            val w = r * f
-            drawArc(
-                radiator,
-                start,
-                sweep,
-                false,
-                at - Offset(w, w * tilt),
-                Size(2 * w, 2 * w * tilt),
-                alpha = alpha * opacity,
-                style = Stroke(max(.36.dp.toPx(), width * r), cap = StrokeCap.Round),
-            )
-        }
+        val shift = reserve.coerceIn(0f, 1f) * .15f
         for (i in 0..14 step (if (small) 5 else 1)) {
-            val f = 1.17f + i * .075f - reserve * .15f
+            val f = 1.17f + i * .075f - shift
             val start = (i * 127 + a * (42f - i * 1.38f) + longitude * 57.29578f) % 360f
-            val w = if (i == 5) .045f else .006f
-            ring(f, start, 86f + i * 7, w, .76f)
-            if (i % 3 == 0) ring(f, 0f, 360f, .004f, .55f)
+            val axis = Offset(r * f, r * f * tilt)
             val theta = start * TAU / 360f
-            val pos = at + Offset(cos(theta), sin(theta) * tilt) * (r * f)
+            val phase = cos(theta)
+            val light = (.74f + .26f * phase) * (if (i % 3 == 0) .78f else .40f)
+            drawOval(
+                radiator,
+                at - axis,
+                Size(axis.x * 2f, axis.y * 2f),
+                alpha = opacity * light,
+                style = Stroke(max(.28.dp.toPx(), .004f * r)),
+            )
+            val pos = at + Offset(phase * axis.x, sin(theta) * axis.y)
             drawCircle(tint, r * .021f, pos, .59f * opacity)
             drawCircle(silver, r * .016f, pos, .94f * opacity)
             if (i == 7 || i == 13) fourStar(pos, r * .094f, Color.White, opacity)
-        }
-        if (!small) {
-            // Light from the far side bends up around the silhouette.
-            for (i in 0..7) {
-                val k = i / 7f
-                val d = r * (1.02f + .22f * k * k)
-                val bow =
-                    Path().apply {
-                        moveTo(at.x - 1.84f * r, at.y)
-                        cubicTo(at.x - 1.02f * r, at.y, at.x - 1.27f * r, at.y - d, at.x, at.y - d)
-                        cubicTo(
-                            at.x + 1.25f * r,
-                            at.y - d,
-                            at.x + 1.18f * r,
-                            at.y,
-                            at.x + 1.87f * r,
-                            at.y,
-                        )
-                    }
-                drawPath(
-                    bow,
-                    radiator,
-                    opacity * (.65f - .57f * k),
-                    style = Stroke(max(.38.dp.toPx(), r * (.008f + .011f * (1f - k)))),
-                )
-            }
         }
         drawCircle(
             Brush.radialGradient(
@@ -193,30 +162,32 @@ internal fun DrawScope.accretion(
                     (.55f + .33f * cos(3 * theta)) * opacity,
                 )
             }
-        // The lens and the bright foreground orbit share a plane, including during a drag.
-        val orbit = 1.50f - reserve * .15f
-        val bridge = diskProjection(r * orbit, tilt)
-        val pp = Path().apply {
-            moveTo(at.x - bridge.x, at.y + bridge.y)
-            cubicTo(
-                at.x - bridge.shoulderX, at.y + bridge.shoulderY,
-                at.x - bridge.crestX, at.y + bridge.crestY,
-                at.x, at.y + bridge.crestY,
-            )
-            cubicTo(
-                at.x + bridge.crestX, at.y + bridge.crestY,
-                at.x + bridge.shoulderX, at.y + bridge.shoulderY,
-                at.x + bridge.x, at.y + bridge.y,
-            )
+        // Occlude only the far side of the direct image. Its stroke has no exposed end caps.
+        val shadow = Path().apply {
+            arcTo(Rect(at, r), 180f, 180f, true)
+            close()
         }
+        clipPath(shadow, ClipOp.Difference) {
+            val axis = Offset(1f, tilt) * ((1.85f - shift) * r)
+            val bounds = Size(axis.x * 2f, axis.y * 2f)
+            if (!small) {
+                drawOval(iris, at - axis, bounds, .19f * opacity, style = Stroke(.053f * r))
+            }
+            drawOval(radiator, at - axis, bounds, .83f * opacity, style = Stroke(.011f * r))
+        }
+
+        val ribbon = diskRibbon(at, r, r * (1.68f - shift), tilt)
         if (!small) {
-            drawPath(pp, iris, .14f * opacity, style = Stroke(.17f * r))
-            drawPath(pp, porcelain, .38f * opacity, style = Stroke(.061f * r))
+            // Pull the glow in when viewed edge-on, so the two turns remain legible.
+            val spread = r * min(1f, tilt * 8f)
+            drawPath(ribbon, midnight, .26f * opacity, style = Stroke(.075f * spread))
+            drawPath(ribbon, iris, .062f * opacity, style = Stroke(.187f * spread))
+            drawPath(ribbon, iris, .11f * opacity, style = Stroke(.113f * spread))
+            drawPath(ribbon, silver, .19f * opacity, style = Stroke(.069f * spread))
+            drawPath(ribbon, porcelain, .32f * opacity, style = Stroke(.038f * spread))
         }
-        drawPath(pp, silver, .97f * opacity, style = Stroke(.018f * r))
-        ring(orbit, 0f, 180f, .085f, .47f)
-        ring(orbit + .05f, 0f, 180f, .022f, .91f)
-        ring(orbit + .33f, 0f, 180f, .01f, .90f)
+        val thread = max(.016f * r, min(.42.dp.toPx(), .05f * r))
+        drawPath(ribbon, silver, .96f * opacity, style = Stroke(thread, join = StrokeJoin.Round))
     }
     if (!small)
         for (i in 0..56) {

@@ -67,6 +67,7 @@ run_case me.rerere.rikkahub.data.ai.tools.ScopedGrantStorageTest both
 run_case me.rerere.rikkahub.ui.pages.chat.ApprovalNavigationTest both
 run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#invalidStoredBytesAbortTheEntireCommit' both
 run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#repeatedImportIsIdempotent' both
+run_case me.rerere.rikkahub.ui.components.ai.DiskRibbonTest both
 run_case me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archivedPrimaryRestartsOnWritableMain' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both

@@ -77,7 +77,7 @@ class TurnControlTest {
         val control = TurnControl("task") { id, status -> audit.complete(id to status) }
         var continued = false
         val turn = launch {
-            awaitToolResult {
+            awaitTurnOperation {
                 control.enter(TurnPhase.TOOL_IN_FLIGHT)
                 started.complete(Unit)
                 check(release.await(5, TimeUnit.SECONDS))
