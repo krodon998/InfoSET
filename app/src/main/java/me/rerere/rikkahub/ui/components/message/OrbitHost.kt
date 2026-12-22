@@ -6,23 +6,92 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.layer.*
 import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 
-internal class OrbitBounds {
-    var coordinates: LayoutCoordinates? = null
+/** The selection and the message use the same animated shape, density and writing direction. */
+internal fun Shape.bubblePath(size: Size, direction: LayoutDirection, density: Density) =
+    Path().apply { addOutline(createOutline(size, direction, density)) }
 
-    fun rect(): Rect? {
-        val layout = coordinates?.takeIf { it.isAttached } ?: return null
-        val at = layout.localToScreen(Offset.Zero).takeIf { it.isSpecified } ?: return null
-        return Rect(at, layout.size.toSize())
+internal data class OrbitBubbleFrame(val full: Rect, val visible: Rect)
+
+internal class OrbitBounds(
+    val shape: State<Shape>,
+    val direction: LayoutDirection,
+    val density: Density,
+) {
+    var source: LayoutCoordinates? = null
+    private var overlay: LayoutCoordinates? = null
+    var frame by mutableStateOf<OrbitBubbleFrame?>(null)
+        private set
+
+    fun track(layer: LayoutCoordinates?) {
+        overlay = layer
+        if (layer == null) frame = null else refresh()
+    }
+
+    fun refresh() {
+        // Only the bubble being inspected needs coordinate conversion on scroll or relayout.
+        val layer = overlay ?: return
+        val bubble = source
+        frame = if (!layer.isAttached || bubble == null || !bubble.isAttached) null else {
+            val visible = layer.localBoundingBoxOf(bubble, clipBounds = true)
+            if (visible.isEmpty) null else OrbitBubbleFrame(
+                full = layer.localBoundingBoxOf(bubble, clipBounds = false),
+                visible = visible,
+            )
+        }
     }
 }
 
-internal fun Modifier.orbitBounds(bounds: OrbitBounds) = onGloballyPositioned {
-    bounds.coordinates = it
+@Composable
+internal fun rememberOrbitBounds(shape: Shape): OrbitBounds {
+    val current = rememberUpdatedState(shape)
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    return remember(density, direction) { OrbitBounds(current, direction, density) }
+}
+
+// onPlaced at the paint boundary excludes avatar padding. The global callback tracks ancestor moves.
+internal fun Modifier.orbitBounds(bounds: OrbitBounds) =
+    onPlaced { bounds.source = it }.onGloballyPositioned { bounds.refresh() }
+
+internal class OrbitPreview(val path: Path, val visible: Rect, val framed: Boolean)
+
+@Composable
+internal fun rememberOrbitPreview(bounds: OrbitBounds?): OrbitPreview? {
+    val frame = bounds?.frame ?: return null
+    val shape = bounds.shape.value
+    // Cache independently of the lens animation and slot placement. Round the whole message first.
+    return remember(bounds, frame, shape) {
+        val path = shape.bubblePath(frame.full.size, bounds.direction, bounds.density)
+        path.translate(frame.full.topLeft)
+        OrbitPreview(path, frame.visible, shape != RectangleShape)
+    }
+}
+
+internal fun DrawScope.drawOrbitPreview(
+    mask: OrbitPreview,
+    tint: Color,
+    alpha: Float,
+    restore: DrawScope.() -> Unit,
+) {
+    val visible = mask.visible
+    clipRect(visible.left, visible.top, visible.right, visible.bottom) {
+        clipPath(mask.path) {
+            restore()
+            // The inside half of the stroke is 0.8 dp. Never outline frameless code or tables.
+            if (mask.framed) drawPath(mask.path, tint, alpha = .26f * alpha, style = Stroke(1.6.dp.toPx()))
+        }
+    }
 }
 
 internal val LocalOrbitBubble = staticCompositionLocalOf<OrbitBounds?> { null }
@@ -83,6 +152,9 @@ internal fun OrbitMenu(
         }
     DisposableEffect(host, overlay) {
         host.content = overlay
-        onDispose { if (host.content === overlay) host.content = null }
+        onDispose {
+            bounds?.track(null)
+            if (host.content === overlay) host.content = null
+        }
     }
 }

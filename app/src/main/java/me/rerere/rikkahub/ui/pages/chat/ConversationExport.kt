@@ -222,16 +222,13 @@ fun ChatExportSheet(
         exporting = action
         scope.launch {
             try {
-                val messages = withContext(Dispatchers.Default) { selected.forChatExport(options) }
-                if (messages.isEmpty()) {
-                    toaster.show(resources.getString(R.string.chat_export_empty), type = ToastType.Error)
-                    return@launch
-                }
                 when (action) {
                     ChatExportAction.Copy -> {
                         val clip = when (exportFormat) {
                             ChatExportFormat.Markdown -> {
-                                val text = withContext(Dispatchers.Default) { messages.clipboardMarkdown() }
+                                val text = withContext(Dispatchers.Default) {
+                                    selected.visibleForExport(options).clipboardMarkdown()
+                                }
                                 if (text.isBlank()) {
                                     toaster.show(resources.getString(R.string.no_text_content_to_copy), type = ToastType.Error)
                                     return@launch
@@ -239,7 +236,7 @@ fun ChatExportSheet(
                                 ClipData.newPlainText("Markdown", text)
                             }
                             ChatExportFormat.Image -> {
-                                val file = writeImageExport(context, scope, density, conversation, messages, settings, options)
+                                val file = writeImageExport(context, scope, density, conversation, selected, settings, options)
                                 context.chatExportImageClip(file)
                             }
                         }
@@ -248,8 +245,8 @@ fun ChatExportSheet(
                     }
                     ChatExportAction.Save -> {
                         val file = when (exportFormat) {
-                            ChatExportFormat.Markdown -> writeMarkdownExport(context, conversation, messages)
-                            ChatExportFormat.Image -> writeImageExport(context, scope, density, conversation, messages, settings, options)
+                            ChatExportFormat.Markdown -> writeMarkdownExport(context, conversation, selected, options)
+                            ChatExportFormat.Image -> writeImageExport(context, scope, density, conversation, selected, settings, options)
                         }
                         pendingSavePath = file.path
                         when (exportFormat) {
@@ -259,6 +256,8 @@ fun ChatExportSheet(
                     }
                 }
                 onDismissRequest()
+            } catch (_: EmptyChatExport) {
+                toaster.show(resources.getString(R.string.chat_export_empty), type = ToastType.Error)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -461,16 +460,24 @@ private fun Uri.displayName(context: Context): String? = runCatching {
     }
 }.getOrNull()
 
-private suspend fun writeMarkdownExport(
+private class EmptyChatExport : Exception()
+
+// Each output accepts the raw selection and applies the same privacy and visibility rules once.
+private fun List<UIMessage>.visibleForExport(options: ExportOptions) =
+    forChatExport(options).ifEmpty { throw EmptyChatExport() }
+
+internal suspend fun writeMarkdownExport(
     context: Context,
     conversation: Conversation,
     messages: List<UIMessage>,
+    options: ExportOptions,
 ): File = withContext(Dispatchers.IO) {
+    val visible = messages.visibleForExport(options)
     val file = context.appTempFolder.resolve(exportFileName(ChatExportFormat.Markdown))
     file.bufferedWriter().use { writer ->
         writer.appendLine("# ${conversation.title}").appendLine()
         writer.appendLine("*Exported on ${LocalDateTime.now().toLocalString()}*").appendLine()
-        messages.forEach { message ->
+        visible.forEach { message ->
             val body = message.exportMarkdownBody { it.encodeBase64().getOrNull()?.base64 }
             if (body.isBlank()) return@forEach
             val role = if (message.role == MessageRole.USER) "**User**" else "**Assistant**"
@@ -488,8 +495,9 @@ private suspend fun writeImageExport(
     conversation: Conversation,
     messages: List<UIMessage>,
     settings: Settings,
-    options: ExportOptions = ExportOptions()
+    options: ExportOptions,
 ): File {
+    val visible = withContext(Dispatchers.Default) { messages.visibleForExport(options) }
     val composer = BitmapComposer(scope)
     val activity = context.getActivity() ?: error("Failed to get activity")
 
@@ -501,7 +509,7 @@ private suspend fun writeImageExport(
             CompositionLocalProvider(LocalSettings provides settings) {
                 ExportedChatImage(
                     conversation = conversation,
-                    messages = messages,
+                    messages = visible,
                     options = options
                 )
             }

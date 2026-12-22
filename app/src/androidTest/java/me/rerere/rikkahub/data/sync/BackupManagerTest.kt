@@ -634,10 +634,21 @@ class BackupManagerTest {
         )
         val node = MessageNode(messages = listOf(mixed, legacy), selectIndex = 1, reactions = listOf(reaction))
         val conversation = Conversation(assistantId = Uuid.random(), title = "Fixture", messageNodes = listOf(node))
-        val markdown = writeMarkdownExport(context, conversation, node.messages, ExportOptions(includeReasoning = true))
-        assertTrue(markdown.readText().contains(publicWord))
-        assertFalse(markdown.readText().contains(secret))
-        assertFalse(markdown.readText().contains(mailSecret))
+        for (includeTools in listOf(false, true)) {
+            val markdown = writeMarkdownExport(
+                context, conversation, node.messages,
+                ExportOptions(includeReasoning = true, includeToolCalls = includeTools),
+            )
+            try {
+                val body = markdown.readText()
+                assertTrue(body.contains(publicWord))
+                assertFalse(body.contains(secret))
+                assertFalse(body.contains(mailSecret))
+                assertEquals(includeTools, body.contains("未来信 · 请前往信箱查看"))
+            } finally {
+                markdown.delete()
+            }
+        }
         val dto = JsonInstant.encodeToString(node.messages.map { it.toDto() })
         assertTrue(dto.contains(publicWord))
         assertFalse(dto.contains(secret))

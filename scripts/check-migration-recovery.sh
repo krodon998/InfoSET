@@ -29,6 +29,7 @@ run_case 'me.rerere.rikkahub.data.vault.VaultActorSessionTest#localJournalSurviv
 run_case 'me.rerere.rikkahub.data.sync.BackupManagerTest#skillsRoundTripAndPruneMissingNames' both
 run_case me.rerere.rikkahub.ui.software.ModeInjectionSelectionTest both
 run_case me.rerere.rikkahub.ui.software.DockAndOrbitTest both
+run_case me.rerere.rikkahub.ui.components.message.OrbitBubbleOutlineTest both
 bash scripts/capture-software72.sh
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt' both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write

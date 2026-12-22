@@ -58,10 +58,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -1310,7 +1308,7 @@ internal fun ChatMessageBubble(
     val incoming = if (arrivalMessage != null) {
         Modifier.arrivingReply(arrivals, arrivalMessage, arrivalSegment, liveReply, fill)
     } else Modifier
-    val orbitBubble = remember { OrbitBounds() }
+    val orbitBubble = rememberOrbitBounds(shape)
     val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
@@ -1383,9 +1381,9 @@ internal fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
-            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .then(incoming)
             .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
+            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .clipDrawing(shape)
             .then(
                 when {
@@ -1427,7 +1425,7 @@ internal fun ChatMessageBubble(
  * 坐标超过 8192px 后 float 精度不够，求交结果为空，长消息下半部分（例如展开的长代码块）就收不到触摸了。
  */
 private fun Modifier.clipDrawing(shape: Shape): Modifier = drawWithCache {
-    val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+    val path = shape.bubblePath(size, layoutDirection, this)
     onDrawWithContent {
         clipPath(path) { this@onDrawWithContent.drawContent() }
     }
