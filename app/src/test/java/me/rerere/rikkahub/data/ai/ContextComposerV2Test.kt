@@ -500,7 +500,9 @@ class ContextProviderAdapterTest {
             UIMessage.user("question"), UIMessage.assistant("response")
         ), prompt)
         assertFalse(request.any { it.toText().contains("secret") })
-        assertEquals(prompt, request.first().toText())
+        assertEquals("$prompt\n$NARRATION_PERSPECTIVE", request.first().toText())
+        assertTrue("第一人称" in NARRATION_PERSPECTIVE && "隐" in NARRATION_PERSPECTIVE)
+        assertFalse(NARRATION_PERSPECTIVE in request.last().toText())
         assertEquals(listOf(MessageRole.SYSTEM, MessageRole.USER), request.map { it.role })
         assertTrue(request.last().toText().indexOf("question") < request.last().toText().indexOf("response"))
         assertFalse(request.last().toText().contains(prompt))
@@ -511,6 +513,9 @@ class ContextProviderAdapterTest {
         assertFalse(isStructuredSummary(example.replaceFirst(Regex("## User Goals[\\s\\S]*?## Key Context"),
             "## User Goals\n## Key Context")))
         val mid = me.rerere.rikkahub.data.ai.prompts.buildCompressPrompt("", "zh", midTurn = true)
+        val midRequest = summaryRequest(listOf(UIMessage.user("question")), mid)
+        assertEquals("$mid\n$NARRATION_PERSPECTIVE", midRequest.first().toText())
+        assertFalse(NARRATION_PERSPECTIVE in midRequest.last().toText())
         assertTrue(mid.contains("separate assistant"))
         assertFalse(mid.contains("you will continue"))
     }
