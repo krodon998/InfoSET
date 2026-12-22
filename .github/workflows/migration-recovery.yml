@@ -109,7 +109,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '5400a308e4dd0b6692572853b4e50e237b6c0625'
+      github.event.before == '9071aa6c22b7a3761b05b46a45db8249408ef5a3'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -124,7 +124,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            5400a308e4dd0b6692572853b4e50e237b6c0625) ;;
+            9071aa6c22b7a3761b05b46a45db8249408ef5a3) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
