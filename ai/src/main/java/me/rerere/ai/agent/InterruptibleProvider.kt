@@ -33,12 +33,19 @@ internal suspend fun <T> collectProviderStream(
     }
     reader.invokeOnCompletion { cause -> parts.close(cause) }
     try {
-        for ((value, consumed) in parts) {
+        while (true) {
+            // A throwing channel iterator can copy the provider exception during
+            // coroutine stack recovery. Hand the original close cause to retry logic.
+            val part = parts.receiveCatching()
             turn.ensureActive()
+            if (part.isClosed) {
+                part.exceptionOrNull()?.let { throw it }
+                return
+            }
+            val (value, consumed) = part.getOrThrow()
             consume(value)
             consumed.complete(Unit)
         }
-        turn.ensureActive()
     } finally {
         reader.cancel()
         parts.cancel()

@@ -97,6 +97,14 @@ class InterruptibleProviderTest {
         assertEquals((0..9).flatMap { listOf("preview $it", "after $it") }, order)
     }
 
+    @Test fun failureWhileOpeningReachesRetryUnchangedBeforeAnyPreview() = runBlocking {
+        val cause = IOException("open failed")
+        val failure = runCatching {
+            collectProviderStream<String>({ throw cause }) { fail("Unexpected partial output") }
+        }.exceptionOrNull()
+        assertSame(cause, failure)
+    }
+
     @Test fun providerFailureKeepsItsOriginalRetryBoundary() = runBlocking {
         val cause = IOException("unavailable")
         val seen = mutableListOf<String>()

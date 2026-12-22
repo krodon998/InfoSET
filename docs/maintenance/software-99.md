@@ -17,4 +17,4 @@
 
 本地 70 项 JVM 检查通过。包含 24 项账本、匹配与决策测试，16 项设置与工具测试，24 项仓库与缓存联测，以及 6 项从聊天请求中提取的准备和组装逻辑测试。部分使用内存数据库、宿主和消息容器替身。实际 Android 界面、Room、完整请求与真机升级待验证。
 
-[同包软件 98 试玩 379–384](https://github.com/krodon998/InfoSET/blob/7b800a0e3f8fdb66bac99cdc099e1cb003e48542/docs/maintenance/software-98.md) · [上一包试玩 373–378](https://github.com/krodon998/InfoSET/blob/72b7f34d194d19c7417c3766ef80c54a5520f8b4/docs/maintenance/software-97.md)
+[软件 98 现行试玩 379–381](software-98.md)，382–384 已撤回。[1227 当时的随包记录，仅供追溯](https://github.com/krodon998/InfoSET/blob/7b800a0e3f8fdb66bac99cdc099e1cb003e48542/docs/maintenance/software-98.md) · [上一包试玩 373–378](https://github.com/krodon998/InfoSET/blob/72b7f34d194d19c7417c3766ef80c54a5520f8b4/docs/maintenance/software-97.md)

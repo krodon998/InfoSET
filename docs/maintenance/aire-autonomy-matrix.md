@@ -259,3 +259,11 @@ CHAT-002、010、042。搜索的全文、日期和附件等分类长按可复制
 正文和代码超过 10 行或 480 个字符默认折叠，显示设置用新键 collapseLongText，旧版曾序列化的关闭值不再沿用。图片导出强制完整渲染。译文按钮仅替换当前消息的正文，保留附件、工具和原消息身份。隐藏任一段时停用全文译文，以免越过隐藏范围。
 
 开发机 Kotlin 44 项通过，含 MessageHitActionsTest、Release32UiTest、历史引用兼容和可见范围。Compose Desktop 的 MessageInteractionTest 4 项通过，使用替代的 Android 宿主、图标与主题。SQLite 样例核对跨窗隔离、取消收藏、撤销及原消息保留。Android 构建、真机长按动画、译文流式切换和工具往返仍待验。
+
+## 12 月 23 日 · 上下文编排卡片拖动排序
+
+MEM-011。设置里的「上下文编排」和「所有窗口」共用长按拖动手势。拖动时只预览，松手按插槽 ID 写入当前草稿的基础顺序或所选预设的顺序覆盖。用户保存时经 SettingVM 校验配置版本，由 SettingsStore 保存 ContextConfiguration，记录 user、context_workbench、预设 ID 和历史。写入冲突提示用户核对，恢复上一版仍走同一份历史。
+
+Aire 通过工具目录查找并查看 infoset_context_workbench。已有 list、update（slot_id 与 order）调整基础配置，保留 CONTEXT_TUNE、SETTINGS_WRITE、锁定检查、操作者与来源记录。update 不改当前预设覆盖，也不操作界面草稿。预设导出、删除和导入沿用原审批。OS、软件和游戏继续共享已保存配置，下一轮读取。
+
+[试玩 403–408](software-1230.md)。ContextSlotOrderTest 核对落点、预设隔离及回滚，ContextSlotDragTest 核对点击、撤销和边缘滚动。预设覆盖的单独工具编辑与跨模式设备验收仍待核对。

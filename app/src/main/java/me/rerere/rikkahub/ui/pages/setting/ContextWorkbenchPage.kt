@@ -10,7 +10,9 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.afterPresetEdit
 import me.rerere.rikkahub.data.ai.editPreset
 import me.rerere.rikkahub.data.ai.presetDocument
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
@@ -18,13 +20,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import me.rerere.rikkahub.data.ai.previewSlots
 import me.rerere.rikkahub.data.ai.applySlotEdits
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -52,19 +54,19 @@ import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.DragDropHorizontal
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.rikkahub.data.ai.ContextActivationCondition
 import me.rerere.rikkahub.data.ai.ContextActivationKind
@@ -89,12 +91,13 @@ import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import me.rerere.rikkahub.data.ai.toContextInsertionPoint
 import me.rerere.rikkahub.data.ai.toContextSlotRole
 import me.rerere.rikkahub.ui.components.nav.BackButton
+import me.rerere.rikkahub.ui.components.ui.LiftReorderList
+import me.rerere.rikkahub.ui.components.ui.liftedCardBorder
+import me.rerere.rikkahub.ui.components.ui.setPressFeedback
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import me.rerere.rikkahub.ui.theme.CustomColors
-import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
-import kotlin.math.abs
 
 @Composable
 fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = null) {
@@ -267,13 +270,33 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         },
         containerColor = CustomColors.topBarColors.containerColor,
     ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().testTag("context.workbench"),
-            contentPadding = padding + PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ContextSlotList(
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("context.workbench"),
+            slots = displayed,
+            gestureKey = draft.version to draft.activePresetId,
+            canSort = canSave,
+            displayContent = { it.displayContent(settings, preview) },
+            report = { preview.report(it) },
+            onToggle = { slot, enabled ->
+                if (!slot.locked) {
+                    draft = draft.updateSlot(slot.id) {
+                        it.copy(enabled = enabled, updatedAt = System.currentTimeMillis())
+                    }
+                }
+            },
+            onEdit = { slot ->
+                projectRouting = false
+                selectedSlotId = slot.id
+            },
+            onDrop = { id, target ->
+                val next = draft.moveSlot(id, target)
+                if (next === draft) toaster.show("此处没有可用序号，已保留原顺序")
+                else draft = next
+            },
         ) {
-            item("summary") {
+            item {
                 Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.primaryContainer,
                 ) {
@@ -297,8 +320,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 }
             }
 
-            item("presets") {
+            item {
                 Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     shape = MaterialTheme.shapes.extraLarge,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
@@ -335,9 +359,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 }
             }
 
-            item("heading") {
+            item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -354,26 +378,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                     }
                 }
             }
-
-            items(displayed.sortedBy(ContextSlot::order), key = ContextSlot::id) { slot ->
-                ContextSlotCard(
-                    slot = slot,
-                    displayContent = slot.displayContent(settings, preview),
-                    report = preview.report(slot),
-                    onToggle = { enabled ->
-                        if (!slot.locked) {
-                            draft =
-                                draft.updateSlot(
-                                    slot.id
-                                ) { it.copy(enabled = enabled, updatedAt = System.currentTimeMillis()) }
-                        }
-                    },
-                    onEdit = { projectRouting = false; selectedSlotId = slot.id },
-                    onMove = { direction -> draft = draft.moveSlot(slot.id, direction) },
-                )
-            }
-
-
         }
     }
 
@@ -474,49 +478,88 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
 }
 
 @Composable
+internal fun ContextSlotList(
+    modifier: Modifier,
+    slots: List<ContextSlot>,
+    gestureKey: Any?,
+    canSort: Boolean,
+    displayContent: (ContextSlot) -> String,
+    report: (ContextSlot) -> String,
+    onToggle: (ContextSlot, Boolean) -> Unit,
+    onEdit: (ContextSlot) -> Unit,
+    onDrop: (String, String) -> Unit,
+    header: LazyListScope.() -> Unit,
+) {
+    LiftReorderList(
+        modifier = modifier,
+        rows = remember(slots) { slots.sortedBy(ContextSlot::order) },
+        rowKey = ContextSlot::id,
+        gestureKey = gestureKey,
+        canSort = canSort,
+        canLift = { !it.locked },
+        inset = 18.dp,
+        topSpace = 12.dp,
+        gap = 12.dp,
+        trailingControl = DpSize(68.dp, 48.dp), // Switch plus the card's end padding.
+        onDrop = { slot, target -> onDrop(slot.id, target) },
+        row = { slot, lifted ->
+            ContextSlotCard(
+                slot = slot,
+                displayContent = displayContent(slot),
+                report = report(slot),
+                lifted = lifted,
+                onToggle = { onToggle(slot, it) },
+                onEdit = { onEdit(slot) },
+            )
+        },
+        header = header,
+    )
+}
+
+@Composable
 private fun ContextSlotCard(
     slot: ContextSlot,
     displayContent: String,
     report: String,
+    lifted: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
-    onMove: (Int) -> Unit,
 ) {
     val currentMessage = slot.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE
-    var dragDistance by remember(slot.id) { mutableFloatStateOf(0f) }
+    val press = remember { MutableInteractionSource() }
+    val colors = MaterialTheme.colorScheme
+    val tone by animateColorAsState(
+        when {
+            lifted -> colors.surfaceContainerHighest
+            slot.enabled || slot.locked -> colors.surfaceContainer
+            else -> colors.surfaceContainerLow
+        },
+        label = "Context slot",
+    )
     Surface(
-        onClick = onEdit,
-        modifier = Modifier.fillMaxWidth().pointerInput(slot.id, slot.locked) {
-            if (!slot.locked) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragDistance = 0f },
-                    onDragEnd = { dragDistance = 0f },
-                    onDragCancel = { dragDistance = 0f },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragDistance += amount.y
-                        if (abs(dragDistance) >= 56.dp.toPx()) {
-                            onMove(if (dragDistance > 0) 1 else -1)
-                            dragDistance = 0f
-                        }
-                    },
-                )
-            }
-        },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).setPressFeedback(press),
         shape = MaterialTheme.shapes.extraLarge,
-        color = if (slot.enabled ||
-            slot.locked) {
-            MaterialTheme.colorScheme.surfaceContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
+        color = tone,
+        border = if (lifted) liftedCardBorder() else null,
+        shadowElevation = if (lifted) 13.dp else 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth().testTag("context.slot.${slot.id}")
+                .clickable(interactionSource = press, indication = null, enabled = !lifted, onClick = onEdit)
+                .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(if (slot.locked) "◈" else "↕", style = MaterialTheme.typography.titleMedium)
+            if (slot.locked) {
+                Text("◈", style = MaterialTheme.typography.titleMedium)
+            } else {
+                Icon(
+                    HugeIcons.DragDropHorizontal,
+                    contentDescription = "长按拖动排序",
+                    modifier = Modifier.size(20.dp),
+                    tint = if (lifted) colors.primary else colors.onSurfaceVariant,
+                )
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(if (currentMessage) "本轮用户消息" else slot.name, style = MaterialTheme.typography.titleMedium)
                 Text(
@@ -552,7 +595,8 @@ private fun ContextSlotCard(
                 SetGlassSwitch(
                     checked = slot.enabled || slot.locked,
                     onCheckedChange = onToggle,
-                    enabled = !slot.locked
+                    modifier = Modifier.testTag("context.switch.${slot.id}"),
+                    enabled = !slot.locked && !lifted
                 )
             }
         }
@@ -859,16 +903,6 @@ private fun NewContextSlotDialog(onDismiss: () -> Unit, onCreate: (String, Strin
 
 private fun ContextConfiguration.updateSlot(id: String, transform: (ContextSlot) -> ContextSlot) =
     applySlotEdits(previewSlots().map { if (it.id == id) transform(it) else it })
-
-private fun ContextConfiguration.moveSlot(id: String, direction: Int): ContextConfiguration {
-    val ordered = previewSlots().sortedBy(ContextSlot::order).toMutableList()
-    val index = ordered.indexOfFirst { it.id == id }
-    val target = (index + direction).coerceIn(0, ordered.lastIndex)
-    if (index < 0 || index == target || ordered[index].locked) return this
-    val moved = ordered.removeAt(index)
-    ordered.add(target, moved)
-    return applySlotEdits(ordered.mapIndexed { order, slot -> slot.copy(order = order * 10) })
-}
 
 private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings): ContextConfiguration {
     val base = withRequiredDefaults()
