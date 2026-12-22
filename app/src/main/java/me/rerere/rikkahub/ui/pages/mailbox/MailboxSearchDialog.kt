@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +55,7 @@ private data class SearchableLetter(
 internal fun MailboxSearchDialog(
     dao: MailboxLetterDAO,
     sentRecipientId: String? = null,
+    favoriteIds: Set<String>? = null,
     onOpenReceived: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -70,11 +73,14 @@ internal fun MailboxSearchDialog(
     var date by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var selectedSent by remember { mutableStateOf<MailboxLetterEntity?>(null) }
 
-    LaunchedEffect(opened, sent, now) {
-        val receivedRows = opened.mapNotNull { row ->
+    val context = LocalContext.current
+    val hidden = MailTrash.ids(context)
+    fun visible(id: String) = id !in hidden && (favoriteIds == null || id in favoriteIds)
+    LaunchedEffect(opened, sent, now, hidden, favoriteIds, sentRecipientId) {
+        val receivedRows = opened.filter { visible(it.id) }.mapNotNull { row ->
             dao.getOpened(row.id, now)?.let { SearchableLetter(it, sent = false) }
         }
-        val sentRows = sent.mapNotNull { row ->
+        val sentRows = sent.filter { visible(it.id) }.mapNotNull { row ->
             dao.getSentByUser(row.id, sentRecipientId)?.let { SearchableLetter(it, sent = true) }
         }
         rows = (receivedRows + sentRows).sortedByDescending { it.letter.writtenAt }
@@ -84,7 +90,12 @@ internal fun MailboxSearchDialog(
         SoftwareAlertDialog(
             containerColor = Infoset.palette.paper,
             onDismissRequest = { selectedSent = null },
-            title = { IText("已寄原文", Infoset.type.title) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IText("已寄原文", Infoset.type.title, Modifier.weight(1f))
+                    SentLetterStar(letter.id)
+                }
+            },
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     item {
@@ -115,17 +126,16 @@ internal fun MailboxSearchDialog(
         }
         val dateMatch = date == null ||
             Instant.ofEpochMilli(letter.writtenAt).atZone(zone).toLocalDate() == date
-        keyword && sideMatch && dateMatch
+        visible(letter.id) && keyword && sideMatch && dateMatch
     }
 
-    val context = LocalContext.current
     SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
         onDismissRequest = onDismiss,
-        title = { IText("搜索信箱", Infoset.type.title) },
+        title = { IText(if (favoriteIds == null) "搜索信箱" else "搜索收藏", Infoset.type.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                IText("搜索已拆和已寄出的信", Infoset.type.bodySmall)
+                IText(if (favoriteIds == null) "搜索已拆和已寄出的信" else "仅搜索收藏的信件", Infoset.type.bodySmall)
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },

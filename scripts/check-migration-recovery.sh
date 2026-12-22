@@ -18,6 +18,7 @@ run_case() {
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
 run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
+run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
 run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
 run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both

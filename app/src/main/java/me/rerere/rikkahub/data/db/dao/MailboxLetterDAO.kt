@@ -56,6 +56,8 @@ data class ImportedLetterLocation(val id: String, val sourceRef: String?)
 
 data class SentHeading(val id: String, val title: String)
 
+data class SentLetterCard(val id: String, val title: String, @ColumnInfo("written_at") val writtenAt: Long)
+
 @Dao
 interface MailboxLetterDAO {
     @Query("SELECT id, title FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC")
@@ -259,6 +261,13 @@ interface MailboxLetterDAO {
          json_extract(source_ref,'$.recipientId') END = :recipientId)
         ORDER BY written_at DESC, id""")
     fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
+
+    @Query("""SELECT id, title, written_at FROM mailbox_letters
+        WHERE source = 'user_sent' AND
+        (source_ref = :recipientId OR CASE WHEN json_valid(source_ref) THEN
+         json_extract(source_ref,'$.recipientId') END = :recipientId)
+        ORDER BY written_at DESC, id""")
+    fun observeSentCardsTo(recipientId: String): Flow<List<SentLetterCard>>
 
     @Query("""SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id AND
         (:recipientId IS NULL OR source_ref = :recipientId OR

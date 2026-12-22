@@ -85,9 +85,10 @@ import java.util.Locale
  * The letter page is where the user unseals by hand (long-press the seal, or the 拆封 button).
  */
 
-data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null, val writtenAt: Long = at)
+data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null,
+    val writtenAt: Long = at, val favorite: Boolean = false, val sent: Boolean = false)
 
-enum class MailboxTab { Ready, Upcoming, Archive }
+enum class MailboxTab { Ready, Upcoming, Archive, Favorites }
 
 class MailboxStrings(
     val title: String,
@@ -124,6 +125,7 @@ fun MailboxScreen(
     onSelectSent: (Boolean) -> Unit = {},
     onMenu: (() -> Unit)? = null,
     onWrite: (() -> Unit)? = null,
+    favorites: List<EnvelopeUi> = emptyList(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -132,6 +134,7 @@ fun MailboxScreen(
     var limit by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(10) }
     val upcomingList = rememberLazyListState()
     val archiveList = rememberLazyListState()
+    val favoriteList = rememberLazyListState()
     Box(
         Modifier.fillMaxSize().background(
             paper.ground
@@ -150,6 +153,7 @@ fun MailboxScreen(
                         sending -> "发件箱"
                         tab == MailboxTab.Upcoming -> "未到的信件"
                         tab == MailboxTab.Archive -> "已拆信件"
+                        tab == MailboxTab.Favorites -> "收藏的信件"
                         else -> strings.title
                     }
                     val notice = internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }
@@ -167,12 +171,14 @@ fun MailboxScreen(
                             MailboxTab.Ready -> inboxList
                             MailboxTab.Upcoming -> upcomingList
                             MailboxTab.Archive -> archiveList
+                            MailboxTab.Favorites -> favoriteList
                         }
-                        val entries = remember(tab, ready, upcoming, archive,limit) {
+                        val entries = remember(tab, ready, upcoming, archive, favorites, limit) {
                             when (tab) {
                                 MailboxTab.Ready -> ready + archive
                                 MailboxTab.Upcoming -> upcoming.take(limit)
                                 MailboxTab.Archive -> archive
+                                MailboxTab.Favorites -> favorites
                             }
                         }
                         val readyIds = remember(ready) { ready.mapTo(hashSetOf()) { it.id } }
@@ -195,6 +201,7 @@ fun MailboxScreen(
                                             MailboxTab.Ready -> strings.emptyReady
                                             MailboxTab.Upcoming -> strings.emptyUpcoming
                                             MailboxTab.Archive -> strings.emptyArchive
+                                            MailboxTab.Favorites -> "还没有收藏的信件。\n打开信件，点右上角菜单里的「收藏」。"
                                         },
                                         t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
                                         Modifier.padding(horizontal = 40.dp),
@@ -218,7 +225,11 @@ fun MailboxScreen(
                                     when {
                                         tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, illustrated = i < 3, first = i == 0, last =
                                             i == entries.lastIndex)
-                                        e.id in readyIds -> EnvelopeCard(
+                                        e.sent -> EnvelopeCard(
+                                            e, i, SealTone.Sealed, "寄于 " + dateFmt.format(Date(e.writtenAt)),
+                                            onClick = { onOpen(e.id) }
+                                        )
+                                        tab == MailboxTab.Ready && e.id in readyIds -> EnvelopeCard(
                                             e,
                                             i,
                                             SealTone.Ready,
@@ -229,7 +240,7 @@ fun MailboxScreen(
                                             e,
                                             i,
                                             SealTone.Broken,
-                                            if (tab == MailboxTab.Archive) "拆于 " + dateFmt.format(Date(e.at))
+                                            if (tab == MailboxTab.Archive || tab == MailboxTab.Favorites) "拆于 " + dateFmt.format(Date(e.at))
                                             else "写于 " + dateFmt.format(Date(e.writtenAt)),
                                             onClick = { onOpen(e.id) }
                                         )
@@ -402,7 +413,13 @@ internal fun EnvelopeCard(
             if (ready) {
                 IText("写于 " + dateFmt.format(Date(e.writtenAt)), t.mono, color = p.ink2)
             }
-            IText(foot, t.label, color = if (ready) p.accent else p.ink2)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    if (e.favorite) stateDescription = "已收藏"
+                }) {
+                if (e.favorite) GlyphIcon(Glyph.Star, p.accent, size = 15.dp, filled = true)
+                IText(foot, t.label, color = if (ready) p.accent else p.ink2)
+            }
         }
     }
 }

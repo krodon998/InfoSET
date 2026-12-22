@@ -73,7 +73,7 @@ jobs:
             --tests '*ApprovalBoundaryTest' --tests '*ApprovalContinuationTest' \
             --tests '*ConversationToolCallsTest' --tests '*ConversationMessagesTest' \
             --tests '*DeliveryJournalTest' --tests '*ConversationInboxTest' --tests '*ConversationSessionTest' \
-            --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
+            --tests '*FavoriteLettersTest' --tests '*MonthlyLifeLettersImporterTest' --tests '*MonthlyLetterGitHubTest' \
             --tests '*ReplyCheckpointsTest' --tests '*PendingRequestsTest' --tests '*FloatingChatUiStateTest' \
             --tests '*ChatInputHoldTargetTest' --tests '*ArmillaryMotionTest' --tests '*CompressionWindowTest' \
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \

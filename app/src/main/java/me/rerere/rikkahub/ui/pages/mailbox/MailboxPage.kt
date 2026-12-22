@@ -13,6 +13,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -156,7 +157,7 @@ import java.util.Locale
 
 private val ShanghaiZone = ZoneId.of("Asia/Shanghai")
 
-private enum class MailboxSection { Ready, Upcoming, Archive }
+private enum class MailboxSection { Ready, Upcoming, Archive, Favorites }
 
 @Composable
 fun MailboxPage(
@@ -182,7 +183,6 @@ fun MailboxPage(
     fun openOutgoing(target: OutgoingMailboxPane) {
         sending = true
         outgoingPane = target
-        section = MailboxSection.Ready
         if (drawer.currentValue == DrawerValue.Open) scope.launch { drawer.close() }
     }
     var searchOpen by remember { mutableStateOf(false) }
@@ -195,7 +195,29 @@ fun MailboxPage(
     val upcomingRows by upcomingFlow.collectAsStateWithLifecycle(emptyList())
     val upcoming = remember(upcomingRows,trashedIds) { upcomingRows.filterNot { it.id in trashedIds }.sortedBy { it.unlockAt } }
     val archiveRows by archiveFlow.collectAsStateWithLifecycle(emptyList())
-    val archive = archiveRows.filterNot { it.id in trashedIds }
+    val marks = LetterFavorites.observe()
+    val archive = remember(archiveRows, trashedIds, marks) {
+        archiveRows.filterNot { it.id in trashedIds }.map {
+            EnvelopeUi(it.id, it.title, it.summary, it.openedAt, writtenAt = it.writtenAt, favorite = it.id in marks)
+        }
+    }
+    val viewingFavorites = !sending && section == MailboxSection.Favorites
+    LaunchedEffect(viewingFavorites, marks) {
+        if (viewingFavorites) now = System.currentTimeMillis()
+    }
+    val sentCards = if (viewingFavorites && outgoingRecipientId != null && marks.isNotEmpty()) {
+        val rows by remember(dao, outgoingRecipientId) { dao.observeSentCardsTo(outgoingRecipientId) }
+            .collectAsStateWithLifecycle(emptyList())
+        rows
+    } else emptyList()
+    val favorites = remember(viewingFavorites, archive, sentCards, marks, trashedIds) {
+        if (!viewingFavorites) emptyList() else favoriteLetters(
+            marks, trashedIds, archive, sentCards.map {
+                EnvelopeUi(it.id, it.title, null, it.writtenAt, favorite = true, sent = true)
+            }
+        )
+    }
+    var readingSent by rememberSaveable(outgoingRecipientId) { mutableStateOf<String?>(null) }
     val mailboxNotification = settings.infoOsSettings.notifications["mailbox"]
     val internalReadyNotice = if (
         ready.isNotEmpty() &&
@@ -281,6 +303,9 @@ fun MailboxPage(
                         MailboxDrawerItem("已拆信件", Glyph.Book, !sending && section == MailboxSection.Archive) {
                             openSection(MailboxSection.Archive)
                         }
+                        MailboxDrawerItem("收藏的信件", Glyph.Star, viewingFavorites) {
+                            openSection(MailboxSection.Favorites)
+                        }
                         if (outgoingRecipientId != null) {
                             MailboxDrawerItem(
                                 "已寄出",
@@ -312,16 +337,21 @@ fun MailboxPage(
                     MailboxSection.Ready -> MailboxTab.Ready
                     MailboxSection.Upcoming -> MailboxTab.Upcoming
                     MailboxSection.Archive -> MailboxTab.Archive
+                    MailboxSection.Favorites -> MailboxTab.Favorites
                 },
                 // Sealed letters expose only their arrival time to the UI.
                 ready = ready.map { EnvelopeUi(it.id, "待拆的信", null, it.unlockAt, writtenAt = it.writtenAt) },
                 upcoming = remember(upcoming, now) {
                     upcoming.map { EnvelopeUi(it.id, null, null, it.unlockAt, daysUntil(now, it.unlockAt)) }
                 },
-                archive = archive.map { EnvelopeUi(it.id, it.title, it.summary, it.openedAt, writtenAt = it.writtenAt) },
+                archive = archive,
+                favorites = favorites,
                 now = now,
                 strings = strings,
-                onOpen = onOpenLetter,
+                onOpen = { id ->
+                    if (viewingFavorites && favorites.any { it.id == id && it.sent }) readingSent = id
+                    else onOpenLetter(id)
+                },
                 onBack = { nav.popBackStack() },
                 sentPane = outgoingRecipientId?.let { recipient ->
                     {
@@ -342,11 +372,14 @@ fun MailboxPage(
                 internalNotice = internalReadyNotice,
                 sending = sending,
                 onSelectSent = { showSent ->
-                    if (showSent) openOutgoing(outgoingPane) else openSection(MailboxSection.Ready)
+                    if (showSent) openOutgoing(outgoingPane) else openSection(section)
                 },
                 onMenu = { scope.launch { drawer.open() } },
                 onWrite = outgoingRecipientId?.let { { writing = true } },
             )
+        }
+        if (outgoingRecipientId != null) readingSent?.takeUnless { it in trashedIds }?.let { id ->
+            SentLetterPreview(dao, outgoingRecipientId, id) { readingSent = null }
         }
         if (writing && outgoingRecipientId != null) {
             WriteFutureLetter(drafts, outgoingRecipientId, onDismiss = { writing = false })
@@ -356,6 +389,7 @@ fun MailboxPage(
                 MailboxSearchDialog(
                     dao = dao,
                     sentRecipientId = outgoingRecipientId,
+                    favoriteIds = if (viewingFavorites) favorites.mapTo(hashSetOf()) { it.id } else null,
                     onOpenReceived = { id ->
                         searchOpen = false
                         onOpenLetter(id)
@@ -388,7 +422,7 @@ private fun MailboxDrawerItem(label: String, glyph: Glyph, selected: Boolean = f
         selected = selected,
         onClick = onClick,
         label = { IText(label, Infoset.type.body, color = ink) },
-        icon = { GlyphIcon(glyph, if (selected) p.accent else p.ink2, size = 19.dp) },
+        icon = { GlyphIcon(glyph, if (selected) p.accent else p.ink2, size = 19.dp, filled = selected && glyph == Glyph.Star) },
         shape = RoundedCornerShape(22.dp),
         colors = NavigationDrawerItemDefaults.colors(
             selectedContainerColor = p.accent.copy(alpha = .14f),
@@ -618,20 +652,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
         ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
     val zone = ZoneId.systemDefault()
     var readingId by remember(recipientId) { mutableStateOf<String?>(null) }
-    var attempt by remember(recipientId, readingId) { mutableStateOf(0) }
-    var original by remember(recipientId, readingId, attempt) { mutableStateOf<MailboxLetterEntity?>(null) }
-    var readFailed by remember(recipientId, readingId, attempt) { mutableStateOf(false) }
-    LaunchedEffect(dao, recipientId, readingId, attempt) {
-        val id = readingId ?: return@LaunchedEffect
-        try {
-            original = dao.getSentByUser(id, recipientId)
-            readFailed = original == null
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            readFailed = true
-        }
-    }
+    val marks = LetterFavorites.observe()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 76.dp),
@@ -642,7 +663,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
         itemsIndexed(sent, key = { _, letter -> letter.id }) { index, letter ->
             val unlock = Instant.ofEpochMilli(letter.unlockAt).atZone(zone).toLocalDate()
             EnvelopeCard(
-                e = EnvelopeUi(letter.id, "已寄给 $recipientLabel", null, letter.unlockAt),
+                e = EnvelopeUi(letter.id, "已寄给 $recipientLabel", null, letter.unlockAt, favorite = letter.id in marks, sent = true),
                 index = index,
                 tone = SealTone.Sealed,
                 foot = "$unlock 可拆",
@@ -650,11 +671,38 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
             )
         }
     }
-    if (readingId != null) {
+    readingId?.let { id -> SentLetterPreview(dao, recipientId, id) { readingId = null } }
+}
+
+@Composable
+private fun SentLetterPreview(dao: MailboxLetterDAO, recipientId: String, readingId: String, dismiss: () -> Unit) {
+    val recipientLabel = LocalSettings.current.assistants.firstOrNull { it.id.toString() == recipientId }
+        ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
+    val zone = ZoneId.systemDefault()
+    var attempt by remember(recipientId, readingId) { mutableStateOf(0) }
+    var original by remember(recipientId, readingId, attempt) { mutableStateOf<MailboxLetterEntity?>(null) }
+    var readFailed by remember(recipientId, readingId, attempt) { mutableStateOf(false) }
+    LaunchedEffect(dao, recipientId, readingId, attempt) {
+        val id = readingId
+        try {
+            original = dao.getSentByUser(id, recipientId)
+            readFailed = original == null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            readFailed = true
+        }
+    }
+    key(readingId) {
         SoftwareAlertDialog(
-            onDismissRequest = { readingId = null },
+            onDismissRequest = dismiss,
             containerColor = Infoset.palette.paper,
-            title = { IText("已寄未来信", Infoset.type.title) },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IText("已寄未来信", Infoset.type.title, Modifier.weight(1f))
+                    if (original != null) SentLetterStar(readingId)
+                }
+            },
             text = {
                 LazyColumn {
                     item {
@@ -683,7 +731,7 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
                     }
                 }
             },
-            confirmButton = { QuietAction("关闭", { readingId = null }) },
+            confirmButton = { QuietAction("关闭", dismiss) },
         )
     }
 }
@@ -986,43 +1034,25 @@ fun MailboxLetterPage(
             modifier = if (optics) Modifier.hazeSource(state = surface) else Modifier,
             actions = {
                 if (!referenceOnly) androidx.compose.foundation.layout.Box {
-                    var menu by remember { mutableStateOf(false) }
-                    androidx.compose.material3.IconButton(onClick = { menu = true }) { GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp) }
+                    val star = letterStar(id)
+                    var menu by remember(id) { mutableStateOf(false) }
+                    androidx.compose.material3.IconButton(onClick = { menu = true },
+                        modifier = Modifier.semantics { contentDescription = if (star.marked) "信件菜单，已收藏" else "信件菜单" }) {
+                        Box {
+                            GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp)
+                            if (star.marked) GlyphIcon(Glyph.Star, Infoset.palette.accent,
+                                Modifier.align(Alignment.TopEnd).offset(x = 7.dp, y = (-6).dp), 11.dp, filled = true)
+                        }
+                    }
                     val shape = RoundedCornerShape(24.dp)
                     androidx.compose.material3.DropdownMenu(menu, { menu = false },
                         modifier = (if (optics) Modifier.chatSurfaceGlass(surface, Infoset.palette.sheet, shape,
                             GlassSurface.Rail) else Modifier).mailGlass(shape, optics).padding(horizontal = 6.dp),
                         shape = shape, containerColor = Color.Transparent, shadowElevation = 0.dp) {
-                        listOf("回信", "分享", "删除").forEach { name ->
-                            val color = if (name == "删除") Infoset.palette.signal else Infoset.palette.ink
-                            val interaction = remember(name) { MutableInteractionSource() }
-                            val pressed by interaction.collectIsPressedAsState()
-                            val glow by animateFloatAsState(if (pressed) 1f else 0f, label = "信件菜单")
-                            val enabled = name == "删除" || letter != null
-                            val tint = if (enabled) color else color.copy(alpha = .4f)
-                            val light = if (name == "删除") color else Infoset.palette.accent
-                            Row(Modifier.width(120.dp).height(48.dp).clip(RoundedCornerShape(19.dp))
-                                .background(Brush.linearGradient(listOf(light.copy(alpha = glow * .16f),
-                                    Color.White.copy(alpha = glow * .22f), light.copy(alpha = glow * .09f))))
-                                .clickable(interactionSource = interaction, indication = null, enabled = enabled,
-                                    role = androidx.compose.ui.semantics.Role.Button) {
-                                    menu = false
-                                    when (name) {
-                                        "回信" -> reply = true
-                                        "分享" -> sharing = true
-                                        else -> deleting = true
-                                    }
-                                },
-                                horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                androidx.compose.material3.Icon(when (name) {
-                                    "回信" -> HugeIcons.Edit01
-                                    "分享" -> HugeIcons.Share03
-                                    else -> HugeIcons.Delete01
-                                }, null, Modifier.size(18.dp), tint = tint)
-                                androidx.compose.material3.Text(name, color = tint, fontWeight = FontWeight.Medium)
-                            }
-                        }
+                        LetterMenuActions(
+                            star = star, readable = letter != null, close = { menu = false },
+                            onReply = { reply = true }, onShare = { sharing = true }, onDelete = { deleting = true },
+                        )
                     }
                 }
             },
@@ -1059,4 +1089,48 @@ private fun daysUntil(now: Long, unlockAt: Long): Long {
 private fun formatDate(timestamp: Long): String {
     val formatter = DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.getDefault())
     return Instant.ofEpochMilli(timestamp).atZone(ShanghaiZone).format(formatter)
+}
+
+
+@Composable
+internal fun LetterMenuActions(
+    star: LetterStar, readable: Boolean, close: () -> Unit,
+    onReply: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit,
+) {
+    listOf("回信", star.label, "分享", "删除").forEach { name ->
+        val color = when {
+            name == "删除" -> Infoset.palette.signal
+            name == star.label && star.marked -> Infoset.palette.accent
+            else -> Infoset.palette.ink
+        }
+        val interaction = remember(name) { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val glow by animateFloatAsState(if (pressed) 1f else 0f, label = "信件菜单")
+        val enabled = name == "删除" || readable
+        val tint = if (enabled) color else color.copy(alpha = .4f)
+        val light = if (name == "删除") color else Infoset.palette.accent
+        Row(Modifier.widthIn(min = 132.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(19.dp))
+            .background(Brush.linearGradient(listOf(light.copy(alpha = glow * .16f),
+                Color.White.copy(alpha = glow * .22f), light.copy(alpha = glow * .09f))))
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled,
+                role = androidx.compose.ui.semantics.Role.Button) {
+                close()
+                when (name) {
+                    "回信" -> onReply()
+                    "分享" -> onShare()
+                    star.label -> star.click()
+                    "删除" -> onDelete()
+                }
+            },
+            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically) {
+            if (name == star.label) GlyphIcon(Glyph.Star, tint, size = 18.dp, filled = star.marked)
+            else androidx.compose.material3.Icon(when (name) {
+                "回信" -> HugeIcons.Edit01
+                "分享" -> HugeIcons.Share03
+                else -> HugeIcons.Delete01
+            }, null, Modifier.size(18.dp), tint = tint)
+            androidx.compose.material3.Text(name, color = tint, fontWeight = FontWeight.Medium)
+        }
+    }
 }

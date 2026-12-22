@@ -26,6 +26,7 @@ internal object MailTrash {
     fun purged(context: Context) = deleted.value ?: store(context).getStringSet("purged", emptySet()).orEmpty()
     fun ids(context: Context): Set<String> = (state.value ?: store(context).getStringSet("ids", emptySet()).orEmpty()) + purged(context)
     fun purge(context: Context, id: String) {
+        LetterFavorites.set(context, id, false)
         val gone = purged(context) + id
         val rest = ids(context) - gone
         store(context).edit().putStringSet("purged", gone).putStringSet("ids", rest).apply()
