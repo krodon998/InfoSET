@@ -7,7 +7,7 @@ import me.rerere.rikkahub.data.db.entity.AireEventRule
 
 internal val inboxKinds = linkedMapOf(
     "now.state.mood.updated" to "心情", "now.state.moment.updated" to "此刻状态",
-    "now.post.published" to "动态", "now.reaction.created" to "反应",
+    "now.post.published" to "动态", "now.post.mentioned" to "动态提到我", "now.reaction.created" to "反应",
     "now.comment.created" to "评论", "now.reply.created" to "回复", "now.mention.created" to "提到我",
     "mailbox.letter.opened" to "拆信", "diary.access.requested" to "日记申请",
     "reading.highlight.created" to "划线", "reading.note.created" to "批注", "reading.comment.created" to "共读回复",
@@ -25,7 +25,7 @@ internal data class HomeNotice(
     val row: AireInboxEventEntity, val preview: String? = null, val summary: Boolean = false,
 ) {
     val important = row.sourceApp in setOf("diary", "calendar", "mailbox") ||
-        row.type in setOf("now.comment.created", "now.reply.created", "now.mention.created", "reading.comment.created")
+        row.type in setOf("now.comment.created", "now.reply.created", "now.mention.created", "now.post.mentioned", "reading.comment.created")
     fun payload(count: Int = 1) = buildJsonObject {
         put("event_id", row.eventId)
         put("type", row.type)
@@ -66,7 +66,7 @@ internal suspend fun SharedStateDAO.liveNotice(row: AireInboxEventEntity, summar
     val related = row.interactionRef.orEmpty().substringAfter('/')
     val preview = if (summary || row.status == "RETRACTED") null else when {
         row.type.startsWith("now.state.") -> null
-        row.type == "now.post.published" -> eventPost(id)
+        row.type.startsWith("now.post.") -> eventPost(id)
         row.sourceApp == "now" -> eventComment(related, id)
         row.sourceApp == "calendar" -> null // Only explicit reads check TASK_USER_MANAGE.
         row.type == "reading.comment.created" -> eventBookComment(row.eventId.removePrefix("reading-comment:"), related, id)
@@ -77,10 +77,20 @@ internal suspend fun SharedStateDAO.liveNotice(row: AireInboxEventEntity, summar
 }
 
 /** A grouped envelope carries a sample ID, not a lossy database update. Fetch all members by batch and type. */
-internal fun noticeGroups(items: List<HomeNotice>): List<List<HomeNotice>> =
-    items.groupBy {
-        if (it.summary || it.row.type == "now.reaction.created") it.row.type else it.row.eventId
-    }.values.take(6)
+internal fun noticeGroups(items: List<HomeNotice>): List<List<HomeNotice>> {
+    val groups = mutableListOf<MutableList<HomeNotice>>()
+    for (item in items) {
+        val last = groups.lastOrNull()?.last()
+        val consecutive = last != null && last.row.type == item.row.type &&
+            last.row.recipientRef == item.row.recipientRef && last.row.actorRef == item.row.actorRef &&
+            last.summary == item.summary && item.row.occurredAt - last.row.occurredAt in 0..120_000L
+        if (consecutive && (item.summary ||
+                (item.row.type == "now.reaction.created" && last?.preview == item.preview))) {
+            groups.last().add(item)
+        } else groups.add(mutableListOf(item))
+    }
+    return groups
+}
 
 /** Explicit lookup only. Automatic notifications, history pages and receipts never load draw bodies or agenda notes. */
 internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice, replyId: String? = null): JsonObject {
@@ -90,7 +100,10 @@ internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice, replyId: S
         put("allowed_actions", JsonArray(emptyList()))
     }
     if (row.status == "RETRACTED") return unavailable("原操作已撤回")
-    require(replyId == null || (row.sourceApp == "reading" && replyId.isNotBlank())) { "reply_id 仅用于核验共读回复" }
+    require(replyId == null || (replyId.isNotBlank() && (row.sourceApp == "reading" ||
+        row.type in setOf("now.comment.created", "now.reply.created", "now.mention.created")))) {
+        "reply_id 仅用于核验共读或此刻回复"
+    }
     val id = row.objectRef.substringAfter('/', "").substringAfter('/', "")
     val related = row.interactionRef.orEmpty().substringAfter('/')
     val detail = when (row.sourceApp) {
@@ -167,12 +180,23 @@ internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice, replyId: S
         }
         "now" -> {
             if (row.type.startsWith("now.state.")) return JsonObject(emptyMap())
-            if (item.preview == null) return unavailable("原动态或互动已移除或不再可见")
+            val body = (if (related.isBlank()) eventPostBody(id)
+                else eventInteractionBody(related, id, INFOSET_USER_ACTOR_ID, null))
+                ?: return unavailable("原动态或互动已移除或不再可见")
+            val reply = replyId?.let { eventInteractionBody(it, id, row.recipientRef, related) }
             buildJsonObject {
                 put("post_id", id)
                 if (related.isNotBlank()) put("interaction_id", related)
+                put(if (row.type == "now.reaction.created") "reaction" else "body", body)
+                if (replyId != null) put("reply_verified", reply != null)
+                if (reply != null) putJsonObject("reply") {
+                    put("interaction_id", replyId)
+                    put("parent_id", related)
+                    put("body", reply)
+                }
             }
         }
+        "diary" -> buildJsonObject { put("segmentId", id) }
         else -> return JsonObject(emptyMap()) // Diary requests expose metadata only.
     }
     return buildJsonObject { put("detail", detail) }

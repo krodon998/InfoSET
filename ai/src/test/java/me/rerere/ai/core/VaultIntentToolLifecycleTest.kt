@@ -46,4 +46,20 @@ class VaultIntentToolLifecycleTest {
         assertNull(checkedIntentReceipt(args, result.replace("\"state\"", "\"publicTitle\":\"整理书单\",\"state\"")))
         assertFalse(validIntentArguments(obj(args.toString().replace("publicTitle", "title"))))
     }
+
+    @Test fun handoffsAreSeparateAndExposeNoFreeText() {
+        val item = """{"ref":"$a","kind":"handoff","version":2,"createdAt":9,"archived":true}"""
+        val output = """{"items":[$item],"total":1,"hasMore":false}"""
+        val list = obj("""{"action":"handoff_list","archived":true}""")
+        val write = obj("""{"action":"handoff_archive","ref":"$a","version":1}""")
+        assertEquals(obj(output), checkedIntentReceipt(list, output))
+        assertEquals(obj(item), checkedIntentReceipt(write, item))
+        assertNull(checkedIntentReceipt(write, item.replace(a, b)))
+        assertNull(checkedIntentReceipt(write, item.replace("true", "false")))
+        assertNull(checkedIntentReceipt(list, output.replace("handoff","intent")))
+        assertNull(checkedIntentReceipt(list, output.replace("true","false")))
+        assertNull(checkedIntentReceipt(list, output.replace("ref", """title":"secret","ref""")))
+        assertFalse(validIntentArguments(obj("""{"action":"handoff_archive","ref":"$a"}""")))
+        assertFalse(validIntentArguments(obj("""{"action":"handoff_list","linked":true}""")))
+    }
 }

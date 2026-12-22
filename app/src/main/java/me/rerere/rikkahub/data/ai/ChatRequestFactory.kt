@@ -245,12 +245,10 @@ class ChatRequestFactory(
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
             memories = legacyMemories.filter { file ->
+                if (intent.quiet || intent.short || intent.sensitive(file.path) || intent.sensitive(file.content)) return@filter false
                 when (file.path) {
-                    MemoryFile.PREFERENCES_PATH -> !intent.sensitive(file.content)
-                    MemoryFile.PROFILE_PATH -> !intent.quiet && !intent.sensitive(file.content)
-                    else -> recallPrefs.includeSegments && !intent.quiet && !intent.short &&
-                        !intent.sensitive(file.path + " " + file.description) &&
-                        intent.relevance(file.description) > 0.0
+                    MemoryFile.PREFERENCES_PATH, MemoryFile.PROFILE_PATH -> true
+                    else -> recallPrefs.includeSegments && intent.relevance(file.description) > 0.0
                 }
             },
             atomicMemoryActive = atoms.isNotEmpty(),

@@ -58,6 +58,7 @@ internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null
 }
 
 internal fun wakeTarget(agenda: String): String = when {
+    agenda.startsWith("用 infoset_event_inbox") -> "infoset_event_inbox"
     agenda.startsWith("用 infoset_diary") -> "infoset_diary"
     agenda.startsWith("看信箱") -> "mailbox_query"
     agenda.startsWith("写一封信") -> "mailbox_write_letter"
@@ -69,7 +70,7 @@ internal fun wakeTarget(agenda: String): String = when {
     agenda.startsWith("查 memory") -> "memory_dream_sweep"
     agenda.startsWith("用 infoset_reading") -> "infoset_reading"
     agenda.startsWith("用 infoset_add_prize") -> "infoset_add_prize"
-    agenda.startsWith("用 infoset_agenda") -> "infoset_tasks"
+    agenda.startsWith("用 infoset_agenda") -> "infoset_agenda"
     agenda.startsWith("查看 GitHub") -> "github_project_files"
     else -> ""
 }
@@ -86,11 +87,20 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
     if (tool == "infoset_diary" && action == "read") return received
     val receipt = body.takeIf { it.length <= 32768 && it.startsWith("{") }
         ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        ?: return if (tool == "infoset_vault_intent" || tool == "infoset_vault_append") failed else received
+        ?: return if (tool == "infoset_vault_intent" || tool == "infoset_vault_append" ||
+            tool == "infoset_event_inbox" && action in setOf("ack", "acted")) failed else received
     fun JsonObject.field(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
     if (receipt.field("success") == "false" || receipt.field("ok") == "false" || receipt.field("isError") == "true" ||
         receipt.field("status")?.lowercase() in setOf("failed", "error", "denied", "rejected", "cancel_requested", "partial") ||
         receipt["error"]?.let { it !is JsonNull && it != JsonPrimitive(false) } == true) return failed
+    if (tool == "infoset_event_inbox") {
+        if (receipt.field("unavailable_reason") != null) return failed
+        when (action) {
+            "acted" -> return if (receipt.field("status") == "ACTED") WakeOutcome("事件已处理") else failed
+            "ack" -> return if (receipt.field("status") in setOf("ACKNOWLEDGED", "ACTED")) WakeOutcome("事件已确认") else failed
+            "list" -> return if (receipt["items"] is JsonArray) WakeOutcome("已查收件箱") else failed
+        }
+    }
     if (tool.startsWith("memory_") && receipt.field("status") in setOf(
             "stale", "needs_user", "review_requires_user", "locked_by_user", "actor_not_allowed", "not_found",
         )) return failed

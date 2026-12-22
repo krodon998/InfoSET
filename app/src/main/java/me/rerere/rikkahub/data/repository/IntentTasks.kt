@@ -70,6 +70,10 @@ internal class IntentTasks(
         }
         verify()
         val response = when (args.field("action")) {
+            "handoff_list", "handoff_restore", "handoff_archive" -> {
+                verify()
+                journal.handoffs(actor, args)
+            }
             "list" -> {
                 val source = journal.intents(actor, args["duplicatesOnly"] == JsonPrimitive(true))
                 verify()

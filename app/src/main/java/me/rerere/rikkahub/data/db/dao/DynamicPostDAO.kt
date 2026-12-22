@@ -102,9 +102,22 @@ data class NowNotificationCount(val total: Int, val unread: Int)
 
 private const val OWNED_FILTER = """ FROM dynamic_post
     WHERE author_id = :authorId
+      AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id = dynamic_post.id
+          AND m.source_app_id = 'infoset.now' AND m.source_object_type = 'post')
       AND (:status IS NULL OR status = :status)
       AND (:query IS NULL OR INSTR(LOWER(COALESCE(body, '')), LOWER(:query)) > 0)
       AND (:includeDeleted = 1 OR deleted_at IS NULL)
+"""
+
+private const val DISCUSSION_FILTER = """ FROM dynamic_post_interaction i
+        INNER JOIN dynamic_post p ON p.id = i.post_id
+        WHERE p.author_id = :owner AND p.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
+              AND m.source_app_id='infoset.now' AND m.source_object_type='post')
+          AND (:post IS NULL OR p.id = :post)
+          AND i.type IN ('COMMENT','REPLY','REACTION')
+          AND (:kind = 'all' OR (:kind = 'comments' AND i.type != 'REACTION')
+              OR (:kind = 'reactions' AND i.type = 'REACTION'))
 """
 
 @Dao
@@ -310,13 +323,10 @@ interface DynamicPostDAO {
     )
     suspend fun getInteractions(postId: String): List<DynamicPostInteractionEntity>
 
-    @Query("""SELECT i.* FROM dynamic_post_interaction i
-        INNER JOIN dynamic_post p ON p.id = i.post_id
-        WHERE p.author_id = :owner AND p.deleted_at IS NULL
-          AND (:post IS NULL OR p.id = :post)
-          AND i.type IN ('COMMENT','REPLY','REACTION')
-          AND (:kind = 'all' OR (:kind = 'comments' AND i.type != 'REACTION')
-              OR (:kind = 'reactions' AND i.type = 'REACTION'))
+    @Query("SELECT COUNT(*)" + DISCUSSION_FILTER)
+    suspend fun countInteractions(owner: String, post: String?, kind: String): Int
+
+    @Query("SELECT i.*" + DISCUSSION_FILTER + """
           AND (:stamp IS NULL OR i.created_at > :stamp OR (i.created_at = :stamp AND i.id > :afterId))
         ORDER BY i.created_at, i.id LIMIT :limit""")
     suspend fun ownedInteractions(

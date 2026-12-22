@@ -57,7 +57,10 @@ class RecallIntentTest {
             atom("sensitive", "待办提醒时间 私密日记"), atom("private", "待办提醒时间 伤心"),
         )
         val result = vectorCandidates("之前的待办提醒时间", rows)
-        assertEquals(48, result.size)
+        assertEquals(1, result.size)
+        val abundant = List(100) { atom("new$it", "待办提醒时间 $it") }
+        assertEquals(48, vectorCandidates("之前我的待办提醒时间有什么变化", abundant).size)
+        assertEquals(8, vectorCandidates("待办提醒", abundant).size)
         assertEquals(1, result.count { it.statement == "待办提醒时间" })
         assertEquals("待办提醒时间", result.first().statement)
         assertFalse(result.any { it.id in listOf("sensitive", "private") })
@@ -70,5 +73,19 @@ class RecallIntentTest {
         val ids = listOf("a", "b")
         assertEquals(mapOf("a" to "过度召回"), mapOf("a" to "过度召回").encodeVotes().recallVotes(ids))
         assertEquals(2, "HELPFUL".recallVotes(ids).size)
+    }
+
+    @Test fun embeddingsRejectArchivedReferencesSensitiveQueriesAndSingleSourceFloods() {
+        val link = "0ec690d0-6a3c-44ec-b9cb-dbee250b921c"
+        val focus = RecallIntent("之前的日程提醒", setOf(link))
+        assertTrue(focus.sensitive("source=$link#msg"))
+        assertTrue(focus.sensitive("已归档旁支摘要 日历"))
+        assertTrue(focus.sensitive("4111 1111 1111 1111"))
+        val rows = List(60) { atom("$it", "日程提醒 $it", "a") } +
+            atom("archived", "日历提醒", link) + atom("derived", "日历提醒 $link") +
+            atom("mixed", "日程提醒").copy(people = listOf("私密"))
+        assertEquals(4, vectorCandidates("之前的日程提醒", rows, setOf(link)).size)
+        assertTrue(vectorCandidates("查一下上次情绪低落时的日程提醒", rows).isEmpty())
+        assertTrue(vectorCandidates("以前的邮箱地址", rows).isEmpty())
     }
 }

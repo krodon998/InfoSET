@@ -57,4 +57,30 @@ class NowLifecycleTest {
         assertTrue(runCatching { buildJsonObject { put("cursor", "123:") }.nowCursor() }.isFailure)
         assertTrue(runCatching { buildJsonObject { put("limit", 101) }.nowLimit() }.isFailure)
     }
+
+    @Test fun concurrentDiscussionChangesAreVisibleWithoutExposingPartnerBookmarks() {
+        val old = state.discussionRevision("a")
+        val partner = favorite.copy(id = "other", actorId = "user:self")
+        val extra = state.copy(interactions = state.interactions + partner)
+        assertEquals(old, extra.discussionRevision("a"))
+        val comment = partner.copy(type = "COMMENT", value = "评论")
+        val changed = state.copy(interactions = state.interactions + comment)
+        val expected = buildJsonObject { put("expected_discussion_revision", old) }
+        nowCheckRevision(expected, listOf(state))
+        val error = runCatching { nowCheckRevision(expected, listOf(changed)) }.exceptionOrNull()
+        assertEquals("discussion_conflict", (error as NowStateError).code)
+        assertTrue("reply" in changed.availableActions("a"))
+        assertFalse("delete_comment" in changed.availableActions("a"))
+        assertFalse("reply" in state.availableActions("a"))
+        assertTrue("favorite" in state.availableActions("a"))
+        assertTrue("edit_body" in state.availableActions("a"))
+    }
+
+    @Test fun bulkRevisionsAreCheckedInPostOrderBeforeAnyMutation() {
+        val other = state.copy(post = post.copy(id = "other", updatedAt = 5))
+        val expected = buildJsonObject { put("expected_revisions", buildJsonArray { add(2); add(5) }) }
+        nowCheckRevision(expected, listOf(state, other))
+        assertTrue(runCatching { nowCheckRevision(expected, listOf(other, state)) }.isFailure)
+        assertTrue(runCatching { nowCheckRevision(expected, listOf(state)) }.isFailure)
+    }
 }

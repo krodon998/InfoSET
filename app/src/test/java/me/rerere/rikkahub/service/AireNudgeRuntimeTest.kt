@@ -21,6 +21,19 @@ class AireNudgeRuntimeTest {
         assertEquals("", heartbeatAgenda(emptySet(), facts, true, 0))
     }
 
+    @Test fun liveInboxOnlyAddsRoutingHintsToPermittedHeartbeats() {
+        val facts = AireNudgeStateFacts(2, 3, false, false, false)
+        for (kind in AutonomousActivityKind.entries) {
+            val plan = heartbeatAgenda(setOf(kind), facts, false, 0, pendingInbox = true)
+            assertTrue(plan.startsWith("用 infoset_event_inbox"))
+            assertTrue(plan.contains("成功后"))
+            assertFalse(heartbeatAgenda(setOf(kind), facts, false, 0).contains("infoset_event_inbox"))
+        }
+        assertEquals("", heartbeatAgenda(emptySet(), facts, false, 0, pendingInbox = true))
+        assertTrue(heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), facts, true, 0, true)
+            .startsWith("用 infoset_diary"))
+    }
+
     private fun gate(
         enabled: Boolean = true,
         paused: Boolean = false,

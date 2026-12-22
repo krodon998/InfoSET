@@ -26,7 +26,17 @@ internal suspend fun activeVaultGrants(home: DaddyHomeRepository, capability: Da
         it.capability in required && it.scopeType == "GLOBAL" &&
             it.scopeValue == "*" && it.revokedAt == null && (it.expiresAt ?: Long.MAX_VALUE) > now
     }
-    return rows.map { it.id }.toSet().takeIf { rows.map { it.capability }.toSet() == required }
+    val present = rows.mapTo(mutableSetOf()) { it.capability }
+    val ids = rows.mapTo(mutableSetOf()) { it.id }
+    // A connected call can supply its own missing capability, but never revive an expired or revoked choice.
+    // A lease issued here is checked again before use, including the paired assistant and direct toggle.
+    for (needed in setOf(capability, DaddyCapability.ACTIVITY_JOURNAL_WRITE)) {
+        if (needed.name in present) continue
+        val call = kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall] ?: return null
+        if (!call.includes(needed.name, null) || !home.hasCapability(needed, now = now)) return null
+        ids += "connected/" + needed.name
+    }
+    return ids
 }
 
 internal object VaultActorSession {

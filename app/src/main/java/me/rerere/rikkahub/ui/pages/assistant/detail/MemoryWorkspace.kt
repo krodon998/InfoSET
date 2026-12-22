@@ -59,7 +59,11 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
         .background(Brush.linearGradient(listOf(
             if (selected) p.primaryContainer else p.surfaceContainerHigh, p.surfaceContainer)))
         .border(1.dp, ink.copy(alpha = if (selected) .54f else .14f), shape)
-        .combinedClickable(onClick = click, onLongClick = hold)
+        .combinedClickable(
+            onClick = click,
+            onLongClickLabel = if (tag.startsWith("memory.atom.")) "编辑标签" else "管理星系",
+            onLongClick = hold,
+        )
         .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(18.dp).border(1.dp, ink, CircleShape), contentAlignment = Alignment.Center) {
@@ -282,13 +286,13 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                 choices.forEach { (id, name) -> DropdownMenuItem(text = { Text(name) }, onClick = { filter = id; open = false }) }
             }
         }
-        FilterChip(duplicates, { duplicates = !duplicates }, { Text("查重") })
+        FilterChip(duplicates, { duplicates = !duplicates }, { Text(if (duplicates) "相同原文 · ${rows.size}" else "查重") })
         TextButton({ selected = if (picked.size == rows.size) emptySet() else rows.mapTo(hashSetOf()) { it.id } },
             enabled = rows.isNotEmpty() && !busy) { Text(if (picked.size == rows.size && rows.isNotEmpty()) "取消全选" else "全选") }
     }
-    Text("已选 ${picked.size}/${rows.size} · " + if (duplicates) "仅显示文字相同的原子" else "点选原子，长按编辑标签",
-        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (picked.isNotEmpty()) {
+        Text("已选 ${picked.size}/${rows.size}", style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (ledgerPicked) Text("账本星可打标、置顶和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
         listOf("标签", "归属", "归类", "合并", "重要", "删除").chunked(3).forEach { line ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

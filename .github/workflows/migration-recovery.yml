@@ -41,7 +41,8 @@ jobs:
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
-            :ai:testDebugUnitTest --tests '*InlineUiStreamTest' \
+            :ui:testDebugUnitTest --tests '*ToasterStateTest' \
+            :ai:testDebugUnitTest --tests '*InlineUiStreamTest' --tests '*CodexEventStreamTest' --tests '*VaultIntentToolLifecycleTest' \
             --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
@@ -65,7 +66,7 @@ jobs:
             --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
             --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' --tests '*ChatExportContentTest' --tests '*MessageHitActionsTest' \
             --tests '*RecallIntentTest' --tests '*AtomicMemoryRecallEngineTest' --tests '*AtomicMemoryRecallObservationTest' --tests '*ContextComposerTest' --tests '*DreamRulesTest' --tests '*WakeBudgetTest' \
-            --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
+            --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*DreamSyncWindowTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
             --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
             --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
             --tests '*SourceMigrationToolDirectoryTest' --tests '*SourceMigrationCoreTest' --tests '*ChatMessageDetailSnapshotTest' \

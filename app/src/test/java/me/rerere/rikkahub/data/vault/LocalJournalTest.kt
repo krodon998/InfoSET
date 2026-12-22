@@ -376,4 +376,58 @@ class LocalJournalTest {
         assertEquals(1, success.get())
         assertEquals(5L, journal.page(id, DiaryOwner.YIN).version)
     }
+
+    @Test fun handoffPagesIgnoreSearchCapAndRespectKindsVersionsAndOwnership() {
+        fun run(vararg args: Pair<String, JsonElement>) =
+            LocalJournal(root, key).handoffs(root.name, JsonObject(args.toMap()))
+        val expected = (1..106).map { journal.append(UUID.randomUUID(), "HOF", "synthetic-secret-$it").toString() }.sorted()
+        val diary = journal.append(UUID.randomUUID(), "JRN", "protected")
+        val intent = journal.append(UUID.randomUUID(), "INT", "protected")
+        val found = mutableListOf<String>()
+        val list = "action" to JsonPrimitive("handoff_list")
+        var page = run(list)
+        while (true) {
+            assertEquals(106, page.field("total").toInt())
+            assertFalse(page.toString().contains("secret"))
+            found.addAll(page.getValue("items").jsonArray.map { it.jsonObject.field("ref") })
+            if (!page.getValue("hasMore").jsonPrimitive.boolean) break
+            page = run(list, "after" to page.getValue("next"))
+        }
+        assertEquals(expected, found)
+        fun set(id: String, version: Int, action: String = "handoff_archive") = run(
+            "action" to JsonPrimitive(action), "ref" to JsonPrimitive(id), "version" to JsonPrimitive(version))
+        assertThrows(IllegalStateException::class.java) { set(diary.toString(), 1) }
+        assertThrows(IllegalStateException::class.java) { set(intent.toString(), 1) }
+        assertThrows(IllegalStateException::class.java) { journal.handoffs("other", JsonObject(mapOf(list))) }
+        val id = expected.first()
+        val body = journal.load(UUID.fromString(id))["body"]
+        val archived = set(id, 1)
+        assertEquals(archived, set(id, 1))
+        assertEquals("STALE_VERSION", set(id, 1, "handoff_restore").field("code"))
+        assertEquals("105", run(list, "archived" to JsonPrimitive(false)).field("total"))
+        assertEquals(archived, run(list, "archived" to JsonPrimitive(true)).getValue("items").jsonArray.single())
+        assertEquals("false", set(id, 2, "handoff_restore").field("archived"))
+        assertEquals("STALE_VERSION", set(id, 1).field("code"))
+        assertEquals(body, journal.load(UUID.fromString(id))["body"])
+    }
+
+    @Test fun importedClosuresPreserveBodyAndNeverPromoteOrOverrideALocalDecision() {
+        for ((category, state) in listOf("intent-completed" to "DONE", "intent-archived" to "DISMISSED",
+                "intent-superseded" to "SUPERSEDED")) {
+            val id = UUID.randomUUID()
+            val row = verifiedJournal(buildJsonObject {
+                put("id", id.toString()); put("source_tag", "AIRE-INT-$id"); put("body", "private")
+                put("title",""); put("createdAt", 100L); put("digest", journalHash("private")); put("category", category)
+            }, true)
+            journal.accept(row)
+            val before = journal.intent(root.name, id)
+            assertEquals(state, before.state)
+            assertTrue(before.archived)
+            assertNull(before.target)
+            val after = journal.commitIntent(root.name, before, JsonObject(emptyMap()), null, "restore")
+            assertEquals("PENDING", after.state)
+            assertFalse(after.archived)
+            assertEquals("private", journal.load(id).field("body"))
+        }
+    }
 }

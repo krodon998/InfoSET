@@ -34,6 +34,8 @@ run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#knownSeriesAu
 run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
 run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
 run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both
+run_case me.rerere.rikkahub.ui.components.QuietFeedbackTest both
+run_case me.rerere.rikkahub.data.sync.DatabaseBackupTest both
 run_case me.rerere.rikkahub.ui.pages.chat.ChatExportSheetTest both
 run_case me.rerere.rikkahub.ui.pages.chat.ChatProcessingIndicatorTest both
 run_case me.rerere.rikkahub.ui.pages.chat.MessageInteractionTest both

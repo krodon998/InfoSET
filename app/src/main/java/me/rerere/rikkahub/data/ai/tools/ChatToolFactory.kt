@@ -127,7 +127,7 @@ class ChatToolFactory internal constructor(
         database,
         File(context.noBackupFilesDir, "historical-imports")
     )
-    private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels)
+    private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels, conversationRepository)
 
     suspend fun createTools(
         settings: Settings,

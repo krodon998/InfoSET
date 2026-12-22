@@ -207,8 +207,8 @@ internal fun ShelfDetail(
                                 favorite = newValue
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
-                                notice.showSnackbar("收藏更新失败")
+                            } catch (error: Exception) {
+                                notice.showSnackbar(readingWriteFailure(error, "收藏"))
                             }
                         }
                     }
@@ -429,15 +429,23 @@ private fun ShelfThread(
     var editing by rememberSaveable(actor, note.annotationId) { mutableStateOf(false) }
     var message by rememberSaveable(actor, note.annotationId) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember(note.annotationId) { mutableStateOf<String?>(null) }
     var remove by remember(note.annotationId) { mutableStateOf(false) }
     if(remove) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
         title={Text("删除这一条批注？")},text={Text("将一并删除此条下的回复，保留原文和其他批注。")},
         onDismissRequest={remove=false},confirmButton={
             TextButton(onClick={
                 remove=false
-                scope.launch { runCatching { repository.removeAnnotation(INFOSET_USER_ACTOR_ID,note.annotationId) }
-                    .onFailure { failed=true } }
+                scope.launch {
+                    try {
+                        repository.removeAnnotation(INFOSET_USER_ACTOR_ID, note.annotationId)
+                        failure = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = readingWriteFailure(e, "删除批注")
+                    }
+                }
             }) { Text("删除") }
         },dismissButton={TextButton(onClick={remove=false}) {Text("取消")}}
     )
@@ -499,8 +507,8 @@ private fun ShelfThread(
                     fontSize = 15.sp,
                 )
             }
+        failure?.let { Text(it, color = p.ink2, fontSize = 14.sp) }
         if (editing) {
-            if (failed) Text("发送失败，点箭头重试", color = p.ink2, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
                     message,
@@ -516,7 +524,7 @@ private fun ShelfThread(
                 )
                 LeafAction(
                     LeafGlyph.Send,
-                    if (failed) "重试" else "发送",
+                    if (failure != null) "重试" else "发送",
                     blue,
                     enabled && message.isNotBlank() && !sending,
                 ) {
@@ -526,11 +534,11 @@ private fun ShelfThread(
                             repository.reply(INFOSET_USER_ACTOR_ID, note.annotationId, message)
                             message = ""
                             editing = false
-                            failed = false
+                            failure = null
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
-                            failed = true
+                        } catch (e: Exception) {
+                            failure = readingWriteFailure(e, "发送回复")
                         } finally {
                             sending = false
                         }
@@ -605,4 +613,15 @@ private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, cl
                 }
             }) { Text("保存") }
         })
+}
+
+private fun readingWriteFailure(error: Exception, action: String): String {
+    val detail = when (error) {
+        is IllegalArgumentException, is IllegalStateException -> error.message?.takeIf {
+            it.length in 1..100 && it.any { c -> c in '一'..'龥' }
+        }
+        is java.io.IOException -> "无法读写本机存储，请检查可用空间"
+        else -> null
+    }
+    return detail ?: "$action 未完成，写入时发生 ${error.javaClass.simpleName}，请刷新后再试"
 }

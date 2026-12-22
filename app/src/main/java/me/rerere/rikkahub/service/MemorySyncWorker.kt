@@ -47,14 +47,17 @@ internal suspend fun observeMemorySyncSchedule(context: Context, store: Settings
 private val syncRun = Mutex()
 private const val SYNC_LIBRARY = "dream_library"
 
-internal fun enqueueDreamSync(context: Context, library: String) {
+internal fun enqueueDreamSync(context: Context, library: String) =
+    scheduleDreamSync(context, library, 30, ExistingWorkPolicy.KEEP)
+
+private fun scheduleDreamSync(context: Context, library: String, delay: Long, mode: ExistingWorkPolicy) {
     val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()
-        .setInitialDelay(30, TimeUnit.SECONDS)
+        .setInitialDelay(delay, TimeUnit.SECONDS)
         .setInputData(workDataOf(SYNC_LIBRARY to library))
         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         .build()
     WorkManager.getInstance(context).enqueueUniqueWork(
-        "infoset-dream-sync/$library", ExistingWorkPolicy.KEEP, request,
+        "infoset-dream-sync/$library", mode, request,
     )
 }
 
@@ -134,7 +137,17 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         var failed = false
         for ((library, policy) in store.awaitLoaded().memorySync) {
             if (requested != null && requested != library) continue
-            if (!policy.permits(LocalDateTime.now().hour) || policy.categories.isEmpty()) continue
+            fun deferOutsideWindow(): Boolean {
+                val delay = policy.nextWindowDelaySeconds(java.time.ZonedDateTime.now()) ?: return true
+                if (delay == 0L) return false
+                if (requested == library && store.settingsFlow.value.memorySync[library] == policy) {
+                    // KEEP would discard the follow-up while this same unique worker is active.
+                    scheduleDreamSync(applicationContext, library, delay, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                    checkpoints.edit().putString("status/$library", "待同步 · 等待下一个允许时段").apply()
+                }
+                return true
+            }
+            if (deferOutsideWindow()) continue
             try {
                 val binding = policy.bindingId?.let { requireNotNull(home.getRepositoryBinding(it)) { "同步仓库已解绑" } }
                     ?: github.memoryBinding()
@@ -151,6 +164,8 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     home.requireCapability(DaddyCapability.MEMORY_READ)
                     val root = memorySyncCategoryRoot(policy, library, category)
                     val remoteFiles = github.listSyncFiles(binding.id, root, revision)
+                    // A scoped atom must neither leave its assistant/project nor be restored from a remote copy.
+                    val scopedIds = if (category == MemorySyncCategory.ATOMS) atoms.recallScopes(library).keys else emptySet()
                     val entries = when (category) {
                         MemorySyncCategory.LEDGER -> ledgers.getFiles(library)
                             .filterNot { it.path == AIRE_LEDGER_LOCAL }
@@ -163,7 +178,8 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         if (!permitted()) break
                         if (category == MemorySyncCategory.LEDGER &&
                             (MemoryFile.normalizePath(file) != "/$file" || "/$file" == AIRE_LEDGER_LOCAL)) continue
-                        if (category == MemorySyncCategory.ATOMS && ('/' in file || !file.endsWith(".json"))) continue
+                        if (category == MemorySyncCategory.ATOMS &&
+                            ('/' in file || !file.endsWith(".json") || file.removeSuffix(".json") in scopedIds)) continue
                         val galaxyKind =
                             if (category == MemorySyncCategory.GALAXIES) galaxySyncV2PathKind(file) ?: continue else null
                         val path = "$root/$file"
@@ -183,6 +199,8 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                                 "$library/$legacyKey"
                             }
                         val content = entries[file]
+                        if (category == MemorySyncCategory.LEDGER && content != null &&
+                            !MemoryFile("/$file", content, 0L).segmentMatches(null, null, null)) continue
                         val local = content?.let(::gitBlobId)
                         val remote = remoteFiles[file]
                         val oldRemote = checkpoints.getString(key, null)
@@ -239,6 +257,9 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                             }
                             MemorySyncAction.PUSH -> {
                                 home.requireCapability(DaddyCapability.MEMORY_READ)
+                                if (!permitted()) break
+                                if (category == MemorySyncCategory.ATOMS &&
+                                    atoms.hasRecallScope(file.removeSuffix(".json"))) continue
                                 github.writeTextFile(binding.id, path, requireNotNull(content), "同步${category.label}", branch, remote)
                                 pushed++
                                 record(local, local)
@@ -306,13 +327,16 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 }
                 pendingGalaxyStates.forEach { it() }
                 pendingGalaxyChanges.forEach { it() }
+                if (store.settingsFlow.value.memorySync[library] != policy || deferOutsideWindow()) continue
                 val state = "上传 $pushed 项 · 下载 $pulled 项" +
                     if (conflicts.isEmpty()) "" else " · ${conflicts.size} 项待核对：${conflicts.first()}"
                 checkpoints.edit().putString("status/$library", "${LocalDateTime.now().withNano(0)} · $state").apply()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                checkpoints.edit().putString("status/$library", "待同步 · ${e.message.orEmpty().take(180)}").apply()
-                failed = true
+                val retry = runAttemptCount < 3
+                val stage = if (retry) "待同步 · 等待重试" else "同步未完成 · 等待下次同步"
+                checkpoints.edit().putString("status/$library", "$stage · ${e.javaClass.simpleName}").apply()
+                failed = retry
             }
         }
         return if (failed) Result.retry() else Result.success()
@@ -407,6 +431,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         library: String, category: MemorySyncCategory, file: String, expected: String?, text: String,
     ): String? {
         if (category == MemorySyncCategory.LEDGER) {
+            if (!MemoryFile("/$file", text, 0L).segmentMatches(null, null, null)) return null
             val version = expected?.let { MemoryFile(file, it, 0).version } ?: MemoryRepository.NEW_FILE_VERSION
             return when (val result = ledgers.writeFile(library, file, text, version)) {
                 is MemoryWriteResult.Success -> text
@@ -417,6 +442,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val id = file.removeSuffix(".json")
         return db.withTransaction {
             if (category == MemorySyncCategory.ATOMS) {
+                if (atoms.hasRecallScope(id)) return@withTransaction null
                 val atom = JsonInstant.decodeFromString<MemoryAtom>(text).copy(memoryId = library)
                 require(atom.id == id && atom.sourceKind != "MARKDOWN")
                 val row = db.memoryAtomDao().getAtom(id)

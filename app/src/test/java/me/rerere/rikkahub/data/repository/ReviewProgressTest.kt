@@ -96,4 +96,10 @@ class ReviewProgressTest {
         assertEquals("改过的全文", changes[0].rewrite)
         assertEquals("无意义片段", changes[1].retireReason)
     }
+
+    @Test fun unrelatedPrivateOrEmotionalPinsCannotEnterDreamReferences() {
+        val pins = listOf(atom("a", "私密日记"), atom("b", "情绪低落"), atom("c", "成人内容"),
+            atom("d", "已归档旁支摘要"), atom("e", "约定").copy(sourceExcerpt = "私密"))
+        assertEquals("", memoryReferences(pins.map { it.copy(pinned = true) }, emptyMap(), emptySet(), "约定"))
+    }
 }

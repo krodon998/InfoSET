@@ -129,6 +129,10 @@ class AtomicMemoryRepository(
         ))
     }
 
+    internal suspend fun hasRecallScope(atomId: String): Boolean =
+        objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
+            .any { it.slotKey == "recall_scope" }
+
     internal suspend fun recallScopes(library: String) =
         objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
@@ -505,7 +509,7 @@ class AtomicMemoryRepository(
         threshold = threshold,
     )
 
-    private suspend fun excludedSources(memoryId: String, intent: RecallIntent?): Set<String> {
+    internal suspend fun excludedSources(memoryId: String, intent: RecallIntent?): Set<String> {
         if (intent == null || intent.excludedWindows.isEmpty()) return emptySet()
         return objectReferenceDao.getActorEdges(memoryId).asSequence().filter {
             it.ownerAppId == MEMORY_APP_ID && it.ownerObjectType == MEMORY_ATOM_OBJECT_TYPE &&

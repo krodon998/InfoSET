@@ -58,7 +58,18 @@ internal data class IntentRecord(
     }
 }
 
-private fun JsonObject.plan() = get("intentPlan")?.jsonObject ?: JsonObject(emptyMap())
+private fun JsonObject.plan(): JsonObject {
+    get("intentPlan")?.let { return it.jsonObject }
+    // A local revision always wins over an imported category. Never infer completion from prose.
+    if (this["kind"] != JsonPrimitive("INT") || "receipt" !in this) return JsonObject(emptyMap())
+    val state = when (this["category"]?.jsonPrimitive?.content) {
+        "intent-completed" -> "DONE"
+        "intent-superseded" -> "SUPERSEDED"
+        "intent-archived" -> "DISMISSED"
+        else -> return JsonObject(emptyMap())
+    }
+    return buildJsonObject { put("intentState", state); put("archived", true) }
+}
 
 internal fun JsonObject.asIntent(actor: String, withBodyKey: Boolean = false): IntentRecord {
     val version = field("version").toLong()

@@ -44,4 +44,15 @@ class DreamRulesTest {
         assertNull(localDreamEdit(row("[图片]").copy(positiveFeedbackCount = 1), "[图片]"))
         assertNull(localDreamEdit(row("[图片]").copy(relations = listOf("b")), "[图片]"))
     }
+
+    @Test fun completeSourceCanFixTwoTyposOrRetireAnEmptyTransient() {
+        val quote = "晚霞落在窗外的树梢上，花园里的花开得很漂亮。"
+        val captured = row(quote.replace("梢", "稍").replace("得", "的"))
+        assertEquals(DreamDecision(DreamEdit.CORRECT, quote), localDreamEdit(captured, quote))
+        assertNull(decideDreamEdit(captured, "后来：$quote", quote))
+        assertNull(localDreamEdit(captured.copy(people = listOf("树稍")), quote))
+        assertEquals(DreamEdit.RETIRE, localDreamEdit(row("测试一下"), "测试一下")?.edit)
+        assertNull(localDreamEdit(row("测试一下").copy(tags = listOf("重要")), "测试一下"))
+        assertNull(localDreamEdit(row("测试一下"), "测试一下通知"))
+    }
 }

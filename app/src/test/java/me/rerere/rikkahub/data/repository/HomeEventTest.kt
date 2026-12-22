@@ -10,6 +10,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HomeEventTest {
+    @Test fun reactionsFoldOnlyWhileConsecutiveAndNoSeventhEventDisappears() {
+        val like = HomeNotice(event(1), "LIKE")
+        val heart = HomeNotice(event(2), "HEART")
+        val late = HomeNotice(event(3).copy(occurredAt = 200000L), "HEART")
+        assertEquals(3, noticeGroups(listOf(like, heart, late)).size)
+        val comments = (1..30).map { HomeNotice(event(it, "now.comment.created"), "内容") }
+        val all = PartnerState("aire", emptyList(), comments, waitingCount = 130)
+        assertEquals(30, all.delivery!!.ids.size)
+        val reduced = all.fitting(all.context.length / 3) { it.length }
+        val envelope = Json.parseToJsonElement(reduced.context.substringAfter('\n')).jsonObject
+        assertEquals(130, reduced.delivery!!.ids.size + envelope.getValue("deferred_count").jsonPrimitive.int)
+        assertEquals(reduced.delivery.ids.size, envelope.getValue("events").jsonArray.size)
+        assertTrue(reduced.context.length <= all.context.length / 3)
+    }
+
     private fun event(id: Int, type: String = "now.reaction.created", partner: String = "aire") =
         AireInboxEventEntity("interaction:$id", type.substringBefore('.'), type, "user:self",
             partner, "infoset.now/post/$id", 1000L + id, interactionRef = "interaction/$id")
@@ -62,6 +77,28 @@ class HomeEventTest {
         assertNull(PartnerState("aire", emptyList(), rows, rules).delivery)
         assertEquals(2, PartnerState("aire", emptyList(), rows, listOf(AireEventRule("other","now","OFF"))).delivery!!.ids.size)
         assertFalse("first" in HomeNotice(rows.first().row, "first", true).payload().toString())
+    }
+
+    @Test fun connectedAccessFollowsTheOperationAndNeverLeaksToAnUnrelatedTool() {
+        var on = true
+        fun call(name: String) = ConnectedToolCall(name) { on }
+        val intent = call("infoset_vault_intent")
+        assertTrue(intent.includes("PRIVATE_VAULT_READ", null))
+        assertTrue(intent.includes("PRIVATE_VAULT_ORGANIZE", null))
+        assertFalse(intent.includes("PRIVATE_VAULT_APPEND", null))
+        assertFalse(intent.includes("PRIVATE_VAULT_DELETE", null))
+        assertTrue(call("infoset_diary").includes("PRIVATE_VAULT_READ", null))
+        assertFalse(call("infoset_reading").includes("PRIVATE_VAULT_READ", null))
+        assertFalse(call("mcp__external__query").includes("PRIVATE_VAULT_READ", null))
+        assertTrue(call("infoset_vault_append").includes("PRIVATE_VAULT_APPEND", null))
+        val git = call("github_project_files")
+        assertTrue(git.includes("GITHUB_REPOSITORY_WRITE", "owner/test"))
+        assertFalse(git.includes("GITHUB_REPOSITORY_WRITE", ""))
+        assertFalse(git.includes("GITHUB_DIRECT_MAIN", "owner/test"))
+        assertFalse(call("infoset_life_import").includes("GITHUB_REPOSITORY_WRITE", "owner/test"))
+        on = false
+        assertFalse(intent.includes("PRIVATE_VAULT_ORGANIZE", null))
+        assertFalse(git.includes("GITHUB_REPOSITORY_WRITE", "owner/test"))
     }
 
     @Test fun linkedCapabilitiesAreIsolatedToTheirToolAndDisappearOnRevocation() = runBlocking {

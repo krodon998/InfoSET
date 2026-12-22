@@ -419,7 +419,8 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     }
     val selected = choices.singleOrNull { it.pin == settings.vaultModelPin }
     var expanded by remember { mutableStateOf(false) }
-    var result by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    var testFailure by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     val compatible = choices.count { it.pin != null }
     fun openProvider(id: String?) {
@@ -445,28 +446,29 @@ private fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                 enabled = selected != null && !testing,
                 onClick = {
                     val choice = selected ?: return@TextButton
-                    result = ""
+                    testFailure = ""
                     testing = true
                     scope.launch {
                         try {
                             choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test")
-                            result = "${choice.type} · 已收到文本响应"
+                            toaster.show("${choice.type} · 已收到文本响应", me.rerere.ui.toast.ToastType.Success)
                         } catch (failure: PrivateFailure) {
-                            result = "${choice.type} · ${failure.reason}"
+                            testFailure = "${choice.type} · ${failure.reason}"
                         } finally {
                             testing = false
                         }
                     }
                 }
             ) { Text(if (testing) "测试中…" else "测试连接") }
+            if (selected != null) TextButton({ openProvider(selected.provider.id.toString()) }, enabled = !testing) {
+                Text("供应商设置")
+            }
             if (settings.vaultModelPin.isNotBlank()) TextButton({
                 vm.updateSettings { it.copy(vaultModelPin = "") }
             }, enabled = !testing) { Text("停用") }
         }
-        if (result.isNotEmpty()) Text(result, style = MaterialTheme.typography.bodySmall)
-        if (result.isNotEmpty()) TextButton({ openProvider(selected?.provider?.id?.toString()) }) {
-            Text("供应商设置")
-        }
+        if (testFailure.isNotEmpty()) Text(testFailure, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error)
         if (expanded) {
             var query by remember { mutableStateOf("") }
             var available by remember { mutableStateOf(false) }

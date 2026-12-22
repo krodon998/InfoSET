@@ -112,6 +112,7 @@ class MemoryConsolidator(
         withContext(Dispatchers.IO) {
             val assistant = settingsStore.awaitLoaded().getAssistantById(conversation.assistantId)
                 ?.takeIf { it.dreamExtractsChat } ?: return@withContext null
+            if (conversation.config?.branchJoin?.archiveId == conversation.id) return@withContext null
             val pending = loadPendingTurns(conversation)
             if (pending.turns.isEmpty()) {
                 null
@@ -215,10 +216,14 @@ class MemoryConsolidator(
         if (assistants.isEmpty()) return null
         val assistantIds = assistants.map { it.id }.toSet()
 
+        val archived = assistantIds.flatMap { id ->
+            conversationRepo.observeBranchMetadata(id).first().mapNotNull { it.join?.archiveId?.toString() }
+        }.toSet()
+        val privacy = RecallIntent("", archived)
         val extractionOwners = assistants.filter { it.dreamExtractsChat }.mapTo(hashSetOf()) { it.id }
         val batches = conversationIds
             .mapNotNull { conversationRepo.getConversationById(it) }
-            .filter { it.assistantId in extractionOwners }
+            .filter { it.assistantId in extractionOwners && it.id.toString() !in archived }
             .sortedByDescending { it.updateAt }
             .mapNotNull { conversation ->
                 val pending = loadPendingTurns(conversation)
@@ -397,7 +402,10 @@ class MemoryConsolidator(
         val activeGalaxies = memoryGalaxyRepository.observe(memoryId).first()
         val placedBefore = activeGalaxies.flatMapTo(hashSetOf()) { it.atomIds }
         val scopes = atomicMemoryRepository.recallScopes(memoryId)
-        val eligible = atomicMemoryRepository.observeAtoms(memoryId).first().filter { it.id !in scopes }
+        val hidden = atomicMemoryRepository.excludedSources(memoryId, privacy)
+        val eligible = atomicMemoryRepository.observeAtoms(memoryId).first().filter {
+            it.id !in scopes && it.id !in hidden && !privacy.personal(it)
+        }
         val atoms = eligible
             .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
             .filter {
@@ -457,7 +465,8 @@ class MemoryConsolidator(
             val context = me.rerere.rikkahub.data.repository.memoryReferences(eligible, scopes, emptySet(),
                 group.joinToString(" ") { it.statement.take(320) }, original.mapTo(hashSetOf()) { it.id } + maintained)
             val currentFiles = (if (driftOnly || index == 0) files else memoryRepository.getFiles(memoryId))
-                .filter { it.segmentEligible && it.segmentMatches(null, null, null) }
+                .filter { it.segmentEligible && it.segmentMatches(null, null, null) &&
+                    !privacy.sensitive(it.path) && !privacy.sensitive(it.content) }
                 .sortedBy { it.path }
             val clocks = conversationRepo.sourceClocks(group.filter {
                 it.sourceKind ==
@@ -487,7 +496,7 @@ class MemoryConsolidator(
                         appendLine(currentFiles.take(64).joinToString("\n") { it.path.take(80) + " " + it.description.take(80) })
                     }
                     if (canTidy) {
-                        appendLine("主动用 memory_dream_tidy 批量精简错误提取、校准单字错漏、移除纯占位、合并同一事实、调整明确错放的归属。参数 id、peer 限本组。correct 的 quote 必须是原话。只按回执更新摘要，跳过项不要重试。")
+                        appendLine("主动用 memory_dream_tidy 批量精简错误提取、按原文校准错字、移除纯占位、合并同一事实、调整明确错放的归属。参数 id、peer 限本组。correct 的 quote 必须是原话。只按回执更新摘要，跳过项不要重试。")
                         activeGalaxies.filter { it.lockLevel == "OPEN" }.sortedBy { it.id }.take(60).forEach { galaxy ->
                             appendLine(galaxy.id + " " + galaxy.name.take(60) + " " +
                                 group.filter { it.id in galaxy.atomIds }.joinToString(",") { it.id })

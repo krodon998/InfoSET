@@ -94,14 +94,18 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
     },
 )
 
-internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, private val runtime: RuntimeModelExecutor) {
+internal class MemoryVectorRecall(
+    private val atoms: AtomicMemoryRepository,
+    private val runtime: RuntimeModelExecutor,
+    private val archive: ConversationRepository,
+) {
     private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
     private val vectors = android.util.LruCache<Key, List<Float>>(1024)
     private val queries = android.util.LruCache<Key, List<Float>>(32)
 
     fun tool(assistant: Assistant, scopeKeys: suspend () -> Set<String>) = Tool(
         name = "memory_vector_recall",
-        description = "Rerank up to 48 locally matched memories with the selected embedding model. Returns up to eight matches, stable IDs and sources.",
+        description = "Rerank up to 48 locally matched memories with the selected embedding model. Returns up to six matches, stable IDs and sources.",
         parameters = { InputSchema.Obj(properties = buildJsonObject {
             put("query", buildJsonObject { put("type", "string") })
         }, required = listOf("query")) },
@@ -111,9 +115,16 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
             val library = assistant.memoryId
             val scopes = atoms.recallScopes(library)
             val active = scopeKeys()
+            suspend fun focus(): me.rerere.rikkahub.data.ai.RecallIntent {
+                val windows = archive.observeBranchMetadata(assistant.id).first()
+                    .mapNotNull { it.join?.archiveId?.toString() }.toSet()
+                return me.rerere.rikkahub.data.ai.RecallIntent(query, windows)
+            }
+            val intent = focus()
+            val excluded = atoms.excludedSources(library, intent)
             val records = vectorCandidates(query, atoms.observeAtoms(library).first().filter {
-                scopes[it.id]?.let { scope -> scope !in active } != true
-            })
+                it.id !in excluded && scopes[it.id]?.let { scope -> scope !in active } != true
+            }, intent.excludedWindows)
             val task = "memory-vector:${Uuid.random()}"
             val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
@@ -137,18 +148,34 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                         batch.zip(keys).mapNotNull { (atom, key) ->
                             vectors.get(key)?.let { vec -> atom to cosine(cue, vec) }
                         }
-                    }.filter { it.second >= .40 }.sortedByDescending { it.second }.take(8)
+                    }.filter { it.second >= .40 }.sortedByDescending { it.second }
                 },
             )
             listOf(UIMessagePart.Text(buildJsonArray {
                 val latestScopes = atoms.recallScopes(library)
                 val latestKeys = scopeKeys()
+                val current = focus()
+                val blocked = atoms.excludedSources(library, current)
+                var budget = current.budget
+                val used = mutableMapOf<String, Int>()
+                val seen = mutableListOf<String>()
                 result.forEach { (atom, score) ->
-                    if (atoms.getAtom(library, atom.id) == atom && latestScopes[atom.id]?.let { it !in latestKeys } != true) add(buildJsonObject {
-                        val excerpt = atom.statement.take(360).dropLastWhile { it.isHighSurrogate() }
+                    val source = atom.sourceRef.orEmpty().substringBefore('#')
+                    if (seen.size >= current.limit || atom.id in blocked || current.personal(atom) || (used[source] ?: 0) >= current.sourceLimit ||
+                        seen.any { me.rerere.rikkahub.data.ai.sameRecallEvidence(it, atom.statement) }) return@forEach
+                    if (atoms.getAtom(library, atom.id) != atom || latestScopes[atom.id]?.let { it !in latestKeys } == true) return@forEach
+                    val item = buildJsonObject {
+                        val excerpt = atom.statement.take(if (current.short) 96 else 360).dropLastWhile { it.isHighSurrogate() }
                         put("id", atom.id); put("statement", excerpt); put("score", score); put("source", atom.sourceRef)
                         if (excerpt.length < atom.statement.length) put("truncated", true)
-                    })
+                    }
+                    val cost = me.rerere.rikkahub.data.ai.ContextComposer.estimateTextTokens(item.toString()) + 2
+                    if (cost <= budget) {
+                        add(item)
+                        used[source] = (used[source] ?: 0) + 1
+                        seen.add(atom.statement)
+                        budget -= cost
+                    }
                 }
             }.toString()))
         },

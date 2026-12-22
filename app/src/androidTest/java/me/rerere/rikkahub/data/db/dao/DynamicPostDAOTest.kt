@@ -428,17 +428,30 @@ class DynamicPostDAOTest {
             assertEquals("error", call("post", stale).value("status"))
             val comment = repository.addComment(id, "user:self", "读者", "新评论")
             repository.setReaction(id, "user:self", "读者", "LIKE")
+            val conflict = call("interact", """{"action":"favorite","enabled":true,"post_id":"$id","expected_discussion_revision":"${post.value("discussion_revision")}"}""")
+            assertEquals("discussion_conflict", conflict.value("code"))
             val reply = """{"action":"reply","post_id":"$id","interaction_id":"${comment.id}","body":"回复","request_id":"reply-1"}"""
             val sent = call("interact", reply)
             assertEquals("true", sent.value("in_user_notifications"))
+            val byRequest = call("manage", """{"action":"verify_receipt","request_id":"reply-1"}""")
+            assertEquals("verified", byRequest.value("status"))
+            assertEquals("true", byRequest.value("in_user_notifications"))
             assertEquals(sent.value("interaction_id"), call("interact", reply).value("interaction_id"))
             val favorite = """{"action":"favorite","post_id":"$id","enabled":true}"""
             val bookmark = call("interact", favorite)
+            val replay = call("interact", favorite.dropLast(1) + ""","request_id":"${bookmark.value("request_id")}"}""")
+            assertEquals("true", replay.value("replayed"))
             val read = """{"action":"read","post_id":"$id"}"""
             assertEquals("true", call("manage", read).value("favorite"))
             val deleted = call("post", """{"action":"delete","post_id":"$id","request_id":"delete-1"}""")
             assertEquals("deleted", deleted.value("status"))
             assertTrue(dao.getInteractions(id).isEmpty())
+            val archived = call("manage", """{"action":"read","post_id":"$id","include_deleted":true}""")
+            assertEquals("DELETED", archived.value("status"))
+            assertEquals("测试 🪐", archived.getValue("snapshot").jsonObject.value("body"))
+            val exact = call("manage", """{"action":"thread","post_id":"$id","include_deleted":true,"interaction_id":"${comment.id}"}""")
+            assertEquals("1", exact.value("total"))
+            assertEquals("新评论", exact.getValue("items").jsonArray.single().jsonObject.value("value"))
             val verify = """{"action":"verify_receipt","receipt":"${deleted.value("receipt")}"}"""
             assertEquals("verified", call("manage", verify).value("status"))
             assertEquals("published", call("post", """{"action":"restore","post_id":"$id"}""").value("status"))
@@ -457,6 +470,7 @@ class DynamicPostDAOTest {
             val change = call("interact", favorite.replace("true", "false"))
             val undo = """{"action":"rollback","receipt":"${change.value("receipt")}"}"""
             assertEquals("restored", call("manage", undo).value("status"))
+            assertEquals("true", call("manage", undo).value("rollback_matches"))
             assertEquals("true", call("manage", read).value("favorite"))
             call("post", """{"action":"delete","post_id":"$id"}""")
             val batch = """{"action":"bulk_restore","post_ids":["$id"]}"""

@@ -168,7 +168,8 @@ class SharedStateRepository(
         val notices = dao.waitingEvents(assistant).map { row ->
             dao.liveNotice(row, rules.modeFor(row) == "SUMMARY")
         }
-        return PartnerState(assistant, rows, notices, rules)
+        val count = if (notices.size == 100) dao.waitingEventCount(assistant) else notices.size
+        return PartnerState(assistant, rows, notices, rules, count)
     }
 
     internal suspend fun delivered(batch: StateDelivery, now: Long = Clock.System.now().toEpochMilliseconds()) {

@@ -33,10 +33,24 @@ interface SharedStateDAO {
           AND NOT EXISTS (SELECT 1 FROM aire_event_rule r WHERE r.recipient=e.recipient_ref
               AND r.scope IN (e.source_app,e.type) AND r.mode IN ('OFF','MUTE'))
         ORDER BY CASE WHEN source_app IN ('diary','mailbox','calendar') OR type IN
-           ('now.comment.created','now.reply.created','now.mention.created','reading.comment.created') THEN 0 ELSE 1 END,
+           ('now.comment.created','now.reply.created','now.mention.created','now.post.mentioned','reading.comment.created') THEN 0 ELSE 1 END,
            occurred_at,event_id LIMIT 100
     """)
     suspend fun waitingEvents(recipient: String): List<AireInboxEventEntity>
+
+    @Query("""SELECT COUNT(*) FROM aire_event_inbox e
+        WHERE recipient_ref=:recipient AND actor_ref='user:self'
+          AND status IN ('PENDING','DELIVERED') AND type NOT LIKE 'now.state.%'
+          AND NOT EXISTS (SELECT 1 FROM aire_event_rule r WHERE r.recipient=e.recipient_ref
+              AND r.scope IN (e.source_app,e.type) AND r.mode IN ('OFF','MUTE'))""")
+    suspend fun waitingEventCount(recipient: String): Int
+
+    @Query("""SELECT COUNT(*) FROM aire_event_inbox e WHERE recipient_ref=:recipient AND actor_ref='user:self'
+          AND (:source IS NULL OR source_app=:source) AND (:state IS NULL OR status=:state)
+          AND (:batch IS NULL OR batch_id=:batch) AND (:kind IS NULL OR type=:kind)
+          AND NOT EXISTS (SELECT 1 FROM aire_event_rule r WHERE r.recipient=e.recipient_ref
+              AND r.scope IN (e.source_app,e.type) AND r.mode='OFF')""")
+    suspend fun eventTotal(recipient: String, source: String?, state: String?, batch: String?, kind: String?): Int
 
     @Query("""
         SELECT * FROM aire_event_inbox WHERE recipient_ref=:recipient AND actor_ref='user:self'
@@ -65,6 +79,20 @@ interface SharedStateDAO {
           AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
               AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
     suspend fun eventComment(id: String, post: String): String?
+
+    @Query("""SELECT coalesce(p.body,'') FROM dynamic_post p WHERE p.id=:id AND p.author_id='user:self'
+          AND p.status='PUBLISHED' AND p.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
+              AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
+    suspend fun eventPostBody(id: String): String?
+
+    @Query("""SELECT i.value FROM dynamic_post_interaction i JOIN dynamic_post p ON p.id=i.post_id
+        WHERE i.id=:id AND p.id=:post AND i.actor_id=:actor AND i.deleted_at IS NULL
+          AND i.type IN ('COMMENT','REPLY','REACTION') AND p.status='PUBLISHED' AND p.deleted_at IS NULL
+          AND (:parent IS NULL OR (i.type='REPLY' AND i.parent_interaction_id=:parent))
+          AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
+              AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
+    suspend fun eventInteractionBody(id: String, post: String, actor: String, parent: String?): String?
 
     @Query("SELECT substr(title,1,100) FROM calendar_event WHERE id=:id AND owner='user:self'")
     suspend fun eventCalendar(id: String): String?

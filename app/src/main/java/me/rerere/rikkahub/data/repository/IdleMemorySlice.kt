@@ -20,6 +20,13 @@ internal fun idleMemorySlice(
     return result
 }
 
+internal fun retryIdleFailure(reason: String): Boolean {
+    val text = reason.lowercase()
+    if (listOf("quota", "usage limit", "insufficient", "额度", "配额", "401", "403").any(text::contains)) return false
+    return listOf("timeout", "timed out", "connection reset", "temporarily unavailable", "502", "503", "504",
+        "网络", "超时", "连接中断").any(text::contains)
+}
+
 /** Checkpointed with the source cursor. Reopening a failed pass never samples a different batch. */
 @Serializable
 internal data class IdleReviewBatch(
@@ -28,17 +35,28 @@ internal data class IdleReviewBatch(
     val selected: Set<String>? = null,
 ) {
     fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
-        val prior = selected ?: return idleMemorySlice(atoms, assigned, fixed, sources, orbit)
-        return atoms.asSequence().filter {
-            it.id in prior && it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED
-        }.mapTo(linkedSetOf()) { it.id }
+        val live = atoms.filter { it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED }
+        selected?.let { return it.intersect(live.mapTo(hashSetOf()) { atom -> atom.id }) }
+        // Always review every newly extracted atom before rotating through historical material.
+        val fresh = live.filter { it.sourceRef in sources }.map { it.id }.sorted()
+        return fresh.toCollection(linkedSetOf()).apply {
+            addAll(idleMemorySlice(live, assigned, fixed, sources, orbit))
+        }
     }
 }
 
-internal fun AtomCursor.finishIdle(batch: IdleReviewBatch, success: Boolean, more: Boolean): AtomCursor {
+internal fun AtomCursor.finishIdle(
+    batch: IdleReviewBatch, success: Boolean, more: Boolean,
+    processed: Set<String> = batch.selected.orEmpty(), retry: Boolean = false,
+): AtomCursor {
     // An old model result cannot advance a reset window or override an explicit pause.
     if (paused || idleBatch != batch) return this
-    if (!success) return copy(status = "原文已读 · 整理未完成，点击继续", paused = true)
+    if (!success) return if (retry) copy(status = "原文已读 · 等待重试整理")
+        else copy(status = "原文已读 · 整理未完成，点击继续", paused = true)
+    val remaining = batch.selected.orEmpty() - processed
+    if (remaining.isNotEmpty()) return copy(
+        idleBatch = batch.copy(selected = remaining), status = "整理中 · 剩余 ${remaining.size} 颗星",
+    )
     return copy(
         idleBatch = null,
         orbit = if (orbit == Int.MAX_VALUE) 0 else orbit + 1,

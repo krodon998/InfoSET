@@ -1,6 +1,8 @@
 package me.rerere.ai.provider.providers.openai
 
 import kotlinx.serialization.json.*
+import me.rerere.ai.provider.providers.claude.ClaudeStreamDecoder
+import me.rerere.ai.provider.providers.google.GoogleStreamDecoder
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.provider.stream.StreamChunkDecoder
 import me.rerere.ai.ui.StreamChunk
@@ -44,6 +46,43 @@ class InlineUiStreamTest {
             }
             assertEquals(answer, replay)
         }
+    }
+
+    @Test fun geminiKeepsControlsOutOfThoughtPartsAndPreservesInlineOrder() {
+        replay(GoogleStreamDecoder("ui", "gemini"), 5) { delta ->
+            buildJsonObject {
+                putJsonArray("candidates") {
+                    addJsonObject {
+                        putJsonObject("content") {
+                            putJsonArray("parts") {
+                                addJsonObject { put("thought", true); put("text", "internal") }
+                                addJsonObject { put("text", delta) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun anthropicPreservesTextOnBlockStartAndFollowingDeltas() {
+        val decoder = ClaudeStreamDecoder()
+        fun packet(name: String, part: JsonObject) = decoder.accept(SseEvent(event = name, data = part.toString()))
+            .chunks.filterIsInstance<StreamChunk.TextDelta>().joinToString("") { it.text }
+        val output = buildString {
+            append(packet("content_block_start", buildJsonObject {
+                put("index", 0)
+                putJsonObject("content_block") { put("type", "text"); put("text", answer.take(10)) }
+            }))
+            for (part in answer.drop(10).chunked(3)) {
+                append(packet("content_block_delta", buildJsonObject {
+                    put("index", 0)
+                    putJsonObject("delta") { put("type", "text_delta"); put("text", part) }
+                }))
+            }
+            append(packet("content_block_stop", buildJsonObject { put("index", 0) }))
+        }
+        assertEquals(answer, output)
     }
 
     private fun replay(decoder: StreamChunkDecoder, size: Int, packet: (String) -> JsonObject): String {

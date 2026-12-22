@@ -88,6 +88,32 @@ class IntentTaskRoomTest {
             assertEquals("私密操作暂不可用", intent("link", 1))
             home.grant(DaddyCapability.PRIVATE_VAULT_ORGANIZE)
             assertEquals("私密操作暂不可用", intent("link", 1, handoff))
+            val handoffPage = parse(execute(VAULT_INTENT, parse("""{"action":"handoff_list","archived":false}""")))
+            assertEquals("1", handoffPage.field("total"))
+            assertEquals(handoff.toString(), handoffPage.getValue("items").jsonArray.single().jsonObject.field("ref"))
+            val archived = parse(intent("handoff_archive", 1, handoff))
+            assertEquals("true", archived.field("archived"))
+            assertEquals(archived, parse(intent("handoff_archive", 1, handoff)))
+            suspend fun restoreHandoff(version: Long): JsonObject {
+                val input = buildJsonObject {
+                    put("action", "execute")
+                    put("tool_name", VAULT_INTENT)
+                    put("schema_version", versions.getValue(VAULT_INTENT))
+                    putJsonObject("arguments") {
+                        put("action", "handoff_restore")
+                        put("ref", handoff.toString())
+                        put("version", version)
+                    }
+                }
+                assertTrue(directory.needsApproval(input))
+                val result = withContext(ExecutionApproval(true)) { directory.execute(input) }
+                val text = (result.single() as UIMessagePart.Text).text
+                assertFalse(marker in text || "short-lived" in text)
+                return parse(text)
+            }
+            assertEquals("STALE_VERSION", restoreHandoff(1).field("code"))
+            assertEquals("false", restoreHandoff(2).field("archived"))
+            assertEquals("short-lived", local.inspect(handoff))
             val linked = parse(intent("link", 1))
             assertEquals("PENDING", linked.field("state"))
             assertEquals(2, tasks.snapshotAll(owner).size)

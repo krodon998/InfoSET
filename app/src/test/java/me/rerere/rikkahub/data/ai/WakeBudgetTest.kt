@@ -69,4 +69,15 @@ class WakeBudgetTest {
         assertEquals("—", cachePercentage(4, 5))
         assertEquals("25%", cachePercentage(100, 25))
     }
+
+    @Test fun inboxRoutingRequiresAnActualReceipt() {
+        val tool = "infoset_event_inbox"
+        assertEquals(tool, me.rerere.rikkahub.data.ai.tools.wakeTarget("用 infoset_event_inbox 查看"))
+        assertEquals("infoset_agenda", me.rerere.rikkahub.data.ai.tools.wakeTarget("用 infoset_agenda 看日历"))
+        assertTrue(wakeOutcome(tool, "acted", """{"status":"DELIVERED"}""").failed)
+        assertTrue(wakeOutcome(tool, "acted", "cancelled").failed)
+        assertTrue(wakeOutcome(tool, "read", """{"unavailable_reason":"deleted"}""").failed)
+        assertFalse(wakeOutcome(tool, "ack", """{"status":"ACKNOWLEDGED"}""").failed)
+        assertFalse(wakeOutcome(tool, "acted", """{"status":"ACTED"}""").failed)
+    }
 }

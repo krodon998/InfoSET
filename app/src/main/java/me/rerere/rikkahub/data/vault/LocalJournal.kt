@@ -372,6 +372,61 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         }.sortedWith(compareByDescending<DiaryTrashItem> { it.record.deletedAt }.thenBy { it.record.id })
     }
 
+    /** Enumerate every handoff independently of metadata search limits. No plaintext is projected. */
+    fun handoffs(actor: String, args: JsonObject): JsonObject = synchronized(lock) {
+        check(root.name == actor)
+        require(me.rerere.ai.core.validIntentArguments(args))
+        val action = args.field("action")
+        fun checked(id: UUID): JsonObject {
+            val row = load(id)
+            check(row.field("kind") == "HOF" && row.field("source_tag").startsWith("AIRE-HOF-"))
+            if ("receipt" in row) check(row.field("digest") == journalHash(row.field("body")))
+            return row
+        }
+        fun project(row: JsonObject) = buildJsonObject {
+            put("ref", row.field("id"))
+            put("kind", "handoff")
+            put("version", row.field("version").toLong())
+            put("createdAt", row.field("createdAt").toLong())
+            put("archived", row.handoffArchived())
+            if (row["handoffRevision"] == row["version"]) row["handoffReceipt"]?.let { put("receipt", it) }
+        }
+        if (action == "handoff_list") {
+            val after = args["after"]?.jsonPrimitive?.content?.lowercase().orEmpty()
+            val limit = args["limit"]?.jsonPrimitive?.int ?: me.rerere.ai.core.INTENT_PAGE_SIZE
+            val all = storedIds(Int.MAX_VALUE).asSequence().mapNotNull { id ->
+                if (load(id).field("kind") != "HOF") null else project(checked(id))
+            }.filter { "archived" !in args || it["archived"] == args["archived"] }
+                .sortedBy { it.field("ref") }.toList()
+            val page = all.asSequence().filter { it.field("ref") > after }.take(limit + 1).toList()
+            return@synchronized buildJsonObject {
+                put("items", JsonArray(page.take(limit)))
+                put("total", all.size)
+                put("hasMore", page.size > limit)
+                if (page.size > limit) put("next", page[limit - 1].field("ref"))
+            }
+        }
+        require(action in setOf("handoff_archive", "handoff_restore"))
+        val id = UUID.fromString(args.field("ref"))
+        val row = checked(id)
+        val revision = row.field("version").toLong()
+        val wanted = action == "handoff_archive"
+        val same = row.handoffArchived() == wanted
+        val expected = args.field("version").toLong()
+        if (expected != revision && !(same && expected == revision - 1L &&
+                row["handoffRevision"] == row["version"] && "handoffReceipt" in row)) {
+            return@synchronized buildJsonObject { put("ref", args.field("ref")); put("code", "STALE_VERSION") }
+        }
+        if (same) return@synchronized project(row)
+        val next = JsonPrimitive(Math.addExact(revision, 1L))
+        val changed = JsonObject(row + mapOf(
+            "version" to next, "handoffRevision" to next, "handoffArchived" to JsonPrimitive(wanted),
+            "handoffReceipt" to JsonPrimitive(UUID.randomUUID().toString()),
+        ))
+        save(id, changed)
+        project(checked(id).also { check(it == changed) })
+    }
+
     private fun intentRow(actor: String, id: UUID): JsonObject {
         check(root.name == actor)
         return checkedIntent(load(id))
@@ -491,3 +546,6 @@ internal data class JournalStamp(
     }
     val day: String get() = java.time.Instant.ofEpochMilli(created).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
 }
+
+internal fun JsonObject.handoffArchived(): Boolean = this["kind"] == JsonPrimitive("HOF") &&
+    (this["handoffArchived"]?.jsonPrimitive?.booleanOrNull ?: (this["category"] == JsonPrimitive("handoff-archive")))

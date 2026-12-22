@@ -136,7 +136,7 @@ internal fun MomentArchive(vm: SoftwareHomeVM) {
         text = {
             Column {
                 if (posts == null) {
-                    IText("正在读取…", Infoset.type.body)
+                    me.rerere.ui.toast.QuietLoading("读取归档动态")
                 } else if (posts.isNullOrEmpty()) {
                     IText("还没有归档的动态。", Infoset.type.body)
                 }

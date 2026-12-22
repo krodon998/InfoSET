@@ -494,7 +494,10 @@ class ReadingRepository(
         require(actorId.isNotBlank()); require(sectionId.isNotBlank())
         dao.upsertProgress(ReadingProgressEntity(actorId,itemId,documentVersion,sectionId,anchorOffset.coerceAtLeast(0),progress.coerceIn(0f,1f),now))
     }
-    suspend fun setFavorite(itemId:String,favorite:Boolean,now:Long=System.currentTimeMillis()) { check(dao.setFavorite(itemId,favorite,now)==1) }
+    suspend fun setFavorite(itemId: String, favorite: Boolean, now: Long = System.currentTimeMillis()) = db.withTransaction {
+        check(dao.setFavorite(itemId, favorite, now) == 1) { "书架里找不到这篇作品，请刷新书架" }
+        check(dao.getItem(itemId)?.favorite == favorite) { "收藏状态没有保存，请重新打开作品" }
+    }
 
     suspend fun createGroup(actorId:String,name:String,now:Long=System.currentTimeMillis()):ReadingGroupEntity {
         require(actorId.isNotBlank())
@@ -739,17 +742,31 @@ class ReadingRepository(
     suspend fun addAnnotation(actorId:String,itemId:String,documentVersion:Int,sectionId:String,startOffset:Int,endOffset:Int,quote:String,note:String?,now:Long=System.currentTimeMillis()):ReadingAnnotationEntity {
         require(startOffset>=0 && endOffset>=startOffset); require(quote.isNotBlank())
         val a=ReadingAnnotationEntity(UUID.randomUUID().toString(),actorId,itemId,documentVersion,sectionId,startOffset,endOffset,quote,note?.trim()?.takeIf(String::isNotEmpty),now,now)
-        dao.upsertAnnotation(a); return a
+        return db.withTransaction {
+            dao.upsertAnnotation(a)
+            check(dao.getAnnotation(a.annotationId) == a) { "批注保存后核对失败，已撤回本次修改" }
+            a
+        }
     }
     suspend fun removeAnnotation(actor:String,id:String) = db.withTransaction {
-        check(dao.getAnnotation(id)?.actorId == actor)
+        val current = checkNotNull(dao.getAnnotation(id)) { "这条批注已移除，请刷新章节" }
+        check(current.actorId == actor) { "只能删除自己写的批注" }
         dao.clearThread(id)
-        check(dao.deleteOwnedMark(id,actor)==1)
+        check(dao.deleteOwnedMark(id, actor) == 1 && dao.getAnnotation(id) == null && dao.comments(id).isEmpty()) {
+            "批注或回复仍有残留，本次删除已撤回"
+        }
     }
 
     suspend fun reply(actorId:String,annotationId:String,body:String,now:Long=System.currentTimeMillis()):ReadingCommentEntity {
-        requireNotNull(dao.getAnnotation(annotationId)); val clean=body.trim(); require(clean.isNotEmpty())
-        val c=ReadingCommentEntity(UUID.randomUUID().toString(),annotationId,actorId,clean,now); dao.upsertComment(c); return c
+        val clean = body.trim()
+        require(clean.isNotEmpty()) { "回复内容不能为空" }
+        return db.withTransaction {
+            checkNotNull(dao.getAnnotation(annotationId)) { "原批注已移除，回复仍留在输入框" }
+            val c = ReadingCommentEntity(UUID.randomUUID().toString(), annotationId, actorId, clean, now)
+            dao.upsertComment(c)
+            check(dao.comments(annotationId).any { it == c }) { "回复写入后核对失败，已撤回本次发送" }
+            c
+        }
     }
 
     suspend fun preference():ReadingPreferenceEntity=dao.getPreference()?:ReadingPreferenceEntity()

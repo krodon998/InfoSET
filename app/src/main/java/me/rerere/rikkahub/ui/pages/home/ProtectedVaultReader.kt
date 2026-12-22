@@ -594,7 +594,9 @@ internal fun ProtectedVaultReader(
                                     }
                                     entry?.title?.let { IText(it, type.title, Modifier.fillMaxWidth()) }
                                     entry?.category?.let { IText(it, type.label, Modifier.fillMaxWidth()) }
-                                    IText(entry?.plaintext ?: "正在读取…", type.bodyDetail, Modifier.fillMaxWidth())
+                                    val text = entry?.plaintext
+                                    if (text == null) me.rerere.ui.toast.QuietLoading("读取记录")
+                                    else IText(text, type.bodyDetail, Modifier.fillMaxWidth())
                                 }
                                 validGrant != null -> {
                                     IText(if (failed) "读取失败，请重试。" else "已获准阅读一条记录", type.bodySmall)

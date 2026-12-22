@@ -117,6 +117,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     private val edit by inject<MemoryAtomEditService>()
     private val merge by inject<AtomMergeService>()
     private val maintenance by inject<DreamMaintenance>()
+    private val archive by inject<ConversationRepository>()
     private val dreams by inject<me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler>()
     private val owner get() = Uuid.parse(requireNotNull(inputData.getString("actor")))
     private val library get() = requireNotNull(inputData.getString("library"))
@@ -213,7 +214,10 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val row = rows.first { it.id == source && it.status == "ACTIVE" && it.lockLevel != "FIXED" }
         val fixed = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
         val scopes = atoms.recallScopes(library)
-        val all = atoms.getAtoms(library)
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archive.observeBranchMetadata(owner).first()
+            .mapNotNull { it.join?.archiveId?.toString() }.toSet())
+        val archived = atoms.excludedSources(library, guard)
+        val all = atoms.getAtoms(library).filterNot { it.id in archived || guard.personal(it) }
         val byId = all.associateBy { it.id }
         val batch = p.batch.mapNotNull { byId[it] }.filter {
             it.id in row.atomIds && it.id !in fixed && it.id !in scopes && it.reviewable() &&

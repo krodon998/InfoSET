@@ -617,9 +617,21 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
     val recipientLabel = settings.assistants.firstOrNull { it.id.toString() == recipientId }
         ?.name?.takeIf { it.isNotBlank() } ?: "Aire"
     val zone = ZoneId.systemDefault()
-    var readingId by remember { mutableStateOf<String?>(null) }
-    var original by remember(readingId) { mutableStateOf<MailboxLetterEntity?>(null) }
-    LaunchedEffect(readingId) { original = readingId?.let { dao.getSentByUser(it, recipientId) } }
+    var readingId by remember(recipientId) { mutableStateOf<String?>(null) }
+    var attempt by remember(recipientId, readingId) { mutableStateOf(0) }
+    var original by remember(recipientId, readingId, attempt) { mutableStateOf<MailboxLetterEntity?>(null) }
+    var readFailed by remember(recipientId, readingId, attempt) { mutableStateOf(false) }
+    LaunchedEffect(dao, recipientId, readingId, attempt) {
+        val id = readingId ?: return@LaunchedEffect
+        try {
+            original = dao.getSentByUser(id, recipientId)
+            readFailed = original == null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            readFailed = true
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 76.dp),
@@ -647,8 +659,10 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
                 LazyColumn {
                     item {
                         val letter = original
-                        if (letter == null) {
-                            IText("正在读取原文…", Infoset.type.bodySmall)
+                        if (readFailed) {
+                            QuietAction("信件暂不可用，点此重试", { attempt++ })
+                        } else if (letter == null) {
+                            me.rerere.ui.toast.QuietLoading("读取信件原文")
                         } else {
                             IText(letter.title, Infoset.type.title)
                             IText("收件人 · $recipientLabel", Infoset.type.bodySmall)
@@ -663,7 +677,6 @@ private fun SentLetters(dao: MailboxLetterDAO, recipientId: String) {
                                 "可拆 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.unlockAt).atZone(zone)),
                                 Infoset.type.bodySmall,
                             )
-                            IText("正文与可拆时间已在寄出时冻结。", Infoset.type.bodySmall)
                             Spacer(Modifier.height(12.dp))
                             IText(letter.body, Infoset.type.body)
                         }

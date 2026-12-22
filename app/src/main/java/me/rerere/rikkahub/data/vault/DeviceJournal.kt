@@ -54,6 +54,7 @@ internal object DeviceJournal {
         val journal = open(context, binding)
         journal.storedIds(Int.MAX_VALUE).asSequence().mapNotNull { id ->
             val data = journal.load(id)
+            if (data.handoffArchived()) return@mapNotNull null
             if (data.field("kind") == "JRN" && (data.field("owner") != "aire" || data.field("visibility") != "private")) {
                 return@mapNotNull null
             }

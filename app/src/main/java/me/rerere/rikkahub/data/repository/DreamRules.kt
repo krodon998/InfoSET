@@ -9,6 +9,7 @@ internal enum class DreamEdit(val label: String) {
 
 internal data class DreamDecision(val edit: DreamEdit, val text: String = "")
 
+private val transient = Regex("""^(?:戳+|继续|好的?|收到|嗯+|噢+|哦+|测试(?:一下)?|再试一次|看一下|可以了)[呀啊啦哦吧了！?？。…～~\s]*$""")
 private val residue = Regex("""^(?:[.。…·！？!?~～，,\s]+|(?:嗯嗯|哦哦|噢噢|啊啊|呃呃|哈哈哈|\[图片\]|\[语音\]|\[附件\]|\[空消息\]|<image>|<audio>)[。…！？!?~～，,\s]*)$""")
 private val critical = Regex("""\d+|不|没|从未|未|否|拒绝|讨厌|喜欢|改变|不要|已经|取消|曾经|现在|无|不能|不是|no\b|never|not\b|好像|可能|也许|如果|假设|你|我|他|她|它|隐|aire|年|月|今天|明天|昨|周|前|后|[一二三四五六七八九十百千万]|[?？]""")
 private val boundary = Regex("""(?<=[。！？!?；;\n])""")
@@ -19,7 +20,7 @@ internal fun dreamEligible(a: MemoryAtom) = a.sourceKind == "CHAT" && !a.sourceR
     a.positiveFeedbackCount == 0 && a.statement.length in 1..2400 &&
     a.change.isNullOrBlank() && a.reflection.isNullOrBlank() && extractableMemory(a.statement)
 
-/** Lossless compaction, very short capture artifacts and source-verified one-character corrections only. */
+/** Two substitutions require a long, complete source match. Shorter fragments permit one typo. */
 internal fun decideDreamEdit(a: MemoryAtom, source: String, requested: String? = null): DreamDecision? {
     if (!dreamEligible(a) || source.isBlank() || !extractableMemory(source)) return null
     val before = a.statement.trim()
@@ -43,10 +44,9 @@ internal fun decideDreamEdit(a: MemoryAtom, source: String, requested: String? =
         !extractableMemory(proposal) || cues(before) != cues(proposal) ||
         storyMaterial.containsMatchIn(before) != storyMaterial.containsMatchIn(proposal)) return null
     val changes = before.indices.filter { before[it] != proposal[it] }
-    if (changes.size != 1) return null
-    val i = changes.single()
-    if (!before[i].isLetter() || !proposal[i].isLetter()) return null
-    if (before[i].isDigit() || proposal[i].isDigit() || before[i].isSurrogate() || proposal[i].isSurrogate()) return null
+    val limit = if (proposal.length >= 20 && source.trim() == proposal) 2 else 1
+    if (changes.size !in 1..limit) return null
+    if (changes.any { !before[it].isLetter() || !proposal[it].isLetter() }) return null
     if ((a.people + listOfNotNull(a.place, a.event)).any { it in before && it !in proposal }) return null
     if (source.substringBefore(proposal).takeLast(1).let { it in listOf("不", "没", "未", "无", "别") }) return null
     return DreamDecision(DreamEdit.CORRECT, proposal)
@@ -54,13 +54,14 @@ internal fun decideDreamEdit(a: MemoryAtom, source: String, requested: String? =
 
 /** Automatic corrections use an entire original line. The model can select a quote inside a longer line. */
 internal fun localDreamEdit(a: MemoryAtom, source: String): DreamDecision? =
-    decideDreamEdit(a, source) ?: source.lineSequence().take(32).map(String::trim)
+    decideDreamEdit(a, source) ?: reviewDreamEdit(a, source, null, retire = true)
+        ?: source.lineSequence().take(32).map(String::trim)
         .filter { it.length == a.statement.trim().length }.distinct()
         .mapNotNull { decideDreamEdit(a, source, it) }.singleOrNull()
 
 internal fun worthLocalCheck(a: MemoryAtom): Boolean {
     val s = a.statement.trim()
-    if (s.length <= 22 && residue.matches(s)) return true
+    if (s.length <= 22 && (residue.matches(s) || transient.matches(s))) return true
     if (s.length in 6..420 && '#' in a.sourceRef.orEmpty()) return true
     val parts = s.split(boundary)
     return parts.zipWithNext().any { (x, y) -> x == y && x.length >= 5 }
@@ -75,7 +76,6 @@ internal fun reviewDreamEdit(
     if (retire) {
         if (replacement != null) return null
         decideDreamEdit(atom, source)?.takeIf { it.edit == DreamEdit.RETIRE }?.let { return it }
-        val transient = Regex("""^(?:戳+|继续|好的?|收到|嗯+|噢+|哦+|测试(?:一下)?|再试一次|看一下|可以了)[呀啊啦哦吧了！?？。…～~\s]*$""")
         if (prior == source.trim() && transient.matches(prior) &&
             atom.tags.all { it == "聊天上下文" || it == "日常" } && atom.relations.isEmpty() &&
             atom.recallCount == 0 && atom.people.isEmpty() && atom.place == null && atom.event == null &&

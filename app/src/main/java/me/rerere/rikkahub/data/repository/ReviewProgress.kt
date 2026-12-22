@@ -112,6 +112,7 @@ internal fun memoryReferences(
     }
     val words = hashSetOf<Long>()
     grams(query.take(6000)) { words.add(it) }
+    val guard = me.rerere.rikkahub.data.ai.RecallIntent("")
     val matched = hashSetOf<Long>()
     val eligible = atoms.asSequence().filter {
         it.id !in exclude && it.state == MemoryAtomState.ACTIVE &&
@@ -122,7 +123,7 @@ internal fun memoryReferences(
         matched.clear()
         grams(text) { if (it in words) matched.add(it) }
         val score = matched.size
-        if ((!atom.pinned && score < 2) || !extractableMemory(atom.statement)) return@mapNotNull null
+        if ((!atom.pinned && score < 2) || !extractableMemory(atom.statement) || guard.personal(atom)) return@mapNotNull null
         Triple(atom, text, score)
     }.sortedWith(compareByDescending<Triple<MemoryAtom, String, Int>> { it.third }
         .thenByDescending { it.first.pinned }.thenBy { it.first.id }).toList()

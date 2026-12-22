@@ -55,4 +55,34 @@ class IdleMemorySliceTest {
         assertEquals(stars.map { it.id }.toSet() - "s1", seen)
         assertTrue(idleMemorySlice(emptyList(), emptySet(), emptySet(), emptySet(), 1).isEmpty())
     }
+
+    @Test fun everyFreshAtomGetsOneCheckpointBeforeLaterMessages() {
+        val rows = (1..59).map { MemoryAtom("id$it", "book", "star", sourceRef = "w#1", createdAt = 1, updatedAt = 1) }
+        val plan = IdleReviewBatch("q", setOf("w#1"))
+        val ids = plan.remaining(rows, emptySet(), setOf("id13"), 0)
+        assertEquals(58, ids.size)
+        var cursor = AtomCursor(position = 42, idleBatch = plan.copy(selected = ids))
+        val seen = mutableSetOf<String>()
+        repeat(4) { n ->
+            val batch = requireNotNull(cursor.idleBatch)
+            val group = batch.remaining(rows.reversed(), emptySet(), emptySet(), 0).take(16).toSet()
+            if (n == 1) {
+                cursor = cursor.finishIdle(batch, false, false, group, retry = true)
+                assertFalse(cursor.paused)
+                assertEquals(batch, cursor.idleBatch)
+            }
+            assertTrue(seen.intersect(group).isEmpty())
+            seen.addAll(group)
+            cursor = cursor.finishIdle(batch, true, false, group)
+            assertEquals(42, cursor.position)
+        }
+        assertEquals(ids, seen)
+        assertTrue(cursor.paused)
+        assertEquals(1, cursor.orbit)
+        assertNull(cursor.idleBatch)
+        assertTrue(retryIdleFailure("HTTP 503"))
+        assertTrue(retryIdleFailure("SocketTimeoutException"))
+        assertFalse(retryIdleFailure("503 Subscription Sharing usage limit"))
+        assertFalse(retryIdleFailure("额度已用完"))
+    }
 }

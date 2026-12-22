@@ -83,7 +83,8 @@ fun buildNowTools(
                 val current = before.singleOrNull()?.post
                 if (current != null) {
                     val allowed = nowAllowedActions(current.status)
-                    require(action in allowed) { "Invalid $action for ${current.status}. allowedActions=$allowed" }
+                    if (action !in allowed) throw NowStateError("action_unavailable",
+                        "Invalid $action for ${current.status}. allowedActions=$allowed", before.single(), actorId)
                 }
                 val body = obj.optionalString("body")
                 val post = when (action) {
@@ -198,7 +199,9 @@ fun buildNowTools(
             List your posts (previews by default), read by post_id, thread and interactions. Keep filters fixed and
             pass next_cursor to cursor. notifications lists your alerts; mark_read requires notification_id.
             bulk_archive, bulk_restore, bulk_delete accept 1..100 post_ids. verify_receipt or rollback with any
-            write receipt. Rollback rejects changed posts or discussions. All times are epoch milliseconds.
+            write receipt or request_id. For your deleted posts, read/thread with include_deleted=true reads the
+            verified snapshot. Use post_id and interaction_id in interactions to read one exact row.
+            Rollback rejects changed posts or discussions. All times are epoch milliseconds.
         """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
@@ -206,6 +209,7 @@ fun buildNowTools(
                     nowWriteParameters()
                     put("action", enumSchema("read", "list", "thread", "interactions", "bulk_archive", "bulk_restore", "bulk_delete", "rollback", "verify_receipt", "notifications", "mark_read"))
                     put("post_id", stringSchema("Required by read and thread. Your posts or a visible partner post."))
+                    put("interaction_id", stringSchema("Read exactly this discussion entry together with post_id."))
                     put("cursor", stringSchema("Pass next_cursor unchanged for list, thread, interactions or notifications."))
                     put("notification_id", stringSchema("Read or mark a single alert."))
                     put("unread_only", booleanSchema("Only unread alerts."))
@@ -215,6 +219,11 @@ fun buildNowTools(
                     put("post_ids", buildJsonObject {
                         put("type", "array")
                         put("items", buildJsonObject { put("type", "string") })
+                    })
+                    put("expected_revisions", buildJsonObject {
+                        put("type", "array")
+                        put("description", "Bulk writes: one revision per post_id, in order.")
+                        put("items", buildJsonObject { put("type", "integer") })
                     })
                     put("status", stringSchema("Optional post status: DRAFT, SCHEDULED, PUBLISHED, ARCHIVED or DELETED."))
                     put("query", stringSchema("Optional case-insensitive body substring."))
@@ -233,20 +242,43 @@ fun buildNowTools(
                 "read" -> {
                     val snapshot = repository.readableNowPost(obj.string("post_id"), actorId)
                     val post = snapshot.post
-                    postDetails(
-                        snapshot, 20, recoverable = post.deletedAt == null || repository.deletionReceipt(post) != null,
-                        viewer = actorId,
-                    )
+                    val receipt = if (post.deletedAt != null) repository.deletionReceipt(post) else null
+                    val current = postDetails(snapshot, 20, recoverable = post.deletedAt == null || receipt != null, viewer = actorId)
+                    if (post.deletedAt == null || obj.boolean("include_deleted") != true) current else {
+                        val prior = NowMutations(actorId, revisionDirectory, repository).beforeDeletion(repository, snapshot)
+                        JsonObject(current + buildJsonObject {
+                            put("deletion_receipt", receipt)
+                            put("snapshot", JsonObject(postDetails(prior, 20) - "allowedActions"))
+                        })
+                    }
                 }
                 "thread", "interactions" -> {
                     val postId = if (action == "thread") obj.string("post_id") else obj.optionalString("post_id")
                     val kind = if (action == "thread") "comments" else obj.optionalString("kind") ?: "all"
                     val limit = obj.nowLimit()
                     val (stamp, after) = obj.nowCursor()
-                    val single = postId?.let { repository.readableNowPost(it, actorId) }
+                    val target = obj.optionalString("interaction_id")
+                    require(target == null || postId != null) { "interaction_id requires post_id" }
+                    require(kind in setOf("all", "comments", "reactions")) { "Unknown discussion kind" }
+                    val current = postId?.let { repository.readableNowPost(it, actorId) }
+                    val fromSnapshot = current?.post?.deletedAt != null
+                    val single = if (current != null && fromSnapshot) {
+                        require(obj.boolean("include_deleted") == true) { "To read the deletion snapshot pass include_deleted=true" }
+                        NowMutations(actorId, revisionDirectory, repository).beforeDeletion(repository, current)
+                    } else current
                     val owner = single?.post?.authorId ?: actorId
-                    require(single?.post?.deletedAt == null) { "Post unavailable" }
-                    val rows = repository.ownedInteractionPage(owner, postId, kind, stamp, after, limit + 1)
+                    val filtered = single?.interactions?.filter {
+                        (target == null || it.id == target) && when (it.type) {
+                            "REACTION" -> kind != "comments"
+                            "COMMENT", "REPLY" -> kind != "reactions"
+                            else -> false
+                        }
+                    }
+                    val rows = filtered?.asSequence()?.filter {
+                        stamp == null || it.createdAt > stamp || (it.createdAt == stamp && it.id > after)
+                    }?.take(limit + 1)?.toList()
+                        ?: repository.ownedInteractionPage(owner, postId, kind, stamp, after, limit + 1)
+                    val total = filtered?.size ?: repository.interactionTotal(owner, postId, kind)
                     val page = rows.take(limit)
                     val threads = (page.map { it.postId } + listOfNotNull(postId)).distinct()
                         .associateWith { id -> (single ?: repository.readableNowPost(id, actorId)).interactions.associateBy { it.id } }
@@ -255,6 +287,9 @@ fun buildNowTools(
                             it.actorId == actorId && it.type == DynamicPostInteractionTypes.FAVORITE && it.deletedAt == null
                         } == true
                         if (postId != null) put("favorite", favorite(postId))
+                        if (fromSnapshot) put("from_deletion_snapshot", true)
+                        if (single != null) put("discussion_revision", single.discussionRevision(actorId))
+                        put("total", total)
                         put("has_more", rows.size > limit)
                         put("items", JsonArray(page.map {
                             JsonObject(interactionDetails(it, owner, threads[it.postId].orEmpty()) +
@@ -304,8 +339,13 @@ fun buildNowTools(
                         }
                     }
                 }
-                "rollback", "verify_receipt" -> NowMutations(actorId, revisionDirectory, repository)
-                    .receipt(UUID.fromString(obj.string("receipt")), action == "rollback")
+                "rollback", "verify_receipt" -> {
+                    val id = obj.optionalString("receipt")?.let(UUID::fromString)
+                    val key = obj.optionalString("request_id")?.let { nowRequestKey(actorId, it) }
+                    require(id == null || key == null || id == key) { "receipt and request_id refer to different writes" }
+                    NowMutations(actorId, revisionDirectory, repository)
+                        .receipt(requireNotNull(id ?: key) { "receipt or request_id is required" }, action == "rollback")
+                }
                 else -> error("Unsupported now manage action")
             }
             result
@@ -360,8 +400,8 @@ internal fun postDetails(
     }))
     put("favorite", snapshot.hasNowFavorite(viewer))
     put("revision", post.updatedAt)
-    val actions = if (viewer == post.authorId) nowAllowedActions(post.status, recoverable)
-        else listOf("reaction", "favorite", "comment", "reply")
+    put("discussion_revision", snapshot.discussionRevision(viewer))
+    val actions = snapshot.availableActions(viewer, recoverable)
     put("allowedActions", JsonArray(actions.map(::JsonPrimitive)))
     put("has_more", rows.size > preview)
     put("is_author", viewer == post.authorId)
@@ -389,6 +429,10 @@ internal fun postDetails(
 private fun JsonObjectBuilder.nowWriteParameters() {
     put("request_id", stringSchema("Stable unique ID per write. Use identical arguments to retry."))
     put("expected_revision", integerSchema("Read revision to compare before changing a post."))
+    put("expected_discussion_revision", stringSchema("Use discussion_revision from read to reject changed interactions."))
+    put("requestId", stringSchema("Alias of request_id."))
+    put("expectedRevision", integerSchema("Alias of expected_revision."))
+    put("expectedDiscussionRevision", stringSchema("Alias of expected_discussion_revision."))
 }
 
 private suspend fun nowOutput(block: suspend () -> JsonObject): List<UIMessagePart> {
@@ -399,6 +443,14 @@ private suspend fun nowOutput(block: suspend () -> JsonObject): List<UIMessagePa
     } catch (failure: Exception) {
         buildJsonObject {
             put("status", "error")
+            if (failure is NowStateError) {
+                put("code", failure.code)
+                put("post_id", failure.state.post.id)
+                put("current_status", failure.state.post.status)
+                put("revision", failure.state.post.updatedAt)
+                put("discussion_revision", failure.state.discussionRevision(failure.viewer))
+                put("allowedActions", JsonArray(failure.state.availableActions(failure.viewer).map(::JsonPrimitive)))
+            }
             put("reason", when (failure) {
                 is IllegalArgumentException, is IllegalStateException -> failure.message ?: "Invalid Now action or state"
                 else -> "Now storage unavailable. Retry with the same request_id."

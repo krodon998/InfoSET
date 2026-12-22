@@ -74,7 +74,10 @@ internal suspend fun DynamicPostRepository.nowNotifications(actor: String, obj: 
                     put("interaction_id", row.id)
                     notificationValue(row.id)?.let { interaction ->
                         interaction.parentInteractionId?.let { put("parent_id", it) }
-                        interaction.value?.let { put("preview", it.nowPreview()) }
+                        interaction.value?.let {
+                            put("preview", it.nowPreview())
+                            if (id != null) put("value", it)
+                        }
                     }
                 }
             }

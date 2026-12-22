@@ -5,7 +5,8 @@ import kotlinx.serialization.json.*
 const val VAULT_INTENT = "infoset_vault_intent"
 const val INTENT_PAGE_SIZE = 20
 val intentActions = listOf("list", "status", "update", "complete", "reopen", "archive", "restore", "undo",
-    "deduplicate", "promote", "link", "unlink", "batch")
+    "deduplicate", "promote", "link", "unlink", "batch",
+    "handoff_list", "handoff_archive", "handoff_restore")
 val intentStates = listOf("PENDING", "IN_PROGRESS", "DONE", "DISMISSED", "SUPERSEDED")
 val intentPriorities = listOf("LOW", "NORMAL", "HIGH", "URGENT")
 val intentTriggers = listOf("MANUAL", "NEXT_WAKE", "AT_TIME", "OBJECT_CHANGED", "ON_DEADLINE")
@@ -41,6 +42,11 @@ private fun JsonObject.validFields(clear: Boolean): Boolean = keys.all {
 fun validIntentArguments(args: JsonObject): Boolean = with(args) {
     val action = stringValue("action") ?: return false
     if (action !in intentActions || !validFields(action == "update" || action == "batch")) return false
+    if (action == "handoff_list") {
+        return keys.all { it in setOf("action", "after", "limit", "archived") } &&
+            ("after" !in keys || ref("after")) && ("archived" !in keys || flag("archived")) &&
+            ("limit" !in keys || (integerValue("limit") ?: 0) in 1L..INTENT_PAGE_SIZE.toLong())
+    }
     if (action == "list") {
         return keys.all { it in listFields } && ("after" !in keys || ref("after")) &&
             ("limit" !in keys || (integerValue("limit") ?: 0) in 1L..INTENT_PAGE_SIZE.toLong()) &&
@@ -94,12 +100,22 @@ private fun JsonObject.validItem(input: JsonObject?, errors: Boolean): Boolean {
         extra == setOf("taskId", "completedSteps", "totalSteps")
 }
 
+private fun JsonObject.handoffItem(input: JsonObject?): Boolean {
+    if (!ref("ref") || input != null && get("ref") != input["ref"]) return false
+    if ("code" in keys) return input != null && keys == setOf("ref", "code") && stringValue("code") in failures
+    if (!revision() || !stamp("createdAt") || !flag("archived") || stringValue("kind") != "handoff") return false
+    if (keys - setOf("ref", "version", "kind", "createdAt", "archived", "receipt") != emptySet<String>()) return false
+    if ("receipt" in keys && !ref("receipt")) return false
+    return input == null || get("archived") == JsonPrimitive(input.stringValue("action") == "handoff_archive")
+}
+
 /** Check every nested field before granting a single transient step. Never forward arbitrary tool text. */
 internal fun checkedIntentReceipt(input: JsonObject, text: String): JsonObject? {
     if (text.length > 32768 || !validIntentArguments(input)) return null
     val result = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
     val action = input.stringValue("action")
-    if (action != "list" && action != "batch") return result.takeIf { it.validItem(input, errors = true) }
+    if (action == "handoff_archive" || action == "handoff_restore") return result.takeIf { it.handoffItem(input) }
+    if (action != "list" && action != "batch" && action != "handoff_list") return result.takeIf { it.validItem(input, errors = true) }
     val rows = result["items"] as? JsonArray ?: return null
     if (rows.size > INTENT_PAGE_SIZE || rows.any { it !is JsonObject }) return null
     if (action == "batch") {
@@ -112,7 +128,11 @@ internal fun checkedIntentReceipt(input: JsonObject, text: String): JsonObject? 
     if (result.keys != setOf("items", "total", "hasMore") + (result.keys intersect setOf("next"))) return null
     if (rows.size > (input.integerValue("limit") ?: INTENT_PAGE_SIZE.toLong()) ||
         (result.integerValue("total") ?: -1L) !in rows.size.toLong()..Int.MAX_VALUE.toLong() ||
-        rows.any { !it.jsonObject.validItem(null, errors = false) } || !result.flag("hasMore")) return null
+        rows.any {
+            if (action == "handoff_list") !it.jsonObject.handoffItem(null) ||
+                ("archived" in input && input["archived"] != it.jsonObject["archived"])
+            else !it.jsonObject.validItem(null, errors = false)
+        } || !result.flag("hasMore")) return null
     var last = input.stringValue("after")?.lowercase().orEmpty()
     for (item in rows) {
         val id = item.jsonObject.getValue("ref").jsonPrimitive.content.lowercase()

@@ -41,7 +41,7 @@ internal fun verifiedJournal(row: JsonObject, legacy: Boolean): JsonObject {
     } else {
         JsonObject(
             // Legacy records have no local task bindings. A payload cannot bind a task on import.
-            (row - localIntentKeys) + mapOf(
+            (row - localIntentKeys - setOf("handoffRevision", "handoffReceipt", "handoffArchived")) + mapOf(
                 "kind" to JsonPrimitive(kind),
                 "version" to JsonPrimitive(1),
                 "receipt" to JsonPrimitive(journalHash(row.toString()))

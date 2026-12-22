@@ -59,6 +59,8 @@ internal fun vaultIntentTool(
     name = VAULT_INTENT,
     description = """
         Aire 私密待办。用 infoset_vault_append 的 kind=intent 与同一 requestId 防重写入。list 含全部 INT 及归档，
+        handoff_list 单独列出全部短期交接，按 archived 过滤。仅确认没有独有未办事项后，按 ref 和 version
+        用 handoff_archive 归档，handoff_restore 恢复。交接不转任务，日记不在此列表。
         next 传给 after 翻页。可按 intentState、priority、trigger、dueBefore、object_ref、archived、linked、duplicatesOnly 筛选。
         wakeAt 传本次唤醒毫秒时间，只列下次唤醒或已到触发时间的未完事项。对象变化按 trigger 与 object_ref 查。
         status 以 ref 读取私密状态 intentState、正式任务状态 state 和 version。所有单条变更均带 ref 和 version。
@@ -75,7 +77,7 @@ internal fun vaultIntentTool(
         val args = raw as? JsonObject
         if (args == null || !validIntentArguments(args)) return@Tool listOf(UIMessagePart.Text("私密操作暂不可用"))
         val action = args.field("action")
-        val editing = action !in setOf("status", "list")
+        val editing = action !in setOf("status", "list", "handoff_list")
         val capability = if (editing) DaddyCapability.PRIVATE_VAULT_ORGANIZE else DaddyCapability.PRIVATE_VAULT_READ
         val binding = VaultBrainBinding(actor, conversation, "local", "device")
         var outcome = "FAILED"

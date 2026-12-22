@@ -189,6 +189,9 @@ class DynamicPostRepository(
         return dao.ownedInteractions(owner, post, kind, stamp, afterId, limit)
     }
 
+    internal suspend fun interactionTotal(owner: String, post: String?, kind: String) =
+        dao.countInteractions(owner, post, kind)
+
     suspend fun archiveBatch(postIds: List<String>, actorId: String, now: Long = Clock.System.now().toEpochMilliseconds()): Int =
         dao.archiveBatch(postIds, actorId, now)
 

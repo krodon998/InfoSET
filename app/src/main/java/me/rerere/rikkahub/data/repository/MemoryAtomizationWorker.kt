@@ -213,7 +213,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val actor = requireNotNull(store.awaitLoaded().getAssistantById(chat.assistantId))
         val scopes = atoms.recallScopes(actor.memoryId)
         val permitted = setOf("assistant:${actor.id}", "conversation:${chat.id}")
-        val context = memoryReferences(atoms.getAtoms(actor.memoryId), scopes, permitted,
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archive.observeBranchMetadata(actor.id).first()
+            .mapNotNull { it.join?.archiveId?.toString() }.toSet())
+        val hidden = atoms.excludedSources(actor.memoryId, guard)
+        val context = memoryReferences(atoms.getAtoms(actor.memoryId).filterNot { it.id in hidden || guard.personal(it) }, scopes, permitted,
             previous + evidence.values.joinToString(" ", limit = 32, transform = { it.take(320) }))
         var summary = previous.take(400)
         val quotes = mutableMapOf<Int, List<String>>()
@@ -482,9 +485,16 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val assigned = active.flatMapTo(hashSetOf()) { it.atomIds }
             val fixed = active.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
             val scoped = atoms.recallScopes(owner.memoryId)
-            val rows = atoms.getAtoms(owner.memoryId).filterNot { it.id in scoped }
-            val selection = batch.remaining(rows, assigned, fixed, committed.orbit)
-            val prepared = batch.copy(selected = selection)
+            val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archive.observeBranchMetadata(owner.id).first()
+                .mapNotNull { it.join?.archiveId?.toString() }.toSet())
+            val hidden = atoms.excludedSources(owner.memoryId, guard)
+            val rows = atoms.getAtoms(owner.memoryId).filterNot {
+                it.id in scoped || it.id in hidden || guard.personal(it)
+            }
+            val pendingIds = batch.remaining(rows, assigned, fixed, committed.orbit)
+            // One model group per durable checkpoint. A later failure cannot replay an earlier group.
+            val selection = pendingIds.take(16).toSet()
+            val prepared = batch.copy(selected = pendingIds)
             AtomQueue.lock.withLock {
                 val current = AtomQueue.read(applicationContext, owner, id)
                 if (current.paused || current.idleBatch != batch) return Result.success()
@@ -492,18 +502,19 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
             // Never hold the queue lock while a model is running.
             setProgress(workDataOf("reading" to "做梦中 · 复核与整理 " + selection.size + " 颗星"))
-            val ok = selection.isEmpty() || dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
-                ?.let { it.error == null } == true
+            val result = if (selection.isEmpty()) null else dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
+            val ok = selection.isEmpty() || result != null && result.error == null
+            val retry = !ok && runAttemptCount < 2 && result?.error?.let(::retryIdleFailure) == true
             val current = archive.getConversationById(chat.id) ?: return Result.success()
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
                 val keys = current.currentMessages.map { it.id.toString() }
                 val more = resumePosition(keys, saved.position, saved.anchor) < keys.size
-                val next = saved.finishIdle(prepared, ok, more)
-                if (next != saved) {
-                    AtomQueue.save(applicationContext, owner, id, next)
-                    if (!next.paused) AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
-                }
+                if (saved.paused || saved.idleBatch != prepared) return Result.success()
+                val next = saved.finishIdle(prepared, ok, more, selection, retry)
+                AtomQueue.save(applicationContext, owner, id, next)
+                if (retry) return Result.retry()
+                if (!next.paused) AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

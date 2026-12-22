@@ -22,6 +22,15 @@ data class MemorySyncPolicy(
         else -> hour >= startHour || hour < endHour
     }
 
+    /** Compute a real elapsed delay, including midnight and local daylight-saving transitions. */
+    internal fun nextWindowDelaySeconds(now: java.time.ZonedDateTime): Long? {
+        if (!enabled || categories.isEmpty() || startHour !in 0..23 || endHour !in 0..23) return null
+        if (permits(now.hour)) return 0L
+        val opening = now.toLocalDate().plusDays(if (now.hour >= startHour) 1L else 0L)
+            .atTime(startHour, 0).atZone(now.zone)
+        return java.time.Duration.between(now, opening).seconds.coerceAtLeast(1L) + 1L
+    }
+
     fun ranked(order: List<MemorySyncCategory>): MemorySyncPolicy {
         require(order.size == categories.size && order.toSet() == categories.toSet()) { "只能重排隐已勾选的类别" }
         return copy(categories = order)

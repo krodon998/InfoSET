@@ -43,7 +43,8 @@ internal fun installAireEvents(db: SupportSQLiteDatabase) {
 
     val post = "NEW.author_id='user:self' AND NEW.source_kind='NATIVE' AND " + visiblePost("NEW.id")
     for ((op, extra) in listOf("INSERT" to "1", "UPDATE" to "OLD.status IN ('DRAFT','SCHEDULED')")) {
-        queue("post_$op", "$op ON dynamic_post", "$post AND $extra", "now", "'now.post.published'",
+        queue("post_$op", "$op ON dynamic_post", "$post AND $extra", "now",
+            "CASE WHEN instr(lower(NEW.body),'@aire')>0 THEN 'now.post.mentioned' ELSE 'now.post.published' END",
             "'post:'||NEW.id", "'infoset.now/post/'||NEW.id", "coalesce(NEW.published_at,NEW.updated_at)",
             revision = "NEW.updated_at")
     }
@@ -68,6 +69,10 @@ internal fun installAireEvents(db: SupportSQLiteDatabase) {
         restorablePost("NEW.id"))
     restore("interaction_restore", "UPDATE OF deleted_at ON dynamic_post_interaction",
         "OLD.deleted_at IS NOT NULL AND $interaction AND $published", "event_id='interaction:'||NEW.id")
+    // deletePostContent removes all rows. A receipt restores the post first and then inserts its
+    // original interactions; the post trigger alone cannot see those rows yet.
+    restore("interaction_reinsert", "INSERT ON dynamic_post_interaction", "$interaction AND $published",
+        "event_id='interaction:'||NEW.id AND object_ref='infoset.now/post/'||NEW.post_id AND occurred_at=NEW.created_at")
 
     val hidesPost = "NEW.source_app_id='infoset.now' AND NEW.source_object_type='post'"
     for (op in listOf("INSERT","UPDATE")) {

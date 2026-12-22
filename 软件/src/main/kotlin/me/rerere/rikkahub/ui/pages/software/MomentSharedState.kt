@@ -190,7 +190,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
                         }
                     }
                 }
-                if (loading) IText("正在读取当前状态…", Infoset.type.bodySmall)
+                if (loading) me.rerere.ui.toast.QuietLoading("读取当前状态")
                 if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
             }
         },
@@ -250,7 +250,7 @@ private fun SharedStateHistoryDialog(
         title = { IText(title, Infoset.type.title) },
         text = {
             when {
-                visibleRows == null -> IText("正在读取…", Infoset.type.bodySmall)
+                visibleRows == null -> me.rerere.ui.toast.QuietLoading("读取状态历史")
                 visibleRows.isEmpty() -> IText("还没有可查看的状态历史。", Infoset.type.bodySmall)
                 else -> FadingColumn(Modifier.heightIn(max = 440.dp)) {
                     items(visibleRows, key = { it.id }) { row ->

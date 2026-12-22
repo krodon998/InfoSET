@@ -36,31 +36,54 @@ class ToasterState internal constructor(
         type: ToastType = ToastType.Normal,
         duration: Duration = DefaultDuration,
     ) {
-        enqueue(message, type, duration)
+        val text = message.trim()
+        if (text.isEmpty() || duration <= Duration.ZERO) return
+        // Repeated callbacks refresh one announcement; work handles always retain their own identity.
+        val previous = items.lastOrNull {
+            !it.progress && it.visibleState.targetState && it.type == type && it.message == text
+        }
+        if (previous != null) {
+            schedule(previous, duration)
+            return
+        }
+        // Keep routine confirmations in one slot. Never erase warnings or active work for a newer success.
+        if (type.isRoutine) {
+            items.filter { it.routine && it.visibleState.targetState }.forEach(::dismiss)
+            if (items.count { it.visibleState.targetState } >= maxVisibleToasts) return
+        }
+        enqueue(text, type, duration)
     }
 
     /** 显示一条进行中的提示（如「正在保存」），不会自动消失，操作结束后调用返回句柄的 [ToastHandle.dismiss] 收起。 */
     fun showProgress(message: String): ToastHandle {
-        return ToastHandle(this, enqueue(message, ToastType.Normal, Duration.INFINITE))
+        return ToastHandle(this, enqueue(message.trim(), ToastType.Normal, Duration.INFINITE, progress = true))
     }
 
-    private fun enqueue(message: String, type: ToastType, duration: Duration): ToastItem {
-        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type)
+    private fun enqueue(message: String, type: ToastType, duration: Duration, progress: Boolean = false): ToastItem {
+        val item = ToastItem(id = nextId.getAndIncrement(), message = message, type = type, progress = progress)
         items.add(item)
-        // 超出可见数量时让最早的先退出
         items.filter { it.visibleState.targetState }
-            .dropLast(maxVisibleToasts)
-            .forEach { dismiss(it) }
+            .sortedBy { !it.routine }
+            .dropLast(maxVisibleToasts.coerceAtLeast(0))
+            .forEach(::dismiss)
+        schedule(item, duration)
+        return item
+    }
+
+    private fun schedule(item: ToastItem, duration: Duration) {
+        item.job?.cancel()
+        if (duration.isInfinite() || !item.visibleState.targetState) return
         item.job = scope.launch {
             delay(duration)
             dismiss(item)
         }
-        return item
     }
 
     internal fun dismiss(item: ToastItem) {
         item.job?.cancel()
         item.visibleState.targetState = false
+        // A burst may replace a toast before its first frame. There is no exit transition to await.
+        if (item.visibleState.isIdle && !item.visibleState.currentState) remove(item)
     }
 
     internal fun remove(item: ToastItem) {
@@ -80,11 +103,15 @@ class ToastHandle internal constructor(
     fun dismiss() = state.dismiss(item)
 }
 
+private val ToastType.isRoutine get() = this == ToastType.Normal || this == ToastType.Success || this == ToastType.Info
+
 internal class ToastItem(
     val id: Long,
     val message: String,
     val type: ToastType,
+    val progress: Boolean = false,
 ) {
+    val routine get() = !progress && type.isRoutine
     val visibleState = MutableTransitionState(false).apply { targetState = true }
     var job: Job? = null
 }

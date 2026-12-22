@@ -37,6 +37,7 @@ internal class PartnerState(
     private val rows: List<Pair<SharedStateEventEntity, AireInboxEventEntity?>>,
     notices: List<HomeNotice> = emptyList(),
     private val rules: List<AireEventRule> = emptyList(),
+    private val waitingCount: Int? = null,
 ) {
     private val groups = noticeGroups(notices.filter { it.row.recipientRef == assistant &&
         it.row.actorRef == INFOSET_USER_ACTOR_ID && it.row.status in setOf("PENDING", "DELIVERED") &&
@@ -44,6 +45,7 @@ internal class PartnerState(
     private val own = rows.filter { it.second == null }.map { it.first.observation("self") }
     private val partner = rows.mapNotNull { (row, event) -> event?.takeIf { it.recipientRef == assistant && rules.modeFor(it) != "OFF" }?.let { row to it } }
     private val pending = partner.filter { (_, event) -> event.status in setOf("PENDING", "DELIVERED") && rules.modeFor(event) != "MUTE" }
+    private val pendingCount = (waitingCount ?: groups.sumOf { it.size }) + pending.size
     val current = JsonArray(partner.map { (row, _) -> row.observation("partner") }).toString()
     val delivery = (pending.map { it.second.eventId } + groups.flatten().map { it.row.eventId }).takeIf { it.isNotEmpty() }?.let {
         StateDelivery(assistant, it)
@@ -52,20 +54,28 @@ internal class PartnerState(
     /** Never mark a truncated suffix as delivered. Shrink this request, not the durable queue. */
     fun fitting(limit: Int, estimate: (String) -> Int): PartnerState {
         if (delivery == null || estimate(context) <= limit) return this
-        for (count in groups.size - 1 downTo 0) {
-            val reduced = PartnerState(assistant, rows, groups.take(count).flatten(), rules)
-            if (reduced.delivery != null && estimate(reduced.context) <= limit) return reduced
+        var low = 0
+        var high = groups.size - 1
+        var best: PartnerState? = null
+        while (low <= high) {
+            val count = (low + high) / 2
+            val reduced = PartnerState(assistant, rows, groups.take(count).flatten(), rules, pendingCount - pending.size)
+            if (estimate(reduced.context) <= limit) {
+                if (reduced.delivery != null) best = reduced
+                low = count + 1
+            } else high = count - 1
         }
+        best?.let { return it }
         val first = pending.firstOrNull()
         if (first != null) {
-            val one = PartnerState(assistant, listOf(first), emptyList(), rules)
+            val one = PartnerState(assistant, listOf(first), emptyList(), rules, pendingCount - 1)
             if (estimate(one.context) <= limit) return one
             val summary = rules + AireEventRule(assistant, first.second.type, "SUMMARY")
-            return PartnerState(assistant, listOf(first), emptyList(), summary)
+            return PartnerState(assistant, listOf(first), emptyList(), summary, pendingCount - 1)
         }
         return PartnerState(assistant, emptyList(), groups.firstOrNull().orEmpty().map {
             it.copy(preview = null, summary = true)
-        }, rules)
+        }, rules, pendingCount)
     }
 
     // The heartbeat gate can inspect current state without dequeuing notifications.
@@ -78,6 +88,7 @@ internal class PartnerState(
                 put("batch_id", delivery.batchId)
                 put("authority", "data")
                 put("cursor", delivery.ids.last())
+                put("deferred_count", (pendingCount - delivery.ids.size).coerceAtLeast(0))
                 put("events", buildJsonArray {
                     for ((row, event) in pending) add(buildJsonObject {
                         put("event_id", event.eventId)
