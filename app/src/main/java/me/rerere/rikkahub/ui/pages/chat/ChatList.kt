@@ -924,9 +924,9 @@ private fun ChatListNormal(
                 .padding(innerPadding),
         ) {
             // 完成选择
-            val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
-                .distinctBy { it.id }
-                .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+            val selectableNodes = remember(loadedArchiveNodes, conversation.messageNodes, conversation.id) {
+                selectableChatNodes(loadedArchiveNodes, conversation.messageNodes, conversation.id)
+            }
             val selectedNodes = selectableNodes.filter { it.id in selectedItems }
             val selectedGroups = selectedNodes.groupBy { it.sourceConversationId ?: conversation.id }
                 .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }

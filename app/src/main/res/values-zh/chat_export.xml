@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="chat_export_include_tools">导出工具调用</string>
+    <string name="chat_export_empty">当前选项下没有可导出的内容</string>
+</resources>

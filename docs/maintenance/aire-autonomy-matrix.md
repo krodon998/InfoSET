@@ -215,3 +215,13 @@ ChatRequestFactory 每次模型请求重读。在用户消息之前投递低权�
 目录 search 伴侣心情，describe infoset_shared_state，execute 只传 action=read_partner。沿用 TOOL_EXECUTE，额外参数返回 INVALID_ARGUMENT。每次只读取绑定伴侣当前有效且同时允许伴侣可见和进入上下文的值，返回原文、发布时间、持续时间及实际到期时间，无可见值返回空数组。OS、软件及游戏的共用聊天路径复用同一仓库与请求构造器。其他生活事件和跨应用收件设置另项接入。
 
 SharedStateDAOTest 已加入模拟器回归清单。开发机使用 Kotlin 与 SQLite 运行生产查询、状态仓库、目录和工具校验，另以请求编排及提供方投影检查提醒顺序、权限、预算和旧结果清理，合计 18 项通过。宿主使用 Android 接口替身，Room 真机升级、重启、端到端回复与 vivo 验收待验。
+
+## 12 月 22 日晚 · 叙说多选导出与整条复制
+
+CHAT-005、010、037。多选确认后，在导出页选择 Markdown 或图像，可以保存文件，也可以直接复制。Markdown 复制保留消息正文、原段落和代码块，不带对话标题、角色时间和附件编码。图像复制用 FileProvider 提供 PNG 内容 URI。保存仍走系统另存为。思维过程、工具调用各自开关，默认均关，图像可另选是否展开思维。空内容和复制失败保留选择。
+
+ChatList 按时间线顺序选取当前版本。自动分泡只影响显示，主动分隔符按原解析器处理。ChatExportContent 对两种操作和两种格式共用 forOrdinaryExport、生命周期、气泡隐藏和工具筛选。私库和未来信只保留安全回执。选中工具时仍遵守思维开关。此操作不修改消息、版本、模型上下文、权限和跨窗口来源。
+
+OS、软件及游戏共用叙说的选择页。剪贴板由用户点按触发，Aire 既有 clipboard_tool 仍只按显式授权读写文本，目录 search、describe、execute 权限和审批不变。本项不为模型开放读取选择、复制图像或外发的权限。
+
+开发机通过 7 项 Kotlin 测试，含分泡、选项组合、私密回执、跨窗口顺序和附件。ChatExportSheetTest 已登记到模拟器脚本，检查复制按钮、剪贴板文本和 PNG 内容 URI。Android 构建、设备粘贴及 vivo 验收待验。
