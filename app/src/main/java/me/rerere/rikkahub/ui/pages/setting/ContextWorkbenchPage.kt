@@ -143,7 +143,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 val outcome = try {
                     withContext(Dispatchers.IO) {
                         checkNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use {
-                            it.write(file.markdown)
+                            file.writeTo(it)
                         }
                     }
                     "已导出 Markdown"
@@ -160,13 +160,25 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
     }
 
     fun exportPreset(id: String) {
-        try {
-            val file = draft.presetDocument(id, draft.version)
-            vm.pendingPresetExport = file
-            documentPicker.launch(file.fileName)
-        } catch (_: Exception) {
-            vm.pendingPresetExport = null
-            toaster.show("未能打开文件保存窗口")
+        val snapshot = draft
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.Default) {
+                    snapshot.presetDocument(id, snapshot.version)
+                }
+                if (vm.pendingPresetExport == null) {
+                    vm.pendingPresetExport = file
+                    documentPicker.launch(file.fileName)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: me.rerere.rikkahub.data.ai.PresetProblem) {
+                toaster.show(if (problem.code == "CREDENTIAL_IN_PRESET")
+                    "预设里可能含有密钥或凭据，已停止导出" else "预设已变化，请重新选择")
+            } catch (_: Exception) {
+                vm.pendingPresetExport = null
+                toaster.show("未能打开文件保存窗口")
+            }
         }
     }
 

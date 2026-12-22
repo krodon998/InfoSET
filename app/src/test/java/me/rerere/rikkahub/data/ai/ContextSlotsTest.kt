@@ -216,7 +216,7 @@ class ContextSlotsTest {
         assertTrue(config.presetDocument("one", 10).markdown.contains("尚未保存插槽"))
     }
 
-    @Test fun exportRendersOnlyThePressedPresetInOrderWithoutPromptOrChatBodies() {
+    @Test fun exportIncludesSelectedStaticPromptsInOrderButNeverChatBodies() {
         val second = ContextPreset("two", "晚间 / 阅读", listOf(
             ContextPresetSlotState("b", true, 42, maxTokens = 200),
             ContextPresetSlotState("a", false, 9, tokenBudget = 800, scopeOverride = ContextSlotScope(modeId = "read")),
@@ -224,7 +224,7 @@ class ContextSlotsTest {
         ))
         val config = ContextConfiguration(
             slots = listOf(
-                ContextSlot("a", "角色|偏好\n新行", content = "never-export"),
+                ContextSlot("a", "角色|偏好\n新行", content = "selected-static-prompt"),
                 ContextSlot("b", "<动态>", content = "secret-chat", sourceType = ContextSlotSourceType.RECENT_RAW),
             ),
             presets = listOf(ContextPreset("one", "另一个", emptyList()), second),
@@ -239,7 +239,7 @@ class ContextSlotsTest {
         assertTrue(md.markdown.contains("已失效"))
         assertTrue(md.markdown.indexOf("| 9 |") < md.markdown.indexOf("| 42 |"))
         assertFalse(md.markdown.contains("另一个"))
-        assertFalse(md.markdown.contains("never-export"))
+        assertTrue(md.markdown.contains("selected-static-prompt"))
         assertFalse(md.markdown.contains("secret-chat"))
         assertEquals("one", config.activePresetId)
     }

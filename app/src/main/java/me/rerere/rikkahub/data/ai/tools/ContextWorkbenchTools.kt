@@ -55,7 +55,8 @@ fun buildContextWorkbenchTools(
             visible to the next request, and can be rolled back. Locked system slots cannot be
             disabled, moved, deleted, or overwritten. Use list before editing.
             Use preset_id and the listed version for rename_preset (also name), delete_preset or export_preset_md.
-            Export returns the selected preset's Markdown controls only. Deleting the active preset restores the base configuration.
+            Approved Markdown export includes the selected preset's slot configuration and full static prompts, excluding live context.
+            Deleting the active preset restores the base configuration.
         """.trimIndent().replace("\n", " "),
         needsApproval = { it.jsonObject.text("action") in setOf("delete", "export_slots", "import_slots", "delete_preset", "export_preset_md") },
         parameters = {

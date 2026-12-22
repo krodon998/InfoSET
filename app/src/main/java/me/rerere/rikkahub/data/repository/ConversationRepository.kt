@@ -77,7 +77,6 @@ private class ImportedHistoryPagingSource(
     private val dao: MessageNodeDAO,
     private val database: AppDatabase,
     private val args: Array<Any>,
-    private val pageSize: Int,
 ) : PagingSource<Int, MessageNode>() {
     private val invalidationScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
@@ -115,9 +114,13 @@ private class ImportedHistoryPagingSource(
     override fun getRefreshKey(state: androidx.paging.PagingState<Int, MessageNode>): Int? {
         val anchor = state.anchorPosition ?: return null
         val page = state.closestPageToPosition(anchor) ?: return null
-        // A short oldest page has prevKey = 0 on its neighbour. Adding 64 skips the
-        // visible message (e.g. page [8..71] in a 200-row timeline). load() records the exact offset.
-        return page.itemsBefore.coerceAtLeast(0)
+        return TimelinePaging.refreshKey(
+            firstLoaded = state.pages.first().itemsBefore,
+            anchor = anchor,
+            pageStart = page.itemsBefore,
+            pageSize = page.data.size,
+            terminal = page.nextKey == null,
+        )
     }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MessageNode> {
@@ -126,22 +129,16 @@ private class ImportedHistoryPagingSource(
             val count = dao.importedReaderCount(
                 androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
             )
+            val preceding = if (params is LoadParams.Prepend) {
+                TimelinePaging.olderRange(requireNotNull(params.key).coerceIn(0, count), params.loadSize)
+            } else null
             val offset = when (params) {
-                is LoadParams.Refresh -> (params.key ?: (count - params.loadSize).coerceAtLeast(0))
-                    .coerceIn(0, count.coerceAtLeast(0))
-                is LoadParams.Prepend -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
-                is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
+                is LoadParams.Refresh -> TimelinePaging.refreshStart(count, params.key, params.loadSize)
+                is LoadParams.Prepend -> checkNotNull(preceding).first
+                is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count)
             }
             attemptedOffset = offset
-            // Pages are anchored from the newest end: e.g. 200 rows become
-            // [0..7], [8..71], [72..135], [136..199]. The oldest prepend
-            // must load only the short remainder; loading a full page at offset 0
-            // would overlap [8..71], so Paging never exposes the true first rows.
-            val loadSize = if (params is LoadParams.Prepend && offset == 0) {
-                (count % pageSize).takeIf { it > 0 } ?: minOf(pageSize, count)
-            } else {
-                params.loadSize
-            }
+            val loadSize = preceding?.count() ?: params.loadSize
             val pageArgs = arrayOf<Any>(*args, loadSize, offset)
             val rows = dao.importedReaderRows(
                 androidx.sqlite.db.SimpleSQLiteQuery(
@@ -161,7 +158,7 @@ private class ImportedHistoryPagingSource(
             val nextOffset = offset + nodes.size
             LoadResult.Page(
                 data = nodes,
-                prevKey = if (offset <= 0) null else (offset - pageSize).coerceAtLeast(0),
+                prevKey = offset.takeIf { it > 0 },
                 nextKey = if (nodes.isEmpty() || nextOffset >= count) null else nextOffset,
                 itemsBefore = offset,
                 itemsAfter = (count - nextOffset).coerceAtLeast(0),
@@ -682,7 +679,6 @@ class ConversationRepository(
                 dao = messageNodeDAO,
                 database = database,
                 args = args,
-                pageSize = pageSize,
             )
         }.flow
     }

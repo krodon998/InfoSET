@@ -457,8 +457,11 @@ fun ChatPage(
     LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
         if (pagedTimeline) {
             androidx.compose.runtime.snapshotFlow {
-                chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
-                    conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
+                // At the live end, archive[0] would move Paging's refresh anchor to the
+                // oldest row. Normal item access still fills an undersized viewport.
+                (archive == null || chatListState.canScrollForward) &&
+                    chatListState.firstVisibleItemIndex < 6 && (chatListState.isScrollInProgress ||
+                        conversation.messageNodes.size < 6 || !chatListState.canScrollBackward && vm.chatListInitialized)
             }.collect { nearTop ->
                 if (nearTop) {
                     if (archive != null) {

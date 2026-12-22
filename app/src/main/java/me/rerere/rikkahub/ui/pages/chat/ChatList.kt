@@ -542,7 +542,9 @@ private fun ChatListNormal(
                             }
                         },
                     ) { index ->
-                        if (index == 0 && !LocalScrollCaptureInProgress.current &&
+                        // A short viewport can compose the oldest loaded item at the live end.
+                        // Automatic backfill must not add a loading row above those replies.
+                        if (index == 0 && state.canScrollForward && !LocalScrollCaptureInProgress.current &&
                             archive.loadState.prepend is androidx.paging.LoadState.Loading) {
                             Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                                 me.rerere.rikkahub.ui.floating.HistoryLoader()
