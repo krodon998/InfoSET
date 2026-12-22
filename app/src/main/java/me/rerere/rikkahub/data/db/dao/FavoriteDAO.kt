@@ -7,7 +7,7 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 
-data class FavoriteNodeContent(val refKey: String, val title: String, val messages: String, val selected: Int)
+data class FavoriteNodeContent(val refKey: String, val title: String, val messages: String, val selected: Int, val refJson: String)
 
 @Dao
 interface FavoriteDAO {
@@ -20,7 +20,7 @@ interface FavoriteDAO {
     @Query("SELECT * FROM favorites WHERE type = :type ORDER BY created_at DESC")
     fun listByType(type: String): Flow<List<FavoriteEntity>>
 
-    @Query("""SELECT f.ref_key AS refKey, c.title, n.messages, n.select_index AS selected
+    @Query("""SELECT f.ref_key AS refKey, f.ref_json AS refJson, c.title, n.messages, n.select_index AS selected
         FROM favorites f JOIN message_node n ON n.id = substr(f.ref_key, -36)
             AND f.ref_key = 'node:' || n.conversation_id || ':' || n.id
         JOIN conversationentity c ON c.id = n.conversation_id

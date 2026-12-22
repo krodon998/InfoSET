@@ -496,7 +496,9 @@ data class DisplaySetting(
     val enableLiveUpdateNotification: Boolean = false,
     val enableFloatingChatWindow: Boolean = false,
     val codeBlockAutoWrap: Boolean = false,
-    val codeBlockAutoCollapse: Boolean = false,
+    // Earlier builds serialized the old code-only default even when untouched.
+    @SerialName("collapseLongText")
+    val codeBlockAutoCollapse: Boolean = true,
     val showLineNumbers: Boolean = false,
     val ttsOnlyReadQuoted: Boolean = false,
     val ttsOnlyReadOutsideBrackets: Boolean = false,

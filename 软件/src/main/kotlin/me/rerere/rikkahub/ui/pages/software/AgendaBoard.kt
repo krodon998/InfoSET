@@ -11,7 +11,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.text.BasicTextField
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -27,7 +26,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextDecoration
@@ -256,14 +254,9 @@ private fun SwipePlan(
     val p = Infoset.palette
     val haptic = LocalHapticFeedback.current
     val color = tones.getOrElse(row.swatch) { p.accent }
-    val extent = with(LocalDensity.current) { 144.dp.toPx() }
-    var offset by remember { mutableFloatStateOf(Float.NaN) }
-    val slide by animateFloatAsState(if (offset.isFinite()) offset else if (revealed) -extent else 0f,
-        if (still || offset.isFinite()) snap() else spring(.79f, 510f), label = "左滑日程")
     val shape = RoundedCornerShape(22.dp)
     val done by animateFloatAsState(if (row.done) 1f else 0f,
         if (still) snap() else tween(265), label = "完成待办")
-    val exposure = (-slide / extent).coerceIn(0f, 1f)
     val mine = row.owner == INFOSET_USER_ACTOR_ID
     val accent = if (mine) p.accent else p.gold
     val overdue = row.task?.isOverdue(Instant.now()) == true
@@ -282,25 +275,15 @@ private fun SwipePlan(
             (if (it.alarm) "闹钟 " else "提醒 ") + Instant.ofEpochMilli(it.at).atZone(row.zone).format(DateTimeFormatter.ofPattern("MM/dd HH:mm"))
         }, row.zone.id.takeIf { it != ZoneId.systemDefault().id }
     ).joinToString(" · ")
-    Box(Modifier.fillMaxWidth().clip(shape).background(color.copy(if (p.night) .31f else .50f))
-        .pointerInput(revealed, extent, busy) {
-            if (!busy) detectHorizontalDragGestures(
-                onDragStart = { offset = if (revealed) -extent else 0f },
-                onDragCancel = { offset = Float.NaN },
-                onDragEnd = {
-                    val open = offset < -extent * .36f
-                    if (revealed != open) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    reveal(open)
-                    offset = Float.NaN
-                }
-            ) { change, dx -> change.consume(); offset = (offset + dx).coerceIn(-extent, 0f) }
-        }) {
-        if (slide < -1f) Row(Modifier.align(Alignment.CenterEnd).graphicsLayer {
-            alpha = exposure
-            translationX = size.width * .28f * (1f - exposure)
-            scaleX = .75f + .25f * exposure
-            scaleY = scaleX
-        }, verticalAlignment = Alignment.CenterVertically) {
+    SwipeActionRow(
+        shape = shape,
+        background = color.copy(if (p.night) .31f else .50f),
+        extent = 144.dp,
+        still = still,
+        busy = busy,
+        revealed = revealed,
+        reveal = reveal,
+        actions = {
             IconButton(onClick = { choose(AgendaAction.COLOR) }, enabled = revealed) {
                 Canvas(Modifier.size(23.dp).semantics { contentDescription = "换色" }) {
                     tones.forEachIndexed { i, tint ->
@@ -322,11 +305,9 @@ private fun SwipePlan(
                     for (x in listOf(.41f, .59f)) drawLine(p.ink, Offset(w*x,w*.42f), Offset(w*x,w*.73f), line)
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().graphicsLayer {
-            translationX = slide
-            scaleY = 1f - exposure * .035f
-        }.hairlineGlass(shape, p, tint = .68f, elevation = 2.dp).clip(shape).background(p.base)
+        },
+    ) { surface ->
+        Row(surface.hairlineGlass(shape, p, tint = .68f, elevation = 2.dp).clip(shape).background(p.base)
             .background(Brush.linearGradient(listOf(color.copy((if (p.night) .21f else .30f) * (1f - .55f * done)),
                 p.paper.copy(.58f), color.copy(.115f))))
             .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent), enabled = !busy) {

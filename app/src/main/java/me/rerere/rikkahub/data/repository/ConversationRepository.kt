@@ -596,6 +596,10 @@ class ConversationRepository(
 
     suspend fun readerTitle(window: String) = conversationDAO.getConversationById(window)?.title
 
+    suspend fun exactNode(window: String, nodeId: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        messageNodeDAO.exactNode(window, nodeId)?.toMessageNode(false)
+    }
+
     suspend fun sourceNode(window: String, ref: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
         val target = Uuid.parse(ref)
         messageNodeDAO.sourceCandidates(window, target.toString()).asSequence()

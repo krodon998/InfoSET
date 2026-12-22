@@ -2,7 +2,11 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -33,6 +37,7 @@ internal fun ChatMessageLayout(
     loading: Boolean,
     modifier: Modifier,
     onTapAssistant: (() -> Unit)?,
+    translationButton: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val settings = LocalSettings.current.displaySetting
@@ -50,34 +55,45 @@ internal fun ChatMessageLayout(
         }
     }
     if (LocalSoftwareSurface.current) {
-        Row(
-            modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            if (showIdentity && message.role == MessageRole.ASSISTANT &&
-                (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))) {
-                ChatMessageAssistantAvatar(
-                    message.role,
-                    loading,
-                    model,
-                    assistant,
-                    onDoubleTap = onTapAssistant,
-                    portraitOnly = true
-                )
-            }
-            Column(
-                Modifier.weight(1f),
-                horizontalAlignment = align,
-                verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
+        val assistantIcon = showIdentity && message.role == MessageRole.ASSISTANT &&
+            (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))
+        val hasAvatar = assistantIcon || (user && showIdentity && settings.showUserAvatar)
+        Box(modifier.fillMaxWidth()) {
+            val minimum = if (translationButton != null && hasAvatar) 64.dp else 0.dp
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = minimum),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                content()
-                if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
-                    val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
-                    if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                if (assistantIcon) {
+                    ChatMessageAssistantAvatar(
+                        message.role,
+                        loading,
+                        model,
+                        assistant,
+                        onDoubleTap = onTapAssistant,
+                        portraitOnly = true,
+                    )
+                } else if (!user && translationButton != null) {
+                    Spacer(Modifier.size(28.dp))
                 }
+                Column(
+                    Modifier.weight(1f).then(if (translationButton != null) Modifier.animateContentSize() else Modifier),
+                    horizontalAlignment = align,
+                    verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
+                ) {
+                    content()
+                    if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
+                        val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
+                        if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                }
+                userAvatar()
+                if (user && !hasAvatar && translationButton != null) Spacer(Modifier.size(28.dp))
             }
-            userAvatar()
+            if (translationButton != null) {
+                Box(Modifier.align(if (user) Alignment.BottomEnd else Alignment.BottomStart)) { translationButton() }
+            }
         }
     } else {
         Column(modifier.fillMaxWidth(), horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -89,6 +105,7 @@ internal fun ChatMessageLayout(
                 }
             }
             content()
+            translationButton?.invoke()
         }
     }
 }

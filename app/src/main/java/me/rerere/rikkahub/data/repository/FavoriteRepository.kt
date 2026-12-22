@@ -12,6 +12,7 @@ import me.rerere.rikkahub.data.db.dao.FavoriteDAO
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.model.FavoriteType
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
+import me.rerere.rikkahub.data.model.favoriteMessage
 import kotlin.uuid.Uuid
 
 class FavoriteRepository(
@@ -19,7 +20,8 @@ class FavoriteRepository(
 ) {
     fun searchableNodes() = dao.observeFavoriteNodes().map { rows ->
         rows.mapNotNull { row ->
-            val message = decodeMessageNodePayload(row.messages).messages.getOrNull(row.selected)
+            val ref = NodeFavoriteAdapter.decodeRef(row.refJson) ?: return@mapNotNull null
+            val message = decodeMessageNodePayload(row.messages).messages.favoriteMessage(row.selected, ref.messageId)
                 ?: return@mapNotNull null
             if (message.isPermanentlyDeleted || message.isHiddenFromTimeline || message.role == MessageRole.TOOL) return@mapNotNull null
             row.refKey to (row.title to message.forOrdinaryChat().toText())

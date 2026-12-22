@@ -11,6 +11,7 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.rikkahub.data.model.favoriteMessage
 import me.rerere.rikkahub.data.db.entity.FavoriteEntity
 import me.rerere.rikkahub.data.model.FavoriteType
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
@@ -40,7 +41,8 @@ internal fun favoriteTool(
     description = """
         Search and maintain this assistant's saved chat favorites using the same FavoriteRepository as the UI.
         list/search/export only return favorites whose referenced conversation belongs to this assistant.
-        add validates the current node; remove and import are versioned with encrypted local receipts.
+        add accepts an optional messageId to pin a visible version of the given node.
+        remove and import are versioned with encrypted local receipts.
         import supports merge or replace. rollback refuses when favorites changed after the receipt.
     """.trimIndent().replace("\n", " "),
     needsApproval = {
@@ -55,7 +57,7 @@ internal fun favoriteTool(
                         "list", "search", "add", "remove", "export", "import", "rollback"
                     ).map(::JsonPrimitive)))
                 })
-                for (key in listOf("query", "conversationId", "nodeId", "refKey", "receipt")) {
+                for (key in listOf("query", "conversationId", "nodeId", "messageId", "refKey", "receipt")) {
                     put(key, buildJsonObject { put("type", "string") })
                 }
                 put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 100) })
@@ -96,7 +98,9 @@ internal fun favoriteTool(
             require(conversation.assistantId == actor) { "Favorite belongs to another assistant" }
             val node = conversation.messageNodes.firstOrNull { it.id == ref.nodeId }
                 ?: error("Favorite message node no longer exists")
-            val message = node.currentMessage
+            val message = requireNotNull(node.messages.favoriteMessage(node.selectIndex, ref.messageId)) {
+                "Favorite message version no longer exists"
+            }
             require(!message.isPermanentlyDeleted) { "Favorite target is permanently deleted" }
         }
 
@@ -148,6 +152,7 @@ internal fun favoriteTool(
                 put("refKey", entity.refKey)
                 put("conversationId", ref.conversationId.toString())
                 put("nodeId", ref.nodeId.toString())
+                ref.messageId?.let { put("messageId", it.toString()) }
                 put("title", meta?.title)
                 put("preview", meta?.previewText)
                 put("createdAt", entity.createdAt)
@@ -194,12 +199,16 @@ internal fun favoriteTool(
                 }
                 require(conversation.assistantId == actor) { "Conversation belongs to another assistant" }
                 val node = conversation.messageNodes.firstOrNull { it.id == nodeId } ?: error("Message node not found")
-                require(!node.currentMessage.isPermanentlyDeleted && !node.currentMessage.isHiddenFromTimeline) {
+                val messageId = args["messageId"]?.jsonPrimitive?.contentOrNull?.let { Uuid.parse(it) }
+                val version = requireNotNull(node.messages.favoriteMessage(node.selectIndex, messageId)) {
+                    "Message version not found in this node"
+                }
+                require(!version.isPermanentlyDeleted && !version.isHiddenFromTimeline) {
                     "Only visible messages can be favorited"
                 }
                 val (receipt, after) = mutate {
                     favorites.addNodeFavorite(
-                        NodeFavoriteTarget(conversationId, conversation.title, nodeId, node)
+                        NodeFavoriteTarget(conversationId, conversation.title, nodeId, node, messageId)
                     )
                 }
                 buildJsonObject {

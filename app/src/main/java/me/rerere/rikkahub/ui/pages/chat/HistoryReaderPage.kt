@@ -116,6 +116,7 @@ import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatBubbleText
+import me.rerere.rikkahub.ui.components.richtext.FoldableMessageText
 import me.rerere.rikkahub.ui.components.message.ChatMessageBubble
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -874,7 +875,8 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
             ).map { page ->
                 page.filter { node ->
                     val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
-                    val message = target ?: node.messages.getOrNull(node.selectIndex)
+                    val exact = route.messageId != null && route.nodeId == node.id.toString()
+                    val message = target ?: if (exact) null else node.messages.getOrNull(node.selectIndex)
                     message != null && !message.isPermanentlyDeleted && message.role != MessageRole.TOOL &&
                         (target != null || !message.isHiddenFromTimeline)
                 }
@@ -966,27 +968,30 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                             MaterialTheme.colorScheme.onSurface
                         }
                         if (content.length > 6000 && message.parts[index] is UIMessagePart.Text) {
-                            val pages = remember(content) {
-                                buildList<String> {
-                                    var start = 0
-                                    while (start < content.length) {
-                                        var end = minOf(start + 1800, content.length)
-                                        if (end < content.length && content[end - 1].isHighSurrogate()) end--
-                                        add(content.substring(start, end))
-                                        start = end
+                            FoldableMessageText(content, raw.id.toString() + "/" + index) {
+                                val pages = remember(content) {
+                                    buildList<String> {
+                                        var start = 0
+                                        while (start < content.length) {
+                                            var end = minOf(start + 1800, content.length)
+                                            if (end < content.length && content[end - 1].isHighSurrogate()) end--
+                                            add(content.substring(start, end))
+                                            start = end
+                                        }
                                     }
                                 }
+                                var page by remember(raw.id, index, content) { mutableStateOf(0) }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton({ page-- }, enabled = page > 0) { Text("上一段") }
+                                    Text("${page + 1} / ${pages.size}")
+                                    TextButton({ page++ }, enabled = page < pages.lastIndex) { Text("下一段") }
+                                }
+                                Text(pages[page], color = color)
                             }
-                            var page by remember(raw.id, index, content) { mutableStateOf(0) }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton({ page-- }, enabled = page > 0) { Text("上一段") }
-                                Text("${page + 1} / ${pages.size}")
-                                TextButton({ page++ }, enabled = page < pages.lastIndex) { Text("下一段") }
-                            }
-                            Text(pages[page], color = color)
                         } else if (message.parts[index] is UIMessagePart.Text) {
                             ChatBubbleText(
                                 content,
+                                sourceId = raw.id.toString(),
                                 onClickCitation = {},
                                 style = MaterialTheme.typography.bodyMedium.copy(color = color),
                             )

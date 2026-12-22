@@ -443,16 +443,8 @@ fun SettingPreferencesUIPage(vm: SettingVM = koinViewModel()) {
                     switchItem(
                         checked = displaySetting.codeBlockAutoCollapse,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(codeBlockAutoCollapse = it)) },
-                        supportingContent = {
-                            Text(
-                                stringResource(R.string.setting_display_page_code_block_auto_collapse_desc)
-                            )
-                        },
-                        headlineContent = {
-                            Text(
-                                stringResource(R.string.setting_display_page_code_block_auto_collapse_title)
-                            )
-                        },
+                        supportingContent = { Text("超过 10 行或 480 个字符的正文和代码块先显示预览") },
+                        headlineContent = { Text("默认折叠长文本") },
                     )
                     switchItem(
                         checked = displaySetting.showLineNumbers,

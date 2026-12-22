@@ -93,7 +93,6 @@ import me.rerere.ui.webview.WebViewContentCache
 import me.rerere.ui.webview.rememberWebViewState
 import kotlin.time.Clock
 
-private const val COLLAPSE_LINES = 10
 private val PREVIEWABLE_LANGUAGES = setOf("html", "svg")
 
 @Composable
@@ -121,13 +120,14 @@ fun HighlightCodeBlock(
         mutableStateOf(false)
     }
 
-    var isExpanded by rememberSaveable(settings.displaySetting.codeBlockAutoCollapse, normalizedLanguage) {
-        mutableStateOf(!settings.displaySetting.codeBlockAutoCollapse)
-    }
+    val canFold = !LocalFullText.current && remember(code) { code.needsTextFold() }
+    val autoFold = settings.displaySetting.codeBlockAutoCollapse
+    var manual by rememberSaveable(autoFold, normalizedLanguage) { mutableStateOf<Boolean?>(null) }
+    val isExpanded = !canFold || (manual ?: !autoFold)
     val heading = remember { BringIntoViewRequester() }
     val toggle: () -> Unit = {
-        isExpanded = !isExpanded
-        if (!isExpanded) scope.launch {
+        manual = !isExpanded
+        if (isExpanded) scope.launch {
             androidx.compose.runtime.withFrameNanos { }
             heading.bringIntoView()
         }
@@ -165,8 +165,7 @@ fun HighlightCodeBlock(
         ) {
             HighlightCodeActions(
                 language = language,
-                fold = if (!previewMode && (code.length > 480 || code.count { it == '\n' } >= COLLAPSE_LINES))
-                    toggle else null,
+                fold = if (!previewMode && canFold) toggle else null,
                 expanded = isExpanded,
                 scope = scope,
                 clipboardManager = clipboardManager,
@@ -194,7 +193,7 @@ fun HighlightCodeBlock(
                             .height(200.dp),
                     )
                 }
-                completeCodeBlock && normalizedLanguage == "mermaid" -> {
+                completeCodeBlock && normalizedLanguage == "mermaid" && isExpanded -> {
                     Mermaid(
                         code = code,
                         modifier = Modifier.fillMaxWidth(),
@@ -202,8 +201,6 @@ fun HighlightCodeBlock(
                 }
                 else -> {
                     val textStyle = LocalTextStyle.current.merge(style)
-                    val codeLines = remember(code) { code.lines() }
-                    val collapsedCode = remember(codeLines) { codeLines.take(COLLAPSE_LINES).joinToString("\n") }
                     // Keep the outgoing tail visible during collapse. Both renderers share one
                     // clipped transition and the frame follows the animated inner height.
                     AnimatedContent(targetState = isExpanded, label = "代码展开收尾",
@@ -213,7 +210,7 @@ fun HighlightCodeBlock(
                                 .using(SizeTransform(clip = true) { _, _ -> tween(270) })
                         }) { expanded ->
                         Column(Modifier.fillMaxWidth()) {
-                            val displayCode = if (expanded) code else collapsedCode.take(480)
+                            val displayCode = if (expanded) code else remember(code) { code.foldPreview() }
                             val displayLines = remember(displayCode) { displayCode.lines() }
 
                             // 如果显示行号且自动换行，需要逐行渲染以保持对齐
@@ -242,7 +239,7 @@ fun HighlightCodeBlock(
 
                             Spacer(Modifier.height(4.dp))
                             // 代码折叠按钮
-                            if (expanded && (codeLines.size > COLLAPSE_LINES || code.length > 480)) {
+                            if (canFold) {
                                 Box(
                                     modifier = Modifier
                                         .onClick {

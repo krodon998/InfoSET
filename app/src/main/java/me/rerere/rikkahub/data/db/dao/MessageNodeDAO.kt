@@ -11,6 +11,9 @@ private const val TIMELINE_PAGE_SIZE = 64
 
 @Dao
 interface MessageNodeDAO {
+    @Query("SELECT * FROM message_node WHERE conversation_id = :window AND id = :nodeId LIMIT 1")
+    suspend fun exactNode(window: String, nodeId: String): MessageNodeEntity?
+
     @Query("""SELECT * FROM message_node WHERE conversation_id = :window
         AND (id = :ref OR instr(messages, :ref) > 0) ORDER BY (id = :ref) DESC, node_index""")
     suspend fun sourceCandidates(window: String, ref: String): List<MessageNodeEntity>

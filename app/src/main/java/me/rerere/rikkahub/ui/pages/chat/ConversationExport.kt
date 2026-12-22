@@ -102,6 +102,7 @@ import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.groupMessageParts
 import me.rerere.rikkahub.ui.components.message.tools.memoryToolTitle
+import me.rerere.rikkahub.ui.components.richtext.LocalFullText
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -146,7 +147,7 @@ internal fun Context.chatExportImageClip(file: File): ClipData {
     return ClipData.newUri(contentResolver, file.name, uri)
 }
 
-private fun Context.copyChatExport(clip: ClipData) {
+internal fun Context.copyChatExport(clip: ClipData) {
     val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(clip)
 }
@@ -540,6 +541,7 @@ private fun ExportedChatImage(
     val toasterState = rememberToasterState()
     RikkahubTheme {
         CompositionLocalProvider(
+            LocalFullText provides true,
             LocalNavController provides navigator,
             LocalToaster provides toasterState
         ) {
