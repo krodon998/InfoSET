@@ -22,10 +22,12 @@ import me.rerere.rikkahub.data.db.entity.*
 
 internal fun authoredSource(actor: String, request: String, target: String, text: String): SourceSnapshotInput {
     require(actor.isNotBlank() && request.matches(Regex("[a-zA-Z0-9_-]{1,100}"))) { "请提供稳定的 request_id" }
-    require(text.isNotBlank() && text.length <= 200_000)
     val binding = "infoset:author:$actor:$target"
     val id = "authored-" + UUID.nameUUIDFromBytes("$binding/$request".toByteArray())
-    val bytes = text.toByteArray()
+    val bytes = if (target == "reading") readingTextBytes(text, chapterTool = true) else {
+        require(text.isNotBlank() && text.length <= 200_000)
+        text.toByteArray()
+    }
     val hash = sourceSha256(bytes)
     return SourceSnapshotInput(id, binding, "infoset://author/$actor", "$target/$id.md",
         "local:$hash", hash, bytes, "markdown", target, SourceIdentityKinds.SIDECAR, hash)
@@ -74,25 +76,61 @@ class ReadingRepository(
     fun shelfMarks(partner: String) = dao.shelfMarks(INFOSET_USER_ACTOR_ID, partner)
     suspend fun volumeBytes(item: ReadingItemEntity) = dao.volumeBytes(item.sourceObjectId, item.documentVersion)
 
+    private fun SourceDocumentVersionEntity.verifiedText(): String {
+        require(sourceKind == "markdown" || sourceKind == "text") { "仅支持读取 Markdown 或 TXT 原文" }
+        check(byteCount == bytes.size.toLong() && contentSha256.equals(sourceSha256(bytes), ignoreCase = true)) {
+            "原文长度或内容校验失败，请核对来源与版本"
+        }
+        return decodeReadingText(bytes)
+    }
+
+    private suspend fun originalVersion(book: ReadingItemEntity, version: Int): SourceDocumentVersionEntity {
+        require(version > 0) { "document_version 必须为正整数" }
+        require(book.sourceKind == "markdown" || book.sourceKind == "text") { "仅支持读取 Markdown 或 TXT 原文" }
+        return requireNotNull(sourceDao.getVersion(book.sourceObjectId, version)) { "找不到指定版本的原文" }
+    }
+
     suspend fun editableText(book: ReadingItemEntity): String? =
-        if (book.sourceKind in setOf("markdown", "text"))
-            requireNotNull(sourceDao.getVersion(book.sourceObjectId, book.documentVersion)).bytes.decodeToString(throwOnInvalidSequence = true)
-        else null
+        if (book.sourceKind in setOf("markdown", "text")) {
+            originalVersion(book, book.documentVersion).verifiedText()
+        } else null
+
+    /** Resolve a registered shelf item, never a path. A continuation must name its original revision. */
+    internal suspend fun readOriginal(
+        itemId: String, version: Int? = null, offset: Int = 0, maxChars: Int = DEFAULT_ORIGINAL_PAGE,
+    ): ReadingOriginalPage = withContext(Dispatchers.IO) {
+        require(offset == 0 || version != null) { "续读请沿用首页的 document_version" }
+        val book = requireNotNull(dao.getItem(itemId)) { "找不到指定的书架条目" }
+        val source = originalVersion(book, version ?: book.documentVersion)
+        val text = source.verifiedText()
+        ReadingOriginalPage(book.readingItemId, source.documentVersion, offset, text.readingSlice(offset, maxChars),
+            text.length, source.byteCount, source.contentSha256)
+    }
 
     suspend fun editBook(book: ReadingItemEntity, title: String, author: String, body: String?,
                          before: Set<String>, after: Set<String>) = db.withTransaction {
-        val current = requireNotNull(dao.getItem(book.readingItemId))
-        require(current == book && title.isNotBlank())
+        val current = requireNotNull(dao.getItem(book.readingItemId)) { "该条目已不存在" }
+        require(current == book) { "书籍已更新，请重新打开后再编辑" }
+        require(title.isNotBlank()) { "标题不能为空" }
         var version = current.documentVersion
         if (body != null && body != editableText(current)) {
-            require(body.isNotBlank())
-            version = requireNotNull(sourceMigration).saveReadingEdition(current.sourceObjectId,
-                version, body.toByteArray())
+            val bytes = readingTextBytes(body, chapterTool = false)
+            version = requireNotNull(sourceMigration) { "原文版本服务不可用" }
+                .saveReadingEdition(current.sourceObjectId, version, bytes)
         }
-        dao.upsertItem(current.copy(title = title.trim(), author = author.trim().ifEmpty { null },
-            documentVersion = version, updatedAt = System.currentTimeMillis()))
+        val edited = current.copy(title = title.trim(), author = author.trim().ifEmpty { null },
+            documentVersion = version, updatedAt = System.currentTimeMillis())
+        dao.upsertItem(edited)
+        verifyReadingWrite(edited, body)
         for (group in before - after) removeFromGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
         for (group in after - before) addToGroup(INFOSET_USER_ACTOR_ID, group, current.readingItemId)
+    }
+
+    private suspend fun verifyReadingWrite(item: ReadingItemEntity, body: String?) {
+        check(dao.getItem(item.readingItemId) == item) { "写入后的章节信息不一致，操作已撤回" }
+        if (body != null) {
+            check(editableText(item) == body) { "写入后的正文与原文不一致，操作已撤回" }
+        }
     }
 
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
@@ -202,16 +240,21 @@ class ReadingRepository(
         require(source.documentVersion > 0) { "Source object has not been imported" }
         require(source.sourceKind in setOf("markdown","text","epub","pdf")) { "Unsupported reading source: " + source.sourceKind }
         val version = requireNotNull(sourceDao.getVersion(sourceObjectId, source.documentVersion))
-        val metadata = if (source.sourceKind in setOf("markdown","text")) textMetadata(version.bytes, source.currentPath)
-            else ReadingImportMetadata(source.currentPath.substringAfterLast('/').substringBeforeLast('.'), null, null, null, null)
+        // A chapter's own Markdown (including "---" or "series_id:") is never import metadata.
+        val authored = source.sourceBindingId.isReadingAuthor()
+        val id = readingItemIdForSource(sourceObjectId)
+        val prior = dao.getItem(id)
+        val metadata = when {
+            authored -> ReadingImportMetadata(prior?.title, prior?.author, null, null, null)
+            source.sourceKind in setOf("markdown", "text") -> textMetadata(version.bytes, source.currentPath)
+            else -> ReadingImportMetadata(source.currentPath.substringAfterLast('/').substringBeforeLast('.'), null, null, null, null)
+        }
         val rule = BuiltInReadingSeries.firstOrNull { lifeVolume(source.currentPath) == it.title }
-        val inferred = if (source.sourceKind in setOf("markdown", "text"))
+        val inferred = if (!authored && source.sourceKind in setOf("markdown", "text"))
             classifyLife(source.currentPath, decodeUtf8(version.bytes), null) else null
         val group = inferred?.series?.let { title ->
             "life:" + UUID.nameUUIDFromBytes((source.sourceBindingId + "\u0000" + title).toByteArray())
         }
-        val id = readingItemIdForSource(sourceObjectId)
-        val prior = dao.getItem(id)
         val standalone = archiveBook(source.currentPath) && rule == null && inferred?.series == null
         val oldAutoGroup = standalone && prior?.seriesId?.let { series ->
             dao.getSeries(series)?.title?.trim('《', '》') == "隐秘许可"
@@ -435,7 +478,9 @@ class ReadingRepository(
             val targetVersion = version ?: item.documentVersion
             val source = requireNotNull(sourceDao.getVersion(item.sourceObjectId,targetVersion)) { "Reading source version not found" }
             val sections = when(source.sourceKind.lowercase()) {
-                "markdown" -> markdownSections(decodeUtf8(source.bytes))
+                "markdown" -> if (source.sourceBindingId.isReadingAuthor()) {
+                    markdownSections(source.verifiedText(), authored = true)
+                } else markdownSections(decodeUtf8(source.bytes))
                 "text" -> textSections(decodeUtf8(source.bytes))
                 "epub" -> parseEpubSections(source.bytes)
                 "pdf" -> parsePdfSections(source.bytes)
@@ -591,45 +636,55 @@ class ReadingRepository(
 
     internal suspend fun writeChapter(actor: String, request: String, series: String?, book: String?,
         title: String, body: String, author: String): ReadingItemEntity = db.withTransaction {
-        require(title.isNotBlank() && title.length <= 180 && body.isNotBlank() && author.isNotBlank())
+        require(title.isNotBlank() && title.length <= 180) { "章节标题不能为空或超过 180 个字符" }
+        require(author.isNotBlank()) { "作者不能为空" }
         val input = authoredSource(actor, request, "reading", body)
         val sid = series ?: "novel:" + input.objectId
         val prior = sourceDao.getObject(input.objectId)
         if (prior != null) {
-            val row = requireNotNull(dao.getItemBySource(input.objectId))
+            val row = requireNotNull(dao.getItemBySource(input.objectId)) { "该请求已有来源，找不到关联的章节" }
             require(prior.sourceBindingId == input.sourceBindingId && prior.targetKind == "reading" &&
                 row.seriesId == sid && row.title == title.trim() && row.author == author.trim() &&
                 prior.contentSha256 == input.blobSha && (series != null || dao.getSeries(sid)?.title == book?.trim())) {
                 "该 request_id 已被使用，先读回原章节"
             }
+            check(row.documentVersion == prior.documentVersion) { "原章节版本不一致，请重新读取" }
+            verifyReadingWrite(row, body)
             return@withTransaction row
         }
         if (series == null) {
-            require(dao.getSeries(sid) == null)
-            createSeries(actor, requireNotNull(book), sid)
+            require(dao.getSeries(sid) == null) { "这本书已存在，请核对 request_id" }
+            require(!book.isNullOrBlank()) { "书名不能为空" }
+            createSeries(actor, book, sid)
         }
         val chapters = ownChapters(actor, sid)
         val position = (chapters.maxOfOrNull { it.seriesOrder ?: 0 } ?: -1) + 1
         SourceMigrationStore(db).importSnapshot(input)
         val row = materializeSourceObject(input.objectId, titleOverride = title, authorOverride = author,
             seriesIdOverride = sid, seriesOrderOverride = position)
-        check(sourceDao.setTarget(input.objectId, "reading", readingItemRef(row.readingItemId).stableKey, System.currentTimeMillis()) == 1)
-        check(row.seriesId == sid && row.title == title.trim() && editableText(row) == body)
-        check(dao.getItem(row.readingItemId) == row)
+        check(sourceDao.setTarget(input.objectId, "reading", readingItemRef(row.readingItemId).stableKey, System.currentTimeMillis()) == 1) {
+            "章节来源关联失败，操作已撤回"
+        }
+        check(row.seriesId == sid && row.title == title.trim()) { "章节归属或标题不一致，操作已撤回" }
+        verifyReadingWrite(row, body)
         row
     }
 
     internal suspend fun reviseChapter(actor: String, series: String, id: String, expected: Int,
         title: String?, body: String?): ReadingItemEntity = db.withTransaction {
-        val row = ownChapters(actor, series).single { it.readingItemId == id }
-        val source = requireNotNull(sourceDao.getObject(row.sourceObjectId))
-        require(row.documentVersion == expected && source.documentVersion == expected && source.targetKind == "reading")
-        require(title != null || body != null)
+        val row = requireNotNull(ownChapters(actor, series).singleOrNull { it.readingItemId == id }) {
+            "这本书中找不到指定的章节"
+        }
+        val source = requireNotNull(sourceDao.getObject(row.sourceObjectId)) { "找不到原文章节的来源" }
+        require(source.targetKind == "reading") { "请先恢复该章节再编辑" }
+        require(row.documentVersion == expected && source.documentVersion == expected) {
+            "章节版本已变化，请读回当前版本后再编辑"
+        }
+        require(title != null || body != null) { "请提供新标题或完整正文" }
         val name = title?.trim() ?: row.title
-        require(name.isNotBlank() && name.length <= 180)
+        require(name.isNotBlank() && name.length <= 180) { "章节标题不能为空或超过 180 个字符" }
         val version = if (body == null) expected else {
-            require(body.isNotBlank() && body.length <= 200_000)
-            val bytes = body.toByteArray()
+            val bytes = readingTextBytes(body, chapterTool = true)
             val hash = sourceSha256(bytes)
             SourceMigrationStore(db).importSnapshot(SourceSnapshotInput(row.sourceObjectId, source.sourceBindingId,
                 source.sourceRepo, source.currentPath, "local:$hash", hash, bytes, source.sourceKind,
@@ -638,8 +693,10 @@ class ReadingRepository(
         val now = System.currentTimeMillis()
         val edited = row.copy(title = name, documentVersion = version, updatedAt = now)
         dao.upsertItem(edited)
-        check(sourceDao.setTarget(row.sourceObjectId, "reading", readingItemRef(id).stableKey, now) == 1)
-        check(dao.getItem(id) == edited && (body == null || editableText(edited) == body))
+        check(sourceDao.setTarget(row.sourceObjectId, "reading", readingItemRef(id).stableKey, now) == 1) {
+            "章节来源更新失败，操作已撤回"
+        }
+        verifyReadingWrite(edited, body)
         edited
     }
 
@@ -746,6 +803,8 @@ class ReadingRepository(
     }
 }
 
+private fun String.isReadingAuthor() = startsWith("infoset:author:") && endsWith(":reading")
+
 private data class ReadingImportMetadata(val title:String?,val author:String?,val seriesId:String?,val seriesTitle:String?,val seriesOrder:Int?)
 private fun decodeUtf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
 private fun textMetadata(bytes:ByteArray,path:String):ReadingImportMetadata{
@@ -757,40 +816,6 @@ private fun frontmatterMap(text:String):Map<String,String>{
     while(it.hasNext()&&count++<128){val line=it.next();if(line.trim()=="---")return out;val k=line.substringBefore(':',"").trim();val v=line.substringAfter(':',"").trim().removeSurrounding("\"").removeSurrounding("'").trim();if(k.isNotEmpty()&&v.isNotEmpty())out[k]=v}
     return emptyMap()
 }
-private fun stripFrontmatter(text:String):String{
-    val clean=text.removePrefix("\uFEFF");if(!clean.startsWith("---"))return clean;val lines=clean.lines();val end=lines.drop(1).indexOfFirst{it.trim()=="---"};return if(end>=0)lines.drop(end+2).joinToString("\n")else clean
-}
-private fun markdownSections(text:String):List<ReadingSection>{
-    val body=stripFrontmatter(text)
-    val out=mutableListOf<ReadingSection>()
-    val counts=mutableMapOf<String,Int>()
-    var title:String?=null
-    val b=StringBuilder()
-    fun flush(){
-        val c=b.toString().trim()
-        if(c.isNotEmpty()){
-            val base=(title?:c.take(64)).lowercase()
-                .replace(Regex("[^\\p{L}\\p{N}]+"),"-")
-                .trim('-')
-                .take(48)
-                .ifBlank{"section"}
-            val occurrence=counts.getOrDefault(base,0)
-            counts[base]=occurrence+1
-            out+=ReadingSection("md:"+base+":"+occurrence,title,c,out.size)
-        }
-        b.clear()
-    }
-    body.lineSequence().forEach{line->
-        if(line.matches(Regex("^#{1,6}\\s+.+"))){
-            if(b.toString().isNotBlank())flush()
-            title=line.substringAfter(' ').trim()
-            b.appendLine(line)
-        }else b.appendLine(line)
-    }
-    if(b.toString().isNotBlank())flush()
-    return out.ifEmpty{listOf(ReadingSection("md:section:0",null,body,0))}
-}
-
 private fun textSections(text: String): List<ReadingSection> =
     text.split(Regex("\\n{3,}"))
         .map { it.trim() }

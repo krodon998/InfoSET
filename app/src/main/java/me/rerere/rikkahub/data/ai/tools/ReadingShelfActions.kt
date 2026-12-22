@@ -1,13 +1,14 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.repository.ReadingOriginalPage
 import me.rerere.rikkahub.data.repository.SharedRemovedPage
 
 internal val readingActions = listOf(
     "new_book", "write_chapter", "edit_chapter", "reorder_chapters",
     "remove_chapter", "remove_book", "restore_chapter", "restore_book",
     "list_items", "list_removed", "list_shared_removed", "list_groups", "sync_imported_sources",
-    "import_known_aire_memory", "list_sections", "read_section", "search", "set_favorite",
+    "import_known_aire_memory", "list_sections", "read_section", "read_original", "search", "set_favorite",
     "create_group", "rename_group", "delete_group", "add_to_group", "remove_from_group", "remove_from_shelf", "restore_to_shelf",
     "set_progress", "delete_annotation", "add_annotation", "reply", "create_series", "add_to_series",
 )
@@ -43,6 +44,25 @@ internal fun SharedRemovedPage.toReadingReceipt(): JsonObject = buildJsonObject 
             put("authored_by_me", row.authoredByMe)
         })
     })
+    put("has_more", nextOffset != null)
+    nextOffset?.let { put("next_offset", it) }
+}
+
+/** A JSON null/number is never a replacement manuscript. An omitted body allows title-only edits. */
+internal fun JsonObject.chapterBody(): String? {
+    val value = this["body"] ?: return null
+    require(value is JsonPrimitive && value.isString) { "body 必须是完整的正文字符串" }
+    return value.content
+}
+
+internal fun ReadingOriginalPage.toReadingReceipt(): JsonObject = buildJsonObject {
+    put("item_id", itemId)
+    put("document_version", version)
+    put("offset", offset)
+    put("text", text)
+    put("total_utf16_length", totalLength)
+    put("byte_count", byteCount)
+    put("content_sha256", contentSha256)
     put("has_more", nextOffset != null)
     nextOffset?.let { put("next_offset", it) }
 }

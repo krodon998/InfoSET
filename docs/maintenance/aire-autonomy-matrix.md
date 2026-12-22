@@ -121,3 +121,11 @@ READ-012、READ-013、READ-037、READ-043。在书架的「视图与排序」打
 Aire 通过工具目录搜索、描述并执行 `infoset_reading.list_shared_removed`，无需预知 ID。默认每页 30 项，按 next_offset 翻页。结果包含书名、章名、系列和条目 ID、顺序、版本、收藏、共享移除状态和本人创作标记。清单变动后从头查。原 list_removed 与 restore_to_shelf 仍处理本人书架。工具身份取自绑定，保留 TOOL_EXECUTE、原移除审批和写入审计。restore_chapter 和 restore_book 复核作者和来源，回执附原 ID、变动数量和共享状态。目录残缺时拒绝整本写入，缺少条目或来源时显示原因并回滚。
 
 ShelfGallery 和 ReadingTool 通过 ReadingRepository 读写同一组 reading_group_membership，ReadingDAO 关联阅读条目、系列、顺序与来源。其他模式沿用原订阅和写入路径，不增加表、权限或备份项。ReadingShelfActionsTest、ReaderAnchorTest 覆盖分页、回执和恢复范围。ReadingRepositoryTest 增加临时两章书、单章与全书恢复、二次执行、收藏、换序、越权和错误回滚的 Room 用例。局部 JVM 23 项（Room 注解替身）与临时 SQLite 63 项共享清单和目录断言通过，另复跑 73 项统计与排序断言。Android 构建、Room 设备执行与 vivo 手势复验待确认。
+
+## 12 月 22 日晚 · 共读长正文与版本读回
+
+READ-018、READ-037、READ-043、READ-044。书架详情和阅读页的编辑器锁定打开草稿时的版本。Aire 通过工具目录查找、描述和执行 infoset_reading。new_book、write_chapter、edit_chapter 及界面保存都经 ReadingRepository 写到既有 source_document_version。非空正文使用严格 UTF-8 编码。沿用工具写章单次 200,000 个 UTF-16 代码单元的上限，超限、非法字符、错误类型、过期版本均返回原因。写入与重试核对持久化条目及正文，校验失败时事务回滚。工具身份、作者来源、TOOL_EXECUTE 与既有写审计保持原样。
+
+新增只读 read_original。只接受书架 item_id 对应的 Markdown 或 TXT 版本。首段可省略 document_version，后续使用同版本和 next_offset，依次拼接 text。每次默认 4,096 个 UTF-16 代码单元，max_chars 可设 2 到 16,384。响应带总长度、原字节数及 SHA-256，分页避开代理对与 CRLF。读取不改阅读进度。目录、搜索、正文和 read_section 对创作章节保留原始字符，旧导入仍按既有方式处理文件说明。旧批注按引文核对换行和缩进造成的偏移，仅调整显示位置。OS、软件、游戏继续共用原条目和版本，无新增表或迁移。
+
+ReadingTextTest 覆盖长度边界、Unicode、首尾空白、混合换行、重复标题、分页回执和旧批注。局部 JVM 共 30 项通过（Room 注解替身）。另用 2,500 组合成样本核对创作原文重组和旧导入输出，临时 SQLite 运行来源版本查询、重开及字节核对 50 项，全部通过。ReadingRepositoryTest 新增长文写入、重试、中途改稿后按原版本续读及错误回滚场景。Android 构建、Room 设备执行和 vivo 长章翻页待验。

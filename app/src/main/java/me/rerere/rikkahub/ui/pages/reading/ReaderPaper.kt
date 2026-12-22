@@ -192,8 +192,14 @@ internal fun ReaderPaper(
         remember(id, version) { repository.observeAnnotations(id, version) }
             .collectAsState(initial = emptyList())
     val notes =
-        remember(allNotes, partner) {
-            allNotes.filter { it.actorId == INFOSET_USER_ACTOR_ID || it.actorId == partner }
+        remember(allNotes, partner, doc.sections) {
+            val visible = allNotes.filter { it.actorId == INFOSET_USER_ACTOR_ID || it.actorId == partner }
+            if (visible.isEmpty() || doc.item.sourceKind != "markdown") visible else {
+                val sections = doc.sections.associateBy { it.id }
+                visible.map { note ->
+                    sections[note.sectionId]?.let { note.onOriginalText(it.text) } ?: note
+                }
+            }
         }
     val marks by
         remember(id, version, partner) { repository.observeMarks(id, version, partner) }

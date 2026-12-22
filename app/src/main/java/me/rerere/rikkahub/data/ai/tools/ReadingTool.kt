@@ -9,11 +9,14 @@ import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
+import me.rerere.rikkahub.data.repository.DEFAULT_ORIGINAL_PAGE
+import me.rerere.rikkahub.data.repository.MAX_CHAPTER_UNITS
+import me.rerere.rikkahub.data.repository.MAX_ORIGINAL_PAGE
 import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。create_series 用同一 series_id 和 series_title 改书名。",
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。create_series 用同一 series_id 和 series_title 改书名。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -31,8 +34,14 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
             put("offset", buildJsonObject {
                 put("type", "integer")
-                put("description", "list_shared_removed 起始位置，默认 0。列表有变动时从头查询。")
+                put("description", "默认 0。read_original 用返回的 UTF-16 next_offset，list_shared_removed 用条目位置。")
                 put("minimum", 0)
+            })
+            put("max_chars", buildJsonObject {
+                put("type", "integer")
+                put("description", "read_original 每次最多读取的 UTF-16 代码单元数，默认 $DEFAULT_ORIGINAL_PAGE。")
+                put("minimum", 2)
+                put("maximum", MAX_ORIGINAL_PAGE)
             })
             put("limit", buildJsonObject {
                 put("type", "integer")
@@ -48,6 +57,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
         fun t(k: String) = a[k]?.jsonPrimitive?.content
         fun req(k: String) = requireNotNull(t(k)) { "$k is required" }
         fun int(k: String) = a[k]?.jsonPrimitive?.intOrNull
+        fun pageValue(key: String): Int? = if (key !in a) null else requireNotNull(int(key)) { "$key 应为整数" }
 
         require("actor_id" !in a && "owner_actor_id" !in a)
         fun receipt(row: me.rerere.rikkahub.data.db.entity.ReadingItemEntity) = buildJsonObject {
@@ -61,9 +71,9 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "new_book", "write_chapter" -> receipt(repository.writeChapter(actorId, req("request_id"),
                 if (action == "new_book") null else req("series_id"),
                 if (action == "new_book") req("series_title") else null,
-                req("title"), req("body"), t("author") ?: "Aire"))
+                req("title"), requireNotNull(a.chapterBody()) { "请提供完整的正文 body" }, t("author") ?: "Aire"))
             "edit_chapter" -> receipt(repository.reviseChapter(actorId, req("series_id"), req("item_id"),
-                requireNotNull(int("document_version")), t("title"), t("body")))
+                requireNotNull(int("document_version")) { "编辑章节需要 document_version" }, t("title"), a.chapterBody()))
             "reorder_chapters" -> {
                 val order = a.readingSelection()
                 require(order.size == a.getValue("item_ids").jsonArray.size)
@@ -83,9 +93,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 }
             }
             "list_shared_removed" -> {
-                fun pageValue(key: String, default: Int): Int = if (key !in a) default
-                    else requireNotNull(int(key)) { "$key 应为整数" }
-                repository.listSharedRemoved(actorId, pageValue("offset", 0), pageValue("limit", 30))
+                repository.listSharedRemoved(actorId, pageValue("offset") ?: 0, pageValue("limit") ?: 30)
                     .toReadingReceipt()
             }
             "list_items", "list_removed" -> {
@@ -129,6 +137,10 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             }
             "sync_imported_sources"->{val s=repository.syncImportedSources();buildJsonObject{put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped)}}
             "import_known_aire_memory"->{val s=repository.importKnownAireMemoryWorks();buildJsonObject{put("discovered",s.discovered);put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped);put("failed",s.failedPaths.size)}}
+            "read_original" -> repository.readOriginal(
+                req("item_id"), pageValue("document_version"), pageValue("offset") ?: 0,
+                pageValue("max_chars") ?: DEFAULT_ORIGINAL_PAGE,
+            ).toReadingReceipt()
             "list_sections"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("sections",buildJsonArray{d.sections.forEach{s->add(buildJsonObject{put("section_id",s.id);s.title?.let{put("title",it)};put("char_count",s.text.length)})}})}}
             "read_section"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);val s=d.sections.firstOrNull{it.id==req("section_id")}?:error("Reading section not found");buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("section_id",s.id);s.title?.let{put("title",it)};put("text",s.text)}}
             "search" -> {
@@ -189,7 +201,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "add_to_series"->{repository.addToSeries(actorId,req("series_id"),req("item_id"),int("order_index"));buildJsonObject{put("ok",true)}}
             else->error("Unknown reading action: "+action)
         }
-        if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
+        if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","read_original","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
         listOf(UIMessagePart.Text(result.toString()))
     }}
 )

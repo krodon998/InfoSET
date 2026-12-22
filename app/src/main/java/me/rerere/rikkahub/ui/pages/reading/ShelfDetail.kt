@@ -544,6 +544,15 @@ private fun ShelfThread(
 
 @Composable
 internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
+    key(book.readingItemId) {
+        // The save precondition belongs to the version that populated this draft.
+        val original = remember { book }
+        BookDraft(original, repository, close)
+    }
+}
+
+@Composable
+private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf(book.title) }
     var author by remember { mutableStateOf(book.author.orEmpty()) }
@@ -564,7 +573,7 @@ internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, 
             after = before
             ready = true
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = "载入失败，原书未改动" }
+        catch (e: Exception) { error = e.message ?: "载入失败，原书未改动" }
     }
     AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("编辑书籍") },
         text = {
@@ -578,7 +587,7 @@ internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, 
                             label = { Text(g.name) })
                     }
                 }
-                body?.let { OutlinedTextField(it, { value -> body = value }, minLines = 4, maxLines = 9,
+                body?.let { OutlinedTextField(it, { value -> body = value }, enabled = !saving, minLines = 4, maxLines = 9,
                     label = { Text("正文 · 保存新版本") }) }
                 Text(book.sourcePath, style = MaterialTheme.typography.bodySmall)
                 if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
@@ -592,7 +601,7 @@ internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, 
                         repository.editBook(book, title, author, body, before, after)
                         close()
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { saving = false; error = "保存失败，请核对原书版本与来源" }
+                    catch (e: Exception) { saving = false; error = e.message ?: "保存失败，请核对原书版本与来源" }
                 }
             }) { Text("保存") }
         })

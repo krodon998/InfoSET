@@ -110,6 +110,56 @@ class ReadingRepositoryTest {
         }
     }
 
+    @Test fun authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages() = runBlocking {
+        val first = reading.writeChapter("writer", "text1", null, "书架章节衔接验收", "序", "普通正文", "Aire")
+        val series = requireNotNull(first.seriesId)
+        val prefix = "\uFEFF---\r\nseries_id: literal\r\n---\r\n# 第二章\r\n"
+        val tail = "\r\n## 末尾\n　**原文**，𠮷🌙 e\u0301  \r\n\t"
+        val text = prefix.padEnd(MAX_CHAPTER_UNITS - tail.length, '文') + tail
+        suspend fun write() = reading.writeChapter("writer", "text2", series, null, "第二章", text, "Aire")
+        val chapter = write()
+        assertEquals(chapter, write())
+        val id = chapter.readingItemId
+        val source = chapter.sourceObjectId
+        assertEquals(1, db.sourceMigrationDao().versionCount(source))
+        assertEquals(series, chapter.seriesId)
+        assertArrayEquals(text.toByteArray(), db.sourceMigrationDao().getVersion(source, 1)?.bytes)
+        val front = reading.readOriginal(id)
+        assertEquals(1, front.version)
+        assertEquals(text.length, front.totalLength)
+        assertEquals(sourceSha256(text.toByteArray()), front.contentSha256)
+        val next = requireNotNull(front.nextOffset)
+        assertTrue(runCatching { reading.readOriginal(id, offset = next) }.isFailure)
+        val revised = "\t# 改稿\r\n\r\n" + "　两位成年人的虚构故事，🌙。\r\n".repeat(5000) + "\n收尾  \n"
+        val edited = reading.reviseChapter("writer", series, id, 1, null, revised)
+        assertEquals(2, edited.documentVersion)
+        assertEquals(id, edited.readingItemId)
+        val reopened = ReadingRepository(context, db)
+        val previous = StringBuilder(front.text)
+        var offset = front.nextOffset
+        while (offset != null) {
+            val part = reopened.readOriginal(id, front.version, offset, MAX_ORIGINAL_PAGE)
+            assertEquals(front.contentSha256, part.contentSha256)
+            previous.append(part.text)
+            offset = part.nextOffset
+        }
+        assertEquals(text, previous.toString())
+        for ((version, body) in listOf(1 to text, 2 to revised)) {
+            val document = reopened.openDocument(id, version, markOpened = false)
+            assertEquals(body, document.sections.joinToString("") { it.text })
+            assertArrayEquals(body.toByteArray(), db.sourceMigrationDao().getVersion(source, version)?.bytes)
+        }
+        assertEquals(2, reopened.readOriginal(id).version)
+        assertNull(reopened.getItem(id)?.lastOpenedAt)
+        assertTrue(runCatching { reopened.readOriginal(id, 77) }.isFailure)
+        assertTrue(runCatching { reopened.readOriginal("missing") }.isFailure)
+        assertTrue(runCatching { reopened.reviseChapter("writer", series, id, 1, null, text) }.isFailure)
+        assertTrue(runCatching { reopened.reviseChapter("writer", series, id, 2, null, text + "超") }.isFailure)
+        assertTrue(runCatching { reopened.editBook(chapter, "旧稿", "Aire", text, emptySet(), emptySet()) }.isFailure)
+        assertEquals(2, db.sourceMigrationDao().versionCount(source))
+        assertEquals(revised, reopened.editableText(edited))
+    }
+
     @Test fun sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds() = runBlocking {
         val title = "书架章节衔接验收"
         val a = reading.writeChapter("writer", "trash1", null, title, "第一章", "开头", "Aire")
@@ -236,6 +286,7 @@ class ReadingRepositoryTest {
         val item = reading.materializeSourceObject("txt-work")
         val sections = reading.openDocument(item.readingItemId).sections
 
+        assertEquals(raw, reading.readOriginal(item.readingItemId).text)
         assertEquals(listOf("text:0", "text:1"), sections.map { it.id })
         assertEquals(listOf("第一段\n仍在同一段", "第二段"), sections.map { it.text })
         assertArrayEquals(raw.toByteArray(), db.sourceMigrationDao().getVersion("txt-work", 1)?.bytes)
