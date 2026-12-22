@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.AireInboxEventEntity
+import me.rerere.rikkahub.data.db.entity.ReadingAnnotationEntity
+import me.rerere.rikkahub.data.db.entity.ReadingCommentEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 
@@ -70,9 +72,12 @@ interface SharedStateDAO {
     @Query("SELECT * FROM calendar_event WHERE id=:id AND owner='user:self'")
     suspend fun eventCalendarRecord(id: String): me.rerere.rikkahub.data.db.entity.CalendarEvent?
 
-    @Query("""SELECT v.bytes FROM life_random_draw d JOIN source_document_version v
-        ON d.source_object_id=v.object_id AND d.document_version=v.document_version
-        WHERE d.draw_id=:id AND d.document_version=:version AND d.source_object_id=:source""")
+    // The UI trims unsaved draws to ten. The immutable event still names the exact source/version.
+    @Query("""SELECT v.bytes FROM aire_event_inbox e JOIN source_document_version v
+        ON e.interaction_ref='source/'||v.object_id AND e.revision=v.document_version
+        WHERE e.event_id='draw:'||:id AND e.object_ref='infoset.lottery/draw/'||:id
+          AND e.type='lottery.draw.created' AND e.status!='RETRACTED'
+          AND v.document_version=:version AND v.object_id=:source""")
     suspend fun eventDraw(id: String, source: String, version: Long): ByteArray?
 
     @Query("""SELECT substr(title,1,160) FROM mailbox_letters WHERE id=:id AND opened_at=:openedAt
@@ -91,6 +96,17 @@ interface SharedStateDAO {
           AND NOT EXISTS (SELECT 1 FROM reading_group_membership g WHERE g.reading_item_id=a.reading_item_id
               AND g.group_id='infoset:reading:removed:user:self')""")
     suspend fun eventBookComment(id: String, note: String, item: String): String?
+
+    @Query("""SELECT a.* FROM reading_annotation a
+        JOIN reading_item i ON i.reading_item_id=a.reading_item_id
+        JOIN source_document_version v ON v.object_id=i.source_object_id AND v.document_version=a.document_version
+        WHERE a.annotation_id=:note AND a.reading_item_id=:item AND a.actor_id IN ('user:self',:recipient)
+          AND NOT EXISTS (SELECT 1 FROM reading_group_membership g WHERE g.reading_item_id=a.reading_item_id
+              AND g.group_id='infoset:reading:removed:user:self')""")
+    suspend fun eventAnnotation(note: String, item: String, recipient: String): ReadingAnnotationEntity?
+
+    @Query("""SELECT * FROM reading_comment WHERE annotation_id=:note AND comment_id=:id AND actor_id=:actor""")
+    suspend fun eventThreadComment(note: String, id: String, actor: String): ReadingCommentEntity?
 
     @Insert
     suspend fun insert(event: SharedStateEventEntity)

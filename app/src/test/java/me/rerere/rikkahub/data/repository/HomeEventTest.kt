@@ -64,6 +64,24 @@ class HomeEventTest {
         assertFalse("first" in HomeNotice(rows.first().row, "first", true).payload().toString())
     }
 
+    @Test fun linkedCapabilitiesAreIsolatedToTheirToolAndDisappearOnRevocation() = runBlocking {
+        var live = true
+        val file = Tool("github_project_files", "read", needsApproval = { true }, execute = {
+            val call = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall])
+            assertTrue(call.includes("TOOL_EXECUTE", null))
+            assertTrue(call.includes("GITHUB_REPOSITORY_READ", "owner/test"))
+            assertFalse(call.includes("GITHUB_REPOSITORY_READ", null))
+            assertFalse(call.includes("GITHUB_DIRECT_MAIN", "owner/test"))
+            assertFalse(call.includes("TASK_USER_MANAGE", null))
+            assertFalse(call.includes("PRIVATE_VAULT_DELETE", null))
+            live = false
+            assertFalse(call.includes("TOOL_EXECUTE", null))
+            emptyList()
+        })
+        HomeToolAccess.bind(file, file) { live }.execute(buildJsonObject {})
+        assertNull(kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall])
+    }
+
     @Test fun connectedToolsHonorRevocationAndKeepQuestionnairesInteractive() = runBlocking {
         var granted = true
         var ran = 0

@@ -68,7 +68,7 @@ internal suspend fun SharedStateDAO.liveNotice(row: AireInboxEventEntity, summar
         row.type.startsWith("now.state.") -> null
         row.type == "now.post.published" -> eventPost(id)
         row.sourceApp == "now" -> eventComment(related, id)
-        row.sourceApp == "calendar" -> eventCalendar(id)
+        row.sourceApp == "calendar" -> null // Only explicit reads check TASK_USER_MANAGE.
         row.type == "reading.comment.created" -> eventBookComment(row.eventId.removePrefix("reading-comment:"), related, id)
         row.sourceApp == "reading" -> eventNote(related, id, row.revision)
         else -> null
@@ -83,19 +83,20 @@ internal fun noticeGroups(items: List<HomeNotice>): List<List<HomeNotice>> =
     }.values.take(6)
 
 /** Explicit lookup only. Automatic notifications, history pages and receipts never load draw bodies or agenda notes. */
-internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice): JsonObject {
+internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice, replyId: String? = null): JsonObject {
     val row = item.row
     fun unavailable(reason: String) = buildJsonObject {
         put("unavailable_reason", reason)
         put("allowed_actions", JsonArray(emptyList()))
     }
     if (row.status == "RETRACTED") return unavailable("原操作已撤回")
+    require(replyId == null || (row.sourceApp == "reading" && replyId.isNotBlank())) { "reply_id 仅用于核验共读回复" }
     val id = row.objectRef.substringAfter('/', "").substringAfter('/', "")
     val related = row.interactionRef.orEmpty().substringAfter('/')
     val detail = when (row.sourceApp) {
         "lottery" -> {
             val bytes = eventDraw(id, related, row.revision)
-                ?: return unavailable("抽取记录已移出历史，或原版本快照不可用")
+                ?: return unavailable("抽取事件或原版本快照不可用")
             val original = decodeLifeSnapshot(bytes)
             val selected = if (":card:" in id) {
                 val index = id.substringAfterLast(":card:").toIntOrNull()
@@ -131,11 +132,37 @@ internal suspend fun SharedStateDAO.readEventObject(item: HomeNotice): JsonObjec
             }
         }
         "reading" -> {
-            if (item.preview == null) return unavailable("划线、批注或关联章节不可用")
+            val mark = eventAnnotation(related, id, row.recipientRef)
+                ?: return unavailable("划线、批注或关联章节不可用")
+            val comment = if (row.type == "reading.comment.created") {
+                eventThreadComment(related, row.eventId.removePrefix("reading-comment:"), INFOSET_USER_ACTOR_ID)
+                    ?: return unavailable("共读评论已移除或不可见")
+            } else {
+                if (mark.actorId != INFOSET_USER_ACTOR_ID || mark.documentVersion.toLong() != row.revision)
+                    return unavailable("划线作者或版本与原事件不符")
+                null
+            }
+            val reply = replyId?.let { eventThreadComment(related, it, row.recipientRef) }
             buildJsonObject {
                 put("item_id", id)
                 put("annotation_id", related)
-                if (row.type == "reading.comment.created") put("comment_id", row.eventId.removePrefix("reading-comment:"))
+                put("document_version", mark.documentVersion)
+                put("section_id", mark.sectionId)
+                put("start_offset", mark.startOffset)
+                put("end_offset", mark.endOffset)
+                put("quote", mark.quote)
+                mark.note?.let { put("note", it) }
+                if (comment != null) {
+                    put("comment_id", comment.commentId)
+                    put("body", comment.body)
+                }
+                if (replyId != null) put("reply_verified", reply != null)
+                if (reply != null) putJsonObject("reply") {
+                    put("comment_id", reply.commentId)
+                    put("annotation_id", reply.annotationId)
+                    put("body", reply.body)
+                    put("created_at", reply.createdAt)
+                }
             }
         }
         "now" -> {

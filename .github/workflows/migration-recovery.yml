@@ -47,7 +47,7 @@ jobs:
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
-            --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
+            --tests '*MessageFoldPolicyTest' --tests '*EventObjectReadTest' --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
             --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
             --tests '*ReadingShelfActionsTest' --tests '*ChapterProgressTest' --tests '*IntentTaskLifecycleTest' \
             --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \

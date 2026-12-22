@@ -517,7 +517,10 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
             confirmButton = { TextButton({ close() }, enabled = !busy) { Text("返回") } })
         return
     }
-    SoftwareAlertDialog(onDismissRequest = { if (state == null || state?.done == true) close() },
+    SoftwareAlertDialog(onDismissRequest = {
+        // A null snapshot also means that we are still reopening a running review.
+        if (loaded && (state == null || state?.done == true)) close()
+    },
         title = { Text("复核「" + source.name + "」") },
         text = {
             Column(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -536,8 +539,11 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                     Text("选中 ${page.size} 颗 · 约 ${(page.size + 15) / 16} 批 · 共 ${ordered.size} 颗")
                 }
                 if (p != null) {
-                    LinearProgressIndicator(progress = { p.completed.toFloat() / p.total.coerceAtLeast(1) },
-                        modifier = Modifier.fillMaxWidth())
+                    // When the review hands off to the ledger, the label and bar must use its cursor.
+                    LinearProgressIndicator(progress = {
+                        if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
+                        else p.completed.toFloat() / p.total.coerceAtLeast(1)
+                    }, modifier = Modifier.fillMaxWidth())
                     Text(p.label + when {
                         stable -> ""
                         active -> " · 后台整理中"

@@ -11,7 +11,8 @@ internal fun TaskEntity.onDay(day: LocalDate): Boolean =
     scheduledFor == day.toString() || dueAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.of(creationZone ?: "UTC")).toLocalDate() == day } == true
 
 internal suspend fun AppDatabase.saveEvent(owner: String, id: String?, title: String, details: String,
-    date: LocalDateTime, zone: ZoneId, allDay: Boolean, repeatDays: Int, minutes: Int?, changeReminder: Boolean = false): String = withTransaction {
+    date: LocalDateTime, zone: ZoneId, allDay: Boolean, repeatDays: Int, minutes: Int?, changeReminder: Boolean = false,
+    viaAssistant: Boolean = false): String = withTransaction {
     val dao = lifeDao()
     val prior = id?.let { requireNotNull(dao.event(it)) }
     require(prior == null || prior.owner == owner)
@@ -29,6 +30,8 @@ internal suspend fun AppDatabase.saveEvent(owner: String, id: String?, title: St
         swatch = prior?.swatch, noticeAt = prior?.noticeAt.takeUnless { changeReminder || minutes != null },
         noticeDays = prior?.noticeDays.takeUnless { changeReminder || minutes != null },
         alarmTone = prior?.alarmTone.takeUnless { changeReminder || minutes != null }))
+    // The enclosing transaction still owns this fresh row. Avoid reporting the assistant's own write as a user action.
+    if (prior == null && viaAssistant && owner == INFOSET_USER_ACTOR_ID) dao.discardSelfScheduledNotice(key)
     key
 }
 

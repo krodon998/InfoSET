@@ -6,6 +6,10 @@ import me.rerere.rikkahub.data.db.entity.*
 
 @Dao
 interface LifeDAO {
+    @Query("""DELETE FROM aire_event_inbox WHERE event_id='calendar:' || :id AND source_app='calendar'
+              AND object_ref='infoset.calendar/event/' || :id AND status='PENDING' AND batch_id IS NULL""")
+    suspend fun discardSelfScheduledNotice(id: String): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun queueRequest(event: AireInboxEventEntity): Long
 

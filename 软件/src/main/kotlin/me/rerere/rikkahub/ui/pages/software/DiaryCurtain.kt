@@ -6,6 +6,8 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,6 +30,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -301,15 +304,34 @@ private fun Seal(privatePage: Boolean, ink: Color, pending: Boolean) {
     }
 }
 
+/** A vertical pull may transfer focus to a neighbour on the same date only. */
+internal fun diaryLeafStep(dx: Float, dy: Float, slop: Float, previous: Boolean, next: Boolean): Int =
+    when {
+        !dx.isFinite() || !dy.isFinite() || abs(dy) <= maxOf(slop, abs(dx)) -> 0
+        dy < 0f && next -> 1
+        dy > 0f && previous -> -1
+        else -> 0
+    }
+
+private class LeafTurn(val from: UUID, val to: UUID, val direction: Int)
+
 @Composable
 internal fun HangingDays(
     pages: List<DiaryPageView>, side: DiaryOwner?, list: LazyListState, jumpTo: UUID?, still: Boolean,
     onJump: () -> Unit, read: (UUID) -> Unit
 ) {
     val p = Infoset.palette
+    var turn by remember(list) { mutableStateOf<LeafTurn?>(null) }
+    val travel = remember(list) { Animatable(1f) }
+    LaunchedEffect(turn, still) {
+        if (turn == null || still) travel.snapTo(1f) else {
+            travel.snapTo(0f)
+            travel.animateTo(1f, tween(460, easing = LinearEasing))
+        }
+    }
     val target = remember(jumpTo, pages) { pages.indexOfFirst { it.id == jumpTo } }
     LaunchedEffect(target, jumpTo) {
-        if (target >= 0) { list.scrollToItem(target); onJump() }
+        if (target >= 0) { turn = null; list.scrollToItem(target); onJump() }
     }
     LazyColumn(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
@@ -324,6 +346,28 @@ internal fun HangingDays(
             val mine = row.owner == DiaryOwner.YIN
             val accent = if (mine) p.accent else p.gold
             val secret = row.visibility == DiaryVisibility.PRIVATE
+            val previous = pages.getOrNull(index - 1)?.takeIf { it.day == row.day }?.id
+            val next = pages.getOrNull(index + 1)?.takeIf { it.day == row.day }?.id
+            val movement = turn
+            val focused = movement?.to == row.id
+            val leaving = movement?.from == row.id
+            // Observe only. The list still owns scrolling and the curtain owns horizontal swipes.
+            val pull = if (previous == null && next == null) Modifier else Modifier.pointerInput(row.id, previous, next) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val slop = viewConfiguration.touchSlop
+                    while (true) {
+                        val point = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                        if (point.id != down.id || !point.pressed) break
+                        val delta = point.position - down.position
+                        if (maxOf(abs(delta.x), abs(delta.y)) <= slop) continue
+                        val step = diaryLeafStep(delta.x, delta.y, slop, previous != null, next != null)
+                        val destination = when (step) { 1 -> next; -1 -> previous; else -> null }
+                        if (destination != null) turn = LeafTurn(row.id, destination, step)
+                        break
+                    }
+                }
+            }
             // One label per date, one independently keyed hanging leaf per entry.
             if (index == 0 || pages[index - 1].day != row.day) {
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -342,19 +386,29 @@ internal fun HangingDays(
             val held by source.collectIsPressedAsState()
             val tension by animateFloatAsState(if (held) 1f else 0f,
                 if (still) snap() else spring(.72f, 530f), label = "日记横牌牵引")
-            Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)
+            Row(Modifier.fillMaxWidth().then(pull).padding(vertical = 7.dp)
                 .then(if (still) Modifier else Modifier.animateItem()),
                 verticalAlignment = Alignment.CenterVertically) {
                 if (tiedRight) Spacer(Modifier.width(34.dp)) else SideTie(accent, false, tension)
                 Column(Modifier.weight(1f).heightIn(min = 106.dp)
                     .graphicsLayer {
                         translationX = (if (tiedRight) -1f else 1f) * tension * 5.dp.toPx()
-                        rotationZ = (if (tiedRight) -1f else 1f) * tension * .65f
+                        val hinge = if (tiedRight) -1f else 1f
+                        transformOrigin = TransformOrigin(if (tiedRight) 1f else 0f, .5f)
+                        val wave = if (!still && movement != null && (focused || leaving)) {
+                            val phase = travel.value
+                            val t = if (focused) ((phase - .16f) / .84f).coerceAtLeast(0f) else phase
+                            -movement.direction * sin(t * 2f * PI.toFloat()) * (1f - t)
+                        } else 0f
+                        translationY = wave * 2.dp.toPx()
+                        rotationZ = hinge * (tension * .65f + wave * .9f)
                     }.hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
                     .clip(shape).background(Brush.horizontalGradient(
                         if (tiedRight) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
                     .paperGrain(.028f, p.night)
+                    .then(if (focused) Modifier.border(1.dp, accent.copy(.42f), shape) else Modifier)
                     .testTag("diary.leaf." + row.id)
+                    .semantics { if (previous != null || next != null) selected = focused }
                     .clickable(source, GlassPress(still, accent), role = Role.Button) { read(row.id) }
                     .padding(horizontal = 16.dp, vertical = 15.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

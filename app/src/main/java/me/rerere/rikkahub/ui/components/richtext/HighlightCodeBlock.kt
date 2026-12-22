@@ -120,7 +120,11 @@ fun HighlightCodeBlock(
         mutableStateOf(false)
     }
 
-    val canFold = !LocalFullText.current && remember(code) { code.needsTextFold() }
+    val fullText = LocalFullText.current
+    val numbered = settings.displaySetting.showLineNumbers
+    val canFold = remember(code, normalizedLanguage, numbered, fullText) {
+        foldListing(code, normalizedLanguage, numbered, fullText)
+    }
     val autoFold = settings.displaySetting.codeBlockAutoCollapse
     var manual by rememberSaveable(autoFold, normalizedLanguage) { mutableStateOf<Boolean?>(null) }
     val isExpanded = !canFold || (manual ?: !autoFold)
@@ -133,7 +137,7 @@ fun HighlightCodeBlock(
         }
     }
     val autoWrap = settings.displaySetting.codeBlockAutoWrap
-    val showLineNumbers = settings.displaySetting.showLineNumbers
+    val showLineNumbers = numbered
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
@@ -164,7 +168,7 @@ fun HighlightCodeBlock(
                 .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
             HighlightCodeActions(
-                language = language,
+                language = language.ifBlank { "text" },
                 fold = if (!previewMode && canFold) toggle else null,
                 expanded = isExpanded,
                 scope = scope,
@@ -210,34 +214,36 @@ fun HighlightCodeBlock(
                                 .using(SizeTransform(clip = true) { _, _ -> tween(270) })
                         }) { expanded ->
                         Column(Modifier.fillMaxWidth()) {
-                            val displayCode = if (expanded) code else remember(code) { code.foldPreview() }
-                            val displayLines = remember(displayCode) { displayCode.lines() }
+                            if (expanded) {
+                                val displayCode = code
+                                val displayLines = remember(displayCode) { displayCode.lines() }
 
-                            // 如果显示行号且自动换行，需要逐行渲染以保持对齐
-                            when {
-                                showLineNumbers && autoWrap -> {
-                                    CodeBlockWithLineNumbersWrapped(
-                                        displayLines = displayLines,
-                                        language = language,
-                                        textStyle = textStyle,
-                                        colorPalette = colorPalette,
-                                    )
+                                // 如果显示行号且自动换行，需要逐行渲染以保持对齐
+                                when {
+                                    showLineNumbers && autoWrap -> {
+                                        CodeBlockWithLineNumbersWrapped(
+                                            displayLines = displayLines,
+                                            language = language,
+                                            textStyle = textStyle,
+                                            colorPalette = colorPalette,
+                                        )
+                                    }
+                                    else -> {
+                                        CodeBlockDefault(
+                                            displayCode = displayCode,
+                                            displayLines = displayLines,
+                                            language = language,
+                                            textStyle = textStyle,
+                                            colorPalette = colorPalette,
+                                            autoWrap = autoWrap,
+                                            showLineNumbers = showLineNumbers,
+                                            scrollState = scrollState,
+                                        )
+                                    }
                                 }
-                                else -> {
-                                    CodeBlockDefault(
-                                        displayCode = displayCode,
-                                        displayLines = displayLines,
-                                        language = language,
-                                        textStyle = textStyle,
-                                        colorPalette = colorPalette,
-                                        autoWrap = autoWrap,
-                                        showLineNumbers = showLineNumbers,
-                                        scrollState = scrollState,
-                                    )
-                                }
+
+                                Spacer(Modifier.height(4.dp))
                             }
-
-                            Spacer(Modifier.height(4.dp))
                             // 代码折叠按钮
                             if (canFold) {
                                 Box(

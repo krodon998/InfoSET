@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.Tool
+import me.rerere.rikkahub.data.repository.ConnectedToolCall
 import me.rerere.rikkahub.data.ai.tools.local.ASK_USER_TOOL_NAME
 
 /** The selected partner can use connected tools. Never manufacture answers to interactive questions. */
@@ -39,7 +40,10 @@ internal object HomeToolAccess {
             execute = { input ->
                 currentCoroutineContext().ensureActive()
                 if (authorized()) {
-                    withContext(ExecutionApproval(true)) { scoped.execute(input) }
+                    withContext(ExecutionApproval(true) + ConnectedToolCall(original.name, authorized)) {
+                        check(authorized()) { "工具直连已关闭" }
+                        scoped.execute(input)
+                    }
                 } else scoped.execute(input)
             },
         )

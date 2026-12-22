@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 
@@ -17,4 +18,31 @@ internal fun idleMemorySlice(
     visit(live.filter { it.id !in assigned }, 8, turn * 8)
     visit(live.filter { it.id in assigned }, 8, turn * 8)
     return result
+}
+
+/** Checkpointed with the source cursor. Reopening a failed pass never samples a different batch. */
+@Serializable
+internal data class IdleReviewBatch(
+    val key: String,
+    val sources: Set<String>,
+    val selected: Set<String>? = null,
+) {
+    fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
+        val prior = selected ?: return idleMemorySlice(atoms, assigned, fixed, sources, orbit)
+        return atoms.asSequence().filter {
+            it.id in prior && it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED
+        }.mapTo(linkedSetOf()) { it.id }
+    }
+}
+
+internal fun AtomCursor.finishIdle(batch: IdleReviewBatch, success: Boolean, more: Boolean): AtomCursor {
+    // An old model result cannot advance a reset window or override an explicit pause.
+    if (paused || idleBatch != batch) return this
+    if (!success) return copy(status = "原文已读 · 整理未完成，点击继续", paused = true)
+    return copy(
+        idleBatch = null,
+        orbit = if (orbit == Int.MAX_VALUE) 0 else orbit + 1,
+        paused = !more,
+        status = if (!more) "已读完 · 已暂停" else if (pending.isEmpty()) "已处理" else "待审阅",
+    )
 }

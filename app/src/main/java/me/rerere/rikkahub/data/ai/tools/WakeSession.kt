@@ -61,20 +61,10 @@ class WakeSession internal constructor(
             record(tool.name + " · 调用未完成", ActivityResult.FAILED)
             throw failure
         }
-        val text = (result.singleOrNull() as? UIMessagePart.Text)?.text
-        val receipt = text?.takeIf { it.length <= 16384 && it.trimStart().startsWith("{") }
-            ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        val failed = receipt.field("success") == "false" || receipt.field("isError") == "true" ||
-            receipt.field("status")?.lowercase() in setOf("failed", "error", "denied", "rejected") ||
-            receipt?.get("error")?.let { it !is JsonNull } == true
-        val affected = if (tool.name == "memory_dream_sweep") receipt.field("affected")?.toIntOrNull() else null
-        val summary = when {
-            failed -> "返回失败"
-            affected != null -> "涉及 $affected 条记忆"
-            result.isEmpty() -> "调用结束，未返回内容"
-            else -> "收到工具返回"
-        }
-        record(tool.name + " · " + summary, if (failed) ActivityResult.FAILED else ActivityResult.SUCCEEDED)
+        val receipts = result.filterIsInstance<UIMessagePart.Text>().map { wakeOutcome(tool.name, action, it.text) }
+        val outcome = receipts.firstOrNull { it.failed } ?: receipts.firstOrNull()
+            ?: WakeOutcome(if (result.isEmpty()) "调用结束，未返回内容" else "收到工具返回")
+        record(tool.name + " · " + outcome.summary, if (outcome.failed) ActivityResult.FAILED else ActivityResult.SUCCEEDED)
         result
     })
 

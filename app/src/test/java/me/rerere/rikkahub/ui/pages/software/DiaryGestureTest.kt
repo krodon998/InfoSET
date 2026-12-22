@@ -8,6 +8,17 @@ import org.junit.Test
 
 class DiaryGestureTest {
     @Test
+    fun localLiftFollowsVerticalPullAndStopsAtDateBoundaries() {
+        assertEquals(1, diaryLeafStep(1f, -24f, 8f, false, true))
+        assertEquals(-1, diaryLeafStep(-1f, 24f, 8f, true, false))
+        assertEquals(0, diaryLeafStep(1f, -24f, 8f, true, false))
+        assertEquals(0, diaryLeafStep(1f, 24f, 8f, false, true))
+        assertEquals(0, diaryLeafStep(26f, 12f, 8f, true, true))
+        assertEquals(0, diaryLeafStep(1f, 6f, 8f, true, true))
+        assertEquals(0, diaryLeafStep(0f, Float.NaN, 8f, true, true))
+    }
+
+    @Test
     fun coverOpensOnlyInTheDirectionOfTravel() {
         assertEquals(AIRE, diaryDestination(null, .28f, 0f))
         assertEquals(YIN, diaryDestination(null, -.28f, 0f))

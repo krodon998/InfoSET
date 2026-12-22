@@ -158,8 +158,13 @@ class DaddyHomeRepository(
         now: Long = System.currentTimeMillis(),
     ): Boolean {
         if (dao.findActiveGrant(DADDY_ACTOR_ID, capability.name, "GLOBAL", "*", now) != null) return true
-        return repositoryScope != null &&
+        if (repositoryScope != null &&
             dao.findActiveGrant(DADDY_ACTOR_ID, capability.name, "REPOSITORY", repositoryScope, now) != null
+        ) return true
+        val call = kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall] ?: return false
+        if (!call.includes(capability.name, repositoryScope)) return false
+        if (dao.hasToolChoice(DADDY_ACTOR_ID, capability.name, repositoryScope)) return false
+        return call.includes(capability.name, repositoryScope)
     }
 
     suspend fun requireCapability(capability: DaddyCapability, repositoryScope: String? = null) {

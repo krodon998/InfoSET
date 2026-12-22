@@ -27,7 +27,11 @@ import java.io.File
 
 /** Shared schema, migrations and extensions for the app and staged backup validation. */
 internal object AppDatabaseFactory {
-    fun create(context: Context, name: String = SQLiteConfiguration.DATABASE_NAME): AppDatabase {
+    fun create(
+        context: Context,
+        name: String = SQLiteConfiguration.DATABASE_NAME,
+        inboxRecipient: (() -> String)? = null,
+    ): AppDatabase {
         if (name == SQLiteConfiguration.DATABASE_NAME) {
             PreMigrationBackup.protectIfNeeded(context)
         }
@@ -64,6 +68,12 @@ internal object AppDatabaseFactory {
                     createMessageFtsTables(db)
                     installMemoryRecallPrivacy(db)
                     installAireEvents(db)
+                    inboxRecipient?.let { current ->
+                        db.execSQL(
+                            "INSERT OR REPLACE INTO aire_event_rule(recipient,scope,mode) VALUES ('','bound',?)",
+                            arrayOf<Any>(current()),
+                        )
+                    }
                 }
             })
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(context))

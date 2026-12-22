@@ -56,6 +56,13 @@ interface DaddyHomeDAO {
     )
     suspend fun hasDreamChoice(actorId: String, capability: String, library: String): Boolean
 
+    // A deliberate per-capability choice (including revocation or expiry) takes precedence.
+    @Query("""SELECT EXISTS(SELECT 1 FROM actor_capability_grant
+        WHERE actor_id=:actorId AND capability=:capability AND
+        ((scope_type='GLOBAL' AND scope_value='*') OR
+        (:repository IS NOT NULL AND scope_type='REPOSITORY' AND scope_value=:repository)))""")
+    suspend fun hasToolChoice(actorId: String, capability: String, repository: String?): Boolean
+
     @Upsert
     suspend fun upsertGrant(grant: ActorCapabilityGrantEntity)
 

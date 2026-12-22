@@ -2,6 +2,7 @@ package me.rerere.rikkahub.data.ai
 
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.ai.tools.wakeAllows
+import me.rerere.rikkahub.data.ai.tools.wakeOutcome
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -38,6 +39,23 @@ class WakeBudgetTest {
         assertTrue(wakeAllows(setOf("ORGANIZE"), "memory_atom_write", "update"))
         assertFalse(wakeAllows(setOf("ORGANIZE"), "memory_atom_write", "purge"))
         assertFalse(wakeAllows(setOf("ORGANIZE"), "memory_galaxy_manage", "unlock"))
+    }
+
+    @Test fun wakeRecordsActualOutcomesAndNeverCopiesPrivateReceiptFields() {
+        val intent = "infoset_vault_intent"
+        assertTrue(wakeOutcome(intent, "list", "私密操作暂不可用").failed)
+        assertTrue(wakeOutcome("infoset_diary", "read", "日记操作未完成，请检查当前作者、授权、日期和最新版本。").failed)
+        assertTrue(wakeOutcome(intent, "update", """{"ref":"opaque","code":"STALE_VERSION"}""").failed)
+        val partial = wakeOutcome(intent, "batch", """{"items":[{"ref":"opaque"},{"code":"CONFLICT"}]}""")
+        assertTrue(partial.failed)
+        assertEquals("部分未完成", partial.summary)
+        assertTrue(wakeOutcome(intent, "batch", """{"items":[{"code":"NOT_FOUND"}]}""").failed)
+        assertFalse(wakeOutcome(intent, "batch", """{"items":[{"ref":"opaque","version":2}]}""").failed)
+        assertFalse(wakeOutcome("infoset_diary", "read", """{"status":"error"}""").failed)
+        assertTrue(wakeOutcome("infoset_vault_append", null, """{"status":"cancel_requested"}""").failed)
+        assertTrue(wakeOutcome("memory_galaxy_assign", "add", """{"status":"locked_by_user"}""").failed)
+        assertTrue(wakeOutcome("mailbox_open_letter", null, """{"status":"sealed"}""").failed)
+        assertEquals("涉及 3 条记忆", wakeOutcome("memory_dream_sweep", null, """{"affected":3}""").summary)
     }
 
     @Test fun stableKeysAreScopedAndPercentagesNeverInventData() {

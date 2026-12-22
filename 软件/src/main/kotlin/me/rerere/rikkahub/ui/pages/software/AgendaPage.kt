@@ -126,7 +126,7 @@ internal fun AgendaPage(
             .background(Brush.linearGradient(listOf(p.accent.copy(.17f), p.base, p.base, p.gold.copy(.06f)))))
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)
             .padding(bottom = LocalSoftwareDockInset.current)) {
-            SearchHeader(search, freezeSearch) { active ->
+            SearchHeader(search, freezeSearch, iconFromEnd = if (mode == 3) 72.dp else 24.dp) { active ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (active) {
                         SearchCapsule(query, { query = it }, "搜索安排或日期", { back() }, active = search,

@@ -53,7 +53,7 @@ internal fun agendaTool(actor:String, db:AppDatabase, scheduler:RecoverySchedule
                     arg("zone")?.let(ZoneId::of) ?: ZoneId.systemDefault(),
                     arg("allDay")?.toBooleanStrict() ?: old?.allDay ?: false,
                     arg("repeatDays")?.toInt() ?: old?.repeatDays ?: 0,
-                    (arg("remindMinutes")?.toInt() ?: old?.remindMinutes)?.takeUnless { it == -1 }, changeReminder = "remindMinutes" in raw.jsonObject)
+                    (arg("remindMinutes")?.toInt() ?: old?.remindMinutes)?.takeUnless { it == -1 }, changeReminder = "remindMinutes" in raw.jsonObject, viaAssistant = true)
             }
             "complete", "reopen" -> {
                 val id = requireNotNull(arg("id"))

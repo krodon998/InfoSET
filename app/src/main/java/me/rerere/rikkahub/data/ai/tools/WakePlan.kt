@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
 internal const val WAKE_ACTION = "AIRE_WAKE_ACTION"
 internal const val WAKE_ID = "infoset_wake_id"
 internal const val WAKE_ALLOWED = "infoset_wake_kinds"
@@ -65,4 +72,41 @@ internal fun wakeTarget(agenda: String): String = when {
     agenda.startsWith("用 infoset_agenda") -> "infoset_tasks"
     agenda.startsWith("查看 GitHub") -> "github_project_files"
     else -> ""
+}
+
+/** Activity history only receives these labels, never a private receipt or diary text. */
+internal data class WakeOutcome(val summary: String, val failed: Boolean = false)
+
+internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutcome {
+    val body = text.trim()
+    val failed = WakeOutcome("返回失败", failed = true)
+    val received = WakeOutcome("收到工具返回")
+    if (body == "私密操作暂不可用" || body.startsWith("日记操作未完成，请检查")) return failed
+    // Shared diary reads return arbitrary user text, including JSON examples.
+    if (tool == "infoset_diary" && action == "read") return received
+    val receipt = body.takeIf { it.length <= 32768 && it.startsWith("{") }
+        ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        ?: return if (tool == "infoset_vault_intent" || tool == "infoset_vault_append") failed else received
+    fun JsonObject.field(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
+    if (receipt.field("success") == "false" || receipt.field("ok") == "false" || receipt.field("isError") == "true" ||
+        receipt.field("status")?.lowercase() in setOf("failed", "error", "denied", "rejected", "cancel_requested", "partial") ||
+        receipt["error"]?.let { it !is JsonNull && it != JsonPrimitive(false) } == true) return failed
+    if (tool.startsWith("memory_") && receipt.field("status") in setOf(
+            "stale", "needs_user", "review_requires_user", "locked_by_user", "actor_not_allowed", "not_found",
+        )) return failed
+    if (tool == "mailbox_open_letter" && receipt.field("status") in setOf("sealed", "unavailable")) return failed
+    if (tool == "infoset_vault_intent") {
+        if ("code" in receipt) return failed
+        if (action == "batch") {
+            val items = receipt["items"] as? JsonArray ?: return failed
+            val errors = items.count { it !is JsonObject || "code" in it }
+            if (errors == items.size) return failed
+            if (errors > 0) return WakeOutcome("部分未完成", failed = true)
+        }
+    }
+    if (tool == "memory_dream_sweep") {
+        val affected = receipt.field("affected")?.toIntOrNull() ?: return failed
+        return WakeOutcome("涉及 $affected 条记忆")
+    }
+    return received
 }

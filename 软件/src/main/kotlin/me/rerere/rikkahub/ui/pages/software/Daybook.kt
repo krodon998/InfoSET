@@ -452,7 +452,7 @@ private fun DiaryTimeline(book: DiaryStore) {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             val request = visible.firstOrNull { it.owner == DiaryOwner.YIN && it.access.pending }
-            SearchHeader(searching, freezeSearch) { active ->
+            SearchHeader(searching, freezeSearch, iconFromEnd = 88.dp) { active ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (active) {

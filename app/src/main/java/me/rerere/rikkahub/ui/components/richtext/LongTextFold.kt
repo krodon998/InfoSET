@@ -23,13 +23,6 @@ import me.rerere.rikkahub.ui.context.LocalSettings
 /** Image exports have no expand button. They always render full source. */
 internal val LocalFullText = staticCompositionLocalOf { false }
 
-internal fun String.needsTextFold(): Boolean = length > 480 || lineSequence().drop(10).any()
-
-internal fun String.foldPreview(): String {
-    val head = take(180).lineSequence().take(4).joinToString("\n").trimEnd()
-    return (if (head.lastOrNull()?.isHighSurrogate() == true) head.dropLast(1) else head) + "…"
-}
-
 @Composable
 internal fun FoldableMessageText(
     body: String,

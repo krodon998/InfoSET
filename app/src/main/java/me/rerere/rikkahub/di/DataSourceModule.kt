@@ -77,7 +77,12 @@ val dataSourceModule = module {
     single {
         val context: Context = get()
         val settings = get<SettingsStore>()
-        val db = AppDatabaseFactory.create(context)
+        // Room opens lazily on its query executor. A first write must not outrun the settings observer.
+        val db = AppDatabaseFactory.create(context, inboxRecipient = {
+            val loaded = settings.settingsFlow.value.takeUnless { it.init }
+                ?: kotlinx.coroutines.runBlocking { settings.awaitLoaded() }
+            loaded.assistants.firstOrNull { it.id == loaded.assistantId }?.id?.toString().orEmpty()
+        })
         get<AppScope>().launch {
             settings.awaitLoaded()
             settings.settingsFlow.map { current ->

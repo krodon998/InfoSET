@@ -56,6 +56,7 @@ internal data class AtomCursor(
     val reviewCount: Int = 0,
     val localPasses: Int = 0,
     val orbit: Int = 0,
+    val idleBatch: IdleReviewBatch? = null,
 )
 
 private fun UIMessage.eligibleText(): String? {
@@ -309,6 +310,16 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             } else saved
         }
         if (oldState.paused) return@withContext Result.success()
+        oldState.idleBatch?.let { batch ->
+            if (idle) return@withContext reviewBatch(owner, id, batch)
+            // The window's Continue button queues a manual worker. Resume in the same unique
+            // idle chain so the main-window and live settings checks still apply.
+            if (owner.atomizationTrigger == "idle_main" && owner.atomizationWindow == id &&
+                owner.autoConsolidateMemory && owner.atomizationModelEnabled) {
+                AtomQueue.enqueue(applicationContext, initial.id, true, "idle_main", follow = true)
+                return@withContext Result.success()
+            }
+        }
         val from = resumePosition(initial.currentMessages.map { it.id.toString() }, oldState.position, oldState.anchor)
         val useModel = owner.atomizationModelEnabled
         val remaining = initial.currentMessages.asSequence().drop(from)
@@ -347,7 +358,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 return@withContext if (retry) Result.retry() else Result.failure()
             }
         } else WindowDigest("", emptyMap())
-        var orbit: Int? = null
+        var review: IdleReviewBatch? = null
         val completed = AtomQueue.lock.withLock {
             val chat = archive.getConversationById(Uuid.parse(id)) ?: return@withLock Result.success()
             val actor = store.awaitLoaded().getAssistantById(chat.assistantId)
@@ -414,6 +425,9 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     .filter { AtomQueue.sourceText(chat, it.source)?.contains(it.statement) == true }
                 val prepared = state.copy(
                     position = end,
+                    idleBatch = if (idle) IdleReviewBatch(UUID.randomUUID().toString(),
+                        slice.mapTo(linkedSetOf()) { AtomicMemoryRepository.chatSourceRef(id, it.id.toString()) }
+                    ) else state.idleBatch,
                     digest = digest.summary.takeIf { extractableMemory(it) }.orEmpty(),
                     anchor = keys.getOrNull(end - 1),
                     pending = pending,
@@ -427,8 +441,9 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 )
                 AtomQueue.save(applicationContext, actor, id, prepared)
                 val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
-                if (idle) orbit = committed.orbit
-                if (end < messages.size) {
+                if (idle) {
+                    review = requireNotNull(committed.idleBatch)
+                } else if (end < messages.size) {
                     AtomQueue.enqueue(applicationContext, chat.id, true, trigger, true)
                 } else {
                     AtomQueue.save(applicationContext, actor, id, committed.copy(paused = true, status = "已读完 · 已暂停"))
@@ -447,27 +462,61 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 if (runAttemptCount < 2) Result.retry() else Result.failure()
             }
         }
-        // The queue lock never spans a model request. A failed dream must not replay committed evidence.
-        val turn = orbit ?: return@withContext completed
-        val latest = store.awaitLoaded().getAssistantById(owner.id)
-        if (latest == null || !latest.allowed() || latest.memoryId != owner.memoryId) return@withContext completed
-        val active = galaxies.observe(owner.memoryId).first().filter { it.status == "ACTIVE" }
-        val assigned = active.flatMapTo(hashSetOf()) { it.atomIds }
-        val fixed = active.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
-        val sources = slice.mapTo(hashSetOf()) { AtomicMemoryRepository.chatSourceRef(id, it.id.toString()) }
-        val scoped = atoms.recallScopes(owner.memoryId)
-        val selection = idleMemorySlice(atoms.getAtoms(owner.memoryId).filterNot { it.id in scoped }, assigned, fixed, sources, turn)
-        setProgress(workDataOf("reading" to "做梦中 · 复核与整理 ${selection.size} 颗星"))
-        val result = dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
-        AtomQueue.lock.withLock {
-            val saved = AtomQueue.read(applicationContext, owner, id)
-            if (saved.orbit == turn && saved.position == from + slice.size && saved.status != "已暂停") {
-                val next = if (result?.error != null) saved.copy(status = "原文已读 · 整理未完成，查看做梦记录", paused = true)
-                    else saved.copy(orbit = if (turn == Int.MAX_VALUE) 0 else turn + 1)
-                AtomQueue.save(applicationContext, owner, id, next)
+        review?.let { reviewBatch(owner, id, it) } ?: completed
+    }
+
+    /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
+    private suspend fun reviewBatch(owner: Assistant, id: String, batch: IdleReviewBatch): Result {
+        val chat = archive.getConversationById(Uuid.parse(id)) ?: return Result.success()
+        val latest = store.awaitLoaded().getAssistantById(chat.assistantId)
+        if (latest == null || latest.id != owner.id || latest.memoryId != owner.memoryId || !latest.enableMemory ||
+            !latest.atomizationEnabled || !latest.atomizationModelEnabled || !latest.autoConsolidateMemory ||
+            latest.atomizationTrigger != "idle_main" || latest.atomizationWindow != id) return Result.success()
+        try {
+            val committed = AtomQueue.lock.withLock {
+                val state = AtomQueue.read(applicationContext, owner, id)
+                if (state.paused || state.idleBatch != batch) return Result.success()
+                AtomQueue.finish(applicationContext, owner, id, state, archive, service)
+            }
+            val active = galaxies.observe(owner.memoryId).first().filter { it.status == "ACTIVE" }
+            val assigned = active.flatMapTo(hashSetOf()) { it.atomIds }
+            val fixed = active.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
+            val scoped = atoms.recallScopes(owner.memoryId)
+            val rows = atoms.getAtoms(owner.memoryId).filterNot { it.id in scoped }
+            val selection = batch.remaining(rows, assigned, fixed, committed.orbit)
+            val prepared = batch.copy(selected = selection)
+            AtomQueue.lock.withLock {
+                val current = AtomQueue.read(applicationContext, owner, id)
+                if (current.paused || current.idleBatch != batch) return Result.success()
+                AtomQueue.save(applicationContext, owner, id, current.copy(idleBatch = prepared, status = "整理中"))
+            }
+            // Never hold the queue lock while a model is running.
+            setProgress(workDataOf("reading" to "做梦中 · 复核与整理 " + selection.size + " 颗星"))
+            val ok = selection.isEmpty() || dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
+                ?.let { it.error == null } == true
+            val current = archive.getConversationById(chat.id) ?: return Result.success()
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(applicationContext, owner, id)
+                val keys = current.currentMessages.map { it.id.toString() }
+                val more = resumePosition(keys, saved.position, saved.anchor) < keys.size
+                val next = saved.finishIdle(prepared, ok, more)
+                if (next != saved) {
+                    AtomQueue.save(applicationContext, owner, id, next)
+                    if (!next.paused) AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AtomQueue.lock.withLock {
+                val saved = AtomQueue.read(applicationContext, owner, id)
+                val current = saved.idleBatch
+                if (current?.key == batch.key && !saved.paused) {
+                    AtomQueue.save(applicationContext, owner, id, saved.finishIdle(current, success = false, more = false))
+                }
             }
         }
-        completed
+        return Result.success()
     }
 }
 

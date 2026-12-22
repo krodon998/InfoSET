@@ -330,8 +330,14 @@ internal fun AtomQueueSettings(
                             if (!history) {
                             if (digestOpen) SoftwareAlertDialog(onDismissRequest = { digestOpen = false },
                                 title = { Text("前情摘要 · 已读 ${cursor.position} 条") },
-                                text = { Text(cursor.digest.ifBlank { "还没有生成摘要" },
-                                    Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) },
+                                text = {
+                                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取",
+                                            style = MaterialTheme.typography.labelSmall)
+                                        Text(cursor.digest.ifBlank { "还没有生成摘要" })
+                                    }
+                                },
                                 confirmButton = { TextButton({ digestOpen = false }) { Text("完成") } })
                             var reset by remember(id) { mutableStateOf(false) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
@@ -376,7 +382,6 @@ internal fun AtomQueueSettings(
                                     })
                                 }
                             }
-                            if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取", style = MaterialTheme.typography.labelSmall)
                             if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
                                 if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
                                     title = { Text("重新整理这个窗口？") },
