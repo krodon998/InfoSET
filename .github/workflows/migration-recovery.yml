@@ -66,6 +66,7 @@ jobs:
             --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
             --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' --tests '*ChatExportContentTest' --tests '*MessageHitActionsTest' \
             --tests '*RecallIntentTest' --tests '*AtomicMemoryRecallEngineTest' --tests '*AtomicMemoryRecallObservationTest' --tests '*ContextComposerTest' --tests '*DreamRulesTest' --tests '*AtomEvidenceTest' --tests '*MemoryDecisionPolicyTest' --tests '*WakeBudgetTest' --tests '*AtlasMemoryTest' --tests '*GalaxyEventsTest' --tests '*PrivateIntentReviewTest' \
+            --tests '*AffinityGraphTest' --tests '*ClusterDetectorTest' --tests '*ProposalPlannerTest' --tests '*UniverseAnalyzerTest' --tests '*MemoryGalaxySyncV2Test' --tests '*GalaxySyncV2CodecTest' \
             --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*ReviewLedgerTest' --tests '*GalaxyReviewStatusTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*DreamSyncWindowTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
             --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
             --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
@@ -103,19 +104,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1225 rc.1 preview. Normal pushes still run the migration suite.
+  # Single approved 1226 rc.1 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1225 rc.1 APK · Build and sign ARM64 release
+    name: 1226 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '4896b5940edef0a38e11b5b721cb4f780266b3fe'
+      github.event.before == '72b7f34d194d19c7417c3766ef80c54a5520f8b4'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1225-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1226-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,7 +125,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            4896b5940edef0a38e11b5b721cb4f780266b3fe) ;;
+            72b7f34d194d19c7417c3766ef80c54a5520f8b4) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -200,8 +201,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1224-rc.1
-          baseline_sha=b34fd2aff3854f6dfbab7409a20d79954438f43700055c39dffdfbbc2eaef213
+          old=v0.1.0-preview.1225-rc.1
+          baseline_sha=5a3f4dcd2ba123ad48ca977e16e5e6d67e33db4228bc6f533f8ebab705c4cf21
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -242,7 +243,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1225 rc.1 APK · Publish GitHub Release
+    name: 1226 rc.1 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
