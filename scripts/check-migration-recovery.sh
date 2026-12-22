@@ -25,6 +25,7 @@ run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
 run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
 run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both
 run_case me.rerere.rikkahub.ui.pages.chat.ChatExportSheetTest both
+run_case me.rerere.rikkahub.ui.pages.chat.ChatProcessingIndicatorTest both
 run_case 'me.rerere.rikkahub.data.vault.VaultActorSessionTest#localJournalSurvivesReopenWithoutRemoteAndIsActorScoped' both
 run_case 'me.rerere.rikkahub.data.sync.BackupManagerTest#skillsRoundTripAndPruneMissingNames' both
 run_case me.rerere.rikkahub.ui.software.ModeInjectionSelectionTest both

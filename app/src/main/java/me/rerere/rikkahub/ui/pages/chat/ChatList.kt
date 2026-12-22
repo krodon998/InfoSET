@@ -218,6 +218,25 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
         }
     }
 
+// Let the timeline center the whole group. A full-width label would pin the indicator to the edge.
+@Composable
+internal fun ChatProcessingIndicator(status: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ContainedLoadingIndicator(modifier = Modifier.size(28.dp).testTag("chat.processing.indicator"))
+        AnimatedVisibility(visible = !status.isNullOrBlank()) {
+            Text(
+                text = status.orEmpty(),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChatListNormal(
     restoreHistory: Boolean,
@@ -887,18 +906,7 @@ private fun ChatListNormal(
                                     Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
                                 )
                             } else {
-                                ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
-                            }
-                            AnimatedVisibility(
-                                visible = processingStatus != null,
-                            ) {
-                                Text(
-                                    text = processingStatus ?: "",
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                ChatProcessingIndicator(processingStatus)
                             }
                         }
                     }
