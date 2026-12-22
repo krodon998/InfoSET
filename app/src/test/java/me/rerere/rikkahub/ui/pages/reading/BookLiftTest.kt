@@ -87,6 +87,25 @@ class BookLiftTest {
     }
 
     @Test
+    fun backFromReaderRestoresOpenDetailWithoutReplayingOldBounds() = runBlocking {
+        val lift = BookLift(this, true)
+        lift.take("one", source, spine = true, series = "novel:test")
+        lift.settle(true)
+        val restored = BookLift(this, false)
+        restored.restoreSelection(lift.savedSelection())
+        assertEquals("one", restored.id)
+        assertEquals("novel:test", restored.seriesId)
+        assertTrue(restored.fromSpine)
+        assertEquals(1f, restored.progress, 0f)
+        assertEquals(Rect.Zero, restored.source)
+        restored.trackChapter("two")
+        assertEquals("two", restored.id)
+        restored.settle(false)
+        assertTrue(restored.savedSelection().isEmpty())
+        assertNull(restored.id)
+    }
+
+    @Test
     fun quietModeAndReorderKeepTheSameItem() = runBlocking {
         val lift = BookLift(this, true)
         lift.take("A", source)

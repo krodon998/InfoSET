@@ -48,6 +48,22 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_item ORDER BY updated_at DESC") suspend fun allItems(): List<ReadingItemEntity>
     @Query("SELECT * FROM reading_item WHERE reading_item_id = :id") suspend fun getItem(id: String): ReadingItemEntity?
     @Query("SELECT * FROM reading_item WHERE source_object_id = :sourceObjectId") suspend fun getItemBySource(sourceObjectId: String): ReadingItemEntity?
+    @Query("SELECT * FROM reading_item WHERE reading_item_id = :id")
+    fun observeItem(id: String): Flow<ReadingItemEntity?>
+
+    // Query the members and the shared trash in one snapshot. Older imports may lack a member row.
+    @Query("""
+        SELECT i.* FROM reading_item i
+        LEFT JOIN reading_series_member m
+            ON m.series_id = i.series_id AND m.reading_item_id = i.reading_item_id
+        WHERE i.series_id = :series AND NOT EXISTS (
+            SELECT 1 FROM reading_group_membership g
+            WHERE g.group_id = :trash AND g.reading_item_id = i.reading_item_id
+        )
+        ORDER BY COALESCE(m.order_index, i.series_order, 2147483647), i.source_path, i.reading_item_id
+    """)
+    fun observeChapters(series: String, trash: String): Flow<List<ReadingItemEntity>>
+
     @Upsert suspend fun upsertItem(item: ReadingItemEntity)
     @Query("UPDATE reading_item SET favorite = :favorite, updated_at = :updatedAt WHERE reading_item_id = :id") suspend fun setFavorite(id: String, favorite: Boolean, updatedAt: Long): Int
     @Query("UPDATE reading_item SET last_opened_at = :openedAt WHERE reading_item_id = :id") suspend fun markOpened(id: String, openedAt: Long): Int

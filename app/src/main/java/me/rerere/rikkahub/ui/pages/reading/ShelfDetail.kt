@@ -128,9 +128,9 @@ internal fun ShelfDetail(
     val blue = if (p.night) duskBinding else dayBinding
     val id = book.readingItemId
     val version = book.documentVersion
-    val chapters by produceState<List<ReadingItemEntity>>(emptyList(), id, version) {
-        value = repository.bookChapters(book)
-    }
+    val chapters by remember(repository, book.seriesId) {
+        repository.observeBookChapters(book.seriesId)
+    }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var doc by remember(id, version) { mutableStateOf<ReadingDocument?>(null) }
     var failed by remember(id, version) { mutableStateOf(false) }
@@ -334,10 +334,13 @@ internal fun ShelfDetail(
                 }.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("第 ${i + 1} 章", color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
                     Text(chapter.title, Modifier.weight(1f), color = if (chapter.readingItemId == id) blue else p.ink)
+                    if (chapter.documentVersion > 1) {
+                        Text("v${chapter.documentVersion}", Modifier.padding(horizontal = 8.dp), color = p.ink2, fontSize = 12.sp)
+                    }
                     LeafIcon(LeafGlyph.Forward, p.ink3, 16.dp)
                 }
                 HorizontalDivider(color = p.ink.copy(alpha = .085f))
-            } else itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
+            } else if (book.seriesId.isNullOrBlank()) itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
                 Row(
                     Modifier.fillMaxWidth()
                         .clickable(enabled) { onOpenBook(id, version, chapter.id, 0) }

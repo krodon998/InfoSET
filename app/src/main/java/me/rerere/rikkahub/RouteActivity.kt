@@ -1273,7 +1273,8 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Reading> {
                                 ReadingShelfPage(
                                     onOpenBook = { itemId, version, section, offset ->
-                                        backStack.add(Screen.ReadingBook(itemId, version, section, offset))
+                                        // Normal reading follows edits. A note points at the exact version it quotes.
+                                        backStack.add(Screen.ReadingBook(itemId, version.takeIf { section != null }, section, offset))
                                     },
                                     onOpenSettings = { backStack.add(Screen.ReadingSettings) },
                                 )

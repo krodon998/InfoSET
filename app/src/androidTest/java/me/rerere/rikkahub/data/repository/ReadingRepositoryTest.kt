@@ -4,7 +4,11 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ReadingSeriesStates
@@ -30,6 +34,49 @@ class ReadingRepositoryTest {
 
     @After
     fun tearDown() { db.close() }
+
+    @Test fun readingAnOpenSeriesSeesEveryCommittedChapterChange() = runBlocking {
+        val a = reading.writeChapter("writer", "live1", null, "书架章节衔接验收", "第一章", "起", "Aire")
+        val series = requireNotNull(a.seriesId)
+        val changes = Channel<List<ReadingItemEntity>>(Channel.UNLIMITED)
+        val watching = launch {
+            reading.observeBookChapters(series).collect { changes.send(it) }
+        }
+        suspend fun next(vararg ids: String): List<ReadingItemEntity> {
+            val rows = withTimeout(10_000L) { changes.receive() }
+            assertEquals(ids.toList(), rows.map { it.readingItemId })
+            return rows
+        }
+        try {
+            val one = a.readingItemId
+            next(one)
+            val b = reading.writeChapter("writer", "live2", series, null, "第二章", "承", "Aire")
+            val two = b.readingItemId
+            next(one, two)
+            val text = "# 第二章改稿\n\n" + "一行，二行。🌙\n".repeat(500)
+            reading.reviseChapter("writer", series, two, 1, "第二章改稿", text)
+            val revision = next(one, two).last()
+            assertEquals(2, revision.documentVersion)
+            assertEquals("第二章改稿", revision.title)
+            assertEquals(text, reading.editableText(revision))
+            assertEquals("承", reading.editableText(b))
+            reading.arrangeChapters("writer", series, listOf(two, one))
+            next(two, one)
+            assertEquals(listOf(two, one), ReadingRepository(context, db).bookChapters(a).map { it.readingItemId })
+            reading.arrangeChapters("writer", series, listOf(one, two))
+            next(one, two)
+            reading.shelveWriting("writer", series, two, true)
+            next(one)
+            reading.shelveWriting("writer", series, two, false)
+            next(one, two)
+            reading.shelveWriting("writer", series, null, true)
+            next()
+            reading.shelveWriting("writer", series, null, false)
+            assertEquals(text, reading.editableText(next(one, two).last()))
+        } finally {
+            watching.cancel()
+        }
+    }
 
     @Test fun authoredBooksKeepVersionsOrderAndOwnership() = runBlocking {
         suspend fun first() = reading.writeChapter("writer", "key1", null, "书", "第一章", "初稿", "Aire")

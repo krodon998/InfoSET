@@ -1,9 +1,63 @@
 package me.rerere.rikkahub.ui.pages.reading
 
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
+import me.rerere.rikkahub.data.db.entity.ReadingSeriesEntity
 import org.junit.Assert.*
 import org.junit.Test
 
 class ReaderAnchorTest {
+    private fun chapter(id: String, series: String? = "novel:acceptance") = ReadingItemEntity(
+        readingItemId = id, sourceObjectId = "object:$id", sourceRef = "source:$id",
+        documentVersion = 1, title = "章节 $id", author = "Aire", sourceKind = "markdown",
+        sourcePath = "$id.md", seriesId = series, createdAt = 1L, updatedAt = 1L,
+    )
+
+    @Test
+    fun chapterEdgesFollowTheCurrentOrderAndNeverWrap() {
+        val a = chapter("a")
+        val b = chapter("b")
+        assertNull(listOf(a).neighborOf("a", 1))
+        assertEquals(b, listOf(a, b).neighborOf("a", 1))
+        assertEquals(a, listOf(a, b).neighborOf("b", -1))
+        assertEquals(a, listOf(b, a).neighborOf("b", 1))
+        assertNull(listOf(a, b).neighborOf("a", -1))
+        assertNull(listOf(a, b).neighborOf("b", 1))
+        assertNull(listOf(a).neighborOf("removed", 1))
+        assertNull(listOf(a, b.copy(seriesId = "different")).neighborOf("a", 1))
+    }
+
+    @Test
+    fun detailFollowsTheLastReadChapterAndRetainsTheSeriesTitle() {
+        val titles = mapOf(
+            "novel:acceptance" to "书架章节衔接验收",
+            "aire-memory:bad-student-good-teacher" to "坏学生和好老师（师生篇）",
+            "aire-memory:rebellion" to "反叛篇",
+        )
+        for ((series, title) in titles) {
+            val books = listOf(ReadingSeriesEntity(series, title, "Aire", createdAt = 1L, updatedAt = 2L))
+            val a = chapter("a", series)
+            val b = chapter("b", series).copy(documentVersion = 2, favorite = true)
+            val rows = listOf(a, b, chapter("other", null))
+            val expected = b.copy(title = title)
+            assertEquals(expected, resolveShelfDetail("a", series, listOf(b), rows, emptySet(), books))
+            assertEquals(expected, resolveShelfDetail("a", series, emptyList(), rows, setOf("a"), books))
+            assertNull(resolveShelfDetail("a", series, emptyList(), rows, setOf("a", "b"), books))
+            assertEquals("章节 b", b.title)
+        }
+    }
+
+    @Test
+    fun standaloneDocumentsNeverBecomeOneAnotherOnReturn() {
+        for (series in listOf(null, "", " ")) {
+            val first = chapter("a", series)
+            val second = chapter("b", series)
+            val rows = listOf(first, second)
+            assertNull(rows.neighborOf("a", 1))
+            assertEquals(first, resolveShelfDetail("a", series, listOf(second), rows, emptySet(), emptyList()))
+            assertNull(resolveShelfDetail("a", series, rows, rows, setOf("a"), emptyList()))
+        }
+    }
+
     @Test
     fun identicalSentencesUseTheirExactSourceRange() {
         val source = "窗台上还亮着一盏纸灯。\n窗台上还亮着一盏纸灯。"

@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import me.rerere.document.EpubParser
@@ -254,12 +257,15 @@ class ReadingRepository(
         return item
     }
 
-    suspend fun bookChapters(book: ReadingItemEntity): List<ReadingItemEntity> {
-        val series = book.seriesId ?: return emptyList()
-        val removed = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).mapTo(hashSetOf()) { it.readingItemId }
-        return dao.allItems().filter { it.seriesId == series && it.readingItemId !in removed }
-            .sortedWith(compareBy({ it.seriesOrder ?: Int.MAX_VALUE }, { it.sourcePath }))
-    }
+    internal fun observeItem(id: String) = dao.observeItem(id).distinctUntilChanged()
+
+    internal fun observeBookChapters(series: String?): Flow<List<ReadingItemEntity>> =
+        if (series.isNullOrBlank()) flowOf(emptyList())
+        else dao.observeChapters(series, removedReadingGroupId(INFOSET_USER_ACTOR_ID))
+            .distinctUntilChanged()
+
+    suspend fun bookChapters(book: ReadingItemEntity): List<ReadingItemEntity> =
+        observeBookChapters(book.seriesId).first()
 
     suspend fun recoverSeries() = withContext(Dispatchers.IO) {
         val existing = dao.allItems().associateBy { it.sourceObjectId }

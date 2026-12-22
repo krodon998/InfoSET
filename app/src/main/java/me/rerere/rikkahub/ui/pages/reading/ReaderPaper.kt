@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
@@ -168,15 +169,18 @@ internal fun ReaderPaper(
     rememberMark: (String, ReaderMark) -> Unit,
     copy: (String) -> Unit,
     share: (String) -> Unit,
-    openChapter: (String) -> Unit = {},
+    landing: ChapterLanding = ChapterLanding.Entry,
+    openChapter: (String, ChapterLanding) -> Unit = { _, _ -> },
 ) {
     val c = style.ink
     val p = style.prefs
     val id = doc.item.readingItemId
-    val chapters by produceState<List<ReadingItemEntity>>(emptyList(), id) { value = repository.bookChapters(doc.item) }
-    val chapterNumber = chapters.indexOfFirst { it.readingItemId == id }
-    val beforeChapter = chapters.getOrNull(chapterNumber - 1)
-    val afterChapter = chapters.getOrNull(chapterNumber + 1).takeIf { chapterNumber >= 0 }
+    val chapters by remember(repository, doc.item.seriesId) {
+        repository.observeBookChapters(doc.item.seriesId)
+    }.collectAsState(emptyList())
+    val beforeChapter = remember(chapters, id) { chapters.neighborOf(id, -1) }
+    val afterChapter = remember(chapters, id) { chapters.neighborOf(id, 1) }
+    val serial = !doc.item.seriesId.isNullOrBlank()
     val version = doc.documentVersion
     if (doc.sections.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -198,6 +202,12 @@ internal fun ReaderPaper(
     var rawOffset by rememberSaveable(id, version) { mutableIntStateOf(0) }
     LaunchedEffect(id, version) {
         if (section >= 0) return@LaunchedEffect
+        if (landing != ChapterLanding.Entry) {
+            val atEnd = landing == ChapterLanding.End
+            section = if (atEnd) doc.sections.lastIndex else 0
+            rawOffset = if (atEnd) doc.sections.last().text.length else 0
+            return@LaunchedEffect
+        }
         val saved = repository.progress(INFOSET_USER_ACTOR_ID, id, version)
         val target = doc.sections.indexOfFirst { it.id == initialSectionId }
         section =
@@ -301,7 +311,8 @@ internal fun ReaderPaper(
             with(density) {
                 (min(maxWidth.value, 810f).dp - margin * 2).roundToPx().coerceAtLeast(1)
             }
-        val height = with(density) { (maxHeight - 92.dp).roundToPx().coerceAtLeast(1) }
+        val footer = if (serial) 50.dp else 34.dp
+        val height = with(density) { (maxHeight - 58.dp - footer).roundToPx().coerceAtLeast(1) }
         val heading = with(density) { titleHeight.roundToPx() }
         val pages by
             produceState<List<ReaderLeaf>?>(
@@ -392,8 +403,10 @@ internal fun ReaderPaper(
             fun tap(f: Float) {
                 when {
                     selection != null || panel != ReaderPanel.Idle -> clear()
-                    f < .23f && current == 0 && beforeChapter != null -> openChapter(beforeChapter.readingItemId)
-                    f > .77f && current == leaves.lastIndex && afterChapter != null -> openChapter(afterChapter.readingItemId)
+                    f < .23f && current == 0 && beforeChapter != null ->
+                        openChapter(beforeChapter.readingItemId, ChapterLanding.End)
+                    f > .77f && current == leaves.lastIndex && afterChapter != null ->
+                        openChapter(afterChapter.readingItemId, ChapterLanding.Start)
                     f < .23f && current > 0 -> jump(current - 1)
                     f > .77f && current < leaves.lastIndex -> jump(current + 1)
                     else -> panel = ReaderPanel.Tools
@@ -529,7 +542,7 @@ internal fun ReaderPaper(
                     }
             if (scroll) {
                 LazyColumn(
-                    viewport.padding(top = 52.dp, bottom = 34.dp)
+                    viewport.padding(top = 52.dp, bottom = footer)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
@@ -571,7 +584,7 @@ internal fun ReaderPaper(
                             }
                     sheet(
                         i,
-                        Modifier.fillMaxSize().then(depth).padding(top = 52.dp, bottom = 34.dp),
+                        Modifier.fillMaxSize().then(depth).padding(top = 52.dp, bottom = footer),
                     )
                 }
             }
@@ -583,6 +596,29 @@ internal fun ReaderPaper(
                     fontSize = 12.sp,
                     color = c.quiet,
                 )
+            if (serial && current == leaves.lastIndex && !moving && panel == ReaderPanel.Idle &&
+                selection == null && (!scroll || !list.canScrollForward) &&
+                chapters.any { it.readingItemId == id }
+            ) {
+                TextButton(
+                    onClick = {
+                        if (afterChapter != null) openChapter(afterChapter.readingItemId, ChapterLanding.Start)
+                        else panel = ReaderPanel.Contents
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp)
+                        .widthIn(max = maxWidth * .68f).height(48.dp).testTag("reading.chapter.continue"),
+                ) {
+                    Text(
+                        if (afterChapter != null) "下一章 · ${afterChapter.title}" else "本书目录",
+                        Modifier.weight(1f, fill = false),
+                        color = c.accent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    LeafIcon(if (afterChapter != null) LeafGlyph.Forward else LeafGlyph.Chapters, c.accent, 17.dp)
+                }
+            }
             val shown = panel != ReaderPanel.Idle && panel != ReaderPanel.Comment
             val duration = if (quiet) 0 else InfosetMotion.MICRO
             AnimatedVisibility(
@@ -599,7 +635,7 @@ internal fun ReaderPaper(
                 ) {
                     LeafAction(
                         LeafGlyph.Back,
-                        if (panel == ReaderPanel.Tools) "返回书架" else "返回阅读工具",
+                        if (panel == ReaderPanel.Tools) "返回上一页" else "返回阅读工具",
                         c.ink,
                     ) {
                         if (panel == ReaderPanel.Tools) back() else cancel()
@@ -643,7 +679,7 @@ internal fun ReaderPaper(
                                 partner,
                                 notes,
                                 chapters = chapters,
-                                openChapter = { if (it == id) clear() else openChapter(it) },
+                                openChapter = { if (it == id) clear() else openChapter(it, ChapterLanding.Start) },
                                 search = panel == ReaderPanel.Search,
                                 visit = ::visit,
                                 openNote = {
@@ -675,7 +711,7 @@ internal fun ReaderPaper(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     LeafAction(LeafGlyph.Before, "上一章", c.ink, beforeChapter != null || leaf.section > 0) {
-                                        if (beforeChapter != null) openChapter(beforeChapter.readingItemId) else
+                                        if (beforeChapter != null) openChapter(beforeChapter.readingItemId, ChapterLanding.Start) else
                                         visit(doc.sections[leaf.section - 1].id)
                                     }
                                     var value by
@@ -696,7 +732,7 @@ internal fun ReaderPaper(
                                         c.ink,
                                         afterChapter != null || leaf.section < doc.sections.lastIndex,
                                     ) {
-                                        if (afterChapter != null) openChapter(afterChapter.readingItemId) else visit(doc.sections[leaf.section + 1].id)
+                                        if (afterChapter != null) openChapter(afterChapter.readingItemId, ChapterLanding.Start) else visit(doc.sections[leaf.section + 1].id)
                                     }
                                 }
                                 Row(
@@ -824,8 +860,9 @@ private fun ReaderContents(
                 }
         }
     val hits =
-        remember(doc, query) {
-            if (query.isBlank()) doc.sections
+        remember(doc, query, search) {
+            if (query.isBlank() && !search && !doc.item.seriesId.isNullOrBlank() && doc.sections.size == 1) emptyList()
+            else if (query.isBlank()) doc.sections
             else
                 doc.sections.filter {
                     it.title?.contains(query, true) == true || it.text.contains(query, true)
@@ -875,17 +912,17 @@ private fun ReaderContents(
                 }
         }
         if (!search && query.isBlank() && chapters.isNotEmpty()) {
-            itemsIndexed(chapters) { index, chapter ->
+            itemsIndexed(chapters, key = { _, chapter -> chapter.readingItemId }) { index, chapter ->
                 Text("第 ${index + 1} 章    ${chapter.title}", color = if (chapter.readingItemId == doc.item.readingItemId) c.accent else c.ink,
                     modifier = Modifier.fillMaxWidth().clickable { openChapter(chapter.readingItemId) }.padding(vertical = 14.dp))
             }
             item { HorizontalDivider(color = c.ink.copy(.16f)) }
         }
-        if (hits.isEmpty() && annotations.isEmpty())
+        if (hits.isEmpty() && annotations.isEmpty() && (search || query.isNotBlank() || chapters.isEmpty()))
             item { Text("没有匹配的段落", color = c.quiet, modifier = Modifier.padding(vertical = 16.dp)) }
         itemsIndexed(hits) { _, s ->
             Text(
-                s.title ?: "第 ${s.index+1} 章",
+                s.title ?: if (doc.item.seriesId.isNullOrBlank()) "第 ${s.index+1} 章" else "本章第 ${s.index+1} 节",
                 color = c.ink,
                 modifier =
                     Modifier.fillMaxWidth()

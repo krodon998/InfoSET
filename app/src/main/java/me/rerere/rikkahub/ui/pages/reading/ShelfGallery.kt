@@ -71,15 +71,18 @@ internal fun ShelfScene(
     val p = Infoset.palette
     val env = Infoset.env
     val quiet = env.lowGpu || env.thermalSevere || env.reducedMotion
-    val lift = remember(scope, quiet) { BookLift(scope, quiet) }
+    val lift = rememberSaveable(saver = BookLift.saver(scope, quiet)) { BookLift(scope, quiet) }
+    SideEffect { lift.quiet = quiet }
     LaunchedEffect(repository) {
         try { repository.recoverSeries() }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { notice.showSnackbar("部分系列未能恢复，请在搬家中心核对来源") }
     }
-    val all by remember(repository) { repository.observeItems() }.collectAsState(emptyList())
-    val removed by
-        remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(emptySet())
+    // Null means Room is still loading. An empty first frame must not dismiss restored detail.
+    val itemsSnapshot by remember(repository) { repository.observeItems() }.collectAsState(null)
+    val trashSnapshot by remember(repository) { repository.observeRemovedIds(owner) }.collectAsState(null)
+    val all = itemsSnapshot.orEmpty()
+    val removed = trashSnapshot.orEmpty()
     val grouped by remember(repository) { repository.observeGroupedIds() }.collectAsState(emptySet())
     var showGroups by rememberSaveable { mutableStateOf(false) }
     val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
@@ -224,7 +227,10 @@ internal fun ShelfScene(
             } },
         )
     }
-    val current = lift.id?.let { id -> books.find { it.readingItemId == id } ?: all.find { it.readingItemId == id } }
+    val shelfReady = itemsSnapshot != null && trashSnapshot != null
+    val current = if (!shelfReady) null else lift.id?.let { id ->
+        resolveShelfDetail(id, lift.seriesId, books, all, removed, series)
+    }
     val tray = tab == "removed"
     val choices = remember(chosen, ids) { chosen.filter { it in ids } }
     val expandedChoices = remember(choices, books, all, tray, query, removed) {
@@ -234,7 +240,11 @@ internal fun ShelfScene(
                 .map { it.readingItemId }
         }
     }
-    LaunchedEffect(lift.id, current) { if (lift.id != null && current == null) lift.settle(false) }
+    LaunchedEffect(lift.id, shelfReady, current?.readingItemId) {
+        if (lift.id != null && shelfReady) {
+            if (current == null) lift.settle(false) else lift.trackChapter(current.readingItemId)
+        }
+    }
     BackHandler(
         panel.isNotEmpty() || lift.id != null || edit || notes || tab != "all" || query.isNotEmpty()
     ) {
@@ -603,7 +613,7 @@ internal fun ShelfScene(
                                     else -> {
                                         focus.clearFocus()
                                         panel = ""
-                                        lift.take(id, bounds, view == BindingView.Spine)
+                                        lift.take(id, bounds, view == BindingView.Spine, b.seriesId)
                                         lift.settle(true)
                                     }
                                 }

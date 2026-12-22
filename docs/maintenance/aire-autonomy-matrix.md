@@ -97,3 +97,11 @@
 | SYS-047、MEM-012 | 最近十次与收藏分开，天象台和已有抽奖入口共用 LifeRandomRepository。压缩光弧只改绘制。 | 首次进台与抽取时清理过期的未收藏快照。抽取和清理同一事务，回看不生成新记录。原版本、奖池成员及 infoset_add_prize 权限保持。 | LifeRandomRepositoryTest、DiskProjectionTest。设备上的视觉接缝与历史滚动待验。 |
 
 测试入口和跨模式复测步骤随 [软件 80](software-80.md) 一起提交，运行证据见本分支的 Release InfoSET。
+
+## 12 月 22 日晚 · 共读连载的章末与返回
+
+READ-001、READ-016、READ-017、READ-024、READ-043。书架打开详情后，返回栈只保存章节 ID、系列 ID 和书架样式。退出正文时按当前书卡恢复，原封面章节已移除则寻找同系列的可见章节，整本已移除才回到书架。批注保留指定版本和原文锚点，普通阅读跟随当前版本。分页与滚读到章末显示下一章，最后一章可打开目录。
+
+Aire 仍从目录查找并描述 `infoset_reading`，通过原作者权限执行 new_book、write_chapter、edit_chapter、reorder_chapters、remove_chapter、restore_chapter、remove_book、restore_book。ReadingRepository 的版本、作者和写后核验保持原样。ReadingDAO 在同一条查询内按系列取章节，优先使用成员顺序，兼容旧序号，排除共享已移除。书籍详情和正文订阅同一查询。正文按稳定 ID 订阅版本，原始快照与批注按版本读取。打开失败可返回。其他模式继续读同一仓库，无新增数据库、工具权限或迁移。
+
+ReaderAnchorTest 覆盖换章、换封面和两组迁入系列，BookLiftTest 覆盖恢复后再次返回。ReadingRepositoryTest 在内存库中边读边写、改版、换序、移除、恢复。局部 JVM 13 项及临时 SQLite 39 项断言通过。Android 构建、Room 设备测试、vivo 分页和滚读返回手势待验。另行处理书卡信息、书名检索和工具端共享已移除清单。
