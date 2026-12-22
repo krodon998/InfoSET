@@ -6,6 +6,7 @@ import me.rerere.rikkahub.data.repository.ReadingSection
 import me.rerere.rikkahub.data.repository.matchReadingMetadata
 import me.rerere.rikkahub.data.repository.matchReadingText
 import me.rerere.rikkahub.data.repository.readingShelfCards
+import me.rerere.rikkahub.data.repository.removedBookChapters
 import me.rerere.rikkahub.data.repository.selectedReadingItems
 import org.junit.Assert.*
 import org.junit.Test
@@ -16,6 +17,18 @@ class ReaderAnchorTest {
         documentVersion = 1, title = "章节 $id", author = "Aire", sourceKind = "markdown",
         sourcePath = "$id.md", seriesId = series, createdAt = 1L, updatedAt = 1L,
     )
+
+    @Test
+    fun restoreBookIncludesFilteredChaptersButNeverExpandsMixedOrMissingSelection() {
+        val rows = listOf(chapter("a"), chapter("b"), chapter("still-visible"),
+            chapter("other", "another"), chapter("single", null), chapter("blank", "  "))
+        val trash = setOf("a", "b", "other", "single", "blank")
+        assertEquals(listOf("a", "b"), removedBookChapters(listOf("b"), rows, trash))
+        for (selection in listOf(emptyList(), listOf("single"), listOf("blank"), listOf("a", "other"),
+            listOf("a", "single"), listOf("a", "missing"), listOf("a", "still-visible"))) {
+            assertTrue(removedBookChapters(selection, rows, trash).isEmpty())
+        }
+    }
 
     @Test
     fun cardsCollapseTheSameSeriesOnShelfAndDuringSearch() {

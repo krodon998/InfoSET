@@ -185,6 +185,7 @@ internal fun ShelfScene(
         }
     val ids = remember(books) { books.mapTo(hashSetOf()) { it.readingItemId } }
     fun finish() {
+        panel = ""
         edit = false
         chosen = arrayListOf()
     }
@@ -287,7 +288,7 @@ internal fun ShelfScene(
             val zoom = LocalDensity.current.fontScale
             val narrow = maxWidth.value < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
-            val title = if (notes) "见闻" else if (tray) "已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
+            val title = if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
             val heading = if (notes) title else "$title · " + books.size
             val room =
                 maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
@@ -360,8 +361,8 @@ internal fun ShelfScene(
                                 },
                                 order = { sort = it },
                                 toggleTray = {
+                                    query = ""
                                     select(if (tray) "all" else "removed")
-                                    panel = ""
                                 },
                                 dropGroup = { panel = "ungroup" },
                                 migrate = {
@@ -434,8 +435,11 @@ internal fun ShelfScene(
                     }
                     Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically) {
-                        if (tray) choice("removed", "已移除")
-                        else {
+                        if (tray) {
+                            if (books.isNotEmpty() && !edit) {
+                                Text("点选条目后可恢复", Modifier.padding(7.dp), color = p.ink2, fontSize = 13.sp)
+                            }
+                        } else {
                             val total = remember(all, removed) {
                                 all.filterNot { it.readingItemId in removed }.distinctBy { it.shelfKey }.size
                             }
@@ -470,11 +474,18 @@ internal fun ShelfScene(
                             val purge = panel == "purge"
                             val dropping = panel == "ungroup"
                             val sorting = panel == "group"
+                            // Only the restore panel may expand a selection. Purge always uses explicit IDs.
+                            val book = remember(panel, tray, choices, all, removed) {
+                                if (tray && panel == "remove") removedBookChapters(choices, all, removed)
+                                else emptyList()
+                            }
+                            var wholeBook by remember(choices, book, panel) { mutableStateOf(false) }
                             val message =
                                 when {
                                     dropping -> "删除「" + group?.name + "」，保留书籍"
-                                    purge -> "彻底删除所选书籍、进度和笔记？"
-                                    tray -> "恢复所选 " + choices.size + " 本书"
+                                    purge -> "彻底删除所选 ${choices.size} 项、进度和笔记？"
+                                    wholeBook -> "恢复整本 · ${book.size} 章"
+                                    tray -> "恢复所选 ${choices.size} 项"
                                     expandedChoices.size > choices.size ->
                                         "移除所选 ${choices.size} 本的全部内容（${expandedChoices.size} 项），原文与笔记保留"
                                     else -> "移除 " + choices.size + " 本，原文与笔记保留"
@@ -537,10 +548,19 @@ internal fun ShelfScene(
                                             color = p.ink,
                                         )
                                 }
+                                if (book.size > choices.size) {
+                                    ShelfAction(if (wholeBook) "仅选中项" else "整本恢复") {
+                                        wholeBook = !wholeBook
+                                    }
+                                }
                                 if (!sorting)
                                     ShelfButton(
                                         ShelfTool.Done,
-                                        enabled = !adding || name.isNotBlank(),
+                                        enabled = when {
+                                            adding -> name.isNotBlank()
+                                            dropping -> group != null
+                                            else -> choices.isNotEmpty()
+                                        },
                                         name = "确认",
                                         tone =
                                             if (purge || dropping || (!adding && !tray)) p.signal else p.ink,
@@ -568,7 +588,7 @@ internal fun ShelfScene(
                                                     finish()
                                                 }
                                                 else -> {
-                                                    val targets = expandedChoices
+                                                    val targets = if (wholeBook) book else expandedChoices
                                                     repository.setShelfRemoved(
                                                         owner,
                                                         targets,
@@ -603,7 +623,7 @@ internal fun ShelfScene(
                                 Spacer(Modifier.height(80.dp))
                             }
                         } else
-                            ShelfRows(books, byBook, if (tray) emptyMap() else labels, tray, view, position, edit, chosen, rail, lift, hold = { id ->
+                            ShelfRows(books, byBook, if (tray) titles else labels, tray, view, position, edit, chosen, rail, lift, hold = { id ->
                                 if (!edit) { edit = true; chosen = arrayListOf(id) }
                             }) {
                                 b,
@@ -664,7 +684,7 @@ internal fun ShelfScene(
 }
 
 @Composable
-private fun ShelfAction(name: String, enabled: Boolean = true, run: () -> Unit) {
+internal fun ShelfAction(name: String, enabled: Boolean = true, run: () -> Unit) {
     val p = Infoset.palette
     Box(
         Modifier.heightIn(min = 44.dp)

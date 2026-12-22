@@ -10,6 +10,19 @@ import me.rerere.rikkahub.data.repository.REMOVED_READING_PREFIX
 /** Visible chapters only. A favorite or a reorder must not change the date of the text. */
 data class ReadingSeriesActivity(val seriesId: String, val chapterCount: Int, val latestAt: Long)
 
+/** Read-only projection of the reserved shelf group, with no document bytes or private notes. */
+data class ReadingTrashEntry(
+    val itemId: String,
+    val title: String,
+    val author: String?,
+    val seriesId: String?,
+    val seriesTitle: String?,
+    val orderIndex: Int?,
+    val documentVersion: Int,
+    val favorite: Boolean,
+    val authoredByMe: Boolean,
+)
+
 @Dao
 interface ReadingDAO {
     @Query("""SELECT EXISTS(SELECT 1 FROM reading_annotation WHERE reading_item_id=:item AND actor_id!=:actor)
@@ -67,6 +80,29 @@ interface ReadingDAO {
     """)
     fun observeChapters(series: String, trash: String): Flow<List<ReadingItemEntity>>
 
+    // The reserved membership is authoritative. Legacy imports may lack a series or member row.
+    @Query("""
+        SELECT i.reading_item_id AS itemId, i.title, i.author, i.series_id AS seriesId,
+               s.title AS seriesTitle, COALESCE(m.order_index, i.series_order) AS orderIndex,
+               i.document_version AS documentVersion, i.favorite,
+               CASE WHEN s.owner_actor_id = :actor AND m.reading_item_id IS NOT NULL
+                    AND o.source_binding_id = :binding THEN 1 ELSE 0 END AS authoredByMe
+        FROM reading_group_membership t
+        JOIN reading_group g ON g.group_id = t.group_id
+        JOIN reading_item i ON i.reading_item_id = t.reading_item_id
+        LEFT JOIN reading_series s ON s.series_id = i.series_id
+        LEFT JOIN reading_series_member m
+            ON m.series_id = i.series_id AND m.reading_item_id = i.reading_item_id
+        LEFT JOIN source_object_registry o ON o.object_id = i.source_object_id
+        WHERE g.group_id = :trash AND g.owner_actor_id = :owner
+        ORDER BY s.title, i.series_id, COALESCE(m.order_index, i.series_order, 2147483647),
+                 i.source_path, i.reading_item_id
+        LIMIT :limit OFFSET :offset
+    """)
+    suspend fun sharedRemoved(
+        trash: String, owner: String, actor: String, binding: String, limit: Int, offset: Int,
+    ): List<ReadingTrashEntry>
+
     @Upsert suspend fun upsertItem(item: ReadingItemEntity)
     @Query("UPDATE reading_item SET favorite = :favorite, updated_at = :updatedAt WHERE reading_item_id = :id") suspend fun setFavorite(id: String, favorite: Boolean, updatedAt: Long): Int
     @Query("UPDATE reading_item SET last_opened_at = :openedAt WHERE reading_item_id = :id") suspend fun markOpened(id: String, openedAt: Long): Int
@@ -92,6 +128,9 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_series WHERE series_id = :id") suspend fun getSeries(id: String): ReadingSeriesEntity?
     @Upsert suspend fun upsertSeries(series: ReadingSeriesEntity)
     @Upsert suspend fun upsertSeriesMember(member: ReadingSeriesMemberEntity)
+    @Query("SELECT COUNT(*) FROM reading_item WHERE series_id = :seriesId")
+    suspend fun countSeriesItems(seriesId: String): Int
+
     @Query("SELECT * FROM reading_series_member WHERE series_id = :seriesId ORDER BY order_index") suspend fun seriesMembers(seriesId: String): List<ReadingSeriesMemberEntity>
 
     @Query("SELECT * FROM reading_group WHERE group_id NOT GLOB '${REMOVED_READING_PREFIX}*' ORDER BY owner_actor_id, sort_index, created_at") fun observeGroups(): Flow<List<ReadingGroupEntity>>

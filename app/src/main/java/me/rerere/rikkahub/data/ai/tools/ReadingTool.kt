@@ -13,7 +13,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，删除进共享已移除。create_series 用同一 series_id 和 series_title 改书名。",
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。create_series 用同一 series_id 和 series_title 改书名。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -29,6 +29,17 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             })
             for(k in listOf("title","author","request_id","item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
+            put("offset", buildJsonObject {
+                put("type", "integer")
+                put("description", "list_shared_removed 起始位置，默认 0。列表有变动时从头查询。")
+                put("minimum", 0)
+            })
+            put("limit", buildJsonObject {
+                put("type", "integer")
+                put("description", "list_shared_removed 每页条数，默认 30。")
+                put("minimum", 1)
+                put("maximum", 100)
+            })
             put("progress",buildJsonObject{put("type","number")});put("favorite",buildJsonObject{put("type","boolean")})
         },required=listOf("action"))
     },
@@ -61,9 +72,21 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             }
             "remove_chapter", "restore_chapter", "remove_book", "restore_book" -> {
                 val removed = action.startsWith("remove_")
-                val count = repository.shelveWriting(actorId, req("series_id"),
-                    if (action.endsWith("_book")) null else req("item_id"), removed)
-                buildJsonObject { put("changed", count); put("shared_trash", removed) }
+                val series = req("series_id")
+                val item = if (action.endsWith("_book")) null else req("item_id")
+                val count = repository.shelveWriting(actorId, series, item, removed)
+                buildJsonObject {
+                    put("changed", count)
+                    put("shared_trash", removed)
+                    put("series_id", series)
+                    item?.let { put("item_id", it) }
+                }
+            }
+            "list_shared_removed" -> {
+                fun pageValue(key: String, default: Int): Int = if (key !in a) default
+                    else requireNotNull(int(key)) { "$key 应为整数" }
+                repository.listSharedRemoved(actorId, pageValue("offset", 0), pageValue("limit", 30))
+                    .toReadingReceipt()
             }
             "list_items", "list_removed" -> {
                 val removed = repository.observeRemovedIds(actorId).first()
@@ -166,7 +189,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "add_to_series"->{repository.addToSeries(actorId,req("series_id"),req("item_id"),int("order_index"));buildJsonObject{put("ok",true)}}
             else->error("Unknown reading action: "+action)
         }
-        if(action !in setOf("list_items","list_groups","list_removed","list_sections","read_section","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
+        if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
         listOf(UIMessagePart.Text(result.toString()))
     }}
 )

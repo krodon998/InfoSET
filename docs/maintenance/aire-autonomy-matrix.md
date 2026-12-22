@@ -113,3 +113,11 @@ READ-001、READ-013、READ-037、READ-038、READ-043、READ-044。书架和搜�
 ReadingRepository.search 使用现有 reading_series、reading_item 和源版本。新建、改名和改稿无需重建索引，搜索不写阅读进度。Aire 从工具目录查找、描述并执行 infoset_reading.search，应用原有工具权限，排除本人和共享已移除项。回执保留逐章 item_id，并附系列 ID、书名、版本、顺序和命中位置，供 list_sections 与 read_section 继续读。其他模式共用仓库，无新表或备份格式。
 
 ReaderAnchorTest 覆盖两本旧系列、临时书、独立条目、同名 ID、改名和 Unicode 定位。局部 JVM 17 项及新统计查询的临时 SQLite 34 项断言通过。ReadingRepositoryTest 新增边写边搜和日期、章数验证，Android、Room 和 vivo 待验。
+
+## 12 月 22 日晚 · 共读共享已移除
+
+READ-012、READ-013、READ-037、READ-043。在书架的「视图与排序」打开「共享已移除」，按章显示书名。点选并恢复时默认只处理所选项。同一系列可以切换为整本恢复，确认前显示包含搜索结果之外的已移除章节数。永久删除仍只处理明确选中的条目。
+
+Aire 通过工具目录搜索、描述并执行 `infoset_reading.list_shared_removed`，无需预知 ID。默认每页 30 项，按 next_offset 翻页。结果包含书名、章名、系列和条目 ID、顺序、版本、收藏、共享移除状态和本人创作标记。清单变动后从头查。原 list_removed 与 restore_to_shelf 仍处理本人书架。工具身份取自绑定，保留 TOOL_EXECUTE、原移除审批和写入审计。restore_chapter 和 restore_book 复核作者和来源，回执附原 ID、变动数量和共享状态。目录残缺时拒绝整本写入，缺少条目或来源时显示原因并回滚。
+
+ShelfGallery 和 ReadingTool 通过 ReadingRepository 读写同一组 reading_group_membership，ReadingDAO 关联阅读条目、系列、顺序与来源。其他模式沿用原订阅和写入路径，不增加表、权限或备份项。ReadingShelfActionsTest、ReaderAnchorTest 覆盖分页、回执和恢复范围。ReadingRepositoryTest 增加临时两章书、单章与全书恢复、二次执行、收藏、换序、越权和错误回滚的 Room 用例。局部 JVM 23 项（Room 注解替身）与临时 SQLite 63 项共享清单和目录断言通过，另复跑 73 项统计与排序断言。Android 构建、Room 设备执行与 vivo 手势复验待确认。

@@ -104,6 +104,14 @@ class ReadingRepository(
     fun observeRemovedIds(actorId: String): Flow<Set<String>> =
         dao.observeGroupItemIds(removedReadingGroupId(actorId), actorId).map { it.toSet() }
 
+    internal suspend fun listSharedRemoved(actor: String, offset: Int = 0, limit: Int = 30): SharedRemovedPage {
+        require(actor.isNotBlank()) { "缺少当前读者身份" }
+        val owner = INFOSET_USER_ACTOR_ID
+        return sharedRemovedPage(offset, limit) { size, start ->
+            dao.sharedRemoved(removedReadingGroupId(owner), owner, actor, "infoset:author:$actor:reading", size, start)
+        }
+    }
+
     fun observeGroupItemIds(groupId: String): Flow<Set<String>> =
         dao.observeGroupItemIds(ordinaryReadingGroup(groupId), null).map { it.toSet() }
 
@@ -509,12 +517,17 @@ class ReadingRepository(
         }
     }
 
-    /** Only affect the calling actor's placement. Restoring a book also restores its existing groups. */
+    /** Ordinary groups, progress and chapter metadata stay intact when moving a shelf entry. */
     suspend fun setShelfRemoved(actorId: String, itemIds: Collection<String>, removed: Boolean): Int {
         val id = removedReadingGroupId(actorId)
         val ids = itemIds.distinct()
         if (ids.isEmpty()) return 0
         return db.withTransaction {
+            if (!removed) {
+                for (page in ids.chunked(800)) {
+                    require(dao.countItems(page) == page.size) { "待恢复的条目已不存在，请刷新已移除清单" }
+                }
+            }
             val group = dao.getGroup(id)
             if (group == null) {
                 if (!removed) return@withTransaction 0
@@ -525,14 +538,22 @@ class ReadingRepository(
             }
             val changed = changeMemberships(id, ids, removed)
             if (actorId == INFOSET_USER_ACTOR_ID && changed > 0) {
+                val target = if (removed) "removed_reading" else "reading"
                 for (itemId in ids) {
-                    val item = dao.getItem(itemId) ?: continue
-                    val source = sourceDao.getObject(item.sourceObjectId) ?: continue
-                    if (source.targetKind in setOf("reading", "removed_reading", "document"))
-                        sourceDao.setTarget(item.sourceObjectId, if (removed) "removed_reading" else "reading",
-                            readingItemRef(itemId).stableKey, System.currentTimeMillis())
+                    val item = checkNotNull(dao.getItem(itemId)) { "找不到书架条目，操作已撤回" }
+                    val source = checkNotNull(sourceDao.getObject(item.sourceObjectId)) {
+                        "找不到《${item.title}》的原始来源，操作已撤回"
+                    }
+                    if (source.targetKind in setOf("reading", "removed_reading", "document")) {
+                        val ref = readingItemRef(itemId).stableKey
+                        check(sourceDao.setTarget(item.sourceObjectId, target, ref, System.currentTimeMillis()) == 1) {
+                            "《${item.title}》的来源状态更新失败，操作已撤回"
+                        }
+                    }
                 }
             }
+            val after = dao.groupMembers(id).mapTo(hashSetOf()) { it.readingItemId }
+            check(ids.all { (it in after) == removed }) { "书架状态核对失败，操作已撤回" }
             changed
         }
     }
@@ -556,9 +577,10 @@ class ReadingRepository(
     }
 
     private suspend fun ownChapters(actor: String, series: String): List<ReadingItemEntity> {
-        requireOwner(requireNotNull(dao.getSeries(series)).ownerActorId, actor)
+        val book = requireNotNull(dao.getSeries(series)) { "找不到这本书，请核对 series_id" }
+        require(book.ownerActorId == actor && actor.isNotBlank()) { "仅能改动自己创作的书" }
         return dao.seriesMembers(series).map { member ->
-            val item = requireNotNull(dao.getItem(member.readingItemId))
+            val item = requireNotNull(dao.getItem(member.readingItemId)) { "书中有章节已不存在，请刷新目录" }
             require(item.seriesId == series &&
                 sourceDao.getObject(item.sourceObjectId)?.sourceBindingId == "infoset:author:$actor:reading") {
                 "仅能改动自己创作的章节"
@@ -637,11 +659,11 @@ class ReadingRepository(
 
     internal suspend fun shelveWriting(actor: String, series: String, id: String?, removed: Boolean) = db.withTransaction {
         val ids = ownChapters(actor, series).map { it.readingItemId }.filter { id == null || it == id }
-        require(ids.isNotEmpty())
-        val changed = setShelfRemoved(INFOSET_USER_ACTOR_ID, ids, removed)
-        val after = dao.groupMembers(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).map { it.readingItemId }.toSet()
-        check(ids.all { (it in after) == removed })
-        changed
+        if (id == null) {
+            check(dao.countSeriesItems(series) == ids.size) { "章节目录不完整，整本操作已取消" }
+        }
+        require(ids.isNotEmpty()) { if (id == null) "书中没有可操作的章节" else "这本书中找不到指定的 item_id" }
+        setShelfRemoved(INFOSET_USER_ACTOR_ID, ids, removed)
     }
 
     suspend fun createSeries(actorId:String,title:String,seriesId:String=UUID.randomUUID().toString(),now:Long=System.currentTimeMillis()):ReadingSeriesEntity {

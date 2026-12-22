@@ -110,6 +110,60 @@ class ReadingRepositoryTest {
         }
     }
 
+    @Test fun sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds() = runBlocking {
+        val title = "书架章节衔接验收"
+        val a = reading.writeChapter("writer", "trash1", null, title, "第一章", "开头", "Aire")
+        val series = requireNotNull(a.seriesId)
+        val b = reading.writeChapter("writer", "trash2", series, null, "第二章", "初稿", "Aire")
+        reading.reviseChapter("writer", series, b.readingItemId, 1, null, "第二稿")
+        reading.setFavorite(b.readingItemId, true)
+        reading.setShelfRemoved("writer", listOf(a.readingItemId), true)
+        assertTrue(reading.listSharedRemoved("writer").items.isEmpty())
+        assertEquals(1, reading.shelveWriting("writer", series, b.readingItemId, true))
+        val chapter = reading.listSharedRemoved("writer").items.single()
+        assertEquals(title, chapter.seriesTitle)
+        assertEquals(1, chapter.orderIndex)
+        assertEquals(2, chapter.documentVersion)
+        assertTrue(chapter.favorite && chapter.authoredByMe)
+        assertEquals(b.readingItemId, chapter.itemId)
+        assertEquals("removed_reading", db.sourceMigrationDao().getObject(b.sourceObjectId)?.targetKind)
+        assertFalse(reading.listSharedRemoved("other").items.single().authoredByMe)
+        assertTrue(runCatching { reading.shelveWriting("other", series, null, false) }.isFailure)
+        assertTrue(runCatching { reading.shelveWriting("writer", series, "gone", false) }.isFailure)
+        assertTrue(runCatching {
+            reading.setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(chapter.itemId, "gone"), false)
+        }.isFailure)
+        assertEquals(chapter, reading.listSharedRemoved("writer").items.single())
+        assertEquals(1, reading.shelveWriting("writer", requireNotNull(chapter.seriesId), chapter.itemId, false))
+        assertTrue(reading.listSharedRemoved("writer").items.isEmpty())
+        assertEquals("reading", db.sourceMigrationDao().getObject(b.sourceObjectId)?.targetKind)
+
+        val ids = listOf(b.readingItemId, a.readingItemId)
+        reading.arrangeChapters("writer", series, ids)
+        assertEquals(2, reading.shelveWriting("writer", series, null, true))
+        assertEquals(0, reading.shelveWriting("writer", series, null, true))
+        val reopened = ReadingRepository(context, db)
+        val page = reopened.listSharedRemoved("writer", limit = 1)
+        val next = reopened.listSharedRemoved("writer", requireNotNull(page.nextOffset), 1)
+        assertNull(next.nextOffset)
+        assertEquals(ids, (page.items + next.items).map { it.itemId })
+        assertEquals(ids.toSet(), reopened.observeRemovedIds(INFOSET_USER_ACTOR_ID).first())
+        val found = requireNotNull(page.items.single().seriesId)
+        assertEquals(2, reopened.shelveWriting("writer", found, null, false))
+        assertEquals(0, reopened.shelveWriting("writer", found, null, false))
+        assertTrue(reopened.listSharedRemoved("writer").items.isEmpty())
+        val restored = reopened.bookChapters(a)
+        assertEquals(ids, restored.map { it.readingItemId })
+        assertEquals("第二稿", reopened.editableText(restored.first()))
+        assertTrue(restored.first().favorite)
+        assertEquals(setOf(a.readingItemId), reopened.observeRemovedIds("writer").first())
+
+        // A damaged membership must not turn an entire-book request into partial success.
+        db.readingDao().removeImportMember(series, b.readingItemId)
+        assertTrue(runCatching { reopened.shelveWriting("writer", series, null, true) }.isFailure)
+        assertTrue(reopened.listSharedRemoved("writer").items.isEmpty())
+    }
+
     @Test fun authoredBooksKeepVersionsOrderAndOwnership() = runBlocking {
         suspend fun first() = reading.writeChapter("writer", "key1", null, "书", "第一章", "初稿", "Aire")
         val a = first()

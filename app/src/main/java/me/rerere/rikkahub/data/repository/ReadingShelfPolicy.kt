@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.repository
 
+import me.rerere.rikkahub.data.db.dao.ReadingTrashEntry
 import me.rerere.rikkahub.data.db.entity.ReadingGroupMembershipEntity
 import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 
@@ -72,4 +73,32 @@ internal fun selectedReadingItems(
     val ids = selected.toSet()
     val keys = cards.filter { it.readingItemId in ids }.mapTo(hashSetOf()) { it.shelfKey }
     return all.filter { it.readingItemId !in removed && it.shelfKey in keys }.map { it.readingItemId }
+}
+
+internal data class SharedRemovedPage(val items: List<ReadingTrashEntry>, val nextOffset: Int?)
+
+internal suspend fun sharedRemovedPage(
+    offset: Int,
+    limit: Int,
+    fetch: suspend (Int, Int) -> List<ReadingTrashEntry>,
+): SharedRemovedPage {
+    require(limit in 1..100) { "limit 应为 1 到 100 的整数" }
+    require(offset in 0..(Int.MAX_VALUE - limit)) { "offset 超出可用范围" }
+    val rows = fetch(limit + 1, offset)
+    return SharedRemovedPage(rows.take(limit), if (rows.size > limit) offset + limit else null)
+}
+
+/** Offer whole-book restore only for a single unambiguous series, even in filtered search results. */
+internal fun removedBookChapters(
+    selected: List<String>,
+    all: List<ReadingItemEntity>,
+    removed: Set<String>,
+): List<String> {
+    if (selected.isEmpty()) return emptyList()
+    val ids = selected.toSet()
+    val picked = all.filter { it.readingItemId in ids && it.readingItemId in removed }
+    if (picked.size != ids.size) return emptyList()
+    val series = picked.map { it.seriesId }.distinct().singleOrNull()
+    if (series.isNullOrBlank()) return emptyList()
+    return all.filter { it.seriesId == series && it.readingItemId in removed }.map { it.readingItemId }
 }
