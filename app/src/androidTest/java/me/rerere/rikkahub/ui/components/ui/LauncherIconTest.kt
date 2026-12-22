@@ -1,0 +1,57 @@
+package me.rerere.rikkahub.ui.components.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.Drawable
+import android.os.Build
+import androidx.test.platform.app.InstrumentationRegistry
+import me.rerere.rikkahub.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LauncherIconTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private fun launcher(): AdaptiveIconDrawable {
+        assertEquals(R.mipmap.ic_launcher, context.applicationInfo.icon)
+        return context.getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+    }
+
+    private fun Drawable.renderLayer(): Bitmap {
+        val pixels = Bitmap.createBitmap(216, 216, Bitmap.Config.ARGB_8888)
+        setBounds(0, 0, pixels.width, pixels.height)
+        draw(Canvas(pixels))
+        return pixels
+    }
+
+    @Test fun bothEndsOfTheGoldRingSurviveTheCircularSafeZone() {
+        val pixels = requireNotNull(launcher().foreground).renderLayer()
+        val center = pixels.getPixel(108, 108)
+        assertTrue(Color.red(center) > 240 && Color.green(center) > 240 && Color.blue(center) > 240)
+        for (side in listOf(-1, 1)) {
+            var gold = 0
+            for (dx in 43..65) for (dy in -65..65) {
+                if (dx * dx + dy * dy > 66 * 66) continue
+                val c = pixels.getPixel(108 + side * dx, 108 + dy)
+                if (Color.alpha(c) > 180 && Color.red(c) - Color.blue(c) > 32) gold++
+            }
+            assertTrue("Only $gold gold pixels on side $side", gold > 30)
+        }
+    }
+
+    @Test fun themedIconKeepsTheStarCutoutAndTransparentOuterMargin() {
+        val layer = if (Build.VERSION.SDK_INT >= 33) launcher().monochrome
+            else context.getDrawable(R.drawable.infoset_launcher_monochrome)
+        val mask = requireNotNull(layer).renderLayer()
+        assertEquals(0, Color.alpha(mask.getPixel(108, 108)))
+        assertEquals(255, Color.alpha(mask.getPixel(88, 88)))
+        for (y in 0 until mask.height) for (x in 0 until mask.width) {
+            val dx = x - 108
+            val dy = y - 108
+            if (dx * dx + dy * dy > 68 * 68) assertEquals(0, Color.alpha(mask.getPixel(x, y)))
+        }
+    }
+}

@@ -17,6 +17,7 @@ run_case() {
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case me.rerere.rikkahub.ui.components.ui.LauncherIconTest both
 run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
 run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
 run_case me.rerere.rikkahub.ui.pages.chat.ReaderOrbitTest both
