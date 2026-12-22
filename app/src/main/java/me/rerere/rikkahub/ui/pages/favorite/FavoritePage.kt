@@ -19,7 +19,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -143,7 +146,7 @@ fun FavoritePage(vm: FavoriteVM = koinViewModel()) {
             }
         },
         snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState)
+            FavoriteNoticeHost(snackbarHostState)
         },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
@@ -305,5 +308,23 @@ internal fun SwipeableFavoriteCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun FavoriteNoticeHost(state: SnackbarHostState) {
+    val colors = MaterialTheme.colorScheme
+    val dark = LocalDarkMode.current || colors.surface.luminance() < .4f
+    SnackbarHost(hostState = state) { data ->
+        Snackbar(
+            snackbarData = data,
+            modifier = Modifier.testTag("favorite.notice"),
+            shape = RoundedCornerShape(22.dp),
+            containerColor = if (dark) NightPalette.sheet.copy(alpha = 1f) else colors.surfaceContainerHigh,
+            contentColor = if (dark) NightPalette.ink else colors.onSurface,
+            actionColor = if (dark) NightPalette.accent else colors.primary,
+            actionContentColor = if (dark) NightPalette.accent else colors.primary,
+            dismissActionContentColor = if (dark) NightPalette.ink2 else colors.onSurfaceVariant,
+        )
     }
 }

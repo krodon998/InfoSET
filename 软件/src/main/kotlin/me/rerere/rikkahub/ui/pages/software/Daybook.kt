@@ -6,7 +6,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.hugeicons.stroke.Share03
@@ -174,7 +173,6 @@ private fun DiaryTimeline(book: DiaryStore) {
     var menu by remember { mutableStateOf(false) }
     var bin by remember { mutableStateOf(false) }
     var recent by remember { mutableStateOf<DiaryReceipt?>(null) }
-    var restoreError by remember { mutableStateOf(false) }
     LaunchedEffect(recent) {
         if (recent != null) {
             delay(8_000L)
@@ -292,10 +290,26 @@ private fun DiaryTimeline(book: DiaryStore) {
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val freezeSearch = Infoset.env.reducedMotion || Infoset.env.thermalSevere
     val nav = LocalNavController.current
+    fun purge(record: DiaryReceipt) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                book.purgeShared(record, DiaryOwner.YIN)
+                if (recent?.receipt == record.receipt) recent = null
+                toaster.show("已彻底删除")
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                toaster.show("删除未完成，已重新读取回收站")
+                reload++
+            } finally { busy = false }
+        }
+    }
     fun restore(record: DiaryReceipt) {
         if (busy) return
         busy = true
-        restoreError = false
         scope.launch {
             try {
                 book.restoreShared(record.id, record.version, DiaryOwner.YIN, record.receipt)
@@ -307,21 +321,16 @@ private fun DiaryTimeline(book: DiaryStore) {
                 author = DiaryOwner.YIN
                 jumpTo = record.id
                 expanded = record.id
+                toaster.show("已恢复日记")
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                restoreError = true
                 reload++
+                toaster.show("恢复未完成，正在刷新回收站")
             } finally { busy = false }
         }
     }
-    if (restoreError) SoftwareAlertDialog(
-        onDismissRequest = { restoreError = false },
-        title = { Text("恢复未完成") },
-        text = { Text("已重新读取日记，请核对回收站和原日期下的记录。") },
-        confirmButton = { TextButton(onClick = { restoreError = false }) { Text("知道了") } },
-    )
     val selected = visible.firstOrNull { it.id == expanded }
     val reading = selected != null
     val scroll = rememberScrollState()
@@ -349,7 +358,7 @@ private fun DiaryTimeline(book: DiaryStore) {
         }
     }
     LaunchedEffect(expanded) { scroll.scrollTo(0) }
-    // The cover and both drawers use the same horizontal position throughout a gesture.
+    // Dates and hanging leaves use one position throughout a gesture.
     // Keeping the header mounted lets SearchHeader finish its aperture in either direction.
     val scene = when {
         edit != null -> "paper"
@@ -376,7 +385,7 @@ private fun DiaryTimeline(book: DiaryStore) {
         return@AnimatedContent
     }
     if (surface == "trash") {
-        DiaryRecycleBin(book, revision, reload, busy, close = { if (!busy) bin = false }, restore = ::restore)
+        DiaryRecycleBin(book, revision, reload, busy, close = { if (!busy) bin = false }, restore = ::restore, purge = ::purge)
         return@AnimatedContent
     }
     if (surface == "preferences") {
@@ -387,8 +396,10 @@ private fun DiaryTimeline(book: DiaryStore) {
     val shelf = surface == "book" && !searching
     var finger by remember { mutableFloatStateOf(Float.NaN) }
     val rest = when (author) { DiaryOwner.AIRE -> 1f; DiaryOwner.YIN -> -1f; null -> 0f }
-    val progress by animateFloatAsState(if (finger.isFinite()) finger else rest,
-        if (still || finger.isFinite()) snap() else spring(.90f, 345f), label = "天幕与侧页")
+    val moving by animateFloatAsState(if (finger.isFinite()) finger else rest,
+        if (still || finger.isFinite()) snap() else spring(.90f, 345f), label = "天幕拉动")
+    val progress = moving.coerceIn(-1f, 1f)
+    val liveProgress by rememberUpdatedState(progress)
     val side = when {
         progress > 0f -> DiaryOwner.AIRE
         progress < 0f -> DiaryOwner.YIN
@@ -401,7 +412,7 @@ private fun DiaryTimeline(book: DiaryStore) {
     val turn = if (!shelf) Modifier else Modifier.pointerInput(author, still) {
         val tracker = VelocityTracker()
         detectHorizontalDragGestures(
-            onDragStart = { tracker.resetTracking(); finger = progress },
+            onDragStart = { tracker.resetTracking(); finger = liveProgress },
             onDragCancel = { finger = Float.NaN },
             onDragEnd = {
                 val next = diaryDestination(author, finger, tracker.calculateVelocity().x / size.width.coerceAtLeast(1))
@@ -419,33 +430,33 @@ private fun DiaryTimeline(book: DiaryStore) {
     Box(Modifier.fillMaxSize().background(p.base).background(glass).clipToBounds()
         .padding(bottom = LocalSoftwareDockInset.current).then(turn)) {
         if (shelf) {
-            if (fraction < 1f) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    alpha = 1f - .32f * fraction
-                    translationX = size.width * .09f * progress
-                }.then(if (author != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    DiaryCurtain(visible, today, overview, tilt && !still, still, progress * .48f,
-                        ::openOwner, { edit = Writing() }, seamState)
-                }
-            }
-            if (side != null) {
+            // Keep the same cloth, stars, fold and zipper mounted through the whole gesture.
+            // Each row hangs from the moving seam, without a second opaque page over the fabric.
+            DiaryCurtain(visible, today, overview, tilt && !still, still, progress,
+                ::openOwner, { edit = Writing() }, seamState)
+            if (side != null && fraction > 0f) {
                 val pagesForSide = remember(visible, side) { visible.filter { it.owner == side } }
+                val left = side == DiaryOwner.AIRE
+                val drape = diaryDrape(progress)
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    val fromLeft = side == DiaryOwner.AIRE
-                    val sign = if (fromLeft) -1f else 1f
-                    translationX = size.width * (1f - fraction) * sign
-                    transformOrigin = TransformOrigin(if (fromLeft) 1f else 0f, .5f)
-                    if (!still) {
-                        rotationY = sign * (1f - fraction) * 9f
-                        cameraDistance = 24f * density
-                    }
-                }.background(p.base.copy(alpha = 1f)).background(glass)
-                    .safeDrawingPadding().padding(top = 62.dp)) {
-                    HangingDays(pagesForSide, side, if (side == DiaryOwner.AIRE) aireList else yinList,
-                        jumpTo, still, { jumpTo = null }) {
-                        jumpTo = it
-                        expanded = it
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    translationX = size.width * drape.shift
+                    alpha = drape.leaves
+                }.then(if (author == null) Modifier.clearAndSetSemantics {} else Modifier)
+                    .fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical))
+                    .padding(top = 62.dp)) {
+                    Box(Modifier.fillMaxWidth(.97f).fillMaxHeight()
+                        .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(
+                            if (left) WindowInsetsSides.Start else WindowInsetsSides.End
+                        ))) {
+                        HangingDays(pagesForSide, side, if (left) aireList else yinList,
+                            jumpTo, still, { jumpTo = null }) { id ->
+                            if (author == side) {
+                                jumpTo = id
+                                expanded = id
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        }
                     }
                 }
             }

@@ -1057,7 +1057,8 @@ fun MailboxLetterPage(
                 }
             },
             letter = letter?.let {
-                LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt)
+                LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt,
+                    showWrittenAt = hasLetterDate(it.source))
             } ?: if (sealed) LetterUi(id, "待拆的信", null, "", null, 0L, null) else null,
             loaded = loaded,
             unavailable = stringResource(R.string.mailbox_letter_unavailable),

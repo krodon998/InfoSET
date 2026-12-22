@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.vault
 import java.util.UUID
 import kotlinx.serialization.json.*
 
+internal class IntentReviewFailure(val code: String) : Exception()
+
 internal data class IntentTaskTarget(val id: String, val createdAt: Long, val occurrence: Long?) {
     fun encode(actor: String) = buildJsonObject {
         put("owner", actor)

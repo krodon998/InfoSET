@@ -44,6 +44,14 @@ class DreamMaintenance internal constructor(
         return !dao.hasDreamChoice(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, library)
     }
 
+    internal fun deleteEnabled(library: String): Boolean = context
+        ?.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)?.getBoolean("delete/$library", true) ?: true
+
+    internal fun setDeleteEnabled(library: String, enabled: Boolean) {
+        requireNotNull(context).getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)
+            .edit().putBoolean("delete/$library", enabled).apply()
+    }
+
     internal suspend fun setEnabled(library: String, value: Boolean) {
         if (value) home.grant(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
         else home.revoke(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
@@ -187,7 +195,10 @@ class DreamMaintenance internal constructor(
                 if (reviewRun == null && op !in setOf("local", "rewrite") && !action.edit.name.equals(op, true))
                     return@withTransaction null
                 edit = action.edit
-                if (edit == DreamEdit.RETIRE) guardRemoval(library, a)
+                if (edit == DreamEdit.RETIRE) {
+                    if (reviewRun == null && !deleteEnabled(library)) return@withTransaction null
+                    guardRemoval(library, a)
+                }
                 id = merge.editSelection(library, listOf(a.id)) {
                     if (edit == DreamEdit.RETIRE) check(atoms.delete(a.id))
                     else atoms.upsert(a.copy(statement = action.text,

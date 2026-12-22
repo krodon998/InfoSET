@@ -137,14 +137,14 @@ internal fun OrbitHost(reduced: Boolean, content: @Composable () -> Unit) {
 internal fun OrbitMenu(
     core: OrbitAction,
     satellites: List<OrbitAction>,
-    delete: OrbitAction,
+    delete: OrbitAction? = null,
     dismiss: () -> Unit,
     contact: OrbitContact?,
 ) {
     val host = LocalOrbitHost.current ?: return
     val bounds = LocalOrbitBubble.current
     val current by
-        rememberUpdatedState(listOf(core) + satellites.sortedBy { it.effect.ordinal } + delete)
+        rememberUpdatedState(listOf(core) + satellites.sortedBy { it.effect.ordinal } + listOfNotNull(delete))
     val close by rememberUpdatedState(dismiss)
     val overlay: @Composable (GraphicsLayer, Boolean) -> Unit =
         remember(host, contact, bounds) {

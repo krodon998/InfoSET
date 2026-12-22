@@ -42,6 +42,7 @@ internal fun ChatMessageLayout(
 ) {
     val settings = LocalSettings.current.displaySetting
     val user = message.role == MessageRole.USER
+    val translationRail = if (translationButton != null) 36.dp else 28.dp
     val align = if (user) Alignment.End else Alignment.Start
     val showIdentity = !message.parts.isEmptyUIMessage() || (loading && message.role == MessageRole.ASSISTANT)
     val userAvatar: @Composable () -> Unit = {
@@ -59,26 +60,33 @@ internal fun ChatMessageLayout(
             (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))
         val hasAvatar = assistantIcon || (user && showIdentity && settings.showUserAvatar)
         Box(modifier.fillMaxWidth()) {
-            val minimum = if (translationButton != null && hasAvatar) 64.dp else 0.dp
+            val minimum = when {
+                translationButton == null -> 0.dp
+                hasAvatar -> 76.dp
+                else -> 36.dp
+            }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = minimum),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 if (assistantIcon) {
-                    ChatMessageAssistantAvatar(
-                        message.role,
-                        loading,
-                        model,
-                        assistant,
-                        onDoubleTap = onTapAssistant,
-                        portraitOnly = true,
-                    )
+                    Box(Modifier.size(translationRail), contentAlignment = Alignment.TopCenter) {
+                        ChatMessageAssistantAvatar(
+                            message.role,
+                            loading,
+                            model,
+                            assistant,
+                            onDoubleTap = onTapAssistant,
+                            portraitOnly = true,
+                        )
+                    }
                 } else if (!user && translationButton != null) {
-                    Spacer(Modifier.size(28.dp))
+                    Spacer(Modifier.size(translationRail))
                 }
                 Column(
-                    Modifier.weight(1f).then(if (translationButton != null) Modifier.animateContentSize() else Modifier),
+                    Modifier.weight(1f).then(if (translationButton != null &&
+                        !me.rerere.rikkahub.ui.pages.software.systemReducedMotion()) Modifier.animateContentSize() else Modifier),
                     horizontalAlignment = align,
                     verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
                 ) {
@@ -88,8 +96,9 @@ internal fun ChatMessageLayout(
                         if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
-                userAvatar()
-                if (user && !hasAvatar && translationButton != null) Spacer(Modifier.size(28.dp))
+                if (user && (hasAvatar || translationButton != null)) {
+                    Box(Modifier.size(translationRail), contentAlignment = Alignment.TopCenter) { userAvatar() }
+                }
             }
             if (translationButton != null) {
                 Box(Modifier.align(if (user) Alignment.BottomEnd else Alignment.BottomStart)) { translationButton() }

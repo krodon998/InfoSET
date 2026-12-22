@@ -110,6 +110,22 @@ private fun curtainBeat(still: Boolean): State<Float> {
     return phase
 }
 
+internal data class DiaryDrape(val seamX: Float, val shift: Float, val dates: Float, val leaves: Float, val closed: Float)
+
+// Both fabrics share a single zipper. The tie ends at seamX for either hand.
+// The lower opening closes as the cloth is drawn across the screen.
+internal fun diaryDrape(travel: Float): DiaryDrape {
+    val x = if (travel.isFinite()) travel.coerceIn(-1f, 1f) else 0f
+    val amount = abs(x)
+    fun ease(raw: Float): Float {
+        val v = raw.coerceIn(0f, 1f)
+        return v * v * (3f - 2f * v)
+    }
+    val seam = .5f + .47f * x
+    return DiaryDrape(seam, seam - if (x >= 0f) .97f else .03f,
+        1f - ease(amount / .36f), ease((amount - .23f) / .44f), ease(amount))
+}
+
 @Composable
 internal fun DiaryCurtain(
     pages: List<DiaryPageView>, today: String, overview: LazyListState, tilt: Boolean, still: Boolean,
@@ -118,8 +134,10 @@ internal fun DiaryCurtain(
     val p = Infoset.palette
     val dates = remember(pages, today) { (pages.groupBy { it.day } + mapOf(today to pages.filter { it.day == today })).toSortedMap(reverseOrder()) }
     val haptic = LocalHapticFeedback.current
-    val shift = skyOffset(tilt)
-    val phase = curtainBeat(still)
+    val drape = remember(side) { diaryDrape(side) }
+    val closed = drape.closed
+    val shift = skyOffset(tilt && closed < 1f)
+    val phase = curtainBeat(still || closed >= 1f)
     val scope = rememberCoroutineScope()
     val stars = remember(still) { Random(2061).run { List(if (still) 200 else 660) { Triple(nextFloat(), nextFloat(), nextFloat()) } } }
     var apex by seamState
@@ -127,49 +145,52 @@ internal fun DiaryCurtain(
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("diary.curtain")) {
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight.coerceAtLeast(1)
-        val hinge = maxHeight * seam
+        val rootY = seam + (.998f - seam) * closed
+        val hinge = maxHeight * rootY
         Canvas(Modifier.fillMaxSize()) {
             val time = phase.value
             val w = size.width
             val h = size.height
-            val top = h * seam
-            val x = w * (.5f + .72f * side)
+            val top = h * rootY
+            val x = w * drape.seamX
             val pole = Offset(x, top)
             drawRect(Brush.verticalGradient(listOf(Color(0xff030618), Color(0xff0b1028), Color(0xff1b3251))))
-            val sky = shift.value
-            val orbit = Offset(w * .51f, h * .96f) + sky * 3.dp.toPx()
-            drawCircle(Brush.radialGradient(listOf(Color(0x556daace), Color.Transparent), orbit, w * .65f), w * .65f, orbit)
-            // Faint overlapping, inclined dust lanes sit behind the near, parallax stars.
-            rotate(-24f, orbit) {
-                repeat(if (still) 6 else 13) { i ->
-                    val center = orbit + Offset(w * (i / 9f - .72f), h * (-.08f + .024f * sin(i * 3.7f)))
-                    val tint = if (i % 3 == 1) Color(0x19b9a3ce) else Color(0x1481b8ef)
-                    val radius = w * (.14f + .05f * sin(i * 1.7f))
-                    drawCircle(Brush.radialGradient(listOf(tint, Color.Transparent), center, radius), radius, center)
-                }
-            }
-            stars.forEachIndexed { i, (u, v, depth) ->
-                val pt = Offset((u * 1.16f - .08f) * w, h * (.19f + .89f * v)) + sky * ((1f + 6f * depth) * density)
-                if (pt.y >= top) {
-                    val a = .35f + .34f * depth + .18f * sin(i * 2.1f + time * (.45f + depth))
-                    val glint = when (i % 5) {
-                        1 -> Color(0xffffdbb2)
-                        2 -> Color(0xffafd6ff)
-                        else -> Color.White
-                    }
-                    if (i % 19 == 0) drawCircle(Brush.radialGradient(listOf(glint.copy(.38f), Color.Transparent),
-                        pt, 6f * density), 6f * density, pt)
-                    drawCircle(glint.copy(a), (.17f + depth * depth * .88f) * density, pt)
-                    if (i % 19 == 0) {
-                        drawLine(Color.White.copy(a), pt - Offset(0f, 3f * density), pt + Offset(0f, 3f * density), .52f * density)
-                        drawLine(Color.White.copy(a), pt - Offset(2f * density, 0f), pt + Offset(2f * density, 0f), .52f * density)
+            if (closed < 1f) {
+                val sky = shift.value
+                val orbit = Offset(w * .51f, h * .96f) + sky * 3.dp.toPx()
+                drawCircle(Brush.radialGradient(listOf(Color(0x556daace), Color.Transparent), orbit, w * .65f), w * .65f, orbit)
+                // Faint overlapping, inclined dust lanes sit behind the near, parallax stars.
+                rotate(-24f, orbit) {
+                    repeat(if (still) 6 else 13) { i ->
+                        val center = orbit + Offset(w * (i / 9f - .72f), h * (-.08f + .024f * sin(i * 3.7f)))
+                        val tint = if (i % 3 == 1) Color(0x19b9a3ce) else Color(0x1481b8ef)
+                        val radius = w * (.14f + .05f * sin(i * 1.7f))
+                        drawCircle(Brush.radialGradient(listOf(tint, Color.Transparent), center, radius), radius, center)
                     }
                 }
-            }
-            rotate(-14f, orbit) {
-                repeat(3) { n ->
-                    val r = w * (.23f + n * .113f)
-                    drawOval(Color.White.copy(.16f), orbit - Offset(r, r * .32f), Size(r * 2, r * .64f), style = Stroke(.55f * density))
+                stars.forEachIndexed { i, (u, v, depth) ->
+                    val pt = Offset((u * 1.16f - .08f) * w, h * (.19f + .89f * v)) + sky * ((1f + 6f * depth) * density)
+                    if (pt.y >= top) {
+                        val a = .35f + .34f * depth + .18f * sin(i * 2.1f + time * (.45f + depth))
+                        val glint = when (i % 5) {
+                            1 -> Color(0xffffdbb2)
+                            2 -> Color(0xffafd6ff)
+                            else -> Color.White
+                        }
+                        if (i % 19 == 0) drawCircle(Brush.radialGradient(listOf(glint.copy(.38f), Color.Transparent),
+                            pt, 6f * density), 6f * density, pt)
+                        drawCircle(glint.copy(a), (.17f + depth * depth * .88f) * density, pt)
+                        if (i % 19 == 0) {
+                            drawLine(Color.White.copy(a), pt - Offset(0f, 3f * density), pt + Offset(0f, 3f * density), .52f * density)
+                            drawLine(Color.White.copy(a), pt - Offset(2f * density, 0f), pt + Offset(2f * density, 0f), .52f * density)
+                        }
+                    }
+                }
+                rotate(-14f, orbit) {
+                    repeat(3) { n ->
+                        val r = w * (.23f + n * .113f)
+                        drawOval(Color.White.copy(.16f), orbit - Offset(r, r * .32f), Size(r * 2, r * .64f), style = Stroke(.55f * density))
+                    }
                 }
             }
             val pitch = 6.dp.toPx()
@@ -177,7 +198,7 @@ internal fun DiaryCurtain(
             for (sign in listOf(-1, 1)) {
                 val ink = if (sign < 0) p.gold else p.accent
                 val edge = if (sign < 0) 0f else w
-                val wind = if (still) 0f else sin(time * 1.24f + sign) * 5.dp.toPx()
+                val wind = if (still) 0f else sin(time * 1.24f + sign) * (1f - closed) * 5.dp.toPx()
                 val drop = h - top
                 fun border(t: Float): Offset = Offset(
                     x + (edge - x) * (t * t * (.72f + .28f * t)) + wind * sin(t * 3.14159f),
@@ -212,83 +233,86 @@ internal fun DiaryCurtain(
                     y += pitch
                 }
             }
-            drawCircle(p.ink.copy(.18f), 12.dp.toPx(), pole)
+            if (drape.dates > 0f) drawCircle(p.ink.copy(.18f * drape.dates), 12.dp.toPx(), pole)
         }
         val head = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding() + 75.dp
-        if (hinge > head + 38.dp) {
-            LazyColumn(state = overview, reverseLayout = true, modifier = Modifier.fillMaxWidth().padding(top = head).height(hinge - head - 24.dp)
-                .graphicsLayer { translationX = size.width * .72f * side; rotationY = side * -14f; cameraDistance = 22f * density }
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 45.dp.toPx()),
-                        blendMode = BlendMode.DstIn)
-                },
-                contentPadding = PaddingValues(top = 42.dp, bottom = 4.dp)) {
-                items(dates.keys.toList(), key = { it }) { day ->
-                    val rows = dates.getValue(day)
-                    val date = LocalDate.parse(day)
-                    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                        for (owner in listOf(DiaryOwner.AIRE, DiaryOwner.YIN)) {
-                            val mine = owner == DiaryOwner.YIN
-                            val set = rows.filter { it.owner == owner }
-                            val ink = if (mine) p.accent else p.gold
-                            val alignment = if (mine) Alignment.Start else Alignment.End
-                            Column(Modifier.weight(1f).padding(horizontal = 19.dp).clip(RoundedCornerShape(18.dp))
-                                .clickable(remember { MutableInteractionSource() }, GlassPress(still, ink),
-                                    onClickLabel = "进入" + owner.signature + "的日记") { open(owner, set.firstOrNull()?.id) }
-                                .padding(horizontal = 5.dp, vertical = 6.dp), horizontalAlignment = alignment) {
-                                if (mine) {
-                                    Text(if (day == today) "今天" else "周" + "一二三四五六日"[date.dayOfWeek.value - 1],
-                                        style = Infoset.type.title, color = p.ink2)
-                                } else {
-                                    Text(day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
-                                }
-                                Row(Modifier.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (day == today) Text(owner.signature, style = Infoset.type.label, color = ink)
-                                    set.take(4).forEach { page ->
-                                        Seal(page.visibility == DiaryVisibility.PRIVATE, ink, page.access.pending)
+        if (drape.dates > 0f) {
+            if (hinge > head + 38.dp) {
+                LazyColumn(state = overview, reverseLayout = true, modifier = Modifier.fillMaxWidth().padding(top = head).height(hinge - head - 24.dp)
+                    .graphicsLayer { translationX = size.width * (drape.seamX - .5f); alpha = drape.dates }
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 45.dp.toPx()),
+                            blendMode = BlendMode.DstIn)
+                    },
+                    contentPadding = PaddingValues(top = 42.dp, bottom = 4.dp)) {
+                    items(dates.keys.toList(), key = { it }) { day ->
+                        val rows = dates.getValue(day)
+                        val date = LocalDate.parse(day)
+                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            for (owner in listOf(DiaryOwner.AIRE, DiaryOwner.YIN)) {
+                                val mine = owner == DiaryOwner.YIN
+                                val set = rows.filter { it.owner == owner }
+                                val ink = if (mine) p.accent else p.gold
+                                val alignment = if (mine) Alignment.Start else Alignment.End
+                                Column(Modifier.weight(1f).padding(horizontal = 19.dp).clip(RoundedCornerShape(18.dp))
+                                    .clickable(remember { MutableInteractionSource() }, GlassPress(still, ink),
+                                        onClickLabel = "进入" + owner.signature + "的日记") { open(owner, set.firstOrNull()?.id) }
+                                    .padding(horizontal = 5.dp, vertical = 6.dp), horizontalAlignment = alignment) {
+                                    if (mine) {
+                                        Text(if (day == today) "今天" else "周" + "一二三四五六日"[date.dayOfWeek.value - 1],
+                                            style = Infoset.type.title, color = p.ink2)
+                                    } else {
+                                        Text(day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
                                     }
-                                    if (set.size > 4) Text("+" + (set.size - 4), style = Infoset.type.label, color = ink)
+                                    Row(Modifier.heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (day == today) Text(owner.signature, style = Infoset.type.label, color = ink)
+                                        set.take(4).forEach { page ->
+                                            Seal(page.visibility == DiaryVisibility.PRIVATE, ink, page.access.pending)
+                                        }
+                                        if (set.size > 4) Text("+" + (set.size - 4), style = Infoset.type.label, color = ink)
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        // The teeth move the date camera. Only the pull tab actually opens the curtain.
-        if (hinge > head + 30.dp) Box(Modifier.align(Alignment.TopCenter)
-            .offset(y = head).width(36.dp).height(hinge - head - 26.dp)
-            .pointerInput(overview) {
-                detectVerticalDragGestures { change, dy ->
-                    change.consume()
-                    scope.launch { overview.scrollBy(-dy * 2.1f) }
+            // The teeth move the date camera. Only the pull tab actually opens the curtain.
+            if (hinge > head + 30.dp) Box(Modifier.align(Alignment.TopCenter)
+                .graphicsLayer { translationX = widthPx * (drape.seamX - .5f) }
+                .offset(y = head).width(36.dp).height(hinge - head - 26.dp)
+                .pointerInput(overview) {
+                    detectVerticalDragGestures { change, dy ->
+                        change.consume()
+                        scope.launch { overview.scrollBy(-dy * 2.1f) }
+                    }
+                })
+            Box(Modifier.align(Alignment.TopCenter).offset(y = hinge - 23.dp)
+                .graphicsLayer { translationX = widthPx * (drape.seamX - .5f); alpha = drape.dates }
+                .testTag("diary.slider").size(46.dp, 57.dp).pointerInput(heightPx) {
+                    detectVerticalDragGestures(onDragEnd = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { change, dy ->
+                        change.consume()
+                        apex = (apex + dy / heightPx).coerceIn(.22f, .81f)
+                    }
+                }.clip(CircleShape).clickable(onClickLabel = "开合天幕") { apex = if (apex > .5f) .3f else .67f },
+                contentAlignment = Alignment.Center) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val metal = Brush.horizontalGradient(listOf(p.gold, Color.White, Color(0xff8a90a1), Color.White, p.gold))
+                    drawCircle(metal, 10.dp.toPx(), center - Offset(0f, 6.dp.toPx()))
+                    drawRoundRect(metal, center - Offset(8.dp.toPx(), 3.dp.toPx()), Size(16.dp.toPx(), 26.dp.toPx()),
+                        androidx.compose.ui.geometry.CornerRadius(7.dp.toPx()), style = Stroke(3.dp.toPx()))
+                    drawCircle(p.accent, 4.dp.toPx(), center - Offset(0f, 6.dp.toPx()))
                 }
-            })
-        Box(Modifier.align(Alignment.TopCenter).offset(y = hinge - 23.dp)
-            .graphicsLayer { translationX = widthPx * .72f * side }
-            .testTag("diary.slider").size(46.dp, 57.dp).pointerInput(heightPx) {
-                detectVerticalDragGestures(onDragEnd = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) { change, dy ->
-                    change.consume()
-                    apex = (apex + dy / heightPx).coerceIn(.22f, .81f)
-                }
-            }.clip(CircleShape).clickable(onClickLabel = "开合天幕") { apex = if (apex > .5f) .3f else .67f },
-            contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                val metal = Brush.horizontalGradient(listOf(p.gold, Color.White, Color(0xff8a90a1), Color.White, p.gold))
-                drawCircle(metal, 10.dp.toPx(), center - Offset(0f, 6.dp.toPx()))
-                drawRoundRect(metal, center - Offset(8.dp.toPx(), 3.dp.toPx()), Size(16.dp.toPx(), 26.dp.toPx()),
-                    androidx.compose.ui.geometry.CornerRadius(7.dp.toPx()), style = Stroke(3.dp.toPx()))
-                drawCircle(p.accent, 4.dp.toPx(), center - Offset(0f, 6.dp.toPx()))
             }
-        }
-        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp)
-            .size(56.dp).hairlineGlass(CircleShape, p, tint = .76f, elevation = 8.dp).clip(CircleShape)
-            .clickable(remember { MutableInteractionSource() }, GlassPress(still, p.accent)) { write() },
-            contentAlignment = Alignment.Center) {
-            Icon(HugeIcons.Edit03, "写一篇日记", Modifier.size(24.dp), tint = p.accent)
+            Box(Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = drape.dates }.navigationBarsPadding().padding(bottom = 14.dp)
+                .size(56.dp).hairlineGlass(CircleShape, p, tint = .76f, elevation = 8.dp).clip(CircleShape)
+                .clickable(remember { MutableInteractionSource() }, GlassPress(still, p.accent)) { write() },
+                contentAlignment = Alignment.Center) {
+                Icon(HugeIcons.Edit03, "写一篇日记", Modifier.size(24.dp), tint = p.accent)
+            }
         }
     }
 }

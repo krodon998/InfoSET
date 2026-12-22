@@ -55,7 +55,17 @@ internal data class ReviewProgress(
     val ledgerWrites: Int = 0,
     val pendingDecision: Boolean = false,
     val carryIds: List<String> = emptyList(),
+    val allowDelete: Boolean = false,
 ) {
+    fun requiresDeleteApproval(note: ReviewNote) = note.retireReason != null && !allowDelete
+
+    fun dismiss(ids: Set<String>): ReviewProgress {
+        check(done || paused)
+        val remaining = notes.filterNot { it.id in ids }
+        return copy(notes = remaining, skipped = skipped + notes.size - remaining.size,
+            ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids })
+    }
+
     val total: Int get() = (ids.size + 15) / 16
     val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
     val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision

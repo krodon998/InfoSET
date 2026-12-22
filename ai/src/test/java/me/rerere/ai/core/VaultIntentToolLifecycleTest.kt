@@ -62,4 +62,27 @@ class VaultIntentToolLifecycleTest {
         assertFalse(validIntentArguments(obj("""{"action":"handoff_archive","ref":"$a"}""")))
         assertFalse(validIntentArguments(obj("""{"action":"handoff_list","linked":true}""")))
     }
+
+    @Test fun privateReviewIsBoundToTheExactSourceAndCannotEchoGeneratedWork() {
+        val single = obj("""{"action":"work","ref":"$a","version":1}""")
+        val item = """{"ref":"$a","version":2,"kind":"intent","nextAction":"CONTINUE","suggestedPriority":"HIGH","receipt":"$b"}"""
+        assertNotNull(checkedIntentReceipt(single, item))
+        for (invalid in listOf(item.replace(a, b), item.replace(":2", ":1"), item.replace("CONTINUE", "private"),
+            item.replace("receipt", "privateWork"), item.replace("HIGH", "private body"))) {
+            assertNull(checkedIntentReceipt(single, invalid))
+        }
+        assertNotNull(checkedIntentReceipt(single, """{"code":"PRIVATE_MODEL_REQUIRED"}"""))
+        assertNull(checkedIntentReceipt(single, """{"code":"PRIVATE_MODEL_REQUIRED","reason":"private body"}"""))
+        assertFalse(validIntentArguments(obj("""{"action":"work","ref":"$a"}""")))
+        assertFalse(validIntentArguments(obj("""{"action":"review","text":"private"}""")))
+        val handoff = obj("""{"action":"handoff_work","ref":"$a","version":1}""")
+        val linked = """{"ref":"$a","kind":"handoff","version":1,"nextAction":"CONTINUE","suggestedPriority":"HIGH","intentRef":"$b","intentVersion":1}"""
+        assertNotNull(checkedIntentReceipt(handoff, linked))
+        val page = obj("""{"action":"handoff_review","limit":1}""")
+        val row = linked.substringBefore(",\"intentRef\"") + "}"
+        val result = """{"items":[$row],"total":2,"hasMore":true,"next":"$a"}"""
+        assertNotNull(checkedIntentReceipt(page, result))
+        assertNull(checkedIntentReceipt(page, result.replace("nextAction", "body")))
+        assertNull(checkedIntentReceipt(page, result.replace("total", "private")))
+    }
 }

@@ -149,9 +149,12 @@ fun AssistantMemoryPage(
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     var showInfo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    val memories by vm.memories.collectAsStateWithLifecycle()
-    val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
-    val visibleMemoryAtoms = memoryAtoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
+    var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
+    val managing = management && galaxySettingsDestination == null && initialSection !in listOf("windows", "grants")
+    val memories = if (managing) vm.memories.collectAsStateWithLifecycle().value else emptyList()
+    // V2 owns its snapshot; do not subscribe to a second copy of every atom and galaxy in its parent.
+    val visibleMemoryAtoms = if (managing || !management && !settings.memoryUniverseV2)
+        vm.memoryAtoms.collectAsStateWithLifecycle().value else emptyList()
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val step by vm.step.collectAsStateWithLifecycle()
     val stepBusy = step?.running == true
@@ -165,10 +168,10 @@ fun AssistantMemoryPage(
     val memoryGalaxyService = koinInject<MemoryGalaxyService>()
     val eventRunner = koinInject<EventRunner>()
     val database = koinInject<AppDatabase>()
-    val memoryGalaxies by remember(memoryGalaxyRepository, vm.memoryId) {
+    val memoryGalaxies = if (managing) remember(memoryGalaxyRepository, vm.memoryId) {
         memoryGalaxyRepository.observeAll(vm.memoryId)
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(memoryGalaxyService, vm.memoryId) {
+    }.collectAsStateWithLifecycle(initialValue = emptyList()).value else emptyList()
+    if (managing) LaunchedEffect(memoryGalaxyService, vm.memoryId) {
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
     val scope = rememberCoroutineScope()
@@ -215,20 +218,14 @@ fun AssistantMemoryPage(
             }
         }
     }
-    var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
     var pendingProposalCount by remember(vm.memoryId) { mutableIntStateOf(0) }
     var syncConflictCount by remember(vm.memoryId) { mutableIntStateOf(0) }
 
-    LaunchedEffect(database, vm.memoryId) {
-        suspend fun refreshProposalCounts() {
-            val pending = database.memoryUniverseDao().proposalsByStatus(vm.memoryId, "PENDING")
-            syncConflictCount = pending.count { it.kind == "SYNC_CONFLICT" }
-            pendingProposalCount = pending.size - syncConflictCount
+    if (managing && selectedSection == "galaxies") LaunchedEffect(database, vm.memoryId) {
+        database.invalidationTracker.createFlow("memory_galaxy_proposal").collectLatest {
+            syncConflictCount = database.memoryUniverseDao().proposalCount(vm.memoryId, true)
+            pendingProposalCount = database.memoryUniverseDao().proposalCount(vm.memoryId, false)
         }
-        refreshProposalCounts()
-        database.invalidationTracker
-            .createFlow("memory_galaxy_proposal")
-            .collectLatest { refreshProposalCounts() }
     }
 
     if (management && initialSection in listOf("windows", "grants")) {

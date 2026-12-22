@@ -75,6 +75,7 @@ internal fun AtomQueueSettings(
     val listScroll = rememberScrollState()
     var page by rememberSaveable(actor.id, actor.memoryId, section) { mutableIntStateOf(0) }
     var selected by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
+    var pendingOnly by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf(false) }
     var digestOpen by remember(selected) { mutableStateOf(false) }
     val reviewScroll = key(selected) { rememberScrollState() }
     val historyScroll = key(selected) { rememberScrollState() }
@@ -144,6 +145,7 @@ internal fun AtomQueueSettings(
     fun back() {
         when {
             history -> history = false
+            selected != null && pendingOnly -> pendingOnly = false
             selected != null -> selected = null
             else -> navigate()
         }
@@ -155,6 +157,7 @@ internal fun AtomQueueSettings(
                 IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
                 Text(when {
                     history -> "提交记录"
+                    selected != null && pendingOnly -> "待审原子"
                     selected != null -> "原子记忆工厂"
                     section == "windows" -> "最近窗口"
                     else -> tab
@@ -282,18 +285,21 @@ internal fun AtomQueueSettings(
                         }
                         if (selected == null) {
                             val waiting = cursors.values.sumOf { it.pending.size }
-                            Text(
-                                if (list.items.isEmpty()) "这里还没有窗口"
-                                else "本页 ${list.items.size} 个窗口   ·   待审 $waiting 条",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (waiting > 0) {
+                                FilledTonalButton({
+                                    selected = cursors.entries.first { it.value.pending.isNotEmpty() }.key
+                                    pendingOnly = true
+                                }, modifier = Modifier.fillMaxWidth().testTag("memory.window.inbox")) {
+                                    Text("本页待审 $waiting 条 · 打开首个待审窗口  ›")
+                                }
+                            } else Text(if (list.items.isEmpty()) "这里还没有窗口" else "本页 " + list.items.size + " 个窗口 · 已审完",
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             list.items.forEachIndexed { number, window ->
                                 val id = window.id.toString()
                                 val cursor = cursors.getValue(id)
                                 val shape = RoundedCornerShape(20.dp)
                                 Surface(
-                                    onClick = { selected = id },
+                                    onClick = { selected = id; pendingOnly = cursor.pending.isNotEmpty() },
                                     color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
                                     modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running)
                                 ) {
@@ -342,8 +348,9 @@ internal fun AtomQueueSettings(
                                         Text((if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             Modifier.weight(1f).padding(end = 10.dp), maxLines = 1,
                                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                                        Text("待审 ${cursor.pending.size}", color = colors.primary,
-                                            style = MaterialTheme.typography.labelLarge)
+                                        if (!history && cursor.pending.isNotEmpty()) TextButton({ pendingOnly = !pendingOnly }) {
+                                            Text(if (pendingOnly) "窗口进度" else "待审 " + cursor.pending.size + "  ›")
+                                        }
                                     }
                                     Text("${progress(id, cursor)} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
@@ -354,6 +361,9 @@ internal fun AtomQueueSettings(
                                         if (cursor.offset > 0) append(" · 长消息已读 ${cursor.offset} 字")
                                     }, style = MaterialTheme.typography.labelMedium, color = colors.primary)
                                 }
+                            }
+                            LaunchedEffect(id, cursor.pending.size) {
+                                if (cursor.pending.isEmpty()) pendingOnly = false
                             }
                             var approved by remember(id) { mutableStateOf(emptySet<AtomCandidate>()) }
                             // Unchanged choices survive history navigation. Changed facts need fresh approval.
@@ -372,6 +382,7 @@ internal fun AtomQueueSettings(
                                     }
                                 },
                                 confirmButton = { TextButton({ digestOpen = false }) { Text("完成") } })
+                            if (!pendingOnly) {
                             var batchOpen by rememberSaveable(id) { mutableStateOf(false) }
                             if (batchOpen) {
                                 var raw by rememberSaveable(id) { mutableStateOf(cursor.windowLimit.toString()) }
@@ -455,6 +466,7 @@ internal fun AtomQueueSettings(
                             }
                             if (cursor.status == "处理失败") cursor.failures.lastOrNull()?.let {
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
+                            }
                             }
                             if (cursor.writing.isNotEmpty()) {
                                 FilledTonalButton({

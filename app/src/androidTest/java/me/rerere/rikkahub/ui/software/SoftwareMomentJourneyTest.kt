@@ -416,15 +416,21 @@ class SoftwareMomentJourneyTest {
                 )
             }
             checkFloatingTail()
-            val commentOffset = editor.fetchSemanticsNode().boundsInRoot.top -
-                controls.fetchSemanticsNode().boundsInRoot.top
+            // The IME can move the entire bar between two semantics fetches. Read
+            // both live bounds together on the UI thread to compare the same frame.
+            fun commentOffset(): Float {
+                val field = editor.fetchSemanticsNode()
+                val bar = controls.fetchSemanticsNode()
+                return compose.runOnUiThread { field.boundsInRoot.top - bar.boundsInRoot.top }
+            }
+            val beforeReply = commentOffset()
             compose.onNodeWithText("回复").performClick()
             compose.onNodeWithText("取消回复").assertDoesNotExist()
             compose.onNodeWithText("回复 Aire").assertDoesNotExist()
             compose.onNodeWithContentDescription("写回复").assertExists()
             assertEquals(
-                commentOffset,
-                editor.fetchSemanticsNode().boundsInRoot.top - controls.fetchSemanticsNode().boundsInRoot.top,
+                beforeReply,
+                commentOffset(),
                 1f,
             )
             editor.performTextInput("在同一条下面")

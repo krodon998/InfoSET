@@ -241,8 +241,8 @@ fun ChatMessage(
         translation == stringResource(R.string.runtime_status_waiting_permission) ||
         translation == stringResource(R.string.runtime_status_waiting_model))
     ) translation else null
-    var translated by rememberSaveable(message.id.toString(), translation != null, pending != null) { mutableStateOf(false) }
-    val shownTranslation = translation?.takeIf { translated && pending == null }
+    val translationView = rememberTranslationView(message.id.toString(), translation, pending)
+    val shownTranslation = translationView.displayed
     val context = LocalContext.current
     val contact = remember(message.id) { OrbitContact() }
     val inlineActions = LocalSoftwareSurface.current && !readOnly && LocalOrbitHost.current != null
@@ -343,7 +343,7 @@ fun ChatMessage(
             {
                 TranslationButton(shownTranslation != null, pending) {
                     actionTarget = null
-                    translated = !translated
+                    translationView.toggle()
                 }
             }
         },
@@ -663,7 +663,8 @@ private fun MessagePartsBlock(
     val hiddenKeys = remember(messageSegments, message.hiddenSegments, parts) {
         message.hiddenBubbleKeys(messageSegments)
     }
-    val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text }
+    val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text && it.text.isNotBlank() }
+        .takeIf { it >= 0 } ?: parts.indexOfFirst { it is UIMessagePart.Text }
     val byTextPart = reactions.groupBy { reaction ->
         parts.indices.firstOrNull { parts[it] is UIMessagePart.Text && message.partIdAt(it) == reaction.partId }
             ?: firstTextIndex
@@ -808,6 +809,7 @@ private fun MessagePartsBlock(
                                 ChatMessageBubble(
                                     role = role,
                                     forkAnchor = forkPart >= 0,
+                                    modifier = Modifier.testTag("chat.translation.body"),
                                     showBubble = (user || forkPart >= 0 || settings.displaySetting.showAssistantBubble) &&
                                         (!LocalSoftwareSurface.current || !hasFramedMarkdown(shownTranslation)),
                                     color = color.copy(alpha = settings.displaySetting.bubbleOpacity),
@@ -1423,7 +1425,7 @@ internal fun ChatMessageBubble(
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
             .then(incoming)
             .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
-            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
+            .then(if (onLongClick != null && LocalOrbitHost.current != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .clipDrawing(shape)
             .then(
                 when {
@@ -1439,7 +1441,8 @@ internal fun ChatMessageBubble(
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = when {
-                            glass -> GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false)
+                            showBubble && (glass || paper || LocalOrbitHost.current != null) ->
+                                GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false, bubbleClip = true)
                             paper -> LocalIndication.current
                             else -> ripple()
                         },

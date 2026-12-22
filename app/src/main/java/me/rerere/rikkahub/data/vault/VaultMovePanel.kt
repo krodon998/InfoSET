@@ -17,6 +17,11 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
 import me.rerere.rikkahub.ui.context.LocalSettings
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.data.datastore.getCurrentChatModel
+import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 
 private class Transfer(val secret: String, val receiver: JournalReceiver, val count: Int, val manifest: String) {
     val expires = android.os.SystemClock.elapsedRealtime() + 300_000
@@ -150,6 +155,7 @@ private fun VaultMoveContent(actor: Uuid, diaryOnly: Boolean, close: () -> Unit)
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (diaryOnly) Text("两个人的普通与私密日记一起加密，保留附件、原编号和开放期限。") else Text(status)
                 if (!busy && !portable && session == null) {
+                    PrivateIntentAccess(actor)
                     androidx.compose.material3.FilledTonalButton(onClick = { inspect = true }) { Text("逐条核对") }
                 }
                 val pending = session
@@ -236,4 +242,48 @@ private fun VaultMoveContent(actor: Uuid, diaryOnly: Boolean, close: () -> Unit)
         },
         confirmButton = { TextButton(onClick = close, enabled = !busy) { Text("关闭") } }
     )
+}
+
+@Composable
+private fun PrivateIntentAccess(actor: Uuid) {
+    val context = LocalContext.current
+    val settings = LocalSettings.current
+    val chats = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    val availability = org.koin.compose.koinInject<me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository>()
+    val model by produceState<me.rerere.ai.provider.Model?>(null, actor, settings) {
+        val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$actor")
+            ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+        val main = narrationMain(actor, trusted, chats.observeBranchMetadata(actor).first())
+        value = if (main == null) settings.getCurrentChatModel()
+            else chats.getConversationById(main)?.takeIf { it.assistantId == actor }?.let { settings.getChatModelOf(it) }
+    }
+    val choices = remember(settings, model) { settings.vaultChoices { availability.status(it).ready } }
+    val selected = choices.singleOrNull { it.model.id == model?.id }
+    var consent by remember(actor) { mutableStateOf(IntentModelAccess.choice(context, actor)) }
+    val approved = IntentModelAccess.pin(consent, settings.vaultModelPin)
+    val active = approved?.let { pin -> choices.singleOrNull { it.pin == pin } }
+    HorizontalDivider()
+    Text("私密待办与交接", style = MaterialTheme.typography.titleSmall)
+    Text(when {
+        active != null -> "已授权 · " + active.label
+        approved != null -> "原模型或接口有变化，请重新授权"
+        else -> "尚未授权"
+    }, style = MaterialTheme.typography.bodySmall)
+    Text("允许当前助手在叙说和轻拍时，将自己的本机待办与交接正文发送到所选模型的独立会话。私下成果加密保存，正文不进入聊天记录。此授权不含日记。",
+        style = MaterialTheme.typography.bodySmall)
+    if (selected != null && (approved == null || approved != selected.pin)) {
+        Text("当前叙说 · " + selected.label + (selected.problem?.let { " · $it" } ?: ""),
+            style = MaterialTheme.typography.bodySmall)
+        TextButton(enabled = selected.pin != null, onClick = {
+            IntentModelAccess.set(context, actor, checkNotNull(selected.pin))
+            consent = IntentModelAccess.choice(context, actor)
+        }) { Text("授权这个叙说模型") }
+    }
+    if (approved != null) {
+        TextButton(onClick = {
+            IntentModelAccess.set(context, actor, null)
+            consent = IntentModelAccess.choice(context, actor)
+        }) { Text("停止私下处理") }
+    }
+    HorizontalDivider()
 }

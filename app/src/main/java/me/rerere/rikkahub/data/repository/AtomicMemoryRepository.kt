@@ -32,6 +32,9 @@ class AtomicMemoryRepository(
     fun observeAtoms(memoryId: String): Flow<List<MemoryAtom>> =
         dao.observeAtoms(memoryId).map { atoms -> atoms.map(MemoryAtomEntity::toModel) }
 
+    internal fun observeVisibleAtoms(memoryId: String): Flow<List<MemoryAtom>> =
+        dao.observeVisibleAtoms(memoryId).map { atoms -> atoms.map(MemoryAtomEntity::toModel) }
+
     fun observeRecentTraces(memoryId: String) = dao.observeRecentTraces(memoryId)
 
     suspend fun getAtoms(memoryId: String): List<MemoryAtom> = dao.getAtoms(memoryId).map(MemoryAtomEntity::toModel)

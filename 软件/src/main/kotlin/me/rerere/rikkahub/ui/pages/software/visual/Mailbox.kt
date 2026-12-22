@@ -240,8 +240,8 @@ fun MailboxScreen(
                                             e,
                                             i,
                                             SealTone.Broken,
-                                            if (tab == MailboxTab.Archive || tab == MailboxTab.Favorites) "拆于 " + dateFmt.format(Date(e.at))
-                                            else "写于 " + dateFmt.format(Date(e.writtenAt)),
+                                            if (tab == MailboxTab.Archive || tab == MailboxTab.Favorites)
+                                                "拆于 " + dateFmt.format(Date(e.at)) else "",
                                             onClick = { onOpen(e.id) }
                                         )
                                     }
@@ -410,15 +410,12 @@ internal fun EnvelopeCard(
                 )
             }
             e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall, maxLines = 2) }
-            if (ready) {
-                IText("写于 " + dateFmt.format(Date(e.writtenAt)), t.mono, color = p.ink2)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            if (foot.isNotBlank() || e.favorite) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.semantics(mergeDescendants = true) {
                     if (e.favorite) stateDescription = "已收藏"
                 }) {
                 if (e.favorite) GlyphIcon(Glyph.Star, p.accent, size = 15.dp, filled = true)
-                IText(foot, t.label, color = if (ready) p.accent else p.ink2)
+                if (foot.isNotBlank()) IText(foot, t.label, color = if (ready) p.accent else p.ink2)
             }
         }
     }
@@ -477,6 +474,7 @@ data class LetterUi(
     val signature: String?,
     val writtenAt: Long,
     val openedAt: Long?,
+    val showWrittenAt: Boolean = true,
 )
 
 enum class LetterPhase { Sealed, Unsealing, Open }
@@ -697,7 +695,7 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
                     .padding(start = 40.dp, end = 26.dp, top = 30.dp, bottom = 34.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Mono(dateFmt.format(Date(letter.writtenAt)), color = p.ink2)
+                if (letter.showWrittenAt) Mono(dateFmt.format(Date(letter.writtenAt)), color = p.ink2)
                 IText(
                     letter.title,
                     t.section.copy(fontSize = t.section.fontSize * 1.1f, color = paper.ink),

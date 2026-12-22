@@ -6,6 +6,22 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.FavouriteCircle
+import me.rerere.hugeicons.stroke.Tick01
+import me.rerere.rikkahub.ui.components.message.MultiSelectIcon
+import me.rerere.rikkahub.ui.components.message.OrbitAction
+import me.rerere.rikkahub.ui.components.message.OrbitContact
+import me.rerere.rikkahub.ui.components.message.OrbitEffect
+import me.rerere.rikkahub.ui.components.message.OrbitHost
+import me.rerere.rikkahub.ui.components.message.OrbitMenu
+import me.rerere.rikkahub.ui.components.message.observeOrbit
+import me.rerere.rikkahub.ui.pages.search.SearchSelection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -854,34 +870,91 @@ private fun WindowAction(
 
 @Composable
 fun HistoryReaderPage(route: Screen.HistoryReader) {
+    key(route) {
+        if (route.nodeId == null) {
+            ReaderContent(route, null)
+        } else {
+            val selection = remember { SearchSelection() }
+            val actions = ReaderActions(selection, rememberMessageHitAction())
+            SoftwareVisualHost {
+                OrbitHost(systemReducedMotion()) { ReaderContent(route, actions) }
+            }
+        }
+    }
+}
+
+/** Only keep stable source keys across paging. Execution rechecks the exact version in storage. */
+internal class ReaderActions(
+    val selection: SearchSelection,
+    val run: (List<MessageHit>, HitAction, () -> Unit) -> Unit,
+) {
+    fun apply(action: HitAction, order: Sequence<String>) {
+        val requested = selection.hits
+        val remaining = requested.associateBy { it.node }.toMutableMap()
+        val ordered = buildList {
+            for (id in order) {
+                remaining.remove(id)?.let { add(it) }
+                if (remaining.isEmpty()) break
+            }
+            // A refreshed page can temporarily evict a selected version. Keep its exact key.
+            addAll(remaining.values)
+        }
+        run(ordered, action) {
+            if (selection.hits == requested) selection.clear()
+        }
+    }
+}
+
+@Composable
+private fun ReaderContent(route: Screen.HistoryReader, actions: ReaderActions?) {
     val repository = koinInject<ConversationRepository>()
     val offset by produceState<Int?>(null, route) {
         value = route.nodeId?.let { repository.readerOffset(route.conversationId, it) } ?: 0
     }
-    Scaffold(topBar = { ReaderBar(route.title.ifBlank { "聊天记录" }) }) { padding ->
-        val start = offset
-        if (start == null) {
-            Box(
-                Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center
-            ) { CircularProgressIndicator() }
-            return@Scaffold
-        }
-        val rows = remember(route, start) {
-            repository.readerPages(
-                route.conversationId,
-                start,
-                includeSearchTarget = route.nodeId != null
-            ).map { page ->
-                page.filter { node ->
-                    val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
-                    val exact = route.messageId != null && route.nodeId == node.id.toString()
-                    val message = target ?: if (exact) null else node.messages.getOrNull(node.selectIndex)
-                    message != null && !message.isPermanentlyDeleted && message.role != MessageRole.TOOL &&
-                        (target != null || !message.isHiddenFromTimeline)
-                }
+    val selecting = actions != null && actions.selection.hits.isNotEmpty()
+    BackHandler(enabled = selecting) { actions?.selection?.clear() }
+    val start = offset
+    if (start == null) {
+        Scaffold(topBar = { ReaderBar(route.title.ifBlank { "聊天记录" }) }) { padding ->
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
             }
-        }.collectAsLazyPagingItems()
+        }
+        return
+    }
+    val rows = remember(route, start) {
+        repository.readerPages(
+            route.conversationId,
+            start,
+            includeSearchTarget = route.nodeId != null
+        ).map { page ->
+            page.filter { node ->
+                val target = node.messages.firstOrNull { it.id.toString() == route.messageId }
+                val exact = route.messageId != null && route.nodeId == node.id.toString()
+                val message = target ?: if (exact) null else node.messages.getOrNull(node.selectIndex)
+                message != null && !message.isPermanentlyDeleted && message.role != MessageRole.TOOL &&
+                    (target != null || !message.isHiddenFromTimeline)
+            }
+        }
+    }.collectAsLazyPagingItems()
+    Scaffold(topBar = {
+        if (actions != null && selecting) {
+            fun submit(action: HitAction) {
+                actions.apply(action, rows.itemSnapshotList.items.asSequence().map { it.id.toString() })
+            }
+            TopAppBar(
+                navigationIcon = {
+                    IconButton(onClick = actions.selection::clear) { Icon(HugeIcons.Cancel01, "取消多选") }
+                },
+                title = { Text("已选 ${actions.selection.hits.size} 条", maxLines = 1) },
+                actions = {
+                    IconButton(onClick = { submit(HitAction.Copy) }) { Icon(HugeIcons.Copy01, "复制") }
+                    IconButton(onClick = { submit(HitAction.Favorite) }) { Icon(HugeIcons.FavouriteCircle, "收藏") }
+                },
+                colors = CustomColors.topBarColors,
+            )
+        } else ReaderBar(route.title.ifBlank { "聊天记录" })
+    }) { padding ->
         val state = rememberLazyListState()
         var anchored by rememberSaveable(route.conversationId, route.nodeId) { mutableStateOf(false) }
         LaunchedEffect(rows.itemSnapshotList, route.nodeId) {
@@ -921,7 +994,11 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
                             Modifier.padding(top = ChatSpeakerGap - ChatBubbleGap)
                         )
                     }
-                    HistoryMessage(target ?: node.currentMessage, focused = target != null, partId = route.partId)
+                    val message = target ?: node.currentMessage
+                    HistoryMessage(message, focused = target != null, partId = route.partId,
+                        actions = actions, hit = actions?.let {
+                            MessageHit(route.conversationId, node.id.toString(), message.id.toString())
+                        })
                 }
             }
             if (rows.loadState.append is LoadState.Error) {
@@ -934,7 +1011,10 @@ fun HistoryReaderPage(route: Screen.HistoryReader) {
 }
 
 @Composable
-internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: String? = null) {
+internal fun HistoryMessage(
+    raw: UIMessage, focused: Boolean = false, partId: String? = null,
+    actions: ReaderActions? = null, hit: MessageHit? = null,
+) {
     if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL || (raw.isHiddenFromTimeline && !focused)) return
     val message =
         remember(
@@ -954,11 +1034,9 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
         verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
     ) {
         groups.forEachIndexed { groupIndex, group ->
-            ChatMessageBubble(
-                role = raw.role,
-                showBubble = true,
-                color = fill.copy(alpha = display.bubbleOpacity),
-                highlighted = focused,
+            ReaderBubble(
+                role = raw.role, fill = fill.copy(alpha = display.bubbleOpacity),
+                focused = focused, hit = hit, actions = actions, groupIndex = groupIndex,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(ChatBubbleGap)) {
                     group.forEach { (index, content) ->
@@ -1000,16 +1078,78 @@ internal fun HistoryMessage(raw: UIMessage, focused: Boolean = false, partId: St
                         }
                     }
                     if (groupIndex == groups.lastIndex) {
-                        Text(
-                            raw.archiveProvenance("").displayTime(),
-                            modifier = Modifier.align(Alignment.End),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f),
-                        )
+                        Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            if (hit != null && actions != null && hit in actions.selection.hits) {
+                                Icon(HugeIcons.Tick01, "已选中", modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(
+                                raw.archiveProvenance("").displayTime(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .72f),
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** Each visible segment anchors the orbit. Selection and copying address the whole message. */
+@Composable
+internal fun ReaderBubble(
+    role: MessageRole,
+    fill: Color,
+    focused: Boolean,
+    hit: MessageHit?,
+    actions: ReaderActions?,
+    groupIndex: Int,
+    content: @Composable () -> Unit,
+) {
+    if (hit == null || actions == null) {
+        ChatMessageBubble(role = role, color = fill, showBubble = true, highlighted = focused, content = content)
+        return
+    }
+    val selection = actions.selection
+    val contact = remember(hit, groupIndex) { OrbitContact() }
+    val open = selection.menuOwner === contact
+    val choosing = selection.hits.isNotEmpty()
+    val checked = hit in selection.hits
+    fun close() {
+        contact.active = false
+        contact.finger = null
+        if (selection.menuOwner === contact) selection.menuOwner = null
+    }
+    DisposableEffect(contact, selection) { onDispose { close() } }
+    ChatMessageBubble(
+        role = role, color = fill, showBubble = true, highlighted = if (choosing) checked else focused,
+        modifier = Modifier.observeOrbit(contact).semantics { if (choosing) selected = checked },
+        onClick = if (choosing) ({ selection.toggle(hit) }) else null,
+        onLongClick = {
+            if (choosing) selection.toggle(hit)
+            else if (selection.menuOwner == null) {
+                contact.open()
+                selection.menuOwner = contact
+            }
+        },
+    ) {
+        if (open) {
+            OrbitMenu(
+                core = OrbitAction(OrbitEffect.Copy, HugeIcons.Copy01, "复制") {
+                    actions.run(listOf(hit), HitAction.Copy) {}
+                },
+                satellites = listOf(
+                    OrbitAction(OrbitEffect.Save, HugeIcons.FavouriteCircle, "收藏") {
+                        actions.run(listOf(hit), HitAction.Favorite) {}
+                    },
+                    OrbitAction(OrbitEffect.Select, MultiSelectIcon, "多选") { selection.toggle(hit) },
+                ),
+                dismiss = ::close, contact = contact,
+            )
+        }
+        content()
     }
 }
 

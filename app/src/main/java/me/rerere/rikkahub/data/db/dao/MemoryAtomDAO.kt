@@ -17,6 +17,13 @@ import me.rerere.rikkahub.data.model.MemoryAccessMode
 
 @Dao
 interface MemoryAtomDAO {
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' ORDER BY pinned DESC, updated_at DESC, id")
+    fun observeVisibleAtoms(memoryId: String): Flow<List<MemoryAtomEntity>>
+
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND (:after IS NULL OR id > :after) ORDER BY id LIMIT 128")
+    suspend fun eventFactsPage(memoryId: String, after: String?): List<MemoryAtomEntity>
+
+
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     fun observeAtoms(memoryId: String): Flow<List<MemoryAtomEntity>>
 

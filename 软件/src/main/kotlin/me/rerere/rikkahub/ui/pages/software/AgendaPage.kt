@@ -92,6 +92,7 @@ internal fun AgendaPage(
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val freezeSearch = Infoset.env.reducedMotion || Infoset.env.thermalSevere
     val glass = rememberHazeState()
+    val tabBackdrop = if (still) null else glass
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
     fun back() {
@@ -168,7 +169,7 @@ internal fun AgendaPage(
                 }
             }
             if (!direct && !search) {
-                LifeTabs(listOf("年", "月", "周", "日程"), mode, "calendar.tabs", if (still) null else glass, true) {
+                LifeTabs(listOf("年", "月", "周", "日程"), mode, "calendar.tabs", tabBackdrop, true) {
                     mode = it
                     focusKey = null
                     filters = false
@@ -186,12 +187,12 @@ internal fun AgendaPage(
                         fadeOut(tween(if (still) 0 else 130)),
                 ) {
                     Column {
-                        LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", compact = true) {
+                        LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", tabBackdrop, compact = true) {
                             filter = TaskList.entries[it]
                         }
                         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).widthIn(max = 288.dp)) {
                             LifeTabs(listOf("按日期", "按创建时间"), if (byDate) 0 else 1,
-                                "tasks.sort", compact = true) { byDate = it == 0 }
+                                "tasks.sort", tabBackdrop, compact = true) { byDate = it == 0 }
                         }
                     }
                 }

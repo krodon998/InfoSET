@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -31,6 +37,38 @@ import kotlin.math.abs
 @SdkSuppress(minSdkVersion = 26)
 class OrbitBubbleOutlineTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun heldLightFillsBothTailDirectionsWithoutCornerGaps() {
+        val touch = MutableInteractionSource()
+        var role by mutableStateOf(MessageRole.ASSISTANT)
+        compose.setContent {
+            Box(Modifier.size(210.dp, 118.dp).background(Color.Black).testTag("bubble.press")) {
+                Box(Modifier.matchParentSize().clip(chatBubbleShape(role, 12.dp)).background(Color.DarkGray)
+                    .indication(touch, GlassPress(true, Color.White, lift = false, bubbleClip = true)))
+            }
+        }
+        fun sample() = compose.onNodeWithTag("bubble.press").captureToImage().toPixelMap()
+        for (speaker in listOf(MessageRole.ASSISTANT, MessageRole.USER)) {
+            compose.runOnIdle { role = speaker }
+            val original = sample()
+            val down = PressInteraction.Press(Offset(original.width * .5f, original.height * .5f))
+            compose.runOnIdle { assertTrue(touch.tryEmit(down)) }
+            val held = sample()
+            var gaps = 0
+            var tested = 0
+            for (x in 0 until original.width) {
+                for (y in 0 until original.height) {
+                    if (original[x, y].red < .25f) continue
+                    tested++
+                    if (held[x, y].red <= original[x, y].red + .015f) gaps++
+                }
+            }
+            assertTrue(tested > 1000)
+            assertTrue("$speaker has $gaps unlit pixels", gaps == 0)
+            compose.runOnIdle { assertTrue(touch.tryEmit(PressInteraction.Release(down))) }
+        }
+    }
 
     @Test
     fun previewFollowsBubbleThroughReleaseAndClippedRelayout() {

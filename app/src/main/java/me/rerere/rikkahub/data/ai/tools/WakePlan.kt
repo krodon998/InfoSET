@@ -55,6 +55,8 @@ internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null
         name == "activity_journal" -> kinds.isNotEmpty() && (discovery || action in setOf("list", "policy"))
         name == "infoset_operation_audit" -> permits("ORGANIZE") || permits("MAINTAIN")
         name in setOf("mailbox_query", "mailbox_open_letter") -> permits("CREATE") || permits("ORGANIZE")
+        name == "memory_galaxy_transfer" -> permits("ORGANIZE") &&
+            (discovery || action in setOf("merge", "split", "rollback"))
         name == "memory_galaxy_manage" -> permits("ORGANIZE") &&
             (discovery || action in setOf("list", "resolve", "create", "update", "delete", "restore"))
         name == "memory_atom_write" -> permits("ORGANIZE") &&
@@ -98,6 +100,8 @@ internal fun wakeTarget(agenda: String): String = when {
     agenda.startsWith("用 memory_atom_find") -> "memory_atom_find"
     agenda.startsWith("用 memory_ledger") -> "memory_ledger"
     agenda.startsWith("查看私密待办") -> "infoset_vault_intent"
+    agenda.startsWith("用 memory_galaxy_transfer") -> "memory_galaxy_transfer"
+    agenda.startsWith("用 memory_atom_write") -> "memory_atom_write"
     agenda.startsWith("核对星系") -> "memory_galaxy_manage"
     agenda.startsWith("整理栖所") -> "infoset_favorites"
     agenda.startsWith("查 memory") -> "memory_dream_sweep"
@@ -120,7 +124,7 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
     if (tool == "infoset_diary" && action == "read") return received
     val receipt = body.takeIf { it.length <= 32768 && it.startsWith("{") }
         ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        ?: return if (tool == "infoset_vault_intent" || tool == "infoset_vault_append" ||
+        ?: return if (tool == "memory_galaxy_transfer" || tool == "infoset_vault_intent" || tool == "infoset_vault_append" ||
             tool == "infoset_event_inbox" && action in setOf("ack", "acted")) failed else received
     fun JsonObject.field(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
     if (receipt.field("success") == "false" || receipt.field("ok") == "false" || receipt.field("isError") == "true" ||
@@ -138,6 +142,16 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
     if (tool.startsWith("memory_") && receipt.field("status") in setOf(
             "stale", "needs_user", "review_requires_user", "locked_by_user", "actor_not_allowed", "not_found",
         )) return failed
+    if (tool == "memory_galaxy_transfer") {
+        val expected = when (action) {
+            "merge" -> "merged"
+            "split" -> "split"
+            "rollback" -> "rolled_back"
+            else -> return failed
+        }
+        if (receipt.field("status") != expected || receipt.field("receipt").isNullOrBlank()) return failed
+        return WakeOutcome("已核对星系变更回执")
+    }
     if (tool == "mailbox_open_letter" && receipt.field("status") in setOf("sealed", "unavailable")) return failed
     if (tool == "infoset_vault_intent") {
         if ("code" in receipt) return failed

@@ -19,6 +19,8 @@ run_case() {
 }
 run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
 run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
+run_case me.rerere.rikkahub.ui.pages.chat.ReaderOrbitTest both
+run_case me.rerere.rikkahub.data.vault.IntentModelAccessTest both
 run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
 run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both

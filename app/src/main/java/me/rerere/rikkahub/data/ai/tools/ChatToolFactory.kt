@@ -417,7 +417,13 @@ class ChatToolFactory internal constructor(
             ))
             add(agendaTool(assistant.id.toString(),database,recoverySchedulerRepository,daddyHome))
             val formalTasks = me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao())
-            add(vaultIntentTool(context, assistant.id, conversationId, formalTasks, daddyHome, recoverySchedulerRepository))
+            add(vaultIntentTool(context, assistant.id, conversationId, formalTasks, daddyHome, recoverySchedulerRepository) {
+                me.rerere.rikkahub.data.vault.IntentModelAccess.open(
+                    context, assistant.id, conversationId, vaultProviders.vaultDispatch(),
+                    accountReady = { vaultAvailability.status(it).ready },
+                    latest = { settingsStore.settingsFlow.value },
+                )
+            })
             add(taskManageTool(
                 assistant.id.toString(),
                 formalTasks,

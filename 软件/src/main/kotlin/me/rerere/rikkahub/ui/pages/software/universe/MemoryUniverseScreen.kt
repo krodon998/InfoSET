@@ -149,7 +149,6 @@ fun MemoryUniverseScreen(
             parameters = { parametersOf(memoryId) },
         )
     val snapshot by vm.snapshot.collectAsStateWithLifecycle()
-    val archiveState by vm.archiveState.collectAsStateWithLifecycle()
     val latestNebulae by vm.latestNebulae.collectAsStateWithLifecycle()
     val settingsStore = koinInject<SettingsStore>()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
@@ -229,7 +228,23 @@ fun MemoryUniverseScreen(
                         }
                     )
                 }
+            val enoughSpace = remember(snapshot.version, mode) {
+                val heap = Runtime.getRuntime()
+                mode != MemoryDisplayMode.SKY || snapshot.canBuildSky(heap.maxMemory() - heap.totalMemory() + heap.freeMemory())
+            }
+            val showAtlas = enoughSpace && (mode == MemoryDisplayMode.SKY || crossing != null)
+            val archiveState = if (mode == MemoryDisplayMode.ARCHIVE || crossing != null)
+                vm.archiveState.collectAsStateWithLifecycle().value else remember(memoryId) {
+                    me.rerere.rikkahub.ui.pages.memory.universe.ArchiveUiState.empty(memoryId)
+                }
             var safeNotice by rememberSaveable(memoryId) { mutableStateOf(fallback) }
+            LaunchedEffect(enoughSpace) {
+                if (!enoughSpace) {
+                    crossing = null
+                    mode = MemoryDisplayMode.ARCHIVE
+                    safeNotice = true
+                }
+            }
             var renderAttempt by remember(memoryId) { mutableIntStateOf(0) }
             var renderedAttempt by remember(memoryId) { mutableIntStateOf(-1) }
             var labelEpoch by remember(memoryId) { mutableIntStateOf(0) }
@@ -328,7 +343,12 @@ fun MemoryUniverseScreen(
                     snapshot.version,
                     currentFocusGalaxyId,
                     layoutCache,
+                    showAtlas,
                 ) {
+                    if (!showAtlas || snapshot.version == 0L) {
+                        value = OverviewSceneInputs()
+                        return@produceState
+                    }
                     val prepared =
                         withContext(Dispatchers.Default) {
                             val bridges = Coupling.bridgeCandidates(snapshot)
@@ -355,9 +375,11 @@ fun MemoryUniverseScreen(
                         )
                 }
 
-            LaunchedEffect(memoryId, galaxyService, eventRunner, env.active) {
+            LaunchedEffect(memoryId, galaxyService, eventRunner, env.active, showAtlas, memoryPolicy.eventsEnabled) {
                 galaxyService.ensureUniverseBootstrap(memoryId)
-                if (!env.active) return@LaunchedEffect
+                if (!env.active || !showAtlas || !memoryPolicy.eventsEnabled) return@LaunchedEffect
+                // Let the first frame settle before scanning recent event history.
+                kotlinx.coroutines.delay(900L)
                 vm.phenomenonSources.collect {
                     try {
                         withContext(Dispatchers.Default) { eventRunner.run(memoryId) }
@@ -417,7 +439,12 @@ fun MemoryUniverseScreen(
                     buildingId,
                     overviewInputs,
                     focusedSceneInputs,
+                    showAtlas,
                 ) {
+                    if (!showAtlas || width <= 0 || height <= 0 || snapshot.version == 0L) {
+                        value = null
+                        return@produceState
+                    }
                     val built =
                         withContext(Dispatchers.Default) {
                             Trace.beginSection("MemoryUniverse.SceneBuild")
@@ -573,7 +600,7 @@ fun MemoryUniverseScreen(
                 remember(snapshot.events, snapshot.atoms, snapshot.activeGalaxies) {
                     PhenomenaReadModel.presentAll(
                         events = snapshot.events,
-                        atomLabels = snapshot.atoms.associate { it.id to atomDetailTitle(it) },
+                        atomLabels = if (snapshot.events.isEmpty()) emptyMap() else snapshot.atoms.associate { it.id to atomDetailTitle(it) },
                         galaxyLabels = snapshot.activeGalaxies.associate { it.id to it.name },
                     )
                 }
@@ -589,7 +616,7 @@ fun MemoryUniverseScreen(
                     selectedNebulaFingerprint == null && crossing == null && outgoing == null &&
                     entryPose == null && returnStart == null && settleAt == null && scene?.mode == sceneMode
             LaunchedEffect(eventPlan.markSeenNow) {
-                eventPlan.markSeenNow.forEach(vm::markSeen)
+                vm.markEventsSeen(eventPlan.markSeenNow)
             }
 
             LaunchedEffect(
@@ -902,7 +929,7 @@ fun MemoryUniverseScreen(
             )
 
             LaunchedEffect(memoryId, mode) {
-                if (mode == MemoryDisplayMode.SKY) {
+                if (mode == MemoryDisplayMode.SKY && enoughSpace) {
                     health.markPending()
                     renderAttempt += 1
                 }

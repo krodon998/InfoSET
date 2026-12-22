@@ -359,6 +359,15 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         record
     }
 
+    /** The precise deletion cycle shown in the confirmation must still be current. */
+    fun purgeRecycled(record: DiaryReceipt, actor: DiaryOwner) = synchronized(lock) {
+        val entry = DiaryEntry(load(record.id))
+        check(entry.owner == actor && !entry.privatePage && !entry.imported)
+        if (!record.trashed || entry.recycle != record) throw DiaryReceiptMismatch()
+        // The attachments are stored inside the same encrypted record.
+        check(target(record.id).delete())
+    }
+
     fun trash(actor: DiaryOwner): List<DiaryTrashItem> = synchronized(lock) {
         storedIds(Int.MAX_VALUE).mapNotNull { id ->
             val row = load(id)
@@ -370,6 +379,26 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
                 row.getValue("attachments").jsonArray.size,
             )
         }.sortedWith(compareByDescending<DiaryTrashItem> { it.record.deletedAt }.thenBy { it.record.id })
+    }
+
+    fun intentSource(actor: String, id: UUID, handoff: Boolean): JsonObject = synchronized(lock) {
+        check(root.name == actor)
+        if (!target(id).isFile) throw IntentReviewFailure("NOT_FOUND")
+        val row = load(id)
+        val kind = if (handoff) "HOF" else "INT"
+        if (row.field("kind") != kind || !row.field("source_tag").startsWith("AIRE-$kind-"))
+            throw IntentReviewFailure("NOT_FOUND")
+        if ("receipt" in row) check(row.field("digest") == journalHash(row.field("body")))
+        row
+    }
+
+    /** One follow-up per source. Leave the handoff intact even when the new work is already linked. */
+    fun followHandoff(actor: String, source: JsonObject, body: String): IntentRecord = synchronized(lock) {
+        val id = UUID.fromString(source.field("id"))
+        if (intentSource(actor, id, true) != source || source.handoffArchived())
+            throw IntentReviewFailure("STALE_VERSION")
+        val request = UUID.nameUUIDFromBytes("private-follow-up/$actor/$id".toByteArray())
+        intent(actor, append(request, "INT", body))
     }
 
     /** Enumerate every handoff independently of metadata search limits. No plaintext is projected. */

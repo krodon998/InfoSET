@@ -84,6 +84,7 @@ private val directoryTerms = mapOf(
     "infoset_event_inbox" to listOf("事件", "收件箱", "通知"),
     "infoset_agenda" to listOf("日历", "日程"),
     "infoset_tasks" to listOf("任务", "待办"),
+    "infoset_vault_intent" to listOf("私密待办", "私库待办", "交接", "自己的待办", "你的待办", "你的任务"),
     "infoset_diary" to listOf("日记"),
     "infoset_reading" to listOf("读书", "小说", "书架", "章节", "批注", "共读"),
     "infoset_favorites" to listOf("收藏", "收藏室"),
@@ -94,6 +95,10 @@ private val directoryTerms = mapOf(
     "memory_atom_find" to listOf("查记忆", "找记忆"),
     "memory_dream_sweep" to listOf("整理记忆"),
     "memory_galaxy_manage" to listOf("星系"),
+    "memory_galaxy_transfer" to listOf("合并星系", "拆分星系", "星系合并", "星系拆分", "撤回星系"),
+    "memory_atom_write" to listOf("删除原子", "删除记忆", "修订原子", "修改记忆", "记忆打标"),
+    "memory_atom_provenance" to listOf("原话", "记忆来源", "核对来源"),
+    "memory_ledger" to listOf("长期账本", "记忆账本"),
     "activity_journal" to listOf("心跳", "轻拍", "街机", "活动记录"),
 )
 
@@ -119,6 +124,8 @@ internal fun rankToolDirectory(
                 name == full -> 1000
                 duplicateLetter && name == "infoset_life_import" -> 500
                 lifeLetters && name == GITHUB_HISTORY -> 500
+                name == "infoset_vault_intent" && directoryTerms[name]?.any { it in full } == true -> 380
+                name == "memory_galaxy_transfer" && directoryTerms[name]?.any { it in full } == true -> 350
                 directoryTerms[name]?.any { it in full } == true -> 180
                 name.startsWith("mcp__") && "游戏" in full &&
                     isWakeGame(name.removePrefix("mcp__").substringBefore("__")) -> 180
@@ -202,7 +209,7 @@ internal fun toolDirectoryTool(
     // Keep queries in this registry only. Never cache executable results or approval decisions.
     val searches = LinkedHashMap<Triple<String, String?, Int>, List<Pair<ToolDirectoryEntry, Int>>>(16, .75f, true)
     fun search(query: String, category: String?, count: Int): List<Pair<ToolDirectoryEntry, Int>> {
-        val key = Triple(query.take(256), category?.take(96), count)
+        val key = Triple(query.trim().take(256).lowercase(), category?.trim()?.take(96)?.lowercase(), count)
         return synchronized(searches) {
             searches.getOrPut(key) {
                 if (searches.size >= 16) searches.remove(searches.keys.first())
@@ -257,6 +264,10 @@ internal fun toolDirectoryTool(
             "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again.",
         systemPrompt = { _, messages ->
             val latest = messages.lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
+            val privatePlan = "infoset_vault_intent" in byName && (preferred == "infoset_vault_intent" ||
+                latest?.parts?.any { part ->
+                    part is UIMessagePart.Text && directoryTerms.getValue("infoset_vault_intent").any { it in part.text }
+                } == true)
             val monthly = GITHUB_HISTORY in byName && latest?.parts?.any { part ->
                 part is UIMessagePart.Text && isLifeLetterMigration(part.text)
             } == true
@@ -270,6 +281,7 @@ internal fun toolDirectoryTool(
                 """.trimIndent().replace("\n", " ")
             } else {
                 "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
+                    (if (privatePlan) " 自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
                     (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
             }
         },
@@ -349,10 +361,22 @@ internal fun toolDirectoryTool(
                     }
                     val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 4
                     val ranked = search(query, category, maxOf(2, limit))
-                    val matches = if (ranked.firstOrNull()?.first?.name == query.trim()) ranked.take(1) else ranked
+                    val exact = ranked.firstOrNull()?.first?.name?.equals(query.trim(), ignoreCase = true) == true
+                    val matches = if (exact) ranked.take(1) else ranked
                     val known = obj["schema_version"]
                     val top = matches.firstOrNull()?.first
-                    // Resolve only the first hit. Large or private contracts still require explicit describe.
+                    // An exact private lookup may acknowledge a previously described version, but
+                    // never includes its contract, inputs, approval or last result in a search.
+                    val knownPrivate = if (exact && top != null && isPrivateVaultTool(top.name) && known != null) {
+                        try {
+                            val doc = documents.getValue(top.name).value
+                            doc.advertised && known == JsonPrimitive(doc.version)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            false
+                        }
+                    } else false
                     val tied = matches.size > 1 && matches[0].second == matches[1].second
                     val inline = if (top != null && !tied && query.isNotBlank() && !isPrivateVaultTool(top.name)) {
                         try {
@@ -368,7 +392,13 @@ internal fun toolDirectoryTool(
                     listOf(UIMessagePart.Text(buildJsonObject {
                         put("matches", buildJsonArray {
                             matches.take(limit).forEachIndexed { index, (entry, _) ->
-                                if (index == 0 && inline != null) {
+                                if (index == 0 && knownPrivate) {
+                                    add(buildJsonObject {
+                                        put("tool_name", entry.name)
+                                        put("schema_version", checkNotNull(known))
+                                        put("not_modified", true)
+                                    })
+                                } else if (index == 0 && inline != null) {
                                     if (inline.advertised && known == JsonPrimitive(inline.version)) {
                                         add(buildJsonObject {
                                             put("tool_name", entry.name)
@@ -386,7 +416,7 @@ internal fun toolDirectoryTool(
                                 }
                             }
                         })
-                        put("next_step", if (inline == null) "describe" else "execute")
+                        put("next_step", if (inline == null && !knownPrivate) "describe" else "execute")
                     }.toString()))
                 }
 

@@ -4,9 +4,11 @@ import kotlinx.serialization.json.*
 
 const val VAULT_INTENT = "infoset_vault_intent"
 const val INTENT_PAGE_SIZE = 20
+val privateIntentActions = setOf("review", "handoff_review", "work", "handoff_work")
+val privateIntentNext = listOf("CONTINUE", "CHECK_LINK", "WAIT", "FOLLOW_UP", "NO_ACTION")
 val intentActions = listOf("list", "status", "update", "complete", "reopen", "archive", "restore", "undo",
     "deduplicate", "promote", "link", "unlink", "batch",
-    "handoff_list", "handoff_archive", "handoff_restore")
+    "handoff_list", "handoff_archive", "handoff_restore") + privateIntentActions
 val intentStates = listOf("PENDING", "IN_PROGRESS", "DONE", "DISMISSED", "SUPERSEDED")
 val intentPriorities = listOf("LOW", "NORMAL", "HIGH", "URGENT")
 val intentTriggers = listOf("MANUAL", "NEXT_WAKE", "AT_TIME", "OBJECT_CHANGED", "ON_DEADLINE")
@@ -42,6 +44,12 @@ private fun JsonObject.validFields(clear: Boolean): Boolean = keys.all {
 fun validIntentArguments(args: JsonObject): Boolean = with(args) {
     val action = stringValue("action") ?: return false
     if (action !in intentActions || !validFields(action == "update" || action == "batch")) return false
+    if (action in privateIntentActions) {
+        if (action.endsWith("work") || "ref" in this || "version" in this)
+            return keys == assignment + "action" && revision()
+        val listAction = if (action == "review") "list" else "handoff_list"
+        return validIntentArguments(JsonObject(this + ("action" to JsonPrimitive(listAction))))
+    }
     if (action == "handoff_list") {
         return keys.all { it in setOf("action", "after", "limit", "archived") } &&
             ("after" !in keys || ref("after")) && ("archived" !in keys || flag("archived")) &&
@@ -109,11 +117,56 @@ private fun JsonObject.handoffItem(input: JsonObject?): Boolean {
     return input == null || get("archived") == JsonPrimitive(input.stringValue("action") == "handoff_archive")
 }
 
+// Only ID/version and a closed set of control values may survive the private model call.
+// No generated prose, errors, titles or work products ever enter the main provider turn.
+private val reviewFailures = setOf("PRIVATE_MODEL_REQUIRED", "PRIVATE_MODEL_CHANGED", "PRIVATE_MODEL_UNAVAILABLE",
+    "PRIVATE_ACCESS_DENIED", "INVALID_PRIVATE_REPLY", "STALE_VERSION", "NOT_FOUND", "CONFLICT",
+    "LOCAL_RECORD_UNAVAILABLE", "VERIFY_STATUS")
+
+private fun JsonObject.checkedReview(input: JsonObject): Boolean {
+    val action = input.stringValue("action") ?: return false
+    if ("code" in this) return keys == setOf("code") && stringValue("code") in reviewFailures
+    val handoff = action.startsWith("handoff_")
+    fun valid(row: JsonObject): Boolean {
+        if (!row.revision() || row.stringValue("kind") != (if (handoff) "handoff" else "intent")) return false
+        if (row.stringValue("nextAction") !in privateIntentNext ||
+            row.stringValue("suggestedPriority") !in intentPriorities) return false
+        val extra = row.keys - setOf("ref", "version", "kind", "nextAction", "suggestedPriority")
+        if (action == "handoff_work") {
+            if (extra != setOf("intentRef", "intentVersion") || !row.ref("intentRef") ||
+                (row.integerValue("intentVersion") ?: 0L) <= 0L) return false
+        } else if (action == "work") {
+            if (extra != setOf("receipt") || !row.ref("receipt")) return false
+        } else if (extra.isNotEmpty()) return false
+        return true
+    }
+    if ("ref" in input) {
+        val prior = input.integerValue("version") ?: return false
+        val expected = if (action == "work") prior + 1L else prior
+        return valid(this) && this["ref"] == input["ref"] && integerValue("version") == expected
+    }
+    val items = this["items"] as? JsonArray ?: return false
+    if (!flag("hasMore") || (integerValue("total") ?: -1L) !in items.size.toLong()..Int.MAX_VALUE.toLong() ||
+        items.size > (input.integerValue("limit") ?: INTENT_PAGE_SIZE.toLong())) return false
+    var last = input.stringValue("after")?.lowercase().orEmpty()
+    for (item in items) {
+        if (item !is JsonObject || !valid(item)) return false
+        val id = item.stringValue("ref")!!.lowercase()
+        if (id <= last) return false
+        last = id
+    }
+    val base = setOf("items", "total", "hasMore")
+    return if (this["hasMore"] == JsonPrimitive(true))
+        keys == base + "next" && items.isNotEmpty() && stringValue("next") == last
+    else keys == base
+}
+
 /** Check every nested field before granting a single transient step. Never forward arbitrary tool text. */
 internal fun checkedIntentReceipt(input: JsonObject, text: String): JsonObject? {
     if (text.length > 32768 || !validIntentArguments(input)) return null
     val result = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
     val action = input.stringValue("action")
+    if (action in privateIntentActions) return result.takeIf { it.checkedReview(input) }
     if (action == "handoff_archive" || action == "handoff_restore") return result.takeIf { it.handoffItem(input) }
     if (action != "list" && action != "batch" && action != "handoff_list") return result.takeIf { it.validItem(input, errors = true) }
     val rows = result["items"] as? JsonArray ?: return null

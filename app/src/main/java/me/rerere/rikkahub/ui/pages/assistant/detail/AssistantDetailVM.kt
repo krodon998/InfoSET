@@ -10,8 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -92,48 +93,25 @@ class AssistantDetailVM internal constructor(
             settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
         )
 
-    val memories = assistant
-        .flatMapLatest { currentAssistant ->
-            memoryRepository.getFilesFlow(memoryIdOf(currentAssistant))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = emptyList()
-        )
+    private val libraries = assistant.map { memoryIdOf(it) }.distinctUntilChanged()
 
-    val memoryAtoms = assistant
-        .flatMapLatest { currentAssistant ->
-            atomicMemoryRepository.observeAtoms(memoryIdOf(currentAssistant))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = emptyList()
-        )
-
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            assistant.flatMapLatest { currentAssistant ->
-                memoryRepository.getFilesFlow(memoryIdOf(currentAssistant)).map { files -> currentAssistant to files }
+    // Markdown writes already maintain their projections. Reconcile older imports only while the
+    // management view needs these files; opening the sky should not rewrite every source edge.
+    val memories = libraries.flatMapLatest { library ->
+        memoryRepository.getFilesFlow(library).onEach { files ->
+            try {
+                withContext(Dispatchers.IO) { atomicMemoryRepository.importMarkdownFiles(library, files) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                diagnosticCenter.report(error, title = "记忆原子导入失败")
             }
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    diagnosticCenter.report(error, title = "记忆来源同步失败")
-                }
-                .collectLatest { (currentAssistant, files) ->
-                    try {
-                        if (files.isNotEmpty()) {
-                            atomicMemoryRepository.importMarkdownFiles(memoryIdOf(currentAssistant), files)
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Throwable) {
-                        diagnosticCenter.report(error, title = "记忆原子导入失败")
-                    }
-                }
         }
-    }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), emptyList())
+
+    val memoryAtoms = libraries.flatMapLatest { library ->
+        atomicMemoryRepository.observeVisibleAtoms(library)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), emptyList())
 
     val memoryConsolidation: StateFlow<MemoryConsolidationStatus> = assistant
         .flatMapLatest { currentAssistant ->

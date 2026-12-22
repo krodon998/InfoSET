@@ -28,6 +28,7 @@ internal enum class VaultRecordKind(val prefix: String) { JOURNAL("JRN"), HANDOF
 internal data class VaultBrainBinding(val actor: Uuid, val chat: Uuid, val model: String, val endpoint: String)
 
 internal interface VaultBrain {
+    fun verify() = Unit
     val binding: VaultBrainBinding
     suspend fun run(instruction: String, input: String): String
 }

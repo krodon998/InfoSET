@@ -8,6 +8,28 @@ class ReviewProgressTest {
     private fun atom(id: String, text: String = "一起看月亮的约定") =
         MemoryAtom(id, "shared", text, createdAt = 0, updatedAt = 1)
 
+    @Test fun mergeAndStandaloneDeleteHaveIndependentApproval() {
+        val p = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 2)
+        val delete = ReviewNote("a", 1, retireReason = "原文没有对应事实")
+        assertTrue(p.requiresDeleteApproval(delete))
+        assertFalse(p.requiresDeleteApproval(ReviewNote("a", 1, merge = "b", mergeVersion = 1)))
+        assertFalse(p.copy(allowDelete = true).requiresDeleteApproval(delete))
+        assertTrue(p.copy(allowDelete = true).advance(0, emptyList(), 0).allowDelete)
+    }
+
+    @Test fun dismissRequiresStableSnapshotAndPreservesEarlierLedgerWrites() {
+        val p = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 2,
+            ledgerIds = listOf("earlier", "a", "b"), ledgerCursor = 1, notes = listOf(
+                ReviewNote("a", 1, retireReason = "无效"), ReviewNote("b", 1, tags = listOf("偏好"))))
+        assertTrue(runCatching { p.dismiss(setOf("a")) }.isFailure)
+        val active = p.copy(paused = true).dismiss(setOf("a"))
+        assertEquals(listOf("b"), active.notes.map { it.id })
+        assertEquals(listOf("earlier", "b"), active.ledgerIds)
+        assertEquals(1, active.ledgerCursor)
+        assertEquals(1, active.skipped)
+        assertEquals(active, active.dismiss(setOf("a")))
+    }
+
     @Test fun ledgerReadsOnlySuggestedOrdinalsAndItsOwnResumePoint() {
         val response = """{"changes":[],"ledger":[1,1,9,"2",-1,0,3,4,2]}"""
         assertEquals(listOf(1, 0, 3, 4, 2), reviewLedgerOrdinals(response, 5))

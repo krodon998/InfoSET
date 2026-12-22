@@ -169,6 +169,26 @@ class LocalJournalTest {
         assertEquals("secret", journal.page(secret, other).content?.body)
     }
 
+    @Test fun purgeRequiresTheAuthorsCurrentTrashReceiptAndSurvivesReopen() {
+        val me = DiaryOwner.YIN
+        val id = journal.writePage(me, DiaryVisibility.SHARED, "remove me", listOf("tag"), listOf(DiaryFile("f", "YWJj")))
+        val other = journal.writePage(DiaryOwner.AIRE, DiaryVisibility.SHARED, "keep", emptyList(), emptyList())
+        val first = journal.recyclePage(id, 1, me)
+        assertTrue(runCatching { journal.purgeRecycled(first, DiaryOwner.AIRE) }.isFailure)
+        val restored = journal.recyclePage(id, first.version, me, first.receipt)
+        assertTrue(runCatching { journal.purgeRecycled(first, me) }.exceptionOrNull() is DiaryReceiptMismatch)
+        assertTrue(runCatching { journal.purgeRecycled(restored, me) }.isFailure)
+        val second = journal.recyclePage(id, restored.version, me)
+        assertTrue(runCatching { journal.purgeRecycled(first, me) }.isFailure)
+        assertTrue(runCatching { journal.purgeRecycled(second.copy(receipt = UUID.randomUUID()), me) }.isFailure)
+        journal.purgeRecycled(second, me)
+        val fresh = LocalJournal(root, key)
+        assertFalse(id in fresh.storedIds(Int.MAX_VALUE))
+        assertTrue(fresh.trash(me).isEmpty())
+        assertTrue(runCatching { fresh.recyclePage(id, second.version, me, second.receipt) }.isFailure)
+        assertEquals("keep", fresh.page(other, me).content?.body)
+    }
+
     @Test fun portablePackPreservesTrashAndBlocksStaleProjectionAndMalformedRecycleState() {
         val me = DiaryOwner.AIRE
         val id = journal.writePage(me, DiaryVisibility.SHARED, "fixture-body", listOf("fixture-tag"),

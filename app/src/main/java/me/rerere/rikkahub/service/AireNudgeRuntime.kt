@@ -199,6 +199,8 @@ internal fun heartbeatAgenda(
             if (memory) {
                 add("查 memory_atom_receipt，用 memory_dream_sweep 做一组可撤回整理")
                 add("核对星系和记忆来源，查重、合并或按主题归类")
+                add("用 memory_galaxy_transfer 合并重复星系或拆分混杂主题，先核对来源，再检查回执")
+                add("用 memory_atom_write 按原话修正标签或删除已证实错误的原子，保留有分歧的证据")
                 add("用 memory_atom_find 找一段值得保留的经历，查来源再拆分、修订或建立联系")
                 add("用 memory_ledger 检查近期改动，核实过期条目和未完成的整理")
             }
@@ -214,7 +216,7 @@ internal fun heartbeatAgenda(
         }
         if (AutonomousActivityKind.MAINTAIN in allowed) {
             add("用 infoset_agenda 看日历，infoset_tasks 处理待办（${facts.openTaskCount} 件未完成）")
-            add("查看私密待办，核对触发条件和任务进度，不公开正文")
+            add("查看私密待办，用 infoset_vault_intent 的 review、handoff_review 私读自己的正文，选择一件用 work 接续或 handoff_work 提炼待办，核对回执，正文保密")
             add("查看 GitHub 已绑定项目的进展，按授权阅读、维护文件并回读")
             add("用 infoset_tasks 处理一件到期事项，核对后安排下一步或更新进度")
             if (mcp) add("在工具目录查 mcp，选一个已连接服务处理一件事")

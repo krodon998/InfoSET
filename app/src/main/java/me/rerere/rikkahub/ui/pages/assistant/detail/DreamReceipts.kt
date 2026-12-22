@@ -47,6 +47,17 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
             runWrite({ service.setEnabled(library, enabled) }, { allowed = enabled; status = "" })
         }, enabled = allowed != null && !busy)
     }
+    var allowDelete by remember(library) { mutableStateOf(service.deleteEnabled(library)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("主动整理时允许单独删除")
+            Text("删除只移除错误或无效记忆，保留聊天原文。合并会保留一颗星和双方来源。可在整理记录中撤回。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SetGlassSwitch(allowed == true && allowDelete, { enabled ->
+            runWrite({ service.setDeleteEnabled(library, enabled) }, { allowDelete = enabled })
+        }, enabled = allowed == true && !busy)
+    }
     MemoryNotice(status) { status = "" }
     TextButton(onClick = { open = true; status = "" }) { Text("整理记录与撤回 · " + entries.size) }
     if (!open) return

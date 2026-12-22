@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FavoriteLettersTest {
+    @Test fun importedReceiptDatesAreNeverTrustedAsAuthoredDates() {
+        listOf("delayed_box", "import", "monthly_life_letters", "historical_letter").forEach {
+            assertFalse(hasLetterDate(it))
+        }
+        assertTrue(hasLetterDate("mailbox_draft"))
+    }
+
     private fun card(id: String, sent: Boolean = false) =
         EnvelopeUi(id, "同题信", null, 1, favorite = true, sent = sent)
 

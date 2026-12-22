@@ -68,6 +68,41 @@ class ToolDirectoryCacheTest {
     }
 
     @Test
+    fun exactPrivateSearchOnlyAcknowledgesAnAlreadyDescribedContract() = runBlocking {
+        var calls = 0
+        val tool = Tool(VAULT_INTENT, "private-contract", parameters = { schema }, execute = { calls++; emptyList() })
+        val dir = toolDirectoryTool(listOf(tool), model)
+        suspend fun query(action: String, version: JsonElement? = null) = Json.parseToJsonElement(
+            (dir.execute(buildJsonObject {
+                put("action", action)
+                put(if (action == "search") "query" else "tool_name", VAULT_INTENT)
+                if (version != null) put("schema_version", version)
+            }).single() as UIMessagePart.Text).text).jsonObject
+        assertFalse("parameters" in query("search").toString())
+        val version = query("describe").getValue("schema_version")
+        val repeat = query("search", version)
+        assertFalse("private-contract" in repeat.toString())
+        assertTrue(repeat["matches"]!!.jsonArray.single().jsonObject["not_modified"] == JsonPrimitive(true))
+        assertEquals(JsonPrimitive("describe"), query("search", JsonPrimitive("stale"))["next_step"])
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun firstPersonPlansAndGalaxyMaintenanceResolveWithoutDumpingTheCatalog() {
+        val names = listOf("infoset_tasks", VAULT_INTENT, "memory_galaxy_manage", "memory_galaxy_transfer", "memory_atom_write")
+        val items = names.map { ToolDirectoryEntry(it, toolDirectoryCategory(it), "fixture") }
+        fun first(query: String) = rankToolDirectory(items, query).first().first.name
+        assertEquals(VAULT_INTENT, first("看看你自己的待办"))
+        assertEquals(VAULT_INTENT, first("短期交接"))
+        assertEquals("infoset_tasks", first("正式待办"))
+        assertEquals("memory_galaxy_transfer", first("拆分星系"))
+        assertEquals("memory_atom_write", first("删除原子"))
+        val directory = toolDirectoryTool(listOf(Tool(VAULT_INTENT, "fixture") { emptyList() }), model)
+        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("下午好"))))
+        assertTrue("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办"))))
+    }
+
+    @Test
     fun changedContractBlocksStaleDispatchWithoutApprovalOrRetry() = runBlocking {
         var checks = 0
         var calls = 0

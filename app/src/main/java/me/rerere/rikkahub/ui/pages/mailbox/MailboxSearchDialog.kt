@@ -48,7 +48,10 @@ private enum class MailSearchSide { All, Received, Sent }
 private data class SearchableLetter(
     val letter: MailboxLetterEntity,
     val sent: Boolean,
-)
+) {
+    val byOpening = !sent && !hasLetterDate(letter.source)
+    val timestamp = if (byOpening) letter.openedAt else letter.writtenAt
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +86,7 @@ internal fun MailboxSearchDialog(
         val sentRows = sent.filter { visible(it.id) }.mapNotNull { row ->
             dao.getSentByUser(row.id, sentRecipientId)?.let { SearchableLetter(it, sent = true) }
         }
-        rows = (receivedRows + sentRows).sortedByDescending { it.letter.writtenAt }
+        rows = (receivedRows + sentRows).sortedByDescending { it.timestamp }
     }
 
     selectedSent?.let { letter ->
@@ -125,7 +128,7 @@ internal fun MailboxSearchDialog(
             MailSearchSide.Sent -> row.sent
         }
         val dateMatch = date == null ||
-            Instant.ofEpochMilli(letter.writtenAt).atZone(zone).toLocalDate() == date
+            row.timestamp?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } == date
         visible(letter.id) && keyword && sideMatch && dateMatch
     }
 
@@ -204,8 +207,10 @@ internal fun MailboxSearchDialog(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 IText(
-                                    (if (row.sent) "寄信" else "收信") + " · " +
-                                        mailSearchDate.format(Instant.ofEpochMilli(letter.writtenAt).atZone(zone)),
+                                    (if (row.sent) "寄信" else "收信") + row.timestamp?.let {
+                                        (if (row.byOpening) " · 拆于 " else " · ") +
+                                            mailSearchDate.format(Instant.ofEpochMilli(it).atZone(zone))
+                                    }.orEmpty(),
                                     Infoset.type.label,
                                 )
                                 letter.title.takeIf { it.isNotBlank() }?.let {

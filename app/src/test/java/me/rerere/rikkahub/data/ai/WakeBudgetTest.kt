@@ -10,6 +10,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WakeBudgetTest {
+    @Test fun galaxyTransferRequiresAnOrganizingWakeAndAnExactReceipt() {
+        val tool = "memory_galaxy_transfer"
+        val allowed = setOf("ORGANIZE")
+        for ((verb, result) in mapOf("merge" to "merged", "split" to "split", "rollback" to "rolled_back")) {
+            assertTrue(wakeAllows(allowed, tool, verb))
+            assertFalse(wakeAllows(setOf("CREATE", "PLAY", "MAINTAIN"), tool, verb))
+            assertTrue(wakeOutcome(tool, verb, """{"status":"$result"}""").failed)
+            assertTrue(wakeOutcome(tool, verb, "missing").failed)
+            assertFalse(wakeOutcome(tool, verb, """{"status":"$result","receipt":"change"}""").failed)
+        }
+        assertFalse(wakeAllows(allowed, tool, "recluster"))
+        assertFalse(wakeAllows(allowed, tool, "plan"))
+        assertTrue(wakeOutcome(tool, "merge", """{"status":"split","receipt":"change"}""").failed)
+    }
+
     @Test fun categorySchemaExcludesUnapprovedWritesAndKeepsRequiredFields() {
         val schema = InputSchema.Obj(buildJsonObject {
             put("action", buildJsonObject {

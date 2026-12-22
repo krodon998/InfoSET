@@ -31,7 +31,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /** A single touch light. Click, long press, focus and scroll arbitration stay with the caller. */
-internal data class GlassPress(val still: Boolean, val tint: Color, val lift: Boolean = true, val edgeToEdge: Boolean = false) : IndicationNodeFactory {
+internal data class GlassPress(
+    val still: Boolean,
+    val tint: Color,
+    val lift: Boolean = true,
+    val edgeToEdge: Boolean = false,
+    val bubbleClip: Boolean = false,
+) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = GlassPressNode(interactionSource, this)
 }
 
@@ -120,6 +126,21 @@ private class GlassPressNode(
         val displacement = if (point.isSpecified) depth.value.coerceIn(-.11f, 1.1f) else 0f
         // A small overshoot is useful for the silhouette, never for an opacity.
         val amount = displacement.coerceIn(0f, 1f)
+        if (style.bubbleClip) {
+            // The bubble already clips its fill, rim and content to the same animated path.
+            // Painting a second rounded rectangle here would leave the tail and corners dark.
+            drawContent()
+            if (amount > 0f && size.minDimension > 0f) {
+                val at = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
+                val radius = minOf(size.maxDimension, 178.dp.toPx()).coerceAtLeast(32.dp.toPx())
+                drawRect(Brush.radialGradient(listOf(
+                    Color.White.copy(alpha = .24f), style.tint.copy(alpha = .14f),
+                    style.tint.copy(alpha = .065f),
+                ), at, radius), alpha = amount)
+            }
+            if (focus) drawRect(style.tint.copy(alpha = .10f))
+            return
+        }
         if (style.edgeToEdge) {
             drawContent()
             if (amount > 0f && point.isSpecified && size.minDimension > 0f) {

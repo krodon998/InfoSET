@@ -272,7 +272,7 @@ class MemoryGalaxyService(
             if (library in bootstrappedLibraries) return
             try {
                 database.withTransaction {
-                    val before = captureLibrarySnapshot(library)
+                    val before = if (universeDao.hasMigration(library)) null else captureLibrarySnapshot(library)
                     val now = clock()
                     var createdAny = false
                     for (spec in PRIMARY_MEMORY_GALAXIES) {
@@ -303,7 +303,7 @@ class MemoryGalaxyService(
                             )
                         createdAny = createdAny || inserted != -1L
                     }
-                    if (universeDao.firstChangeOfKind(library, "MIGRATION") == null) {
+                    if (before != null) {
                         val after = captureLibrarySnapshot(library)
                         val seedIds =
                             PRIMARY_MEMORY_GALAXIES.mapNotNull { spec ->

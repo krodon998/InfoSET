@@ -17,6 +17,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Brush
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -56,7 +59,7 @@ internal fun TaskPage(
     companionId: String? = null
 ) {
     val p = Infoset.palette
-    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu
+    val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     var details by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf("") }
     var alert by rememberSaveable { mutableStateOf("") }
@@ -214,157 +217,167 @@ internal fun TaskPage(
             dismissButton = { TextButton(enabled = !busy, onClick = { editing = null }) { Text("取消") } }
         )
     }
-    FadingColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(20.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item {
-            LifeTabs(TaskList.entries.map { it.label }, selected.ordinal, "tasks.tabs") { selected = TaskList.entries[it] }
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    title,
-                    { title = it },
-                    Modifier.weight(1f),
-                    enabled = !busy,
-                    singleLine = true,
-                    shape = CircleShape,
-                    placeholder = { Text(if (actor == INFOSET_USER_ACTOR_ID) "添加待办" else "添加 Aire 的待办") }
-                )
-                FilledTonalButton(enabled = !busy && title.isNotBlank(), onClick = {
-                    submit {
-                        repository.create(actor, draftId, title, scheduled = initialDay.takeIf { it.isNotBlank() }?.let(LocalDate::parse))
-                        title = ""
-                        draftId = UUID.randomUUID().toString()
-                        selected = TaskList.ALL
-                    }
-                }) { Text("添加") }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("未完成  ${matching.count{it.completedAt == null}}   ·   共 ${matching.size}", Modifier.weight(1f), style = Infoset.type.label)
-                TextButton(onClick = { sortDue = !sortDue }) { Text(if (sortDue) "按截止时间" else "按创建时间") }
-            }
-            if (failed && editing == null) Text("未能确认保存结果，请核对列表。")
+    val tabBackdrop = if (still) null else rememberHazeState()
+    Box(Modifier.fillMaxSize()) {
+        if (tabBackdrop != null) {
+            Box(Modifier.matchParentSize().hazeSource(tabBackdrop)
+                .background(Brush.linearGradient(listOf(p.accent.copy(.17f), p.base, p.base, p.gold.copy(.06f)))))
         }
-        if (visible.isEmpty()) item { Text(if (tasks == null) "读取中…" else "暂无待办") }
-        items(visible, key = { it.id }) { task ->
-            val finished = task.completedAt != null
-            val tint = if (task.ownerId == INFOSET_USER_ACTOR_ID) p.accent else p.gold
-            val lit by androidx.compose.animation.core.animateFloatAsState(
-                if (finished) 1f else 0f,
-                androidx.compose.animation.core.tween(if (still) 0 else 380),
-                label = "完成划线"
-            )
-            val moved = if (still) Modifier else Modifier.animateItem()
-            Column(
-                moved.padding(start = (depths.getValue(task.id).coerceAtMost(4) * 12).dp)
-                    .drawBehind {
-                        val x = 8.dp.toPx()
-                        val y = 23.dp.toPx()
-                        drawLine(tint.copy(.25f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                        drawCircle(tint.copy(.11f + .17f * lit), 8.dp.toPx(), Offset(x, y))
-                        drawCircle(tint, (3 + lit * 2).dp.toPx(), Offset(x, y))
-                    }.padding(start = 24.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Top) {
-                    val overdue = task.isOverdue(now)
-                    Column(Modifier.weight(1f).padding(top = 9.dp)) {
-                        Text(
-                            task.title,
-                            Modifier.drawWithContent {
-                                drawContent()
-                                if (lit > 0f) drawLine(tint, Offset(0f, center.y), Offset(size.width * lit, center.y), 1.2.dp.toPx(), StrokeCap.Round)
-                            },
-                            style = Infoset.type.body,
-                            color = if (finished) p.ink2 else p.ink
-                        )
-                        val steps = progress[task.id]
-                        val who = if (task.ownerId == INFOSET_USER_ACTOR_ID) "我" else "Aire"
-                        val state = when (steps?.state) {
-                            TaskExecutionState.DONE -> "已完成"
-                            TaskExecutionState.IN_PROGRESS -> "进行中"
-                            else -> "待完成"
+        FadingColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item {
+                LifeTabs(TaskList.entries.map { it.label }, selected.ordinal, "tasks.tabs", tabBackdrop, compact = true) { selected = TaskList.entries[it] }
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        title,
+                        { title = it },
+                        Modifier.weight(1f),
+                        enabled = !busy,
+                        singleLine = true,
+                        shape = CircleShape,
+                        placeholder = { Text(if (actor == INFOSET_USER_ACTOR_ID) "添加待办" else "添加 Aire 的待办") }
+                    )
+                    FilledTonalButton(enabled = !busy && title.isNotBlank(), onClick = {
+                        submit {
+                            repository.create(actor, draftId, title, scheduled = initialDay.takeIf { it.isNotBlank() }?.let(LocalDate::parse))
+                            title = ""
+                            draftId = UUID.randomUUID().toString()
+                            selected = TaskList.ALL
                         }
-                        Text(
-                            if (steps?.hasChildren == true) "$who · $state · 子项 ${steps.done}/${steps.total}"
-                            else "$who · $state",
-                            style = Infoset.type.label,
-                            color = tint,
-                        )
-                        task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
-                        task.repeatDays?.takeIf { it > 0 }?.let { Text("每 $it 天", style = Infoset.type.bodySmall) }
-                        task.remindMinutes?.let { Text("提前 $it 分钟提醒", style = Infoset.type.bodySmall) }
-                        task.scheduledFor?.let { Text("计划 " + it, style = Infoset.type.bodySmall) }
-                        task.dueAt?.let {
-                            val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone ?: "UTC"))
-                            Text((if (overdue) "已逾期 " else "截止 ") + time.toLocalDateTime().toString().replace('T', ' '))
-                        }
-                    }
-                    IconButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
-                        failed = false
-                        editTitle = task.title
-                        details = task.details.orEmpty()
-                        repeat = task.repeatDays?.takeIf { it > 0 }?.toString().orEmpty()
-                        alert = task.remindMinutes?.toString().orEmpty()
-                        scheduled = task.scheduledFor.orEmpty()
-                        zoneName = task.creationZone ?: ZoneId.systemDefault().id
-                        deadline =
-                            task.dueAt?.let {
-                                Instant.ofEpochMilli(
-                                    it
-                                ).atZone(ZoneId.of(zoneName)).toLocalDateTime().toString().replace('T', ' ')
-                            }.orEmpty()
-                        editing = task.id
-                    }) { Icon(HugeIcons.Edit01, "编辑", Modifier.size(18.dp), tint = p.ink2) }
-                    if (task.completedAt != null) {
-                        Text("已完成", Modifier.testTag("todo.done." + task.id).padding(vertical = 14.dp), style = Infoset.type.label)
-                    } else {
-                        TextButton(
-                            modifier = Modifier.testTag("todo.complete." + task.id),
-                            enabled = !busy,
-                            onClick = { submit { repository.complete(task.ownerId, task.id) } }
-                        ) {
-                            Text("完成")
-                        }
+                    }) { Text("添加") }
+                }
+                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.widthIn(max = 288.dp)) {
+                        LifeTabs(listOf("按截止时间", "按创建时间"), if (sortDue) 0 else 1,
+                            "tasks.sort", tabBackdrop, compact = true) { sortDue = it == 0 }
                     }
                 }
-                var expanded by remember { mutableStateOf(false) }
-                Row {
-                    if (!byParent[task.id].isNullOrEmpty()) {
-                        TextButton(onClick = {
-                            collapsed =
-                                ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
-                        }) { Text(if (task.id in collapsed) "展开子项" else "折叠子项") }
-                    }
-                    Box {
-                        TextButton(
-                            modifier = Modifier.testTag("todo.actions." + task.id),
-                            onClick = { expanded = true }
-                        ) { Text("•••", Modifier.semantics { contentDescription = "任务操作" }, style = Infoset.type.label) }
-                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                            DropdownMenuItem(text = { Text("添加子项") }, onClick = {
-                                expanded = false
-                                childTitle = ""
-                                childId = UUID.randomUUID().toString()
-                                childParent = task.id
-                            })
-                            if (task.completedAt != null) {
-                                DropdownMenuItem(text = { Text("重新打开") }, onClick = {
-                                    expanded = false
-                                    submit { repository.reopen(task.ownerId, task.id) }
-                                })
+                Text("未完成  ${matching.count{it.completedAt == null}}   ·   共 ${matching.size}", style = Infoset.type.label)
+                if (failed && editing == null) Text("未能确认保存结果，请核对列表。")
+            }
+            if (visible.isEmpty()) item { Text(if (tasks == null) "读取中…" else "暂无待办") }
+            items(visible, key = { it.id }) { task ->
+                val finished = task.completedAt != null
+                val tint = if (task.ownerId == INFOSET_USER_ACTOR_ID) p.accent else p.gold
+                val lit by androidx.compose.animation.core.animateFloatAsState(
+                    if (finished) 1f else 0f,
+                    androidx.compose.animation.core.tween(if (still) 0 else 380),
+                    label = "完成划线"
+                )
+                val moved = if (still) Modifier else Modifier.animateItem()
+                Column(
+                    moved.padding(start = (depths.getValue(task.id).coerceAtMost(4) * 12).dp)
+                        .drawBehind {
+                            val x = 8.dp.toPx()
+                            val y = 23.dp.toPx()
+                            drawLine(tint.copy(.25f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            drawCircle(tint.copy(.11f + .17f * lit), 8.dp.toPx(), Offset(x, y))
+                            drawCircle(tint, (3 + lit * 2).dp.toPx(), Offset(x, y))
+                        }.padding(start = 24.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Top) {
+                        val overdue = task.isOverdue(now)
+                        Column(Modifier.weight(1f).padding(top = 9.dp)) {
+                            Text(
+                                task.title,
+                                Modifier.drawWithContent {
+                                    drawContent()
+                                    if (lit > 0f) drawLine(tint, Offset(0f, center.y), Offset(size.width * lit, center.y), 1.2.dp.toPx(), StrokeCap.Round)
+                                },
+                                style = Infoset.type.body,
+                                color = if (finished) p.ink2 else p.ink
+                            )
+                            val steps = progress[task.id]
+                            val who = if (task.ownerId == INFOSET_USER_ACTOR_ID) "我" else "Aire"
+                            val state = when (steps?.state) {
+                                TaskExecutionState.DONE -> "已完成"
+                                TaskExecutionState.IN_PROGRESS -> "进行中"
+                                else -> "待完成"
                             }
-                            val leaf = tasks.orEmpty().none { it.parentTaskId == task.id }
-                            listOf(false, true).forEach { delete ->
-                                DropdownMenuItem(text = {
-                                    Text(
-                                        if (delete) "删除" else "归档"
-                                    )
-                                }, enabled = leaf, onClick = {
+                            Text(
+                                if (steps?.hasChildren == true) "$who · $state · 子项 ${steps.done}/${steps.total}"
+                                else "$who · $state",
+                                style = Infoset.type.label,
+                                color = tint,
+                            )
+                            task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
+                            task.repeatDays?.takeIf { it > 0 }?.let { Text("每 $it 天", style = Infoset.type.bodySmall) }
+                            task.remindMinutes?.let { Text("提前 $it 分钟提醒", style = Infoset.type.bodySmall) }
+                            task.scheduledFor?.let { Text("计划 " + it, style = Infoset.type.bodySmall) }
+                            task.dueAt?.let {
+                                val time = Instant.ofEpochMilli(it).atZone(ZoneId.of(task.creationZone ?: "UTC"))
+                                Text((if (overdue) "已逾期 " else "截止 ") + time.toLocalDateTime().toString().replace('T', ' '))
+                            }
+                        }
+                        IconButton(modifier = Modifier.testTag("todo.edit." + task.id), enabled = !busy, onClick = {
+                            failed = false
+                            editTitle = task.title
+                            details = task.details.orEmpty()
+                            repeat = task.repeatDays?.takeIf { it > 0 }?.toString().orEmpty()
+                            alert = task.remindMinutes?.toString().orEmpty()
+                            scheduled = task.scheduledFor.orEmpty()
+                            zoneName = task.creationZone ?: ZoneId.systemDefault().id
+                            deadline =
+                                task.dueAt?.let {
+                                    Instant.ofEpochMilli(
+                                        it
+                                    ).atZone(ZoneId.of(zoneName)).toLocalDateTime().toString().replace('T', ' ')
+                                }.orEmpty()
+                            editing = task.id
+                        }) { Icon(HugeIcons.Edit01, "编辑", Modifier.size(18.dp), tint = p.ink2) }
+                        if (task.completedAt != null) {
+                            Text("已完成", Modifier.testTag("todo.done." + task.id).padding(vertical = 14.dp), style = Infoset.type.label)
+                        } else {
+                            TextButton(
+                                modifier = Modifier.testTag("todo.complete." + task.id),
+                                enabled = !busy,
+                                onClick = { submit { repository.complete(task.ownerId, task.id) } }
+                            ) {
+                                Text("完成")
+                            }
+                        }
+                    }
+                    var expanded by remember { mutableStateOf(false) }
+                    Row {
+                        if (!byParent[task.id].isNullOrEmpty()) {
+                            TextButton(onClick = {
+                                collapsed =
+                                    ArrayList(if (task.id in collapsed) collapsed - task.id else collapsed + task.id)
+                            }) { Text(if (task.id in collapsed) "展开子项" else "折叠子项") }
+                        }
+                        Box {
+                            TextButton(
+                                modifier = Modifier.testTag("todo.actions." + task.id),
+                                onClick = { expanded = true }
+                            ) { Text("•••", Modifier.semantics { contentDescription = "任务操作" }, style = Infoset.type.label) }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                DropdownMenuItem(text = { Text("添加子项") }, onClick = {
                                     expanded = false
-                                    deleting = delete
-                                    retireId = task.id
+                                    childTitle = ""
+                                    childId = UUID.randomUUID().toString()
+                                    childParent = task.id
                                 })
+                                if (task.completedAt != null) {
+                                    DropdownMenuItem(text = { Text("重新打开") }, onClick = {
+                                        expanded = false
+                                        submit { repository.reopen(task.ownerId, task.id) }
+                                    })
+                                }
+                                val leaf = tasks.orEmpty().none { it.parentTaskId == task.id }
+                                listOf(false, true).forEach { delete ->
+                                    DropdownMenuItem(text = {
+                                        Text(
+                                            if (delete) "删除" else "归档"
+                                        )
+                                    }, enabled = leaf, onClick = {
+                                        expanded = false
+                                        deleting = delete
+                                        retireId = task.id
+                                    })
+                                }
                             }
                         }
                     }

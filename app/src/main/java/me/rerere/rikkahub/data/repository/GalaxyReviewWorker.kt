@@ -58,13 +58,13 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     }
 
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
-        remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository) = lock.withLock {
+        remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false) = lock.withLock {
         check(read() == null && row.id == source && row.memoryId == library)
         val ready = page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library }
         require(ready.isNotEmpty())
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
             ready.map { it.id }, offset, portion, versions = ready.associate { it.id to it.updatedAt },
-            nextIds = remaining, skipped = page.size - ready.size, pendingDecision = true)
+            nextIds = remaining, skipped = page.size - ready.size, pendingDecision = true, allowDelete = allowDelete)
         // Starting the disclosed review authorizes only this immutable selection, never the global tools.
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", initial.run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
@@ -315,7 +315,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             ?: return skip()
         if (db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", p.run, System.currentTimeMillis()) == null) throw ReviewExpired()
-        if (a.pinned || a.state != MemoryAtomState.ACTIVE) return ask()
+        if (a.pinned || a.state != MemoryAtomState.ACTIVE || p.requiresDeleteApproval(note)) return ask()
         if (note.retireReason != null || note.rewrite != null) {
             val receipt = maintenance.review(library, owner, a, p.run, note) ?: return ask()
             val retire = note.retireReason != null

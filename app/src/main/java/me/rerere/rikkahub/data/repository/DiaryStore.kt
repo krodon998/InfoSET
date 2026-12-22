@@ -175,6 +175,17 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
     suspend fun restoreShared(id: UUID, version: Long, writer: DiaryOwner, receipt: UUID) =
         checkNotNull(changeDeletion(id, version, writer, restoring = receipt))
 
+    suspend fun purgeShared(record: DiaryReceipt, writer: DiaryOwner) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val journal = prepare()
+            check(record.owner == writer && record.trashed)
+            if (DiaryEntry(journal.load(record.id)).recycle != record) throw DiaryReceiptMismatch()
+            withdrawProjection(journal, record.id)
+            journal.purgeRecycled(record, writer)
+            DeviceJournal.changed()
+        }
+    }
+
     suspend fun delete(id: UUID, version: Long, writer: DiaryOwner) =
         changeDeletion(id, version, writer, allowPrivate = true)
 
