@@ -109,13 +109,13 @@ class DreamMaintenance internal constructor(
     ): String? {
         require(note.id == expected.id && note.version == expected.updatedAt)
         return apply(library, actor, expected, op = if (note.retireReason != null) "retire" else "rewrite",
-            requested = note.rewrite, reviewRun = run)
+            requested = note.rewrite, reviewRun = run, reason = note.retireReason)
     }
 
     private suspend fun apply(
         library: String, actor: Uuid, expected: MemoryAtom, peer: MemoryAtom? = null,
         requested: String? = null, op: String = "local", from: String? = null, to: String? = null,
-        reviewRun: String? = null,
+        reviewRun: String? = null, tags: List<String>? = null, reason: String? = null,
     ): String? = db.withTransaction {
         live(library, actor)
         if (reviewRun == null) {
@@ -127,6 +127,10 @@ class DreamMaintenance internal constructor(
         }
         val a = checked(library, expected)
         val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
+        val related = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
+            if (ref == a.sourceRef) null else original(library, ref) ?: return@withTransaction null
+        }
+        if (op == "local" && related.isNotEmpty()) return@withTransaction null
         val id: String
         val edit: DreamEdit
         when (op) {
@@ -140,6 +144,16 @@ class DreamMaintenance internal constructor(
                 guardRemoval(library, b)
                 id = merge.merge(library, a.id, listOf(b.id), text)
                 edit = DreamEdit.MERGE
+            }
+            "retag" -> {
+                val values = requireNotNull(tags).map(String::trim).distinct()
+                require(values.size <= 12 && values != a.tags && values.all { tag ->
+                    tag.length in 1..24 && extractableMemory(tag) && tag.none(Char::isISOControl)
+                })
+                id = merge.editSelection(library, listOf(a.id)) {
+                    atoms.upsert(a.copy(tags = values, updatedAt = maxOf(System.currentTimeMillis(), a.updatedAt + 1)))
+                }
+                edit = DreamEdit.RETAG
             }
             "move" -> {
                 val rows = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
@@ -159,20 +173,26 @@ class DreamMaintenance internal constructor(
             }
             else -> {
                 val action = when {
-                    reviewRun != null -> reviewDreamEdit(a, source, requested, op == "retire")
+                    op == "rewrite" || op == "retire" -> {
+                        val literal = if (related.isEmpty()) reviewDreamEdit(a, source, requested, op == "retire") else null
+                        literal ?: evidenceEdit(a, source, related, requested, reason.takeIf { op == "retire" })
+                    }
                     op == "local" -> localDreamEdit(a, source)
-                    op == "retire" -> reviewDreamEdit(a, source, requested, true)
                     op in setOf("compact", "correct") && requested != null ->
                         reviewDreamEdit(a, source, requested, false)
                     else -> decideDreamEdit(a, source, requested)
                 } ?: return@withTransaction null
-                if (reviewRun == null && op != "local" && !action.edit.name.equals(op, true)) return@withTransaction null
-                check(atoms.sourcesOf(library, a.id).size == 1)
+                if (op == "retire" && action.edit != DreamEdit.RETIRE) return@withTransaction null
+                if (op == "rewrite" && action.edit == DreamEdit.RETIRE) return@withTransaction null
+                if (reviewRun == null && op !in setOf("local", "rewrite") && !action.edit.name.equals(op, true))
+                    return@withTransaction null
                 edit = action.edit
                 if (edit == DreamEdit.RETIRE) guardRemoval(library, a)
                 id = merge.editSelection(library, listOf(a.id)) {
                     if (edit == DreamEdit.RETIRE) check(atoms.delete(a.id))
                     else atoms.upsert(a.copy(statement = action.text,
+                        sourceExcerpt = a.sourceExcerpt?.takeIf(String::isNotBlank)
+                            ?: a.statement.takeIf { it in source } ?: source.safePrefix(4800),
                         updatedAt = maxOf(System.currentTimeMillis(), a.updatedAt + 1)))
                 }
             }
@@ -245,7 +265,7 @@ class DreamMaintenance internal constructor(
         val byId = rows.associateBy { it.id }
         return Tool(
             name = "memory_dream_tidy",
-            description = "Batch up to 16 reversible changes in supplied atoms. compact repeated sentences, correct one typo via exact original quote, retire empty chat artifacts, merge same event into id, move between open galaxies. Check receipts. Leave ambiguous cases intact.",
+            description = "Batch up to 16 reversible changes in supplied atoms. Use quote for compact/correct or rewrite a self-contained summary grounded in all quotes. retag replaces tags. retire invalid extractions with reason. merge peer into id, move from/to open galaxies. Check receipts. Leave ambiguous cases intact.",
             parameters = { InputSchema.Obj(buildJsonObject {
                 put("edits", buildJsonObject {
                     put("type", "array")
@@ -253,10 +273,15 @@ class DreamMaintenance internal constructor(
                     put("items", buildJsonObject {
                         put("type", "object")
                         put("properties", buildJsonObject {
-                            for (key in listOf("id", "op", "quote", "peer", "from", "to"))
+                            put("tags", buildJsonObject {
+                                put("type", "array")
+                                put("maxItems", 12)
+                                put("items", buildJsonObject { put("type", "string") })
+                            })
+                            for (key in listOf("id", "op", "quote", "peer", "from", "to", "reason"))
                                 put(key, buildJsonObject {
                                     put("type", "string")
-                                    if (key == "op") put("enum", JsonArray(listOf("compact", "correct", "retire", "merge", "move").map(::JsonPrimitive)))
+                                    if (key == "op") put("enum", JsonArray(listOf("compact", "correct", "retire", "merge", "move", "retag", "rewrite").map(::JsonPrimitive)))
                                 })
                         })
                         put("required", JsonArray(listOf(JsonPrimitive("id"), JsonPrimitive("op"))))
@@ -273,9 +298,13 @@ class DreamMaintenance internal constructor(
                     val a = text("id")?.let { byId[it] }
                     val op = text("op")
                     val peer = if (op == "merge") text("peer")?.let { byId[it] } else null
-                    val receipt = if (a != null && op != null && op in setOf("compact", "correct", "retire", "merge", "move") &&
+                    val receipt = if (a != null && op != null && op in setOf("compact", "correct", "retire", "merge", "move", "retag", "rewrite") &&
                         a.id !in touched && (peer == null || peer.id !in touched)) attempt {
-                        apply(library, actor, a, peer, text("quote"), op, text("from"), text("to"))
+                        apply(library, actor, a, peer, text("quote"), op, text("from"), text("to"),
+                            tags = (obj["tags"] as? JsonArray)?.map { value ->
+                                require(value is JsonPrimitive && value.isString)
+                                value.content
+                            }, reason = text("reason"))
                     } else null
                     if (receipt != null && a != null) {
                         touched += a.id

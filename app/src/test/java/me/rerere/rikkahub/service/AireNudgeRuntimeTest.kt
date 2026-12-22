@@ -9,6 +9,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AireNudgeRuntimeTest {
+    @Test fun disabledServicesAreNeverSuggestedDuringRotation() {
+        val facts = AireNudgeStateFacts(2, 3, true, true, false)
+        val options = (0..30).joinToString { turn ->
+            heartbeatAgenda(AutonomousActivityKind.entries.toSet(), facts, false, turn,
+                mailbox = false, memory = false, game = false, mcp = false)
+        }
+        for (hidden in listOf("信箱", "写一封信", "memory_", "星系", "MCP", "mcp")) assertFalse(hidden in options)
+        for (shown in listOf("待办", "抽奖池", "收藏室", "书架", "续写", "日记", "此刻"))
+            assertTrue(shown in options)
+    }
+
     @Test fun wakeRotatesOnlyPermittedActionsAndKeepsDetailsPrivate() {
         val facts = AireNudgeStateFacts(11, 9, true, false, false)
         val create = heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), facts, true, 3)

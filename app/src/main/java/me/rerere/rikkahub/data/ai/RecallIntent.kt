@@ -9,7 +9,8 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
     private val keys = grams(phrases)
     private val topics = concepts(phrases)
     val explicit = lookup.containsMatchIn(prompt) && !refusal.containsMatchIn(prompt)
-    val quiet = refusal.containsMatchIn(prompt) || keys.isEmpty() ||
+    val declinesMemory = refusal.containsMatchIn(prompt)
+    val quiet = declinesMemory || keys.isEmpty() ||
         (topics.isEmpty() && keys.size < 2 && !explicit && phrases.none { it.length >= 4 })
     val short = prompt.count { it.isLetterOrDigit() } <= 10
     val limit = when { quiet -> 0; short -> 1; explicit -> 6; else -> 3 }
@@ -39,6 +40,11 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
             atom.change, atom.tags.joinToString(" "), atom.sourceExcerpt, atom.place, atom.people.joinToString(" ")).joinToString(" ")
         return visible(atom.statement, meta) && (explicit || atom.negativeFeedbackCount <= atom.positiveFeedbackCount)
     }
+
+    fun maintenanceRestricted(text: String) = restricted(text)
+    fun maintenanceRestricted(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
+        listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),
+            atom.sourceExcerpt, atom.topic, atom.reflection, atom.change, atom.event, atom.tags.joinToString(" ")).any(::restricted)
 
     fun personal(atom: MemoryAtom) = atom.sourceRef?.substringBefore('#') in excludedWindows ||
         listOfNotNull(atom.statement, atom.sourceKind, atom.sourceRef, atom.place, atom.people.joinToString(" "),

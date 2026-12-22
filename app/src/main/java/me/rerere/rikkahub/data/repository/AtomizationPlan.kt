@@ -19,9 +19,17 @@ internal data class AtomCandidate(
     val tags: List<String> = emptyList(),
     val ledgerId: String? = null,
     val evidenceAt: Long? = null,
+    val context: List<AtomQuote> = emptyList(),
+    val interpretation: String? = null,
+    val stamp: String? = null,
 ) {
+    val evidence: List<AtomQuote> get() = context.filterNot { it.after } +
+        AtomQuote(source, statement, speaker, stamp = stamp) + context.filter { it.after }
+    val sources: Set<String> get() = evidence.mapTo(linkedSetOf()) { it.source }
+    val sourceExcerpt: String? get() = if (context.isEmpty() && interpretation == null) null
+        else evidence.joinToString("\n") { it.rendered() }
     val fact: String get() {
-        val quote = if (speaker == null) statement.trim() else "$speaker 说「$statement」"
+        val quote = interpretation ?: sourceExcerpt ?: if (speaker == null) statement.trim() else "$speaker 说「$statement」"
         return when {
             "聊天上下文" in tags -> "聊天上下文（游戏或扮演）「$quote」"
             "创作设定" in tags -> "创作设定「$quote」"
@@ -103,6 +111,9 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             !(it.sourceKind == "MARKDOWN" && it.sourceRef == AIRE_LEDGER_LOCAL)
     }.map { meaning(it.statement) to it }
     private val seen = mutableSetOf<String>()
+    private val excerpts = indexed.asSequence().map { it.second }
+        .filter { it.sourceKind == "CHAT" && !it.sourceExcerpt.isNullOrBlank() }
+        .groupBy { it.sourceRef }
     private val features = indexed.map { (key, _) -> key.windowed(2).toSet() }
 
     // Keep fuzzy matches in review. Similar word pairs alone never authorize an edit.
@@ -122,7 +133,10 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
         return best?.let(indexed::get)
     }
 
-    fun candidates(source: String, text: String, speaker: String? = null, selected: Boolean = false, label: EvidenceLabel? = null): List<AtomCandidate> {
+    fun candidates(
+        source: String, text: String, speaker: String? = null, selected: Boolean = false, label: EvidenceLabel? = null,
+        context: List<AtomQuote> = emptyList(), interpretation: String? = null, stamp: String? = null,
+    ): List<AtomCandidate> {
         val tags = buildList {
             if (speaker != null) add("助手")
             if (label != null) {
@@ -136,13 +150,21 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
             if (isEmpty()) add("日常")
         }
         if (secret.containsMatchIn(text)) return emptyList()
-        return text.split('。', '\n', '！', '；').mapNotNull { raw ->
+        val parts = if (selected || context.isNotEmpty()) listOf(text) else text.split('。', '\n', '！', '；')
+        return parts.mapNotNull { raw ->
             val value = raw.trim()
             if ((value.length !in 4..240 && value != "我爱你") || (!selected && !evidence.containsMatchIn(value) && !shared.containsMatchIn(value)) || '?' in value || '？' in value ||
                 findForbiddenMemoryContent(value) != null) {
                 return@mapNotNull null
             }
-            val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags)
+            if (context.isEmpty() && needsAntecedent(value)) return@mapNotNull null
+            val proposed = AtomCandidate("create", value, source, speaker = speaker, tags = tags, context = context,
+                interpretation = supportedInterpretation(interpretation, value, context.map { it.quote }), stamp = stamp)
+            if (proposed.fact.length > 2000 || proposed.sourceExcerpt?.let { !extractableMemory(it) } == true) return@mapNotNull null
+            // The same primary evidence can receive a different paraphrase after a reset or a page overlap.
+            if (proposed.sourceExcerpt != null && excerpts[source].orEmpty().any { existing ->
+                    existing.sourceExcerpt?.contains(AtomQuote(source, value, speaker).rendered()) == true
+                }) return@mapNotNull null
             val key = meaning(proposed.fact)
             if (key.isBlank()) return@mapNotNull null
             if (key.length < 3 || !seen.add("$source\u0000$key")) return@mapNotNull AtomCandidate("skip", value, source)
@@ -151,7 +173,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 return@mapNotNull proposed.copy(confidence = label?.confidence ?: 0.0)
             }
             if (speaker == null) {
-                val comparison = ledger.match(value)
+                val comparison = ledger.match(proposed.interpretation ?: value)
                 if (comparison != null) {
                     if (comparison.duplicate || indexed.any { it.first == key && it.second.sourceRef == source }) {
                         return@mapNotNull proposed.copy(action = "skip")
@@ -170,7 +192,7 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 ?: closestPhrase(key)?.takeIf { (speaker != null) == it.second.statement.contains(" 说「") }
             if (match == null) {
                 val direct = value.startsWith("记住") || value.startsWith("请记住") || slot != null
-                return@mapNotNull AtomCandidate("create", value, source, confidence = label?.confidence ?: if (direct && speaker == null && !selected) .96 else .78, speaker = speaker, tags = tags)
+                return@mapNotNull proposed.copy(confidence = label?.confidence ?: if (direct && speaker == null && !selected) .96 else .78)
             }
             val (existing, atom) = match
             val action = when {
@@ -181,14 +203,12 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
                 else -> "update"
             }
             val conflict = existing != key || atom.pinned
-            AtomCandidate(
-                action,
-                value,
-                source,
-                atom.id.takeUnless { action == "create" },
-                atom.updatedAt.takeUnless { action == "create" },
-                if (conflict) .45 else .93,
-                conflict, speaker, tags
+            proposed.copy(
+                action = action,
+                target = atom.id.takeUnless { action == "create" },
+                version = atom.updatedAt.takeUnless { action == "create" },
+                confidence = if (conflict) .45 else .93,
+                conflict = conflict,
             )
         }
     }

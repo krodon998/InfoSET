@@ -55,4 +55,14 @@ class DreamRulesTest {
         assertNull(localDreamEdit(row("测试一下").copy(tags = listOf("重要")), "测试一下"))
         assertNull(localDreamEdit(row("测试一下"), "测试一下通知"))
     }
+    @Test fun editsUseMultipleQuotesAndDoNotReverseMeaning() {
+        val a = row("我喜欢这个")
+        val lines = listOf("换成蓝色怎么样")
+        assertEquals("隐喜欢蓝色", evidenceEdit(a, a.statement, lines, "隐喜欢蓝色", null)?.text)
+        assertNull(evidenceEdit(a, a.statement, lines, "隐不喜欢蓝色", null))
+        assertNull(evidenceEdit(a, a.statement, lines, "隐喜欢红色", null))
+        assertNull(evidenceEdit(a, a.statement, lines, null, "找不到指代"))
+        assertEquals(DreamEdit.RETIRE, evidenceEdit(a, a.statement, emptyList(), null, "单句无法定位指代")?.edit)
+        assertNull(evidenceEdit(a.copy(pinned = true), a.statement, emptyList(), null, "单句无法定位指代"))
+    }
 }

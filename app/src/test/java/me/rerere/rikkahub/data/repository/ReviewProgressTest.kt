@@ -10,7 +10,7 @@ class ReviewProgressTest {
 
     @Test fun ledgerReadsOnlySuggestedOrdinalsAndItsOwnResumePoint() {
         val response = """{"changes":[],"ledger":[1,1,9,"2",-1,0,3,4,2]}"""
-        assertEquals(listOf(1, 0, 3, 4), reviewLedgerOrdinals(response, 5))
+        assertEquals(listOf(1, 0, 3, 4, 2), reviewLedgerOrdinals(response, 5))
         assertTrue(reviewLedgerOrdinals("""{"changes":[]}""", 5).isEmpty())
         val ids = List(20) { "a$it" }
         var p = ReviewProgress("run", "galaxy", 1, ids, 0, Int.MAX_VALUE, completed = 2, ledgerIds = ids)
@@ -101,5 +101,12 @@ class ReviewProgressTest {
         val pins = listOf(atom("a", "私密日记"), atom("b", "情绪低落"), atom("c", "成人内容"),
             atom("d", "已归档旁支摘要"), atom("e", "约定").copy(sourceExcerpt = "私密"))
         assertEquals("", memoryReferences(pins.map { it.copy(pinned = true) }, emptyMap(), emptySet(), "约定"))
+    }
+    @Test fun emptySuggestionPageStillRequiresFinalHandoff() {
+        val p = ReviewProgress("run", "g", 1, listOf("a"), 0, 1, pendingDecision = true)
+            .advance(0, emptyList(), 0)
+        assertTrue(p.readyForDecision)
+        assertFalse(p.done)
+        assertTrue(p.copy(pendingDecision = false).done)
     }
 }

@@ -84,6 +84,9 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
+        error("未配置记忆决策")
+
     suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
         error("未配置星系账本整理")
 
@@ -152,6 +155,25 @@ class MemoryConsolidationScheduler(
     private val failed = mutableSetOf<String>()
 
     private val status = MutableStateFlow<Map<String, MemoryConsolidationStatus>>(emptyMap())
+
+    internal suspend fun refreshLedger(memoryId: String, actor: Uuid, galaxyId: String? = null): Int =
+        publish(memoryId, actor, galaxyId, false)
+
+    internal suspend fun decideMemory(memoryId: String, actor: Uuid): Int = publish(memoryId, actor, null, true)
+
+    internal suspend fun completeMemoryCycle(memoryId: String, actor: Uuid) {
+        decideMemory(memoryId, actor)
+    }
+
+    private suspend fun publish(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            updateStatus(memoryId) { it.copy(running = true) }
+            try {
+                keepAlive.acquire().use { worker.publishLedger(memoryId, actor, galaxyId, decide) }
+            } finally {
+                updateStatus(memoryId) { it.copy(running = false) }
+            }
+        }
 
     internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
         if (selection.isEmpty()) return null

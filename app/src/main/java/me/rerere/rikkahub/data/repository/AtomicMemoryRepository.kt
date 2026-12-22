@@ -280,6 +280,13 @@ class AtomicMemoryRepository(
             val primaryDeleted = atom.sourceKind == sourceKind && atom.sourceRef in cleanRefs
             val remaining = sourceEdgesOf(atomId)
             when {
+                // A combined quote may depend on any supporting turn, including one that is
+                // not the primary edge. Retaining the distilled statement would leak that turn.
+                sourceKind == CHAT_SOURCE && atom.sourceExcerpt != null &&
+                    (primaryDeleted || atomId in edgeIds) -> {
+                    objectReferenceDao.deleteOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
+                    dao.upsertAtom(tombstone(atom).toEntity())
+                }
                 !primaryDeleted -> Unit
                 remaining.isNotEmpty() -> {
                     val replacement = remaining.first()
@@ -372,6 +379,7 @@ class AtomicMemoryRepository(
     }
 
     suspend fun syncMarkdownFile(memoryId: String, file: MemoryFile, importedAt: Long = clock()): Int {
+        if (me.rerere.rikkahub.data.ai.isMemoryProjection(file.path)) return 0
         val existing = dao.getAtomsBySource(memoryId, MARKDOWN_SOURCE, file.path).associateBy { it.id }
         val ledger = if (file.ledgerRevision() != null) {
             parseLedger(file.content.substringAfter("\n---\n")).associateBy { it.text }

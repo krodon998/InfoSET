@@ -1,12 +1,40 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlin.uuid.Uuid
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.rikkahub.data.ai.tools.wakeSchema
 import me.rerere.rikkahub.data.ai.tools.wakeAllows
 import me.rerere.rikkahub.data.ai.tools.wakeOutcome
 import org.junit.Assert.*
 import org.junit.Test
 
 class WakeBudgetTest {
+    @Test fun categorySchemaExcludesUnapprovedWritesAndKeepsRequiredFields() {
+        val schema = InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject {
+                put("enum", JsonArray(listOf("list_items", "new_book", "rename_group").map(::JsonPrimitive)))
+            })
+        }, listOf("action"))
+        val play = wakeSchema(setOf("PLAY"), "infoset_reading", schema) as InputSchema.Obj
+        assertEquals(schema.required, play.required)
+        assertEquals(JsonArray(listOf(JsonPrimitive("list_items"))), play.properties["action"]!!.jsonObject["enum"])
+        assertEquals(3, schema.properties["action"]!!.jsonObject["enum"]!!.jsonArray.size)
+        assertTrue(wakeAllows(setOf("ORGANIZE"), "infoset_reading", "rename_group"))
+        assertTrue(wakeAllows(setOf("ORGANIZE"), "memory_atom_split"))
+        assertTrue(wakeAllows(setOf("PLAY"), "mcp__2048__move"))
+        assertFalse(wakeAllows(setOf("MAINTAIN"), "github_repository_bindings", "bind"))
+        assertFalse(wakeAllows(setOf("PLAY"), "activity_journal", "update_policy"))
+    }
+
+    @Test fun externalAndLocalFailuresNeverBecomeSuccessReceipts() {
+        for (response in listOf("", """{"isError":true}""", """{"status":"CONFLICT"}""",
+            """{"success":false}""", """{"status":"partial"}""", """{"ok":false}""")) {
+            assertTrue(wakeOutcome("mcp__garden__play", "play", response).failed)
+        }
+        assertTrue(wakeOutcome("infoset_now_manage", "delete", """{"rollback_matches":false}""").failed)
+    }
+
     @Test fun discoveryNeverAuthorizesAnUnrelatedWrite() {
         val play = setOf("PLAY")
         assertTrue(wakeAllows(play, "infoset_reading", discovery = true))

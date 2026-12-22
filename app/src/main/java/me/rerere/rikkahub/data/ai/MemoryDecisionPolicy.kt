@@ -1,0 +1,145 @@
+package me.rerere.rikkahub.data.ai
+
+import java.security.MessageDigest
+import kotlinx.serialization.json.*
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryAtomState
+
+internal const val NARRATION_PERSPECTIVE = "保留要求的七个英文标题。正文用我的第一人称写忆脉，我是助手，对方是隐。用“我、隐、我们”准确区分谁说了什么、谁做了什么，不用“用户”代称隐。保留直接引语、代码、文件路径和技术标识原文，延续旧摘要时也按此视角叙述。"
+
+internal const val MEMORY_DECISION_PATH = "/memory-decision.md"
+internal const val GALAXY_LEDGER_DIR = "/galaxy-ledgers/"
+internal fun galaxyLedgerPath(id: String) = GALAXY_LEDGER_DIR + memoryStamp(id).take(32) + ".md"
+internal fun isMemoryProjection(path: String) = path == MEMORY_DECISION_PATH || path.startsWith(GALAXY_LEDGER_DIR)
+
+internal fun memoryStamp(text: String): String =
+    MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { byte ->
+        (byte.toInt() and 255).toString(16).padStart(2, '0')
+    }
+
+private val lineBreaks = Regex("""\s+""")
+internal data class LedgerFact(val ref: String, val text: String, val context: String) {
+    val cost get() = text.length + 3
+}
+
+internal fun MemoryAtom.ledgerFact(): LedgerFact? {
+    if (state != MemoryAtomState.ACTIVE || negativeFeedbackCount > 0 || statement.isBlank()) return null
+    val summary = statement.trim().replace(lineBreaks, " ")
+    // Never cut the end of a negation or turn a truncated statement into a new claim.
+    if (summary.length > 1200) return null
+    val meta = listOfNotNull(topic, tags.joinToString("、"), (occurredAt ?: createdAt).toString(),
+        if (pinned) "置顶" else null, importance?.toString(), stability?.toString()).joinToString(" ").take(180)
+    val key = memoryStamp(listOf(memoryId, id, summary, meta, sourceRef, sourceExcerpt).joinToString("\u0000")).take(32)
+    return LedgerFact(key, summary, meta)
+}
+
+internal data class LedgerPage(val basis: String, val refs: List<String>) {
+    fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
+}
+
+internal fun parseLedger(content: String?): LedgerPage? {
+    val head = content?.takeIf { it.startsWith("---\nkind: memory_selection_v1\n") }
+        ?.substringBefore("\n---\n") ?: return null
+    val lines = head.lines()
+    val basis = lines.singleOrNull { it.startsWith("basis: ") }?.removePrefix("basis: ") ?: return null
+    val raw = lines.singleOrNull { it.startsWith("refs: ") }?.removePrefix("refs: ") ?: return null
+    val refs = raw.split(",").filter(String::isNotBlank).distinct()
+    if (refs.any { it.length != 32 || it.any { c -> c !in "0123456789abcdef" } }) return null
+    return LedgerPage(basis, refs)
+}
+
+internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>): String = buildString {
+    appendLine("---")
+    appendLine("kind: memory_selection_v1")
+    appendLine("title: " + JsonPrimitive(name.replace(lineBreaks, " ").take(96)))
+    appendLine("basis: $basis")
+    appendLine("refs: " + facts.joinToString(",") { it.ref })
+    appendLine("---")
+    if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
+    facts.forEach { appendLine("- " + it.text) }
+}
+
+internal fun selectedOrdinals(raw: String, count: Int): List<Int> {
+    val payload = raw.trim().removePrefix("\u0060\u0060\u0060json").removeSuffix("\u0060\u0060\u0060").trim()
+    val response = Json.parseToJsonElement(payload).jsonObject.getValue("keep").jsonArray
+    return response.map { element ->
+        val value = element.jsonPrimitive
+        require(!value.isString)
+        requireNotNull(value.intOrNull).also { require(it in 0 until count) }
+    }.distinct()
+}
+
+@kotlinx.serialization.Serializable
+internal data class LedgerCursor(val basis: String, val through: Int, val refs: List<String>)
+
+internal interface LedgerResume {
+    fun load(key: String): LedgerCursor?
+    fun save(key: String, cursor: LedgerCursor)
+    fun clear(key: String)
+}
+
+// Remaining space is measured in text, never in the number of stars in a galaxy.
+// The running selection participates in every comparison, including the final partial page.
+internal suspend fun rollLedger(
+    input: List<LedgerFact>, budget: Int, pageBudget: Int = 4800,
+    resume: LedgerCursor? = null, basis: String = "",
+    save: (LedgerCursor) -> Unit = {},
+    choose: suspend (List<LedgerFact>) -> List<Int>,
+): List<LedgerFact> {
+    require(budget > 0 && pageBudget > 0)
+    val unique = input.distinctBy { it.text }
+    val checkpoint = resume?.takeIf { it.basis == basis && it.through in 1..unique.size }
+    val read = unique.take(checkpoint?.through ?: 0).associateBy { it.ref }
+    var winners = checkpoint?.refs.orEmpty().mapNotNull(read::get)
+    var through = if (checkpoint != null && winners.size == checkpoint.refs.size) checkpoint.through else 0
+    if (through == 0) winners = emptyList()
+    var pending = mutableListOf<LedgerFact>()
+    var size = 0
+    suspend fun flush() {
+        if (pending.isEmpty()) return
+        val candidates = winners + pending
+        var left = budget
+        var refs = 0
+        var contextRoom = 3000
+        winners = choose(candidates).distinct().map { candidates[it] }.filter {
+            val metadata = it.context.length + 36
+            if (it.cost > left || refs + 33 > 28000 || metadata > contextRoom) false
+            else {
+                contextRoom -= metadata
+                left -= it.cost
+                refs += 33
+                true
+            }
+        }
+        through += pending.size
+        save(LedgerCursor(basis, through, winners.map { it.ref }))
+        pending = mutableListOf()
+        size = 0
+    }
+    for (fact in unique.drop(through)) {
+        val cost = fact.cost + fact.context.length + 36
+        if (size + cost > pageBudget) flush()
+        pending += fact
+        size += cost
+    }
+    flush()
+    return winners
+}
+
+
+/** Bound the evidence before building prompts. Never drop the tail of a selection. */
+internal fun List<MemoryAtom>.memoryPages(): List<List<MemoryAtom>> = buildList {
+    var page = mutableListOf<MemoryAtom>()
+    var size = 0
+    for (atom in this@memoryPages) {
+        val estimate = minOf(900, atom.statement.length) + minOf(440, atom.sourceExcerpt.orEmpty().length) + 640
+        if (page.isNotEmpty() && (size + estimate > 12500 || page.size == 16)) {
+            add(page)
+            page = mutableListOf()
+            size = 0
+        }
+        size += estimate
+        page.add(atom)
+    }
+    if (page.isNotEmpty()) add(page)
+}

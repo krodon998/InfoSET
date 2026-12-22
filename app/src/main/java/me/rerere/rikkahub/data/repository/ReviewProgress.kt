@@ -26,7 +26,7 @@ internal data class ReviewChange(
     val canUndo: Boolean get() = undo == null && undoAction != null
 }
 
-/** Stable ordered IDs, not a moving index into the live list. No raw chat or atom payloads. */
+/** Stable ordered IDs plus a bounded carry in the encrypted resumable snapshot. */
 @Serializable
 internal data class ReviewProgress(
     val run: String,
@@ -53,10 +53,13 @@ internal data class ReviewProgress(
     val ledgerIds: List<String> = emptyList(),
     val ledgerCursor: Int = 0,
     val ledgerWrites: Int = 0,
+    val pendingDecision: Boolean = false,
+    val carryIds: List<String> = emptyList(),
 ) {
     val total: Int get() = (ids.size + 15) / 16
-    val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size
-    val bindingLedger: Boolean get() = completed >= total && !done
+    val readyForDecision: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && pendingDecision
+    val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size && !pendingDecision
+    val bindingLedger: Boolean get() = completed >= total && ledgerCursor < ledgerIds.size
     val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
     val batch: List<String> get() = ids.drop(completed * 16).take(16)
     val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
@@ -66,6 +69,7 @@ internal data class ReviewProgress(
         if (skipped == 0) "" else " · 跳过 $skipped"
     val label: String get() = when {
         done -> "复核完成 · $total 批"
+        readyForDecision -> (if (paused) "已暂停 · " else "") + "上交账本与更新记忆决策"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "整理账本 $ledgerCursor / " + ledgerIds.size
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"

@@ -61,6 +61,8 @@ internal class AtomMergeService(
             people = revisions.flatMap { it.atom.people }.distinct(),
             relations = revisions.flatMap { it.atom.relations }.filterNot { it in inputs }.distinct(),
             pinned = revisions.any { it.atom.pinned },
+            sourceExcerpt = revisions.mapNotNull { it.atom.sourceExcerpt }.distinct()
+                .joinToString("\n").safePrefix(4800).ifBlank { null },
         )
         atoms.validateRelations(memoryId, target, merged.relations)
         recordChange(memoryId, target, "memory_atom_merge", donors, before) { operationId ->
@@ -214,7 +216,7 @@ internal class AtomMergeService(
                     sourceRef = chosen?.second,
                     sourceExcerpt = atom.sourceExcerpt.takeIf {
                         atom.sourceRef == chosen?.second &&
-                            atom.sourceKind == chosen?.first
+                            atom.sourceKind == chosen?.first && remove.none { item -> item in prior.sources }
                     }
                 )
                 atoms.replaceRevision(AtomRevision(edited, sources, scope ?: prior.scope), prior)
@@ -281,6 +283,11 @@ internal class AtomMergeService(
         val before = capture(library, existing)
         for (row in rows) {
             require(row.statement.isNotBlank() && row.statement.length <= 2000)
+            require(row.context.size <= 4 && row.fact.length <= 2000 && extractableMemory(row.fact))
+            require(row.evidence.all { it.source.substringBefore('#') == row.source.substringBefore('#') &&
+                it.quote.isNotBlank() && extractableMemory(it.quote) })
+            require(row.interpretation == null || row.interpretation ==
+                supportedInterpretation(row.interpretation, row.statement, row.context.map { it.quote }))
             require(me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent(row.statement) == null)
             require(row.action in setOf("create", "merge", "update"))
             require((row.action == "create") == (row.target == null))
@@ -313,7 +320,7 @@ internal class AtomMergeService(
                 val group = if (row.target == null) creates.getValue(row.fact) else listOf(row)
                 if (group.first() !== row) continue
                 val evidence = AtomicMemoryRepository.CHAT_SOURCE to row.source
-                val sources = group.map { AtomicMemoryRepository.CHAT_SOURCE to it.source }.toSet()
+                val sources = group.flatMap { it.sources }.mapTo(linkedSetOf()) { AtomicMemoryRepository.CHAT_SOURCE to it }
                 val target = row.target ?: joins[row.fact]
                 if (target == null) {
                     val id = UUID.nameUUIDFromBytes("$operation/$index".toByteArray()).toString()
@@ -326,6 +333,7 @@ internal class AtomMergeService(
                         change = if (group.any { it.ledgerId != null }) "与长期账本对照后保留的聊天原话" else null,
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
+                        sourceExcerpt = evidenceExcerpt(group),
                         createdAt = now,
                         updatedAt = now,
                     )
@@ -336,9 +344,10 @@ internal class AtomMergeService(
                     val current = atoms.revision(library, target)
                     val edited = if (row.action ==
                         "update") {
-                        current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct())
+                        current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct(),
+                            sourceKind = evidence.first, sourceRef = evidence.second, sourceExcerpt = evidenceExcerpt(group))
                     } else {
-                        current.atom
+                        current.atom.copy(sourceExcerpt = evidenceExcerpt(group, current.atom.sourceExcerpt))
                     }
                     atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + sources), current)
                 }

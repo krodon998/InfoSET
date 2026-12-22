@@ -66,7 +66,10 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.*
+import me.rerere.rikkahub.ui.components.ui.SetGlassAction
+import me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH
+import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Settings03
@@ -150,6 +153,11 @@ fun AssistantMemoryPage(
     val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
     val visibleMemoryAtoms = memoryAtoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
+    val step by vm.step.collectAsStateWithLifecycle()
+    val stepBusy = step?.running == true
+    step?.takeIf { it.library == vm.memoryId && !it.running }?.let { result ->
+        MemoryNotice(result.message) { vm.consumeStep(result) }
+    }
     val navController = LocalNavController.current
     val context = LocalContext.current
     val conversationRepository = koinInject<ConversationRepository>()
@@ -275,7 +283,7 @@ fun AssistantMemoryPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
-                    Text("从窗口提取原子时会带上初始标签。在「原子标签」选择范围、分类与合并，在「星系整理」长按管理星系。「记忆决策」单独控制召回和长期摘要。")
+                    Text("从窗口分批提取原子，保留摘要与原话。长按星系可复核、合并与调整归属。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
                     Text("召回检查器", style = MaterialTheme.typography.titleSmall)
                     Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
@@ -382,6 +390,10 @@ fun AssistantMemoryPage(
                         else { fromGalaxy = null; selectedSection = next }
                     },
                     management = { group ->
+                        if (stepBusy) {
+                            Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                            androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
                         if (group == "atoms") AtomQueueSettings(assistant, "", {
                             navController.navigate(Screen.AssistantMemory(id, true, "windows"))
                         }) { vm.update(it) }
@@ -390,15 +402,36 @@ fun AssistantMemoryPage(
                         }) { Text("管理授权与使用记录  ›") }
                         if (group == "organize") AtomWorkspace(
                             vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
-                            sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running,
+                            sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
                             vm::organizeSelected, onDecide = { selectedSection = "decisions" })
                         if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
-                            visibleMemoryAtoms, assistant) { galaxy ->
+                            visibleMemoryAtoms, assistant,
+                            ledgers = memories.associateBy { it.path },
+                            running = consolidation.running || stepBusy, refresh = vm::updateLedger) { galaxy ->
                             fromGalaxy = galaxy
                             selectedSection = "organize"
                         }
                         if (group == "decisions") {
-                            Text("先复核重要记忆，再决定是否调整上下文或重新整理长期摘要。", style = MaterialTheme.typography.bodyMedium)
+                            val ready = assistant.enableMemory && assistant.atomizationModelEnabled && !stepBusy && !consolidation.running
+                            if (assistant.enableMemory && !assistant.atomizationModelEnabled) {
+                                TextButton({ selectedSection = "atoms" }) { Text("前往启用模型处理") }
+                            }
+                            val ledgers = memories.associateBy { it.path }
+                            val active = memoryGalaxies.filter { it.status == "ACTIVE" }
+                            val submitted = active.count { galaxyLedgerPath(it.id) in ledgers }
+                            Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SetGlassAction(HugeIcons.Refresh01, "汇总账本", Modifier.weight(1f).testTag("memory.ledger.all"),
+                                    enabled = ready && active.isNotEmpty()) { vm.updateLedger(null) }
+                                SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
+                                    enabled = ready) { vm.decideMemory() }
+                            }
+                            MemoryResult("上次决策内容", ledgers[MEMORY_DECISION_PATH], "memory.decision.result")
+                            if (assistant.enableMemory) {
+                                MemoryConsolidationSection(status = consolidation, onOrganize = vm::organizeMemory,
+                                    onDrifters = vm::organizeDrifters, busy = stepBusy)
+                                DreamReceipts(vm.memoryId, assistant, visibleMemoryAtoms)
+                            } else Text("在「基础与共享」开启记忆后即可整理。")
                             val important = visibleMemoryAtoms.filter { it.pinned || (it.importance ?: 0.0) >= .8 }
                             Text("重要记忆 · " + important.size, style = MaterialTheme.typography.titleMedium)
                             important.take(6).forEach { atom ->
@@ -408,11 +441,6 @@ fun AssistantMemoryPage(
                                 TextButton(onClick = { fromGalaxy = "important"; selectedSection = "organize" }) { Text("复核原子") }
                                 TextButton(onClick = { selectedSection = "recall" }) { Text("上下文注入") }
                             }
-                            if (assistant.enableMemory) {
-                                Text("做梦会检查整库和待整理对话，可更新长期摘要。", style = MaterialTheme.typography.bodySmall)
-                                MemoryConsolidationSection(status = consolidation, onOrganize = vm::organizeMemory)
-                                DreamReceipts(vm.memoryId, assistant, visibleMemoryAtoms)
-                            } else Text("在「基础与共享」开启记忆后即可整理。")
                         }
                         if (group == "sync") SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
@@ -579,14 +607,21 @@ private fun MemorySettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (group == null) {
-            CardGroup {
-                memoryGroups.forEach { (id, label) ->
-                    item(
-                        modifier = Modifier.testTag("memory.settings.$id"),
-                        onClick = { select(id) },
-                        headlineContent = { Text(stringResource(label)) },
-                        trailingContent = { Text("›") },
-                    )
+            val stages = listOf(
+                "atoms" to HugeIcons.ScanText, "organize" to HugeIcons.Edit01,
+                "galaxies" to HugeIcons.View, "decisions" to HugeIcons.Brain02,
+                "recall" to HugeIcons.Search01, "sync" to HugeIcons.Refresh01,
+                "base" to HugeIcons.Settings03, "grants" to HugeIcons.Tick01,
+                "compression" to HugeIcons.File02, "clock" to HugeIcons.Clock01,
+            )
+            stages.chunked(2).forEachIndexed { i, pair ->
+                if (i == 0 || i == 3) Text(if (i == 0) "记忆处理" else "设置",
+                    style = MaterialTheme.typography.titleSmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { (id, icon) ->
+                        SetGlassAction(icon, stringResource(memoryGroups.getValue(id)),
+                            Modifier.weight(1f).testTag("memory.settings.$id")) { select(id) }
+                    }
                 }
             }
         } else {
@@ -628,8 +663,8 @@ private fun MemorySettingsTab(
                     )
                 },
                 enabled = assistant.enableMemory,
-                supportingContent = { Text(stringResource(R.string.assistant_page_memory_auto_dream_desc)) },
-                headlineContent = { Text(stringResource(R.string.assistant_page_memory_auto_dream)) },
+                supportingContent = { Text("在窗口与审阅里为主时间线单独开启空闲做梦。") },
+                headlineContent = { Text("自动整理待处理记忆") },
             )
             switchItem(
                 checked = assistant.enableRecentChatsReference,
@@ -1105,39 +1140,21 @@ private fun MemoryConsolidationSection(
     status: MemoryConsolidationStatus,
     onOrganize: () -> Unit,
     onDrifters: (() -> Unit)? = null,
+    busy: Boolean = false,
 ) {
     val lastRun = status.lastRun
-    CardGroup {
-        item(
-            headlineContent = { Text(stringResource(R.string.memory_dream_title)) },
-            supportingContent = { Text(memoryConsolidationSummary(status)) },
-            trailingContent = {
-                if (status.running) {
-                    ContainedLoadingIndicator(modifier = Modifier.size(32.dp))
-                } else {
-                    FilledTonalButton(onClick = onOrganize) {
-                        Text(
-                            stringResource(
-                                if (lastRun?.error != null && !lastRun.driftOnly) {
-                                    R.string.assistant_page_memory_dream_retry
-                                } else {
-                                    R.string.assistant_page_memory_dream_now
-                                }
-                            )
-                        )
-                    }
-                }
-            },
-        )
-        if (onDrifters != null) item(
-            headlineContent = { Text("只整理漂流星") },
-            supportingContent = { Text("模型按已有星系分类，不读取新聊天或改写长期摘要") },
-            trailingContent = {
-                TextButton(onClick = onDrifters, enabled = !status.running) {
-                    Text(if (lastRun?.error != null && lastRun.driftOnly) "重试" else "归类")
-                }
-            },
-        )
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            onDrifters?.let {
+                SetGlassAction(HugeIcons.Search01, "归类漂流星", Modifier.weight(1f).testTag("memory.drifters"),
+                    enabled = !status.running && !busy, click = it)
+            }
+            SetGlassAction(HugeIcons.Play, if (lastRun?.error != null && !lastRun.driftOnly) "重试统合" else "统合整理",
+                Modifier.weight(1f).testTag("memory.organize.all"),
+                enabled = !status.running && !busy, click = onOrganize)
+        }
+        if (status.running) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(memoryConsolidationSummary(status), style = MaterialTheme.typography.bodySmall)
     }
 }
 
@@ -1145,14 +1162,14 @@ private fun MemoryConsolidationSection(
 private fun memoryConsolidationSummary(status: MemoryConsolidationStatus): String {
     val lastRun = status.lastRun
     return when {
-        status.running -> stringResource(R.string.memory_dreaming)
+        status.running -> "正在整理记忆"
         lastRun?.error != null -> lastRun.resultText()
         else -> listOfNotNull(
             status.pendingTurns.takeIf { it > 0 }?.let {
                 stringResource(R.string.assistant_page_memory_dream_pending, it)
             },
             lastRun?.let { "${relativeTimeOf(it.finishedAt)}: ${it.resultText()} (${durationTextOf(it.duration)})" },
-        ).joinToString("\n").ifEmpty { stringResource(R.string.assistant_page_memory_dream_hint) }
+        ).joinToString("\n").ifEmpty { "统合待处理对话与记忆库，更新星系账本与注入内容。" }
     }
 }
 

@@ -4,7 +4,7 @@ import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 
 internal enum class DreamEdit(val label: String) {
-    COMPACT("精简"), CORRECT("校正原话"), RETIRE("移除碎片"), MERGE("合并"), MOVE("调整归属"),
+    RETAG("更新标签"), REWRITE("依据原话改写"), COMPACT("精简"), CORRECT("校正原话"), RETIRE("移除碎片"), MERGE("合并"), MOVE("调整归属"),
 }
 
 internal data class DreamDecision(val edit: DreamEdit, val text: String = "")
@@ -94,4 +94,29 @@ internal fun reviewDreamEdit(
     if (end < width || end + width > prior.length) return null
     if (prior.substring(end - width, end) != prior.substring(end, end + width)) return null
     return if (prior.removeRange(end, end + width) == quote) DreamDecision(DreamEdit.COMPACT, quote) else null
+}
+
+
+/** Model changes use the live source set. Local sweeps remain deliberately literal. */
+internal fun evidenceEdit(
+    atom: MemoryAtom, primary: String, other: List<String>, replacement: String?, reason: String?,
+): DreamDecision? {
+    if (!dreamEligible(atom) || primary.isBlank() || (other + primary).any { !extractableMemory(it) }) return null
+    val original = atom.statement.trim()
+    if (reason != null) {
+        if (reason.trim().length !in 2..180 || replacement != null || atom.relations.isNotEmpty()) return null
+        val orphan = needsAntecedent(original) && other.isEmpty() && primary.trim() == original
+        val ungrounded = original.length >= 4 && (other + primary).none { line ->
+            original.filter(Char::isLetterOrDigit).windowed(2).any { it in line }
+        }
+        if (atom.negativeFeedbackCount > 0 || orphan || ungrounded)
+            return DreamDecision(DreamEdit.RETIRE)
+        return null
+    }
+    val text = supportedInterpretation(replacement, primary, other) ?: return null
+    if (text == original || storyMaterial.containsMatchIn(original) != storyMaterial.containsMatchIn(text)) return null
+    if ((atom.people + listOfNotNull(atom.place, atom.event)).any { it in original && it !in text }) return null
+    val dates = Regex("""\d+(?:[:./-]\d+)*|今天|明天|昨天|以前|后来|曾经|现在""")
+    if (dates.findAll(original).any { it.value !in text && it.value in primary }) return null
+    return DreamDecision(DreamEdit.REWRITE, text)
 }

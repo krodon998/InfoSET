@@ -30,6 +30,12 @@ import me.rerere.rikkahub.data.memory.MemoryAtomEditService
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.model.MemoryFile
+import me.rerere.rikkahub.data.ai.galaxyLedgerPath
+import me.rerere.rikkahub.ui.components.ui.SetGlassAction
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Refresh01
+import me.rerere.hugeicons.stroke.View
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
@@ -51,7 +57,7 @@ import org.koin.compose.koinInject
 
 @Composable
 private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: String,
-    click: () -> Unit, hold: () -> Unit) {
+    click: () -> Unit, hold: () -> Unit, ledger: (() -> Unit)? = null) {
     val p = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
     val ink = if (selected) p.primary else p.onSurfaceVariant
@@ -60,6 +66,9 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
             if (selected) p.primaryContainer else p.surfaceContainerHigh, p.surfaceContainer)))
         .border(1.dp, ink.copy(alpha = if (selected) .54f else .14f), shape)
         .combinedClickable(
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            indication = me.rerere.rikkahub.ui.pages.software.visual.GlassPress(
+                me.rerere.rikkahub.ui.pages.software.systemReducedMotion(), ink),
             onClick = click,
             onLongClickLabel = if (tag.startsWith("memory.atom.")) "编辑标签" else "管理星系",
             onLongClick = hold,
@@ -75,12 +84,16 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
             if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.labelSmall, color = ink,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        if (ledger != null) IconButton(onClick = ledger) {
+            Icon(HugeIcons.View, "查看$title 的星系账本", tint = ink, modifier = Modifier.size(20.dp))
+        }
     }
 }
 
 @Composable
 internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
-    assistant: Assistant, open: (String) -> Unit) {
+    assistant: Assistant, ledgers: Map<String, MemoryFile> = emptyMap(),
+    running: Boolean = false, refresh: ((String?) -> Unit)? = null, open: (String) -> Unit) {
     val service = koinInject<MemoryGalaxyService>()
     val scope = rememberCoroutineScope()
     val active = rows.filter { it.status == "ACTIVE" }
@@ -121,7 +134,8 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
         val policy = when (g.lockLevel) { "FIXED" -> "固定"; "CONFIRM" -> "结构变动需确认"; else -> "开放" }
         val edit = { start(g, if (archived) "恢复" else "管理") }
         MemoryTile(g.name, "${g.atomIds.size} 颗星 · $policy", selected?.id == g.id && action.isNotEmpty(),
-            "memory.galaxy." + g.id, { if (archived) edit() else open(g.id) }, edit)
+            "memory.galaxy." + g.id, { if (archived) edit() else open(g.id) }, edit,
+            ledger = if (archived) null else ({ start(g, "账本") }))
         reports[g.id]?.let { report ->
             TextButton(onClick = { start(g, "复核") }) {
                 Text(report.label + "\n" + report.summary + "  ›", style = MaterialTheme.typography.labelMedium)
@@ -130,6 +144,24 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
     }
     if (action.isEmpty()) return
     val g = selected
+    if (action == "账本" && g != null) {
+        SoftwareAlertDialog(onDismissRequest = { action = "" },
+            title = { Text(g.name) },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MemoryResult("星系账本", ledgers[galaxyLedgerPath(g.id)], "memory.galaxy.ledger", true)
+                    if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton({ refresh?.invoke(g.id) },
+                    enabled = !running && assistant.enableMemory && assistant.atomizationModelEnabled && refresh != null && active.any { it.id == g.id }) {
+                    Text(if (assistant.atomizationModelEnabled) "更新账本" else "需启用模型处理")
+                }
+            }, dismissButton = { TextButton({ action = "" }) { Text("完成") } })
+        return
+    }
     if (action == "复核" && g != null) {
         GalaxyReviewDialog(rows.firstOrNull { it.id == g.id } ?: g, rows, atoms, assistant) { message ->
             action = ""
@@ -150,9 +182,13 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (action) {
                     "管理" -> {
-                        FilledTonalButton({ action = "复核" }, Modifier.align(Alignment.CenterHorizontally),
-                            enabled = g != null && g.lockLevel != "FIXED" && g.atomIds.isNotEmpty()) {
-                            Text("交给 Aire 复核")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SetGlassAction(HugeIcons.Refresh01, "交给 Aire 复核", Modifier.weight(1f),
+                                enabled = !running && g != null && g.lockLevel != "FIXED" && g.atomIds.isNotEmpty()) {
+                                action = "复核"
+                            }
+                            SetGlassAction(HugeIcons.View, "星系账本", Modifier.weight(1f),
+                                enabled = g != null) { action = "账本" }
                         }
                         listOf("改名", "合并", "归档", "开放", "需确认", "固定").chunked(3).forEach { line ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -506,7 +542,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                                                     val actor = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                                                     check(actor.enableMemory && actor.memoryId == library)
                                                     val undo = merge.undo(library, item.receipt, requireNotNull(item.undoAction))
-                                                    session.save(p.withUndo(item, undo))
+                                                    session.saveAfterEdit(p.withUndo(item, undo), home)
                                                 }
                                             }
                                             status = "已恢复原有记忆和归属"
@@ -544,7 +580,8 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 }
                 if (p != null) {
                     // When the review hands off to the ledger, the label and bar must use its cursor.
-                    LinearProgressIndicator(progress = {
+                    if (p.readyForDecision) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(progress = {
                         if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
                         else p.completed.toFloat() / p.total.coerceAtLeast(1)
                     }, modifier = Modifier.fillMaxWidth())
@@ -673,7 +710,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                                     }
                                     Unit
                                 }
-                            session.save(live.copy(notes = live.notes.filterNot { it.id in chosen }))
+                            session.saveAfterEdit(live.copy(notes = live.notes.filterNot { it.id in chosen }), home)
                         }
                     }
                     chosen = emptySet()
@@ -697,5 +734,31 @@ internal fun MemoryNotice(message: String, consumed: () -> Unit) {
     LaunchedEffect(message) {
         toaster.show(message)
         consumed()
+    }
+}
+
+@Composable
+internal fun MemoryResult(label: String, file: MemoryFile?, tag: String, expanded: Boolean = false) {
+    var open by remember(tag) { mutableStateOf(expanded) }
+    val body = remember(file) { file?.body.orEmpty().trim() }
+    Surface(Modifier.fillMaxWidth().testTag(tag), shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (!expanded && body.isNotBlank()) TextButton({ open = !open }) {
+                    Text(if (open) "收起" else "查看全部")
+                }
+            }
+            file?.let {
+                Text(java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                    java.text.DateFormat.SHORT).format(java.util.Date(it.updatedAt)),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+            }
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(body.ifBlank { "待生成" }, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

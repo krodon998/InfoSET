@@ -565,6 +565,7 @@ class ChatToolFactory internal constructor(
                 throw InvalidMcpServerNamesException(invalidNames)
             }
             mcpTools.forEach { (serverId, serverName, tool) ->
+                val boundServer = settings.mcpServers.singleOrNull { it.id == serverId }
                 add(
                     Tool(
                         name = "mcp__${serverName}__${tool.name}",
@@ -573,7 +574,19 @@ class ChatToolFactory internal constructor(
                         needsApproval = { tool.needsApproval },
                         safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable,
                         runtimeKey = me.rerere.rikkahub.data.ai.mcp.mcpRuntimeToolKey(serverId, tool.name),
-                        execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
+                        execute = { args ->
+                            val latest = settingsStore.awaitLoaded()
+                            check(boundServer != null && latest.mcpServers.singleOrNull { it.id == serverId } == boundServer) {
+                                "服务连接已变更，请重新查询"
+                            }
+                            val current = latest.assistants.singleOrNull { it.id == assistant.id }
+                            val live = current?.let { mcpManager.getAllAvailableTools(it) }
+                                ?.singleOrNull { (id, name, available) ->
+                                    id == serverId && name == serverName && available.name == tool.name
+                                }
+                            check(live?.third == tool) { "服务、工具配置或助手绑定发生变化，请重新查询" }
+                            mcpManager.callTool(serverId, tool.name, args.jsonObject)
+                        },
                     )
                 )
             }
@@ -605,7 +618,6 @@ class ChatToolFactory internal constructor(
         if (authorizedTools.any { it.name == "use_skill" }) directNames.add("use_skill")
         if (wake != null) {
             directNames.clear()
-            if (wake.target.isNotBlank() && authorizedTools.any { it.name == wake.target }) directNames += wake.target
         }
         val directTools = authorizedTools.filter { it.name in directNames }.sortedBy { it.name }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }.sortedBy { it.name }
@@ -617,8 +629,9 @@ class ChatToolFactory internal constructor(
             workspace = assistant.workspaceId?.toString(),
             model = model.id.toString(),
             names = hiddenTools.mapTo(hashSetOf()) { it.name },
+            wake = wake != null,
         )
-        val directory = toolDirectoryTool(hiddenTools, model, schemas)
+        val directory = toolDirectoryTool(hiddenTools, model, schemas, preferred = wake?.target)
         return ChatToolRegistry(
             wake = wake,
             tools = listOf(directory) + directTools,

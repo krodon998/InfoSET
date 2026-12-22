@@ -106,7 +106,14 @@ class MemoryConsolidator(
     private val settingsStore: SettingsStore,
     private val maintenance: me.rerere.rikkahub.data.repository.DreamMaintenance? = null,
     private val onMemoryChanged: (String) -> Unit = {},
+    private val ledgerCacheDir: java.io.File? = null,
 ) : MemoryConsolidationWorker {
+
+    override suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
+        withContext(Dispatchers.IO) {
+            MemoryDecisions(memoryRepository, atomicMemoryRepository, memoryGalaxyRepository, conversationRepo,
+                settingsStore, runtimeModelExecutor, onMemoryChanged, ledgerCacheDir?.let(::LedgerSnapshots)).run(memoryId, actor, galaxyId, decide)
+        }
 
     override suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation? =
         withContext(Dispatchers.IO) {
@@ -230,7 +237,7 @@ class MemoryConsolidator(
                 if (pending.turns.isEmpty()) null else Batch(conversation, pending)
             }
             .withinTranscriptBudget()
-        val files = if (driftOnly) emptyList() else memoryRepository.getFiles(memoryId)
+        val files = if (driftOnly) emptyList() else memoryRepository.getFiles(memoryId).filterNot { isMemoryProjection(it.path) }
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
         val idle = !driftOnly && selection != null
         if (batches.isEmpty() && !fullReview && !idle) return null
@@ -302,6 +309,8 @@ class MemoryConsolidator(
             assistantId = assistants.first().id,
             conversationId = batches.firstOrNull()?.conversation?.id,
         )
+        val stageContext = memoryStageContext(memoryRepository, assistants.first { it.id == cacheActor },
+            "原子提取与星系整理", settings = settings, atoms = atomicMemoryRepository, archived = archived)
         suspend fun runStage(
             operation: ModelOperation,
             systemPrompt: String,
@@ -341,7 +350,7 @@ class MemoryConsolidator(
                         cacheScope, requestModel.id.toString())
                     val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, level)
                     runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
-                    val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
+                    val system = (listOf(stageContext, systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
                         .filter { it.isNotBlank() }
                         .joinToString("\n")
                     return StepRequest(
@@ -404,7 +413,7 @@ class MemoryConsolidator(
         val scopes = atomicMemoryRepository.recallScopes(memoryId)
         val hidden = atomicMemoryRepository.excludedSources(memoryId, privacy)
         val eligible = atomicMemoryRepository.observeAtoms(memoryId).first().filter {
-            it.id !in scopes && it.id !in hidden && !privacy.personal(it)
+            it.id !in scopes && it.id !in hidden && !privacy.maintenanceRestricted(it)
         }
         val atoms = eligible
             .filter { if (selection != null) it.id in selection else !driftOnly || it.id !in placedBefore }
@@ -421,10 +430,11 @@ class MemoryConsolidator(
         for (galaxy in activeGalaxies.filter { it.status == "ACTIVE" }.sortedBy { it.id }) {
             for (id in galaxy.atomIds) membership.getOrPut(id) { mutableListOf() }.add(galaxy.name.take(60))
         }
-        val groups = atoms.sortedWith(compareBy(
+        val ordered = atoms.sortedWith(compareBy(
             { membership[it.id]?.firstOrNull().orEmpty() },
             { it.sourceRef?.substringBefore('#').orEmpty() }, { it.createdAt }, { it.id },
-        )).chunked(16).ifEmpty {
+        ))
+        val groups = ordered.memoryPages().ifEmpty {
             if (fullReview && files.isNotEmpty()) listOf(emptyList()) else emptyList()
         }
         fun organizationTools(ids: Set<String>) =
@@ -445,7 +455,8 @@ class MemoryConsolidator(
             }
         val maintained = linkedSetOf<String>()
         val dreamOwner = owner ?: assistants.first().id
-        val cleaner = maintenance?.takeIf { !review && !driftOnly }
+        val cleaner = maintenance?.takeUnless { review }
+        var carryIds = emptyList<String>()
         val organized = groups.flatMapIndexed { index, original ->
             if (owner != null) {
                 val current = requireNotNull(settingsStore.awaitLoaded().getAssistantById(owner))
@@ -465,24 +476,34 @@ class MemoryConsolidator(
             val context = me.rerere.rikkahub.data.repository.memoryReferences(eligible, scopes, emptySet(),
                 group.joinToString(" ") { it.statement.take(320) }, original.mapTo(hashSetOf()) { it.id } + maintained)
             val currentFiles = (if (driftOnly || index == 0) files else memoryRepository.getFiles(memoryId))
-                .filter { it.segmentEligible && it.segmentMatches(null, null, null) &&
+                .filter { !isMemoryProjection(it.path) && it.segmentEligible && it.segmentMatches(null, null, null) &&
                     !privacy.sensitive(it.path) && !privacy.sensitive(it.content) }
                 .sortedBy { it.path }
             val clocks = conversationRepo.sourceClocks(group.filter {
                 it.sourceKind ==
                     AtomicMemoryRepository.CHAT_SOURCE
             }.mapNotNull { it.sourceRef }, assistantIds)
-            val evidence = group.joinToString(
+            val carry = if (carryIds.isEmpty()) "" else {
+                val blocked = atomicMemoryRepository.recallScopes(memoryId).keys +
+                    atomicMemoryRepository.excludedSources(memoryId, privacy)
+                carryIds.filterNot { it in blocked }.mapNotNull { atomicMemoryRepository.getAtom(memoryId, it) }
+                    .filter { it.state == me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE &&
+                        !privacy.maintenanceRestricted(it) }.joinToString("\n") { it.statement.take(130) }
+            }
+            val evidence = (if (carry.isEmpty()) "" else "上批背景，仅供衔接，勿作为操作对象。\n" + carry + "\n") + group.joinToString(
                 "\n"
             ) {
-                "${it.id} galaxy=${membership[it.id].orEmpty().joinToString("、").take(160)} drifting=${it.id in drifting} [${it.sourceRef.orEmpty().take(128)}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty().take(64)} tags=${it.tags.joinToString().take(160)} · ${it.statement.take(900)}${if (it.statement.length > 900) " [节选，勿覆盖原文]" else ""}"
+                "${it.id} galaxy=${membership[it.id].orEmpty().joinToString("、").take(160)} drifting=${it.id in drifting} [${it.sourceRef.orEmpty().take(128)}] message_time=${clocks[it.sourceRef]?.evidence()} event_time_ms=${it.occurredAt} topic=${it.topic.orEmpty().take(64)} tags=${it.tags.joinToString().take(160)} · ${it.statement.take(900)}${if (it.statement.length > 900) " [节选，勿覆盖原文]" else ""}" +
+                    (it.sourceExcerpt?.takeIf { quote -> !privacy.maintenanceRestricted(quote) }
+                        ?.take(440)?.let { quote -> " 证据 " + quote }.orEmpty())
             }
-            runStage(
+            val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview, review),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
-                    if (selection != null) appendLine("本批是用户自选的原子，包含已有归属的星。保留原有归属，只补充合适的星系。")
+                    if (canTidy) appendLine("允许 memory_dream_tidy 精简、改写、打标、合并、移除错误提取和调整归属。引用本组原话核对。")
+                    if (selection != null) appendLine("本批是选定原子，包含有归属的星。核对错放并保留仍有效的归属。")
                     activeGalaxies.filter { it.lockLevel != "FIXED" }.sortedBy { it.id }.take(80).forEach {
                         appendLine(it.id + " " + it.name.take(64) + " " + it.description.orEmpty().take(80))
                     }
@@ -496,7 +517,7 @@ class MemoryConsolidator(
                         appendLine(currentFiles.take(64).joinToString("\n") { it.path.take(80) + " " + it.description.take(80) })
                     }
                     if (canTidy) {
-                        appendLine("主动用 memory_dream_tidy 批量精简错误提取、按原文校准错字、移除纯占位、合并同一事实、调整明确错放的归属。参数 id、peer 限本组。correct 的 quote 必须是原话。只按回执更新摘要，跳过项不要重试。")
+                        appendLine("主动用 memory_dream_tidy 批量精简错误提取、按多段证据改写、打标、移除无效提取、合并同一事实、调整明确错放的归属。参数 id、peer 限本组。correct 的 quote 必须是原话。只按回执更新摘要，跳过项不要重试。")
                         activeGalaxies.filter { it.lockLevel == "OPEN" }.sortedBy { it.id }.take(60).forEach { galaxy ->
                             appendLine(galaxy.id + " " + galaxy.name.take(60) + " " +
                                 group.filter { it.id in galaxy.atomIds }.joinToString(",") { it.id })
@@ -508,7 +529,12 @@ class MemoryConsolidator(
                 },
                 (organizationTools(group.mapTo(hashSetOf()) { it.id }) + optional).sortedBy { it.name },
                 batchIndex = index,
-            ).message.getTools()
+            ).message
+            carryIds = group.takeLast(5).map { it.id }
+            outcome.getTools()
+        }
+        if (!idle && assistants.any { it.atomizationModelEnabled }) {
+            publishLedger(memoryId, assistants.first { it.atomizationModelEnabled }.id, null, true)
         }
 
         // 生成中途失败会抛出，走不到这里：进度不推进，下次连同新的轮次一起重试

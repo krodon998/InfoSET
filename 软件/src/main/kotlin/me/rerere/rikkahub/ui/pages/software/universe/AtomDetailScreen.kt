@@ -211,6 +211,15 @@ internal fun AtomDetailScreen(
 
             FolioRule()
             IText(atom.statement, t.bodyDetail, color = archivePaper(p).ink)
+            atom.sourceExcerpt?.takeIf { it.isNotBlank() && it !in atom.statement }?.let { evidence ->
+                Spacer(Modifier.height(14.dp))
+                FolioDatum("原话")
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    IText(evidence, t.bodyDetail,
+                        Modifier.padding(start = 10.dp, top = 6.dp).testTag("memory.atom.evidence"),
+                        color = archivePaper(p).ink)
+                }
+            }
             Spacer(Modifier.height(8.dp))
             FolioRule()
             FolioDisclosure(

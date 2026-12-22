@@ -240,6 +240,7 @@ val dataSourceModule = module {
     single {
         val syncContext = get<Context>().applicationContext
         MemoryConsolidator(
+            ledgerCacheDir = java.io.File(syncContext.noBackupFilesDir, "memory-ledger-cursors"),
             onMemoryChanged = { id -> me.rerere.rikkahub.service.enqueueDreamSync(syncContext, id) },
             maintenance = get(),
             runtimeModelExecutor = get(),

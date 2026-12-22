@@ -76,6 +76,27 @@ private fun normalizedSearchTokens(query: String): List<String> {
     return base.distinct()
 }
 
+private val directoryTerms = mapOf(
+    "infoset_shared_state" to listOf("状态", "心情", "伴侣"),
+    "infoset_now_manage" to listOf("此刻", "动态", "朋友圈"),
+    "infoset_now_interact" to listOf("点赞", "评论", "互动"),
+    "infoset_now_post" to listOf("发动态", "发此刻"),
+    "infoset_event_inbox" to listOf("事件", "收件箱", "通知"),
+    "infoset_agenda" to listOf("日历", "日程"),
+    "infoset_tasks" to listOf("任务", "待办"),
+    "infoset_diary" to listOf("日记"),
+    "infoset_reading" to listOf("读书", "小说", "书架", "章节", "批注", "共读"),
+    "infoset_favorites" to listOf("收藏", "收藏室"),
+    "infoset_habitat_room" to listOf("房间", "摆放", "栖所"),
+    "infoset_add_prize" to listOf("抽奖", "奖池", "奖品"),
+    "mailbox_query" to listOf("信箱", "查信"),
+    "mailbox_write_letter" to listOf("写信", "寄信"),
+    "memory_atom_find" to listOf("查记忆", "找记忆"),
+    "memory_dream_sweep" to listOf("整理记忆"),
+    "memory_galaxy_manage" to listOf("星系"),
+    "activity_journal" to listOf("心跳", "轻拍", "街机", "活动记录"),
+)
+
 internal fun rankToolDirectory(
     entries: List<ToolDirectoryEntry>,
     query: String,
@@ -98,6 +119,9 @@ internal fun rankToolDirectory(
                 name == full -> 1000
                 duplicateLetter && name == "infoset_life_import" -> 500
                 lifeLetters && name == GITHUB_HISTORY -> 500
+                directoryTerms[name]?.any { it in full } == true -> 180
+                name.startsWith("mcp__") && "游戏" in full &&
+                    isWakeGame(name.removePrefix("mcp__").substringBefore("__")) -> 180
                 else -> 0
             }
             if (full.isNotEmpty()) {
@@ -125,6 +149,7 @@ internal fun toolDirectoryTool(
     hiddenTools: List<Tool>,
     model: Model,
     schemas: DirectorySchemas = DirectorySchemas(),
+    preferred: String? = null,
 ): Tool {
     val grouped = hiddenTools.groupBy { it.name }
     val ambiguousNames = grouped.filterValues { it.size > 1 }.keys.sorted()
@@ -151,6 +176,38 @@ internal fun toolDirectoryTool(
                 ""
             }
             schemas.resolve(tool, parameters.getValue(name).value, notes)
+        }
+    }
+
+    val catalog by lazy {
+        val grouped = entries.groupBy(ToolDirectoryEntry::category)
+        buildJsonObject {
+            put("categories", buildJsonArray {
+                grouped.toSortedMap().forEach { (category, categoryEntries) ->
+                    add(buildJsonObject {
+                        put("category", category)
+                        put("count", categoryEntries.size)
+                        put("examples", JsonArray(
+                            categoryEntries.take(3).map { JsonPrimitive(it.name) }
+                        ))
+                    })
+                }
+            })
+            put("hidden_tool_count", entries.size)
+            if (ambiguousNames.isNotEmpty()) {
+                put("ambiguous_tool_names", JsonArray(ambiguousNames.map(::JsonPrimitive)))
+            }
+        }.toString()
+    }
+    // Keep queries in this registry only. Never cache executable results or approval decisions.
+    val searches = LinkedHashMap<Triple<String, String?, Int>, List<Pair<ToolDirectoryEntry, Int>>>(16, .75f, true)
+    fun search(query: String, category: String?, count: Int): List<Pair<ToolDirectoryEntry, Int>> {
+        val key = Triple(query.take(256), category?.take(96), count)
+        return synchronized(searches) {
+            searches.getOrPut(key) {
+                if (searches.size >= 16) searches.remove(searches.keys.first())
+                rankToolDirectory(entries, key.first, key.second, count)
+            }
         }
     }
 
@@ -196,11 +253,8 @@ internal fun toolDirectoryTool(
 
     return Tool(
         name = "infoset_tool_directory",
-        description = """
-            InfoSET tools. Search by goal. Use inline parameters or describe the chosen name once.
-            Execute with arguments and schema_version. Pass known schema_version on repeat search. On SCHEMA_CHANGED
-            describe again. Catalog lists categories. Discovery never grants permission.
-        """.trimIndent().replace("\n", " "),
+        description = "Search InfoSET by query/category or catalog. Describe tool_name once if needed. " +
+            "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again.",
         systemPrompt = { _, messages ->
             val latest = messages.lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
             val monthly = GITHUB_HISTORY in byName && latest?.parts?.any { part ->
@@ -215,7 +269,8 @@ internal fun toolDirectoryTool(
                 verified=12 and operationId are the receipt. Never open sealed letters or send drafts.
                 """.trimIndent().replace("\n", " ")
             } else {
-                "Use infoset_tool_directory before declaring a capability unavailable. Reuse available schemas and verify from receipts."
+                "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
+                    (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
             }
         },
         parameters = {
@@ -227,14 +282,9 @@ internal fun toolDirectoryTool(
                     })
                     put("query", buildJsonObject {
                         put("type", "string")
-                        put(
-                            "description",
-                            "Capability goal for search, unless searching by category."
-                        )
                     })
                     put("category", buildJsonObject {
                         put("type", "string")
-                        put("description", "Optional category returned by catalog/search.")
                     })
                     put("limit", buildJsonObject {
                         put("type", "integer")
@@ -243,18 +293,12 @@ internal fun toolDirectoryTool(
                     })
                     put("tool_name", buildJsonObject {
                         put("type", "string")
-                        put("description", "Exact known name for describe/execute.")
                     })
                     put("schema_version", buildJsonObject {
                         put("type", "string")
-                        put("description", "Known version. Search/describe omit unchanged schema. Execute rejects stale versions.")
                     })
                     put("arguments", buildJsonObject {
                         put("type", "object")
-                        put(
-                            "description",
-                            "Arguments from the chosen contract. Execute only."
-                        )
                     })
                 },
                 required = listOf("action"),
@@ -294,24 +338,7 @@ internal fun toolDirectoryTool(
             val obj = raw.jsonObject
             when (obj.getValue("action").jsonPrimitive.content) {
                 "catalog" -> {
-                    val grouped = entries.groupBy(ToolDirectoryEntry::category)
-                    listOf(UIMessagePart.Text(buildJsonObject {
-                        put("categories", buildJsonArray {
-                            grouped.toSortedMap().forEach { (category, categoryEntries) ->
-                                add(buildJsonObject {
-                                    put("category", category)
-                                    put("count", categoryEntries.size)
-                                    put("examples", JsonArray(
-                                        categoryEntries.take(3).map { JsonPrimitive(it.name) }
-                                    ))
-                                })
-                            }
-                        })
-                        put("hidden_tool_count", entries.size)
-                        if (ambiguousNames.isNotEmpty()) {
-                            put("ambiguous_tool_names", JsonArray(ambiguousNames.map(::JsonPrimitive)))
-                        }
-                    }.toString()))
+                    listOf(UIMessagePart.Text(catalog))
                 }
 
                 "search" -> {
@@ -321,7 +348,7 @@ internal fun toolDirectoryTool(
                         "search needs query or category"
                     }
                     val limit = obj["limit"]?.jsonPrimitive?.intOrNull?.coerceIn(1, 20) ?: 4
-                    val ranked = rankToolDirectory(entries, query.take(256), category, maxOf(2, limit))
+                    val ranked = search(query, category, maxOf(2, limit))
                     val matches = if (ranked.firstOrNull()?.first?.name == query.trim()) ranked.take(1) else ranked
                     val known = obj["schema_version"]
                     val top = matches.firstOrNull()?.first
@@ -359,7 +386,7 @@ internal fun toolDirectoryTool(
                                 }
                             }
                         })
-                        put("next_step", if (inline == null) "describe" else "execute if parameters given, else describe")
+                        put("next_step", if (inline == null) "describe" else "execute")
                     }.toString()))
                 }
 

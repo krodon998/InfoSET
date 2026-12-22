@@ -285,6 +285,40 @@ class AssistantDetailVM internal constructor(
             .onFailure { diagnosticCenter.report(it, title = "漂流星整理启动失败") }
     }
 
+    internal data class StepState(val library: String, val running: Boolean, val message: String)
+    private val _step = MutableStateFlow<StepState?>(null)
+    internal val step = _step.asStateFlow()
+
+    internal fun updateLedger(galaxyId: String?) = runMemoryStep("星系账本") { library ->
+        memoryConsolidationScheduler.refreshLedger(library, assistantId, galaxyId)
+    }
+
+    internal fun decideMemory() = runMemoryStep("记忆决策") { library ->
+        memoryConsolidationScheduler.decideMemory(library, assistantId)
+    }
+
+    internal fun consumeStep(state: StepState) {
+        if (!state.running) _step.compareAndSet(state, null)
+    }
+
+    private fun runMemoryStep(label: String, task: suspend (String) -> Int) {
+        if (_step.value?.running == true || memoryConsolidation.value.running || !assistant.value.enableMemory) return
+        val library = memoryId
+        _step.value = StepState(library, true, "正在更新$label")
+        viewModelScope.launch {
+            try {
+                val count = kotlinx.coroutines.withContext(Dispatchers.IO) { task(library) }
+                _step.value = StepState(library, false, "$label · 已更新 $count 条")
+            } catch (e: CancellationException) {
+                _step.value = null
+                throw e
+            } catch (e: Exception) {
+                diagnosticCenter.report(e, title = "$label 更新失败")
+                _step.value = StepState(library, false, "$label 更新失败，请检查模型与授权后重试")
+            }
+        }
+    }
+
     fun organizeMemory() {
         runCatching { memoryConsolidationScheduler.organize(memoryId) }
             .onFailure { diagnosticCenter.report(it, title = "记忆整理启动失败") }

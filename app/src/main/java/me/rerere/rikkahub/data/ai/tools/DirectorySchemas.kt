@@ -67,6 +67,7 @@ internal class DirectorySchemas {
             val library: String,
             val workspace: String?,
             val model: String,
+            val wake: Boolean,
         )
 
         private val sessions = LinkedHashMap<Scope, DirectorySchemas>(16, .75f, true)
@@ -80,8 +81,9 @@ internal class DirectorySchemas {
             workspace: String?,
             model: String,
             names: Set<String>,
+            wake: Boolean = false,
         ): DirectorySchemas {
-            val key = Scope(conversation, actor, project, library, workspace, model)
+            val key = Scope(conversation, actor, project, library, workspace, model, wake)
             val cache = sessions.getOrPut(key) { DirectorySchemas() }
             if (sessions.size > 16) sessions.remove(sessions.keys.first())
             cache.retain(names)

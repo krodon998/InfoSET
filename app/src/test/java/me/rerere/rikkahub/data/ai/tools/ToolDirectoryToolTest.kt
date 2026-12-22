@@ -19,6 +19,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDirectoryToolTest {
+    @Test fun shortChineseGoalsFindEnglishOnlyToolsAndWakeCacheIsIsolated() {
+        val goals = mapOf("心情" to "infoset_shared_state", "收藏室" to "infoset_favorites",
+            "游戏" to "mcp__garden__play", "小说" to "infoset_reading", "日历" to "infoset_agenda")
+        val entries = goals.values.map { ToolDirectoryEntry(it, toolDirectoryCategory(it), "English only") }
+        goals.forEach { (goal, expected) -> assertEquals(expected, rankToolDirectory(entries, goal).first().first.name) }
+        val names = goals.values.toSet()
+        fun cache(wake: Boolean) = DirectorySchemas.session("wake-fixture", "actor", null, "lib", null, "m", names, wake)
+        assertTrue(cache(false) !== cache(true))
+        assertTrue(cache(true) === cache(true))
+        DirectorySchemas.endSession("wake-fixture")
+    }
+
     private val model = Model(modelId = "fixture", abilities = listOf(ModelAbility.TOOL))
 
     @Test

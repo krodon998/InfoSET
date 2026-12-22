@@ -37,6 +37,7 @@ internal class WindowDigest(
     val summary: String, val quotes: Map<Int, List<String>>,
     val labels: Map<Pair<Int, String>, EvidenceLabel> = emptyMap(),
     val localOnly: Boolean = false,
+    val bundles: Map<Pair<Int, String>, EvidenceBundle> = emptyMap(),
 )
 internal val evidenceTopics = setOf("偏好", "约定", "共同经历", "计划", "个人资料", "日常", "聊天上下文", "创作设定", "助手", "其他人事物")
 internal fun contextQuote(text: String, previous: String): Boolean =
@@ -51,20 +52,37 @@ internal fun parseWindowDigest(answer: String, evidence: Map<Int, String>): Wind
     val summary = (parsed as? JsonObject)?.get("summary")?.jsonPrimitive?.contentOrNull.orEmpty().take(900)
     val rows = if (parsed is JsonArray) parsed else parsed.jsonObject.getValue("quotes").jsonArray
     val labels = mutableMapOf<Pair<Int, String>, EvidenceLabel>()
-    val quotes = rows.mapNotNull { element ->
+    val bundles = mutableMapOf<Pair<Int, String>, EvidenceBundle>()
+    val quotes = rows.asSequence().mapNotNull { element ->
         val row = element as? JsonObject ?: return@mapNotNull null
         val i = (row["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+        if (i < 0) return@mapNotNull null // Prior turns can support this page, never become new anchors.
         val text = evidence[i] ?: return@mapNotNull null
         val quote = (row["quote"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
         if ((quote.length !in 4..240 && quote != "我爱你") || !text.contains(quote)) return@mapNotNull null
+        if (!extractableMemory(quote)) return@mapNotNull null
+        val extra = row["context"] ?: JsonArray(emptyList())
+        if (extra !is JsonArray || extra.size > 4) return@mapNotNull null
+        val context = extra.map { item ->
+            val span = item as? JsonObject ?: return@mapNotNull null
+            val n = (span["n"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
+            val passage = (span["quote"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return@mapNotNull null
+            val original = evidence[n] ?: return@mapNotNull null
+            if (passage.length !in 1..360 || passage.isBlank() || passage !in original ||
+                !extractableMemory(passage) || n == i && passage == quote) return@mapNotNull null
+            QuotedSpan(n, passage)
+        }.distinct()
+        val interpretation = (row["interpretation"] as? JsonPrimitive)?.takeIf { it.isString }?.content
         val topic = (row["topic"] as? JsonPrimitive)?.contentOrNull?.takeIf { it in evidenceTopics }
         if (storyMaterial.containsMatchIn(text) && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
         val score = (row["confidence"] as? JsonPrimitive)?.doubleOrNull
             ?.takeIf { it in 0.0..1.0 } ?: .0
+        if (context.any { storyMaterial.containsMatchIn(it.quote) } && topic !in setOf("聊天上下文", "创作设定")) return@mapNotNull null
         if (topic != null) labels[i to quote] = EvidenceLabel(topic, score)
+        if (context.isNotEmpty() || interpretation != null) bundles[i to quote] = EvidenceBundle(context, interpretation)
         i to quote
     }.distinct().take(40).groupBy({ it.first }, { it.second })
-    return WindowDigest(summary, quotes, labels)
+    return WindowDigest(summary, quotes, labels, bundles = bundles)
 }
 
 // Local ordinals are the only identifiers the reviewer receives. Each star can be changed once.
@@ -116,5 +134,5 @@ internal fun reviewLedgerOrdinals(reply: String, count: Int): List<Int> {
     val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
     return (raw["ledger"] as? JsonArray).orEmpty().mapNotNull { element ->
         (element as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 0 until count }
-    }.distinct().take(4)
+    }.distinct()
 }

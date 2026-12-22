@@ -17,6 +17,11 @@ import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.ScanText
+import me.rerere.hugeicons.stroke.Brain02
+import me.rerere.hugeicons.stroke.Search01
+import me.rerere.rikkahub.ui.components.ui.SetGlassAction
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.data.ai.tools.memoryStages
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.ui.pages.setting.ModelPoolSheet
@@ -45,12 +50,26 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
     Column(Modifier.fillMaxWidth().background(p.paper, RoundedCornerShape(18.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         IText("忆脉处理", t.section)
-        for (stage in memoryStages) {
+        var inspected by remember(library) { mutableStateOf(memoryStages.first()) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            memoryStages.forEach { stage ->
+                val glyph = when (stage) {
+                    ModelOperation.MEMORY_EXTRACT -> HugeIcons.ScanText
+                    ModelOperation.MEMORY_EMBED -> HugeIcons.Search01
+                    else -> HugeIcons.Brain02
+                }
+                SetGlassAction(glyph, stage.label(), Modifier.weight(1f),
+                    holdLabel = "查看模型顺序", hold = { inspected = stage }) {
+                    inspected = stage
+                    editStage = stage
+                }
+            }
+        }
+        inspected.let { stage ->
             val pool = settings.effectiveModelPool(stage)
             val available = settings.resolveModelCandidates(stage)
             val ordered = available.sortedBy { c -> pool?.priority?.indexOf(c.ref)?.takeIf { it >= 0 } ?: Int.MAX_VALUE }
-            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { editStage = stage }.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                IText(stage.label(), t.title)
+            Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { editStage = stage }.padding(vertical = 6.dp)) {
                 val detail = when {
                     ordered.isEmpty() -> "选择候选模型"
                     pool?.priority.isNullOrEmpty() -> ordered.joinToString("、") { it.model.displayName } + " · 运行时选择"
@@ -61,7 +80,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
                     ModelOperation.MEMORY -> "共用记忆池"
                     else -> if (stage == ModelOperation.MEMORY_EMBED) "向量模型" else "默认配置"
                 }
-                IText("$source · $detail", t.bodySmall, color = p.ink2)
+                IText("${stage.label()} · $source · $detail", t.bodySmall, color = p.ink2)
             }
         }
         HorizontalDivider(color = p.lineFaint)
@@ -110,7 +129,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
             IText("空闲时上传和下载所选类别。两端同时修改的文件会保留，供核对。", t.bodySmall)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IText("空闲同步", t.title, Modifier.weight(1f))
-                Switch(checked = sync.enabled, enabled = sync.categories.isNotEmpty() || sync.enabled,
+                SetGlassSwitch(checked = sync.enabled, enabled = sync.categories.isNotEmpty() || sync.enabled,
                     onCheckedChange = { enabled -> change { it.copy(enabled = enabled) } })
             }
             (sync.categories + MemorySyncCategory.entries).distinct().forEach { category ->
@@ -126,7 +145,7 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
                     if (selected) IText("优先级 ${sync.categories.indexOf(category) + 1}", t.label)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)) {
                 HourChoice("开始", sync.startHour) { hour -> change { it.copy(startHour = hour) } }
                 HourChoice("结束", sync.endHour) { hour -> change { it.copy(endHour = hour) } }
             }

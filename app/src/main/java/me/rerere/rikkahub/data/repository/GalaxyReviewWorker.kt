@@ -64,7 +64,7 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
         require(ready.isNotEmpty())
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
             ready.map { it.id }, offset, portion, versions = ready.associate { it.id to it.updatedAt },
-            nextIds = remaining, skipped = page.size - ready.size)
+            nextIds = remaining, skipped = page.size - ready.size, pendingDecision = true)
         // Starting the disclosed review authorizes only this immutable selection, never the global tools.
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", initial.run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
@@ -80,6 +80,19 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(p)
         if (!pause) enqueue(p)
+    }
+
+    // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
+    suspend fun saveAfterEdit(value: ReviewProgress, home: DaddyHomeRepository) {
+        if (!value.done) {
+            save(value)
+            return
+        }
+        val updated = value.copy(pendingDecision = true, paused = false, failure = "")
+        home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", value.run,
+            expiresAt = System.currentTimeMillis() + 86_400_000L)
+        save(updated)
+        enqueue(updated)
     }
 
     fun clear(run: String) = synchronized(revision) {
@@ -110,6 +123,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     private val store by inject<SettingsStore>()
     private val db by inject<AppDatabase>()
     private val runtime by inject<RuntimeModelExecutor>()
+    private val records by inject<MemoryRepository>()
     private val atoms by inject<AtomicMemoryRepository>()
     private val galaxies by inject<MemoryGalaxyRepository>()
     private val service by inject<MemoryGalaxyService>()
@@ -140,6 +154,15 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         try {
             val p = current()?.takeUnless { it.paused } ?: return@withContext Result.success()
             checkAccess()
+            if (p.readyForDecision) {
+                dreams.completeMemoryCycle(library, owner)
+                GalaxyReviews.lock.withLock {
+                    val live = current()?.takeIf { it.readyForDecision && !it.paused } ?: return@withLock
+                    checkAccess()
+                    checkpoint(live.copy(pendingDecision = false))
+                }
+                return@withContext Result.success()
+            }
             if (p.bindingLedger) {
                 finishLedger(p)
                 return@withContext Result.success()
@@ -217,7 +240,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archive.observeBranchMetadata(owner).first()
             .mapNotNull { it.join?.archiveId?.toString() }.toSet())
         val archived = atoms.excludedSources(library, guard)
-        val all = atoms.getAtoms(library).filterNot { it.id in archived || guard.personal(it) }
+        val all = atoms.getAtoms(library).filterNot { it.id in archived || guard.maintenanceRestricted(it) }
         val byId = all.associateBy { it.id }
         val batch = p.batch.mapNotNull { byId[it] }.filter {
             it.id in row.atomIds && it.id !in fixed && it.id !in scopes && it.reviewable() &&
@@ -239,11 +262,22 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val notes = if (remaining.isEmpty()) emptyList() else {
             val background = memoryReferences(all, scopes, emptySet(),
                 remaining.joinToString(" ") { it.statement.take(320) }, p.batch.toSet() + fixed)
-            auditGalaxy(runtime, store, owner, row, rows, remaining, background, ledger).map { it.note() }
+            val settings = store.awaitLoaded()
+            val injection = me.rerere.rikkahub.data.ai.memoryStageContext(records,
+                requireNotNull(settings.getAssistantById(owner)), "星系复核", settings = settings, atoms = atoms,
+                archived = guard.excludedWindows)
+            val unresolved = p.notes.flatMapTo(hashSetOf()) { listOfNotNull(it.id, it.merge) }
+            val carry = p.carryIds.mapNotNull { byId[it] }.filter {
+                it.id in row.atomIds && it.id !in fixed && it.id !in scopes && it.id !in unresolved &&
+                    it.state == MemoryAtomState.ACTIVE
+            }.joinToString("\n") { it.statement.safePrefix(120) }
+            auditGalaxy(runtime, store, owner, row, rows, remaining, (carry + "\n" + background).trim(),
+                ledger, injection).map { it.note() }
         }
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
             session.save(live.copy(prepared = notes, skipped = live.skipped + p.batch.size - batch.size,
+                carryIds = (ledger.toList().ifEmpty { remaining.map { it.id } }).takeLast(6),
                 ledgerIds = (live.ledgerIds + ledger).distinct()))
         }
     }
@@ -319,11 +353,11 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 logged(p.copy(placed = p.placed + 1), "移到「" + dest.name.take(18) + "」", *receipts.toTypedArray())
             }
             note.tags != null -> {
-                val tags = (a.tags + note.tags).distinct()
+                val tags = note.tags.distinct()
                 if (tags == a.tags || tags.size > 12) return ask()
                 val updated = edit.update(library, a.id, a.updatedAt, MemoryAtomEditDraft.from(a).copy(tags = tags),
                     reviewActor = DADDY_ACTOR_ID) as? MemoryAtomEditResult.Success ?: return skip()
-                logged(p.copy(tagged = p.tagged + 1), "已补标签", updated.operationId)
+                logged(p.copy(tagged = p.tagged + 1), "已更新标签", updated.operationId)
             }
             else -> ask()
         }

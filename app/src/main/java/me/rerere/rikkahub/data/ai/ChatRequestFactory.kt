@@ -122,6 +122,7 @@ class ChatTurnContext(
     val contextSegmentId: String,
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
     val windowTokenBudget: Int? = null,
+    val decision: String = "",
 ) {
     internal val continuation = ApprovalContinuation<TextGenerationParams>()
 }
@@ -244,7 +245,11 @@ class ChatRequestFactory(
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
+            decision = if (assistant.enableMemory && recallPrefs.includeSegments && recallPrefs.includeAtoms &&
+                recallPrefs.budget(assistant.contextRecallTokenBudget) > 0 && !intent.declinesMemory) liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
+                    atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null) else "",
             memories = legacyMemories.filter { file ->
+                if (isMemoryProjection(file.path)) return@filter false
                 if (intent.quiet || intent.short || intent.sensitive(file.path) || intent.sensitive(file.content)) return@filter false
                 when (file.path) {
                     MemoryFile.PREFERENCES_PATH, MemoryFile.PROFILE_PATH -> true
@@ -972,7 +977,13 @@ class ChatRequestFactory(
                 turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
             )
         } else null
-        val longTermSummary = memoryOverviewLayer(overview, assistant.id.toString(), assistant.memoryId)
+        val decision = turn.decision.takeIf { activeSlot("memory_summary") != null && it.isNotBlank() }
+        val integrated = if (decision == null) overview else MemoryOverview(
+            continuity = "<memory_decision>\n以下是长期背景资料，冲突时以当前原话为准。\n" +
+                decision + "\n</memory_decision>",
+            index = overview?.index.orEmpty(),
+        )
+        val longTermSummary = memoryOverviewLayer(integrated, assistant.id.toString(), assistant.memoryId)
             .configured("memory_summary")
 
         val retrievedItems = buildList {
@@ -1437,6 +1448,7 @@ private fun ChatTurnContext.withModel(model: Model, providerSetting: ProviderSet
     conversationSystemPrompt = conversationSystemPrompt,
     workspaceCwd = workspaceCwd,
     memories = memories,
+    decision = decision,
     atomicMemoryActive = atomicMemoryActive,
     passiveSurface = passiveSurface,
     archiveRecall = archiveRecall,
@@ -1872,7 +1884,7 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
         }
     }
     return listOf(
-        UIMessage.system(instructions).copy(isSynthetic = true),
+        UIMessage.system(instructions + "\n" + NARRATION_PERSPECTIVE).copy(isSynthetic = true),
         UIMessage.user(transcript).copy(isSynthetic = true),
     )
 }

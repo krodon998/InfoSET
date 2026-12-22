@@ -41,7 +41,7 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
     }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text("做梦时主动整理")
+            Text("允许主动整理记忆")
         }
         SetGlassSwitch(allowed == true, { enabled ->
             runWrite({ service.setEnabled(library, enabled) }, { allowed = enabled; status = "" })
