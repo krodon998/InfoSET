@@ -15,7 +15,6 @@ enum class ContextSlotSourceType {
     USER_PROFILE,
     STYLE_PROFILE,
     ADULT_PERMISSION,
-    ADULT_PERMISSION_ANCHOR,
     MODE_INJECTION,
     WORLDBOOK,
     CUSTOM_PROMPT,
@@ -201,22 +200,6 @@ fun ContextConfiguration.withRequiredDefaults(): ContextConfiguration {
                 updatedAt = stored.updatedAt,
                 version = stored.version,
             )
-        } else if (default.id == PERMISSION_SLOT &&
-            stored.managedBy == ContextSlotManager.SYSTEM &&
-            stored.sourceType == ContextSlotSourceType.ADULT_PERMISSION &&
-            stored.version < default.version
-        ) {
-            // System-owned adult permission semantics changed in v2. Keep user switches and
-            // budgets while upgrading authority, scope, position and retention atomically.
-            default.copy(
-                name = stored.name,
-                enabled = stored.enabled,
-                tokenBudget = stored.tokenBudget,
-                maxTokens = stored.maxTokens,
-                cachePolicy = stored.cachePolicy,
-                createdAt = stored.createdAt,
-                updatedAt = stored.updatedAt,
-            )
         } else if (stored.managedBy == ContextSlotManager.SYSTEM && stored.sourceType == default.sourceType &&
             stored.version == 1 && stored.insertionPoint == ContextInsertionPoint.SYSTEM_END &&
             default.id in setOf("retrieved_memory", "runtime_state")) {
@@ -354,8 +337,6 @@ fun ContextConfiguration.effectiveSlots(environment: ContextSlotEnvironment): Li
         ContextSlotSourceType.PROVIDER_CONSTRAINT,
         ContextSlotSourceType.CORE_IDENTITY,
         ContextSlotSourceType.CORE_BOND,
-        ContextSlotSourceType.ADULT_PERMISSION,
-        ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
         ContextSlotSourceType.RECENT_RAW,
         ContextSlotSourceType.CURRENT_USER_MESSAGE,
     )
@@ -420,11 +401,7 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
     systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
     systemSlot(PERMISSION_SLOT, "Adult Permission Core", ContextSlotSourceType.ADULT_PERMISSION, 32,
-        editable = false, now = now).copy(
-        role = ContextSlotRole.DEVELOPER,
-        insertionPoint = ContextInsertionPoint.DEVELOPER_EQUIVALENT,
-        version = 2,
-    ),
+        editable = false, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
     systemSlot("memory_summary", "Memory Summary", ContextSlotSourceType.MEMORY_SUMMARY, 50, editable = false, now = now),
     systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now)
@@ -434,19 +411,6 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
     systemSlot("tool_contract", "Tool Contract", ContextSlotSourceType.TOOL_CONTRACT, 90, editable = false, now = now),
     systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now)
         .copy(insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER),
-    systemSlot(
-        PERMISSION_ANCHOR_SLOT,
-        "Adult Permission Turn Anchor",
-        ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
-        105,
-        editable = false,
-        now = now,
-    ).copy(
-        role = ContextSlotRole.DEVELOPER,
-        priority = 900,
-        dropPriority = 900,
-        insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER,
-    ),
     systemSlot(
         "current_user_message",
         "Current User Message",
@@ -486,7 +450,6 @@ fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
     ContextSlotSourceType.USER_PROFILE -> ContextLayerKind.USER_PROFILE
     ContextSlotSourceType.STYLE_PROFILE -> ContextLayerKind.STYLE_PROFILE
     ContextSlotSourceType.ADULT_PERMISSION -> ContextLayerKind.ADULT_PERMISSION
-    ContextSlotSourceType.ADULT_PERMISSION_ANCHOR -> ContextLayerKind.CUSTOM_PROMPT
     ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
     ContextSlotSourceType.CUSTOM_PROMPT -> ContextLayerKind.CUSTOM_PROMPT
     ContextSlotSourceType.PROJECT_CONTEXT -> ContextLayerKind.PROJECT_CONTEXT
