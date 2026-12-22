@@ -157,3 +157,17 @@ Aire 在工具目录依次 search、describe、execute 调用 infoset_vault_inte
 TODO-002、CAL-005。明确安排在截止日之后的计划日也进入当天列表和日历。保留原截止日，间隔日期不补排，提前完成会取消后面的投影。
 
 本地 JVM 39 项及使用 Android、Room 和系统服务替身的工具与协议测试 21 项通过。IntentTaskRoomTest 已接入迁移回归脚本，以临时角色和内存库验证最简和完整创建、关联、手动完成部分子项、反向读取、解除、撤权与私密隔离。AgentLoopTest、VaultMessageBoundaryTest 增补实时回执与导出边界用例。完整 Android 构建、模拟器及 vivo 真机待验。私密意图的全量管理和转正式任务留在下一项。
+
+## 12 月 22 日晚 · 私密待办管理与转正式任务
+
+TODO-010、TODO-013、TODO-014、VAULT-005、VAULT-006、VAULT-007、VAULT-009、VAULT-015。隐在待办页查看、编辑、完成或重开正式任务。Aire 用工具目录 search、describe、execute 调用 infoset_vault_intent。创建仍走 infoset_vault_append，kind 为 intent，同一请求沿用 requestId。新旧记录沿用加密 INT 原有 UUID，旧记录未设置计划时默认 PENDING、NORMAL、MANUAL。日记和交接不进入列表。旧记录导入时忽略外部提供的本机关联、计划、撤销记录和临时预约，重复导入保留已整理的本机版本。
+
+list 默认含归档，按稳定 ref 排序，每页最多 20 条，下一页以 next 传给 after。支持按状态、优先级、触发条件、截止时间、object_ref、是否关联、归档及重复筛选。wakeAt 传唤醒时刻，返回下次唤醒及已到触发时刻的未完意图，跳过归档、失效关联和未完成的转换。对象变化用 OBJECT_CHANGED 和 object_ref 定位。此处提供筛选能力，调度仍由现有唤醒系统负责。
+
+status 分开返回 intentState 和正式 state。update 支持 PENDING、IN_PROGRESS、DONE、DISMISSED、SUPERSEDED，优先级 LOW、NORMAL、HIGH、URGENT。时间用毫秒，0 清空，object_ref 用现有应用、类型、对象编号组成的稳定键，空字符串清空。关联后完成和重开通过正式任务执行，解除时保留当时进度状态。archive、restore 只整理私密记录。deduplicate 需明确 keepRef，本机比对正文相同后才把重复项标为已取代。batch 每次最多 20 项，传各自的 ref 和 version 进行修改、归档、恢复或撤销，逐项读回并返回结果。过期项返回 STALE_VERSION，重试相同变更读回原回执。
+
+promote 只接收另写的公开标题。先在加密 INT 内保留随机任务编号，再通过 TaskRepository 写入本人正式任务并读回核对，最后确认关联。中断时可用原版本续办。undo 按版本撤销最近一次私库修改，撤销转换只归档未改动、无子项的正式任务。已编辑时返回 CONFLICT，显式 unlink 可保留公开工作。恢复和撤销沿用单次审批，批量操作同样检查。查询需工具执行、活动账本和私库读取，写入私密计划另需整理授权。普通聊天、导出和审计不记录意图内容。只有逐字段校验过的控制数据进入下一步实时请求。
+
+infoset_tasks.create 沿用只填标题即可创建的入口，可提供 requestId 或 taskId 防止重试重复。按作者核对标题、计划、到期、提醒和子任务关系，冲突返回 REQUEST_CONFLICT 和可核查的编号，错误时间和提醒等给出字段。正式任务读回带自身 object_ref。各模式沿用 Room 观察和 DeviceJournal 通知，无新表或迁移。
+
+本地 JVM 49 项和使用 Android、Room、系统服务替身的工具与协议检查 25 项通过。IntentTaskLifecycleTest 覆盖 43 条记录跨页、五态、触发时刻、去重、批次部分过期、四次并发转任务、提交前后中断与撤销。VaultIntentToolLifecycleTest 核对列表和批次回执，拒绝夹带正文、错序、错误游标与回显标题。IntentTaskRoomTest 通过工具目录验证读回、审批、重试和私密隔离。Android 构建、真实 Room 和 vivo 设备仍待验。

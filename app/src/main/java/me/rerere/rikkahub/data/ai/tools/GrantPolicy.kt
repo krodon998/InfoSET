@@ -264,6 +264,9 @@ internal fun danger(name: String, raw: JsonElement): Boolean =
                 val target = args.scopeField("tool_name") ?: return true
                 return target == name || danger(target, args["arguments"] ?: JsonObject(emptyMap()))
             }
+            if (name == "infoset_vault_intent" && action == "batch") {
+                return args.scopeField("operation") in setOf("undo", "restore")
+            }
             // Closing a single diary page removes the reader's access. The diary still
             // checks the caller, author, private visibility and exact version under its lock.
             if (name == "infoset_diary" && args.scopeField("action") == "revoke" &&

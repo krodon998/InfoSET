@@ -343,38 +343,65 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     private fun intentRow(actor: String, id: UUID): JsonObject {
         check(root.name == actor)
-        val row = load(id)
+        return checkedIntent(load(id))
+    }
+
+    private fun checkedIntent(row: JsonObject): JsonObject {
         check(row.field("kind") == "INT" && row.field("source_tag").startsWith("AIRE-INT-"))
         if ("receipt" in row) check(row.field("digest") == journalHash(row.field("body")))
         return row
     }
 
-    fun intentTask(actor: String, id: UUID): IntentTaskRecord = synchronized(lock) {
-        val row = intentRow(actor, id)
-        val target = row["intentTask"]?.jsonObject?.let {
-            check(it.field("owner") == actor)
-            IntentTaskTarget(it.field("id"), it.field("createdAt").toLong(), it["occurrence"]?.jsonPrimitive?.long)
-        }
-        IntentTaskRecord(row.field("version").toLong(), target)
+    fun intent(actor: String, id: UUID, withBodyKey: Boolean = false) = synchronized(lock) {
+        intentRow(actor, id).asIntent(actor, withBodyKey)
     }
 
-    fun changeIntentTask(actor: String, id: UUID, expected: IntentTaskRecord, target: IntentTaskTarget?) =
-        synchronized(lock) {
-            check(intentTask(actor, id) == expected)
-            if (expected.target == target) return@synchronized expected
-            check(expected.target == null || target == null)
-            val data = intentRow(actor, id).toMutableMap()
-            if (target == null) data.remove("intentTask") else data["intentTask"] = buildJsonObject {
-                put("owner", actor)
-                put("id", target.id)
-                put("createdAt", target.createdAt)
-                target.occurrence?.let { put("occurrence", it) }
-            }
-            val next = IntentTaskRecord(Math.addExact(expected.version, 1L), target)
-            data["version"] = JsonPrimitive(next.version)
-            save(id, JsonObject(data))
-            intentTask(actor, id).also { check(it == next) }
+    fun intents(actor: String, withBodyKey: Boolean): List<IntentRecord> = synchronized(lock) {
+        check(root.name == actor)
+        ids(Int.MAX_VALUE).mapNotNull { id ->
+            val row = load(id)
+            if (row.field("kind") != "INT") return@mapNotNull null
+            checkedIntent(row).asIntent(actor, withBodyKey)
         }
+    }
+
+    fun reserveIntent(actor: String, before: IntentRecord, promotion: IntentPromotion) = synchronized(lock) {
+        val row = intentRow(actor, before.id)
+        check(row.asIntent(actor) == before && before.target == null && before.reservation == null)
+        val next = JsonObject(row + ("intentReservation" to promotion.encode()))
+        save(before.id, next)
+        intentRow(actor, before.id).also { check(it == next) }.asIntent(actor)
+    }
+
+    fun commitIntent(
+        actor: String, before: IntentRecord, plan: JsonObject, target: IntentTaskTarget?,
+        operation: String, undo: Boolean = false, duplicateOf: IntentRecord? = null,
+    ): IntentRecord = synchronized(lock) {
+        val row = intentRow(actor, before.id)
+        check(row.asIntent(actor, before.bodyKey != null) == before)
+        if (duplicateOf != null) {
+            check(before.id != duplicateOf.id && before.bodyKey != null && before.bodyKey == duplicateOf.bodyKey)
+            check(intent(actor, duplicateOf.id, true) == duplicateOf)
+        }
+        if (!undo && before.target == target && before.plan == plan && before.reservation == null) {
+            return@synchronized before.copy(bodyKey = null)
+        }
+        val version = Math.addExact(before.version, 1L)
+        val next = buildJsonObject {
+            for ((name, value) in row) if (name !in localIntentKeys) put(name, value)
+            put("version", version)
+            put("intentPlan", plan)
+            target?.let { put("intentTask", it.encode(actor)) }
+            if (!undo) put("intentPrevious", before.previous(actor, version))
+            put("intentReceipt", buildJsonObject {
+                put("id", UUID.randomUUID().toString())
+                put("version", version)
+                put("operation", operation)
+            })
+        }
+        save(before.id, next)
+        intentRow(actor, before.id).also { check(it == next) }.asIntent(actor)
+    }
 
     fun remove(id: UUID) = synchronized(lock) {
         aireRecord(id)
@@ -389,6 +416,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun revise(id: UUID, version: String, patch: JsonObject?) = synchronized(lock) {
         val old = aireRecord(id)
+        check("intentReservation" !in old)
         check(old.getValue("version").jsonPrimitive.content == version)
         val previous = JsonObject(old.filterKeys { it == "title" || it == "category" })
         val edits = patch ?: old.getValue("previous").jsonObject
@@ -406,9 +434,6 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         save(id, JsonObject(next))
     }
 }
-
-internal data class IntentTaskTarget(val id: String, val createdAt: Long, val occurrence: Long?)
-internal data class IntentTaskRecord(val version: Long, val target: IntentTaskTarget?)
 
 internal data class JournalStamp(
     val id: UUID,

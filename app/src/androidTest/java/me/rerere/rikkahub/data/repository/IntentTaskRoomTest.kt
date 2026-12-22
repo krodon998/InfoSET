@@ -7,6 +7,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import me.rerere.ai.core.ExecutionApproval
+import me.rerere.ai.core.ToolApprovalRequiredException
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.VAULT_INTENT
 import me.rerere.ai.provider.Model
@@ -105,11 +108,65 @@ class IntentTaskRoomTest {
             tasks.reopen(owner, "b")
             assertEquals("IN_PROGRESS", parse(intent("status")).field("state"))
             assertEquals("UNLINKED", parse(intent("unlink", 2)).field("state"))
-            assertEquals("私密操作暂不可用", intent("complete", 2))
+            assertEquals("STALE_VERSION", parse(intent("complete", 2)).field("code"))
             assertNull(tasks.readOwned(owner, "plan")?.completedAt)
             assertEquals("公开说明", tasks.readOwned(owner, "plan")?.details)
             assertEquals(marker, local.inspect(ref))
             assertEquals("short-lived", local.inspect(handoff))
+            val initialIds = tasks.snapshotAll(owner).map { it.id }.toSet()
+            assertEquals(setOf(simple.field("taskId"), "plan", "a", "b"), initialIds)
+            val retry = """{"action":"create","requestId":"case8","title":"同步书架"}"""
+            val retryId = formal(retry).field("taskId")
+            assertEquals(retryId, formal(retry).field("taskId"))
+            assertEquals("REQUEST_CONFLICT", formal(retry.replace("同步书架", "改标题")).field("code"))
+            val invalid = formal("""{"action":"create","title":"计划","remindMinutes":15}""")
+            assertEquals("INVALID_ARGUMENT", invalid.field("code"))
+            assertEquals("remindMinutes", invalid.field("field"))
+            assertEquals(initialIds + retryId, tasks.snapshotAll(owner).map { it.id }.toSet())
+            val page = parse(execute(VAULT_INTENT, parse("""{"action":"list","archived":false}""")))
+            assertEquals("1", page.field("total"))
+            val current = page.getValue("items").jsonArray.single().jsonObject
+            assertEquals(ref.toString(), current.field("ref"))
+            val update = buildJsonObject {
+                put("ref", ref.toString())
+                put("action", "update")
+                put("version", current.getValue("version"))
+                put("trigger", "NEXT_WAKE")
+                put("priority", "HIGH")
+                put("object_ref", "infoset.now/post/synthetic")
+            }
+            val edited = parse(execute(VAULT_INTENT, update))
+            val conversion = buildJsonObject {
+                put("action", "promote")
+                put("ref", ref.toString())
+                put("version", edited.getValue("version"))
+                put("publicTitle", "继续整理")
+            }
+            val transferred = parse(execute(VAULT_INTENT, conversion))
+            assertEquals(transferred, parse(execute(VAULT_INTENT, conversion)))
+            val newId = transferred.field("taskId")
+            assertEquals(initialIds + retryId + newId, tasks.snapshotAll(owner).map { it.id }.toSet())
+            val visible = formal("""{"action":"read","taskId":"$newId"}""")
+            assertEquals("继续整理", visible.field("title"))
+            assertEquals("infoset.todo/task/$newId", visible.field("object_ref"))
+            assertFalse(visible.toString().contains("synthetic"))
+            val undo = buildJsonObject {
+                put("action", "execute")
+                put("tool_name", VAULT_INTENT)
+                put("schema_version", versions.getValue(VAULT_INTENT))
+                putJsonObject("arguments") {
+                    put("action", "undo")
+                    put("ref", ref.toString())
+                    put("version", transferred.getValue("version"))
+                }
+            }
+            assertTrue(directory.needsApproval(undo))
+            assertTrue(runCatching { directory.execute(undo) }.exceptionOrNull() is ToolApprovalRequiredException)
+            assertNull(tasks.readOwned(owner, newId)?.archivedAt)
+            val approved = withContext(ExecutionApproval(true)) { directory.execute(undo) }
+            assertEquals("UNLINKED", parse((approved.single() as UIMessagePart.Text).text).field("state"))
+            assertNotNull(tasks.readOwned(owner, newId)?.archivedAt)
+            assertEquals(marker, local.inspect(ref))
             home.revoke(DaddyCapability.PRIVATE_VAULT_READ)
             assertEquals("私密操作暂不可用", intent("status"))
         } finally {

@@ -6,13 +6,47 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
-import me.rerere.ai.core.InputSchema
-import me.rerere.ai.core.Tool
-import me.rerere.ai.core.VAULT_INTENT
-import me.rerere.ai.core.validIntentArguments
+import me.rerere.ai.core.*
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.vault.*
+
+private fun intentSchema(): InputSchema.Obj {
+    fun choices(values: List<String>) = buildJsonObject {
+        put("type", "string")
+        put("enum", JsonArray(values.map(::JsonPrimitive)))
+    }
+    fun number(min: Int) = buildJsonObject { put("type", "integer"); put("minimum", min) }
+    val ref = buildJsonObject { put("type", "string"); put("format", "uuid") }
+    return InputSchema.Obj(buildJsonObject {
+        put("action", choices(intentActions))
+        put("operation", choices(intentBulkActions))
+        for (key in listOf("ref", "after", "keepRef")) put(key, ref)
+        put("version", number(1))
+        put("intentState", choices(intentStates))
+        put("priority", choices(intentPriorities))
+        put("trigger", choices(intentTriggers))
+        for (key in listOf("triggerAt", "dueAt", "dueBefore", "wakeAt")) put(key, number(0))
+        for (key in listOf("archived", "linked", "duplicatesOnly")) {
+            putJsonObject(key) { put("type", "boolean") }
+        }
+        putJsonObject("limit") { put("type", "integer"); put("minimum", 1); put("maximum", INTENT_PAGE_SIZE) }
+        putJsonObject("taskId") { put("type", "string"); put("pattern", "^[A-Za-z0-9._:-]{1,128}$") }
+        putJsonObject("publicTitle") { put("type", "string"); put("minLength", 1); put("maxLength", 160) }
+        putJsonObject("object_ref") { put("type", "string"); put("description", "infoset.app/type/id") }
+        putJsonObject("items") {
+            put("type", "array")
+            put("minItems", 1)
+            put("maxItems", INTENT_PAGE_SIZE)
+            putJsonObject("items") {
+                put("type", "object")
+                putJsonObject("properties") { put("ref", ref); put("version", number(1)) }
+                put("required", JsonArray(listOf("ref", "version").map(::JsonPrimitive)))
+                put("additionalProperties", false)
+            }
+        }
+    }, listOf("action"))
+}
 
 internal fun vaultIntentTool(
     context: Context,
@@ -24,48 +58,52 @@ internal fun vaultIntentTool(
 ) = Tool(
     name = VAULT_INTENT,
     description = """
-        关联 Aire 私密意图和自己的正式待办。仅使用 infoset_vault_search 或写入回执返回的 intent ref，日记与交接不可用。
-        先用 status 取 version 和执行进度。link 另带现有公开待办的 taskId。无合适待办时用 infoset_tasks 单独创建可公开事项，勿转抄私密信息。
-        complete、reopen 按正式待办原规则更新完成状态。unlink 仅解除关联。变更须带 version，失败先复查 status。
-        OCCURRENCE_CHANGED 表示重复任务已进入其他日期，重新核对后才能解除并另行关联。禁止传正文、标题或其他作者。
+        Aire 私密待办。用 infoset_vault_append 的 kind=intent 与同一 requestId 防重写入。list 含全部 INT 及归档，
+        next 传给 after 翻页。可按 intentState、priority、trigger、dueBefore、object_ref、archived、linked、duplicatesOnly 筛选。
+        wakeAt 传本次唤醒毫秒时间，只列下次唤醒或已到触发时间的未完事项。对象变化按 trigger 与 object_ref 查。
+        status 以 ref 读取私密状态 intentState、正式任务状态 state 和 version。所有单条变更均带 ref 和 version。
+        update 修改私密计划，时间为毫秒，0 清空，object_ref 以空字符串清空。AT_TIME 需 triggerAt，
+        ON_DEADLINE 需 dueAt，OBJECT_CHANGED 需 object_ref。archive、restore 仅影响私密记录。
+        deduplicate 带 keepRef，比对正文后将重复项标为 SUPERSEDED，保留原文。
+        link 传已有 taskId。promote 单独填写可公开的 publicTitle，严禁转抄正文，promotionPending 时可省标题原样续办。
+        unlink 仅解除关联或放弃未完成的转任务，保留正式事项。complete、reopen 有关联时操作正式任务，未关联时只改私密待办。重复期次变化后先核对再解除。
+        undo 按 canUndo 撤销最近一次私库变更，撤销转任务只归档未经改动的新任务。正式完成用 reopen 撤回。
+        batch 传 operation 和 items 数组，每项仅 ref、version，update 补公共修改字段。逐条检查 code，冲突先 status，勿重建。
     """.trimIndent().replace("\n", " "),
-    parameters = {
-        InputSchema.Obj(buildJsonObject {
-            putJsonObject("action") {
-                put("type", "string")
-                put("enum", JsonArray(listOf("status", "link", "complete", "reopen", "unlink").map(::JsonPrimitive)))
-            }
-            putJsonObject("ref") { put("type", "string") }
-            putJsonObject("taskId") {
-                put("type", "string")
-                put("pattern", "^[A-Za-z0-9._:-]{1,128}$")
-            }
-            putJsonObject("version") { put("type", "integer"); put("minimum", 1) }
-        }, listOf("action", "ref"))
-    },
+    parameters = { intentSchema() },
     execute = { raw ->
         val args = raw as? JsonObject
         if (args == null || !validIntentArguments(args)) return@Tool listOf(UIMessagePart.Text("私密操作暂不可用"))
-        val action = args.getValue("action").jsonPrimitive.content
-        val linking = action == "link" || action == "unlink"
-        val capability = if (linking) DaddyCapability.PRIVATE_VAULT_ORGANIZE else DaddyCapability.PRIVATE_VAULT_READ
+        val action = args.field("action")
+        val editing = action !in setOf("status", "list")
+        val capability = if (editing) DaddyCapability.PRIVATE_VAULT_ORGANIZE else DaddyCapability.PRIVATE_VAULT_READ
         val binding = VaultBrainBinding(actor, conversation, "local", "device")
-        var success = false
+        var outcome = "FAILED"
         val result = try {
             suspend fun grants(): Set<String> {
                 home.requireCapability(DaddyCapability.TOOL_EXECUTE)
                 val read = checkNotNull(activeVaultGrants(home, DaddyCapability.PRIVATE_VAULT_READ))
-                return if (linking) read + checkNotNull(activeVaultGrants(home, capability)) else read
+                return if (editing) read + checkNotNull(activeVaultGrants(home, capability)) else read
             }
             val initial = grants()
             val receipt = withContext(Dispatchers.IO) {
                 val local = DeviceJournal.open(context.applicationContext, binding)
-                IntentTasks(actor.toString(), local, tasks).execute(args) { grants() == initial }
+                try {
+                    IntentTasks(actor.toString(), local, tasks).execute(args) { grants() == initial }
+                } catch (failure: IntentFailure) {
+                    failure.receipt(args)
+                }
             }
-            if (linking) DeviceJournal.changed()
-            if (action == "complete" || action == "reopen") scheduler?.reconcile(RecoveryReconcileReason.APP_START)
+            if (editing) DeviceJournal.changed()
+            if (action in setOf("complete", "reopen", "promote", "undo") || args["operation"] == JsonPrimitive("undo")) {
+                scheduler?.reconcile(RecoveryReconcileReason.APP_START)
+            }
             check(grants() == initial)
-            success = true
+            outcome = when {
+                "code" in receipt -> "FAILED"
+                receipt["items"]?.jsonArray?.any { "code" in it.jsonObject } == true -> "PARTIAL"
+                else -> "SUCCEEDED"
+            }
             receipt.toString()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -74,7 +112,7 @@ internal fun vaultIntentTool(
         } finally {
             home.recordAudit(
                 action = "PRIVATE_VAULT_INTENT", capability = capability,
-                result = if (success) "SUCCEEDED" else "FAILED", executionSource = "VAULT_ACTOR",
+                result = outcome, executionSource = "VAULT_ACTOR",
             )
         }
         listOf(UIMessagePart.Text(result))

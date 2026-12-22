@@ -75,6 +75,9 @@ class TaskRepository(private val dao: TaskDAO) {
     internal suspend fun setCompletedIfUnchanged(expected: TaskEntity, done: Boolean) =
         dao.setCompletedIfUnchanged(expected, done, System.currentTimeMillis())
 
+    internal suspend fun archiveUnchangedTask(expected: TaskEntity) =
+        dao.archiveUnchangedTask(expected, System.currentTimeMillis())
+
     suspend fun complete(actor: String, id: String) = dao.setCompleted(actor, id, true, System.currentTimeMillis())
 
     suspend fun reopen(actor: String, id: String) = dao.setCompleted(actor, id, false, System.currentTimeMillis())

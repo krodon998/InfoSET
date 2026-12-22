@@ -178,7 +178,7 @@ class TaskLifecycleTest {
         assertEquals("INT", result.field("kind"))
     }
 
-    private class Rows : TaskDAO() {
+    internal class Rows : TaskDAO() {
         val tasks = linkedMapOf<String, TaskEntity>()
         val history = mutableListOf<TaskTransition>()
         override fun referenceChoices(actor: String) = error("unused")

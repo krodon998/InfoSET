@@ -12,6 +12,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedGrantTest {
+    @Test fun batchIntentReversalRequiresTheSameApprovalAsASingleReversal() {
+        for (operation in listOf("undo", "restore", "archive", "update")) {
+            val args = buildJsonObject { put("action", "batch"); put("operation", operation) }
+            val expected = operation == "undo" || operation == "restore"
+            assertEquals(expected, danger("infoset_vault_intent", args))
+            assertEquals(expected, danger("infoset_tool_directory", buildJsonObject {
+                put("action", "execute")
+                put("tool_name", "infoset_vault_intent")
+                put("arguments", args)
+            }))
+        }
+    }
+
     @Test
     fun onlyAnExactDiaryRevokeCanRelockWithoutASecondPrompt() {
         val request = buildJsonObject {

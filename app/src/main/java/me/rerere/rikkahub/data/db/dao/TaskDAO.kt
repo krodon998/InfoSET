@@ -121,6 +121,16 @@ abstract class TaskDAO {
         if ((expected.completedAt != null) != done) setCompleted(expected.ownerId, expected.id, done, now)
     }
 
+    // Undo conversion only while the new public row is untouched. Never delete user work.
+    @Transaction
+    open suspend fun archiveUnchangedTask(expected: TaskEntity, now: Long): Boolean {
+        val current = owned(expected.ownerId, expected.id) ?: return false
+        if (current.copy(archivedAt = null) != expected ||
+            allOwned(expected.ownerId).any { it.parentTaskId == expected.id }) return false
+        if (current.archivedAt == null) retire(expected.ownerId, expected.id, false, now)
+        return true
+    }
+
     @Transaction
     open suspend fun restoreOwnerSnapshot(
         actor: String,

@@ -33,7 +33,7 @@ internal fun taskManageTool(
     scheduler: RecoverySchedulerRepository? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId to generate one or reuse a stable taskId for retries. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
+    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
@@ -43,7 +43,7 @@ internal fun taskManageTool(
             "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
         put("scope", choices("self", "user"))
         put("list", choices("TODAY", "PLANNED", "ALL", "COMPLETED", "ARCHIVED"))
-        for (key in listOf("taskId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt"))
+        for (key in listOf("taskId", "requestId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt"))
             put(key, buildJsonObject { put("type", "string") })
         put("limit", buildJsonObject { put("type", "integer") })
         for (k in listOf("remindMinutes","repeatDays")) put(k,buildJsonObject {put("type","integer")})
@@ -65,6 +65,7 @@ internal fun taskManageTool(
         }
         fun project(row: TaskEntity, progress: TaskProgress?) = buildJsonObject {
             put("taskId", row.id)
+            put("object_ref", ObjectRef(InfoSetObjectTypes.TODO_APP, InfoSetObjectTypes.TASK, row.id).stableKey)
             put("ownerId", row.ownerId)
             put("createdAt", row.createdAt)
             if (row.deletedAt != null) put("status", "deleted")
@@ -158,7 +159,13 @@ internal fun taskManageTool(
                 put("receipt", receipt.toString())
             }
         } else {
-            val created = if (action == "create") createTaskFromTool(owner, args, repository) else null
+            val created = if (action == "create") {
+                try {
+                    createTaskFromTool(owner, args, repository)
+                } catch (failure: TaskCreateFailure) {
+                    return@Tool listOf(UIMessagePart.Text(failure.response().toString()))
+                }
+            } else null
             val id = created?.id ?: requireNotNull(arg("taskId")?.takeIf { it.isNotBlank() }) { "$action 需要 taskId" }
             if (action == "edit") {
                 val old = requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
