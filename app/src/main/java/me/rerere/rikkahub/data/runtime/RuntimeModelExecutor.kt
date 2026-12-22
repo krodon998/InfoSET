@@ -12,8 +12,11 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
+import me.rerere.rikkahub.data.ai.withAdultSourcePermission
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.SettingsStore
 
 data class RuntimePreparedModelStep(
     val execution: RuntimeTaskExecution,
@@ -68,6 +71,7 @@ class RuntimeModelExecutor(
     private val usageRecorder: UsageRecorder,
     private val routingEngine: ModelRoutingEngine,
     private val runtimeFacts: RuntimeFactStore,
+    private val settingsStore: SettingsStore,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
 
@@ -130,9 +134,14 @@ class RuntimeModelExecutor(
         )
         // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
         val policy = operation.contextPolicy()
-        fun dispatch(messages: List<UIMessage>, params: TextGenerationParams): TextGenerationParams {
-            policy.validate(messages)
-            return policy.textParams(routingEngine.limitEffort(operation, params), taskId)
+        val adultPermissionEnabled = settingsStore.awaitLoaded().contextConfiguration.adultPermissionEnabled()
+        fun dispatch(
+            messages: List<UIMessage>,
+            params: TextGenerationParams,
+        ): Pair<List<UIMessage>, TextGenerationParams> {
+            val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
+            policy.validate(effectiveMessages)
+            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params), taskId)
         }
         val provider = object : Provider<ProviderSetting> by recorded {
             override suspend fun generateEmbedding(
@@ -141,11 +150,15 @@ class RuntimeModelExecutor(
 
             override suspend fun generateText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = recorded.generateText(providerSetting, messages, dispatch(messages, params))
+            ) = dispatch(messages, params).let { (effectiveMessages, effectiveParams) ->
+                recorded.generateText(providerSetting, effectiveMessages, effectiveParams)
+            }
 
             override suspend fun streamText(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
-            ) = recorded.streamText(providerSetting, messages, dispatch(messages, params))
+            ) = dispatch(messages, params).let { (effectiveMessages, effectiveParams) ->
+                recorded.streamText(providerSetting, effectiveMessages, effectiveParams)
+            }
         }
         val fallbackFromModel = state.value.attempts
             .filter { previous ->

@@ -186,6 +186,7 @@ val appModule = module {
             sharedStateRepository = get(),
             runtimeModelExecutor = get(),
             settingsStore = get(),
+            skillManager = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
             dynamicPostRepository = get(),

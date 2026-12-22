@@ -406,6 +406,7 @@ val dataSourceModule = module {
             usageRecorder = get(),
             routingEngine = get(),
             runtimeFacts = get(),
+            settingsStore = get(),
         )
     }
 

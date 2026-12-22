@@ -55,7 +55,7 @@ class ContextPresetMarkdownTest {
         assertEquals(JsonPrimitive("BEFORE_MESSAGE_DEPTH"), md.firstMetadata()["insertionPoint"])
         assertTrue(md.contains("| -3 | Adult Fiction Mode | 关闭 | 2 | 1 |"))
         assertTrue(md.indexOf("| 顺序 |") < md.indexOf("## 插槽详情"))
-        assertFalse(md.contains("unselected-body"))
+        assertTrue(md.contains("unselected-body"))
         assertEquals(prompt, md.substringAfter("````text\n").substringBefore("\n````\n"))
         assertEquals(md, StringWriter().also { file.writeTo(it) }.toString())
         assertEquals(before, json.encodeToJsonElement(original))
@@ -103,7 +103,8 @@ class ContextPresetMarkdownTest {
         val dynamic = ContextSlotSourceType.entries.filterNot { it in setOf(
             ContextSlotSourceType.CORE_IDENTITY, ContextSlotSourceType.CORE_BOND,
             ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
-            ContextSlotSourceType.CUSTOM_PROMPT,
+            ContextSlotSourceType.CUSTOM_PROMPT, ContextSlotSourceType.ADULT_PERMISSION,
+            ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
         ) }
         val slots = dynamic.map {
             ContextSlot(it.name, it.name, sourceType = it, content = "private-runtime-$it")
@@ -112,6 +113,14 @@ class ContextPresetMarkdownTest {
         assertFalse(md.contains("private-runtime-"))
         assertEquals(slots.size, md.lineSequence().count { it == "无静态正文 / 运行时动态生成" })
         assertFalse(md.contains("```text"))
+    }
+
+    @Test fun adultPermissionBuiltinsExportTheirAuditableStaticBodies() {
+        val core = defaultContextSlots().single { it.id == PERMISSION_SLOT }
+        val anchor = defaultContextSlots().single { it.id == PERMISSION_ANCHOR_SLOT }
+        val md = config(core, anchor).presetDocument("selected", 1).markdown
+        assertTrue(md.contains(PERMISSION_TEXT))
+        assertTrue(md.contains(PERMISSION_ANCHOR_TEXT))
     }
 
     @Test fun staticSourcesPreserveSpecialCharactersAndWhitespace() {

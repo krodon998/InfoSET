@@ -91,6 +91,7 @@ import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
 import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.rikkahub.data.runtime.affordableOutput
+import me.rerere.rikkahub.data.skills.SkillManager
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -139,6 +140,7 @@ class ChatRequestFactory(
     private val sharedStateRepository: SharedStateRepository,
     private val runtimeModelExecutor: RuntimeModelExecutor,
     private val settingsStore: SettingsStore,
+    private val skillManager: SkillManager,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
     dynamicPostRepository: DynamicPostRepository,
@@ -681,6 +683,12 @@ class ChatRequestFactory(
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
         fun ContextLayer.configured(id: String) = withSlot(activeSlot(id))
+        val adultPermissionSlot = activeSlot(PERMISSION_SLOT)
+        val eroticSkill = if (adultPermissionSlot?.enabled == true && activeSlot("style_profile") != null) {
+            skillManager.readSkillBody(EROTIC_SKILL_NAME)
+        } else {
+            null
+        }
         val history = ContextComposer.historyLayers(
             messages = modelHistory,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
@@ -823,6 +831,23 @@ class ChatRequestFactory(
                     )
                 )
             }
+            eroticSkill?.let { body ->
+                add(
+                    ContextComposer.item(
+                        id = "style-skill:$EROTIC_SKILL_NAME",
+                        layer = ContextLayerKind.STYLE_PROFILE,
+                        contentKind = ContextContentKind.RULE,
+                        source = "effective_skill",
+                        selectionReason = "adult permission enabled; user skill overrides APK copy",
+                        provenance = ContextProvenance("skill", EROTIC_SKILL_NAME),
+                        messages = listOf(UIMessage.system(body).copy(isSynthetic = true)),
+                        insertionOrder = 3,
+                        mappedRole = ContextSlotRole.DEVELOPER,
+                        insertionPoint = ContextInsertionPoint.DEVELOPER_EQUIVALENT,
+                        required = true,
+                    )
+                )
+            }
         }
         val styleProfile = ContextLayer(
             kind = ContextLayerKind.STYLE_PROFILE,
@@ -832,7 +857,6 @@ class ChatRequestFactory(
         ).configured("style_profile")
 
         val activeProjectContext = turn.projectContext
-        var activeAdultMode = false
         val projectItems = buildList {
             if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
                 add(
@@ -871,8 +895,6 @@ class ChatRequestFactory(
                 // A legacy source without a stored Slot keeps its existing behaviour until the user saves it.
                 val configuredEnabled = if (hasStoredSlot) storedSlot?.enabled == true else true
                 if (configuredEnabled && configuredContent.isNotBlank()) {
-                    if (injection is me.rerere.rikkahub.data.model.PromptInjection.ModeInjection &&
-                        isAdultFictionMode(injection.name, configuredContent)) activeAdultMode = true
                     add(
                         ContextComposer.item(
                             id = "project-injection:${injection.id}",
@@ -924,18 +946,40 @@ class ChatRequestFactory(
         ).configured("project_context")
 
         val customSlotItems = effectiveSlots
-            .filter { it.sourceType == ContextSlotSourceType.CUSTOM_PROMPT && it.content.isNotBlank() }
+            .filter { slot ->
+                slot.sourceType in setOf(
+                    ContextSlotSourceType.CUSTOM_PROMPT,
+                    ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
+                ) && (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR || slot.content.isNotBlank()) &&
+                    (slot.id != PERMISSION_ANCHOR_SLOT || adultPermissionSlot?.enabled == true)
+            }
             .map { slot ->
-                val originalTokens = ContextComposer.estimateTextTokens(slot.content)
-                val limitedContent = slot.content.limitContextSlot(slot.contentLimitTokens())
+                val content = if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
+                    PERMISSION_ANCHOR_TEXT
+                } else {
+                    slot.content
+                }
+                val originalTokens = ContextComposer.estimateTextTokens(content)
+                val limitedContent = content.limitContextSlot(slot.contentLimitTokens())
                 ContextComposer.item(
                     id = "context-slot:${slot.id}",
                     layer = ContextLayerKind.CUSTOM_PROMPT,
                     contentKind = ContextContentKind.RULE,
-                    source = "context_slot",
+                    source = if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
+                        "builtin.adult_permission_turn_anchor"
+                    } else {
+                        "context_slot"
+                    },
                     content = limitedContent,
                     selectionReason = "runtime Context Slot; scope and activation matched",
-                    provenance = ContextProvenance("context_slot", slot.id),
+                    provenance = ContextProvenance(
+                        if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
+                            "adult_permission"
+                        } else {
+                            "context_slot"
+                        },
+                        slot.id,
+                    ),
                     messages = listOf(
                         UIMessage(
                             role = slot.role.toMessageRole(),
@@ -945,7 +989,7 @@ class ChatRequestFactory(
                     ),
                     priority = slot.dropPriority,
                     insertionOrder = slot.order,
-                    required = slot.locked,
+                    required = slot.locked || slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
                     slotId = slot.id,
                     insertionPoint = slot.insertionPoint,
                     mappedRole = slot.role,
@@ -1217,8 +1261,10 @@ class ChatRequestFactory(
                     coreBond,
                     userProfile,
                     styleProfile,
-                    permissionLayer(me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
-                        activeProjectContext, activeAdultMode, activeSlot(PERMISSION_SLOT), activeSlot("project_context") != null),
+                    permissionLayer(
+                        me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
+                        adultPermissionSlot,
+                    ),
                     customPrompts,
                     projectContext,
                     longTermSummary,

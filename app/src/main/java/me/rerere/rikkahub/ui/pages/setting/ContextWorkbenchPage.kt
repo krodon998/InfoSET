@@ -697,8 +697,15 @@ private fun ContextSlotEditor(
                     )
                 }
                 item {
-                    if (original.sourceType == ContextSlotSourceType.ADULT_PERMISSION) {
-                        Text("内置许可 · 仅限已标记的项目或已激活的 Adult Fiction Mode。项目层关闭、最小上下文及后台任务不注入。")
+                    when (original.sourceType) {
+                        ContextSlotSourceType.ADULT_PERMISSION -> Text(
+                            "内置许可 · 全局 CHAT 注入；记忆提取与整理获得原文处理许可。" +
+                                "文风由 Style Profile 与 aire-erotic-priors 技能负责。"
+                        )
+                        ContextSlotSourceType.ADULT_PERMISSION_ANCHOR -> Text(
+                            "近轮短锚点 · 位于当前用户消息前，只重申成人创作许可，不添加文风或固定流程。"
+                        )
+                        else -> Unit
                     }
                     Text(preview.report(original, details = true), style = MaterialTheme.typography.bodySmall)
                 }
@@ -922,6 +929,8 @@ private fun ContextConfiguration.withMaterializedLegacySlots(settings: Settings)
 private fun ContextSlot.displayContent(settings: Settings, preview: ContextPreview): String = when {
     sourceType == ContextSlotSourceType.PROJECT_CONTEXT -> preview.projectText
     sourceType == ContextSlotSourceType.ADULT_PERMISSION -> me.rerere.rikkahub.data.ai.PERMISSION_TEXT
+    sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR ->
+        me.rerere.rikkahub.data.ai.PERMISSION_ANCHOR_TEXT
     content.isNotBlank() -> content
     id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
     else -> ""
@@ -994,7 +1003,8 @@ private val ContextSlot.chronological: Boolean get() = sourceType in setOf(
 private val ContextSlot.boundRole: String? get() = when (sourceType) {
     ContextSlotSourceType.RECENT_RAW, ContextSlotSourceType.CURRENT_USER_MESSAGE -> "保留原角色"
     ContextSlotSourceType.PROJECT_CONTEXT -> "项目指令 developer · 资料 user"
-    ContextSlotSourceType.ADULT_PERMISSION -> "developer · 仅限 CHAT"
+    ContextSlotSourceType.ADULT_PERMISSION -> "developer · 全局 CHAT / 记忆处理开关"
+    ContextSlotSourceType.ADULT_PERMISSION_ANCHOR -> "developer · current user 前"
     ContextSlotSourceType.TOOL_CONTRACT -> "developer / tools"
     ContextSlotSourceType.MEMORY_SUMMARY, ContextSlotSourceType.RETRIEVED_MEMORY,
     ContextSlotSourceType.RUNTIME_STATE, ContextSlotSourceType.USER_PROFILE,

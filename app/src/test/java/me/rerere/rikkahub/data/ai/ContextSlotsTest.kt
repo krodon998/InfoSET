@@ -67,6 +67,8 @@ class ContextSlotsTest {
             setOf(
                 ContextSlotSourceType.CORE_IDENTITY,
                 ContextSlotSourceType.CORE_BOND,
+                ContextSlotSourceType.ADULT_PERMISSION,
+                ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
                 ContextSlotSourceType.RECENT_RAW,
                 ContextSlotSourceType.CURRENT_USER_MESSAGE,
             ),
@@ -213,7 +215,9 @@ class ContextSlotsTest {
         assertTrue(runCatching { config.presetDocument("other", 10) }.isFailure)
         assertTrue(runCatching { config.presetDocument("one", 9) }.isFailure)
         assertEquals(config, config.editPreset("one", 10, "user", "晚间"))
-        assertTrue(config.presetDocument("one", 10).markdown.contains("尚未保存插槽"))
+        val exported = config.presetDocument("one", 10).markdown
+        assertFalse(exported.contains("尚未保存插槽"))
+        assertTrue(exported.contains("Adult Permission Core"))
     }
 
     @Test fun exportIncludesSelectedStaticPromptsInOrderButNeverChatBodies() {

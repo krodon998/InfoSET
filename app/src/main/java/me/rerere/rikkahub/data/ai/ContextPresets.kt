@@ -100,6 +100,8 @@ private class ExportEntry(val state: ContextPresetSlotState, val slot: ContextSl
         ContextSlotSourceType.CORE_IDENTITY, ContextSlotSourceType.CORE_BOND,
         ContextSlotSourceType.CUSTOM_PROMPT, ContextSlotSourceType.MODE_INJECTION,
         ContextSlotSourceType.WORLDBOOK -> slot.content
+        ContextSlotSourceType.ADULT_PERMISSION -> PERMISSION_TEXT
+        ContextSlotSourceType.ADULT_PERMISSION_ANCHOR -> PERMISSION_ANCHOR_TEXT
         else -> ""
     }
 
@@ -152,14 +154,28 @@ private fun Appendable.fenced(value: String, language: String) {
     appendLine(fence)
 }
 
-/** Resolve the selected preset exactly as the workbench does. Do not activate it or filter disabled slots. */
+/** Export the complete effective preset plus orphaned overrides for audit. Never activate it. */
 internal fun ContextConfiguration.presetDocument(id: String, expectedVersion: Int): PresetDocument {
     val preset = requirePreset(id, expectedVersion)
     val safeName = preset.name.map {
         if (it.isISOControl() || it in "\\/:*?\"<>|") '_' else it
     }.joinToString("").trim(' ', '.').take(72).trimEnd { it.isHighSurrogate() }.ifBlank { "上下文预设" }
-    val index = copy(activePresetId = id).previewSlots().associateBy { it.id }
-    val entries = preset.slots.map { ExportEntry(it, index[it.slotId]) }.sortedBy { it.order }
+    val effectiveSlots = copy(activePresetId = id).previewSlots()
+    val states = preset.slots.associateBy { it.slotId }
+    val effectiveIds = effectiveSlots.mapTo(hashSetOf()) { it.id }
+    val entries = buildList {
+        effectiveSlots.forEach { slot ->
+            val state = states[slot.id] ?: ContextPresetSlotState(
+                slotId = slot.id,
+                enabled = slot.enabled,
+                order = slot.order,
+                tokenBudget = slot.tokenBudget,
+                maxTokens = slot.maxTokens,
+            )
+            add(ExportEntry(state, slot))
+        }
+        preset.slots.filter { it.slotId !in effectiveIds }.forEach { add(ExportEntry(it, null)) }
+    }.sortedBy { it.order }
     if (credential.containsMatchIn(preset.name) || credential.containsMatchIn(id) ||
         entries.any { credential.containsMatchIn(it.body) || credential.containsMatchIn(it.metadata) }) {
         throw PresetProblem("CREDENTIAL_IN_PRESET")
