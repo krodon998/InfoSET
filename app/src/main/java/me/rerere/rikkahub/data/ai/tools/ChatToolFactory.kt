@@ -410,9 +410,11 @@ class ChatToolFactory internal constructor(
                 home = daddyHome,
             ))
             add(agendaTool(assistant.id.toString(),database,recoverySchedulerRepository,daddyHome))
+            val formalTasks = me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao())
+            add(vaultIntentTool(context, assistant.id, conversationId, formalTasks, daddyHome, recoverySchedulerRepository))
             add(taskManageTool(
                 assistant.id.toString(),
-                me.rerere.rikkahub.data.repository.TaskRepository(database.taskDao()),
+                formalTasks,
                 daddyHome,
                 File(context.noBackupFilesDir, "task-revisions/" + assistant.id),
                 scheduler = recoverySchedulerRepository,

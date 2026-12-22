@@ -114,6 +114,13 @@ abstract class TaskDAO {
         ancestors(root.parentTaskId, done, actor, now)
     }
 
+    /** The selected public task must still be the exact row that the caller checked. */
+    @Transaction
+    open suspend fun setCompletedIfUnchanged(expected: TaskEntity, done: Boolean, now: Long) {
+        check(active(expected.ownerId, expected.id) == expected)
+        if ((expected.completedAt != null) != done) setCompleted(expected.ownerId, expected.id, done, now)
+    }
+
     @Transaction
     open suspend fun restoreOwnerSnapshot(
         actor: String,

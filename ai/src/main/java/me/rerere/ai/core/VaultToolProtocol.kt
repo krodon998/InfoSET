@@ -31,6 +31,7 @@ private val chatSourcePattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9
 private val protectedTools = successStatuses.keys + setOf(
     VAULT_SOURCES,
     VAULT_SEARCH,
+    VAULT_INTENT,
     "archive_ciphertext",
     "read_decrypted_by_source_tag",
     "list_vault_entries",
@@ -81,8 +82,14 @@ internal fun UIMessagePart.Tool.isVaultMetadataSearch(): Boolean =
 /** Only the narrow reference protocol can cross into the next live Provider step.
  * This payload is never written into MessageUpdated, checkpoints or history. */
 internal fun UIMessagePart.Tool.transientVaultSearchOutput(output: List<UIMessagePart>): List<UIMessagePart>? {
-    if (!isVaultMetadataSearch()) return null
     val text = (output.singleOrNull() as? UIMessagePart.Text)?.text ?: return null
+    if ((directoryPrivateTarget() ?: toolName) == VAULT_INTENT) {
+        val obj = validControlInput() ?: return null
+        val args = if (toolName == TOOL_DIRECTORY) obj["arguments"] as? JsonObject ?: return null else obj
+        val receipt = checkedIntentReceipt(args, text) ?: return null
+        return listOf(UIMessagePart.Text(receipt.toString()))
+    }
+    if (!isVaultMetadataSearch()) return null
     val obj = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject ?: return null
     if (obj.keys != setOf("count", "matches")) return null
     val matches = obj["matches"] as? JsonArray ?: return null
@@ -102,7 +109,7 @@ internal fun UIMessagePart.Tool.transientVaultSearchOutput(output: List<UIMessag
 fun safeVaultStatus(part: UIMessagePart): String {
     if (part !is UIMessagePart.Tool) return "受保护的私密操作"
     val effectiveName = part.directoryPrivateTarget() ?: part.toolName
-    if (effectiveName == VAULT_SEARCH) {
+    if (effectiveName == VAULT_SEARCH || effectiveName == VAULT_INTENT) {
         val result = (part.output.singleOrNull() as? UIMessagePart.Text)?.text
         return if (result == VAULT_UNAVAILABLE) VAULT_UNAVAILABLE else "受保护的私密操作"
     }
@@ -153,6 +160,7 @@ private fun validVaultControlInput(toolName: String, obj: JsonObject): JsonObjec
             (obj["ref"] as? JsonPrimitive)?.takeIf { value -> value.isString }?.content
                 ?.matches(Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")) == true
     }
+    VAULT_INTENT -> obj.takeIf(::validIntentArguments)
     VAULT_APPEND -> obj.takeIf(::validAppendArguments)
     "infoset_vault_organize" -> obj.controls(
         "change",

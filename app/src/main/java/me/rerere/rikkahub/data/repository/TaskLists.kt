@@ -32,4 +32,16 @@ internal fun TaskEntity.calendarRange(): ClosedRange<java.time.LocalDate>? {
     return minOf(start, due, end)..minOf(due, end)
 }
 
-internal fun TaskEntity.onCalendar(day: java.time.LocalDate) = calendarRange()?.contains(day) == true
+// A deliberately scheduled day after the deadline is an extra appointment. Do not
+// stretch an overdue task across all intervening days or change its deadline.
+internal fun TaskEntity.calendarSpans(): List<ClosedRange<java.time.LocalDate>> {
+    val range = calendarRange() ?: return emptyList()
+    val plan = scheduledFor?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+    if (dueAt == null || plan == null || plan <= range.endInclusive) return listOf(range)
+    if (completedAt != null && Instant.ofEpochMilli(completedAt).atZone(taskZone()).toLocalDate() < plan) {
+        return listOf(range)
+    }
+    return listOf(range, plan..plan)
+}
+
+internal fun TaskEntity.onCalendar(day: java.time.LocalDate) = calendarSpans().any { day in it }

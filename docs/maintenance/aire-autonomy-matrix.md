@@ -145,3 +145,15 @@ DIARY-007、DIARY-011。隐从日记的私密页点眼睛申请。Aire 在工具
 以 segmentId 和 version 执行 allow_hour 或 revoke。DiaryStore 和 LocalJournal 核对当前助手的日记、作者、私密范围和版本。权限事件落盘后读回核对。版本过期时返回 STALE_VERSION，先用 access 读取该篇当前状态再决定。access 不取正文，yin_readable 和 aire_readable 分别表示双方对该篇的阅读权限，原 readable 仍指 Aire。授权一小时从授权事件计时，到期即锁。仅逐篇收回本人分享且参数完整时免除通用 revoke 二次弹窗，不新增常驻授权。工具执行、活动账本、开放所需的私库能力、作者决定和删除确认保留。私密 read 仍走受保护阅读通道。
 
 日记页在收到变更或回前台时保留所选篇，先锁住他人私密正文再读取。OS、软件与游戏沿用同一正本和事件，无新表或迁移。局部 JVM 41 项通过，含同日两篇、25 份申请分页、已有请求编号漏传 kind、授权整点到期、旧版本收回失败、重新打开与检索。工具目录测试使用本地 Android、Room 和系统服务替身。DiaryToolAccessTest 已接入迁移回归脚本，用随机测试角色、内存 Room 和临时页核对申请提示、工具查找、授权后重开、收回后重开与普通表隔离。Android 模拟器和 vivo 真机待验，未操作真实测试页。
+
+## 12 月 22 日晚 · 正式待办与私密意图
+
+TODO-004、TODO-013、VAULT-005、VAULT-007、VAULT-009。待办页显示归属、状态和已完成子项数。TaskRepository 和 Room 保存正式事项及完成状态。页面与 infoset_tasks 使用同一份进度算法，先按本人完整层级统计未归档且未删除的末级子项，再筛选、搜索或分页。原 status 保留，另返回 executionState、completedSteps 和 totalSteps。无子项时按事项本身计数。
+
+Aire 在工具目录依次 search、describe、execute 调用 infoset_vault_intent。以私库搜索或写入返回的 intent ref 执行 status，取得当前 version。link 另带本人已有的正式 taskId，变更均须带版本。关联只写入加密 INT，校验作者、记录类型、来源、任务创建时间和重复任务所属期次。handoff 只供短期接续。complete 和 reopen 复核所选行并沿用正式待办的父子联动，status 重新读取正式进度。unlink 保留两边原件，改绑前先解除旧关联。删除、归档、找不到原件和重复期次变更分别返回受限状态，旧版本、跨作者和越权操作拒绝执行。
+
+工具执行、活动账本和私库读取均须有效，关联和解除另需整理权限。沿用既有授权和审计规则。私密操作不接收标题、说明、正文或代理作者。仅经字段校验的引用、版本、任务标识、状态和进度可进入下一步实时请求。普通记录、导出及工具详情隐藏关联与私密内容。OS、软件和游戏共用 Room 观察结果与私库变更通知，无新表或迁移。
+
+TODO-002、CAL-005。明确安排在截止日之后的计划日也进入当天列表和日历。保留原截止日，间隔日期不补排，提前完成会取消后面的投影。
+
+本地 JVM 39 项及使用 Android、Room 和系统服务替身的工具与协议测试 21 项通过。IntentTaskRoomTest 已接入迁移回归脚本，以临时角色和内存库验证最简和完整创建、关联、手动完成部分子项、反向读取、解除、撤权与私密隔离。AgentLoopTest、VaultMessageBoundaryTest 增补实时回执与导出边界用例。完整 Android 构建、模拟器及 vivo 真机待验。私密意图的全量管理和转正式任务留在下一项。

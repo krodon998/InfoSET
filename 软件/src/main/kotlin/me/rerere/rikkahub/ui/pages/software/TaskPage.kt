@@ -39,6 +39,8 @@ import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.TaskList
 import me.rerere.rikkahub.data.repository.TaskRepository
 import me.rerere.rikkahub.data.repository.isOverdue
+import me.rerere.rikkahub.data.repository.taskProgressById
+import me.rerere.rikkahub.data.repository.TaskExecutionState
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.fadingScroll
@@ -85,6 +87,7 @@ internal fun TaskPage(
         }
     }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val progress = remember(tasks) { taskProgressById(tasks.orEmpty()) }
     val matching = tasks.orEmpty().filter { selected.includes(it, now) }.let { rows ->
         if (sortDue) rows.sortedBy { it.dueAt ?: Long.MAX_VALUE } else rows
     }
@@ -275,7 +278,19 @@ internal fun TaskPage(
                             style = Infoset.type.body,
                             color = if (finished) p.ink2 else p.ink
                         )
-                        Text(if (task.ownerId == INFOSET_USER_ACTOR_ID) "我" else "Aire", style = Infoset.type.label)
+                        val steps = progress[task.id]
+                        val who = if (task.ownerId == INFOSET_USER_ACTOR_ID) "我" else "Aire"
+                        val state = when (steps?.state) {
+                            TaskExecutionState.DONE -> "已完成"
+                            TaskExecutionState.IN_PROGRESS -> "进行中"
+                            else -> "待完成"
+                        }
+                        Text(
+                            if (steps?.hasChildren == true) "$who · $state · 子项 ${steps.done}/${steps.total}"
+                            else "$who · $state",
+                            style = Infoset.type.label,
+                            color = tint,
+                        )
                         task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
                         task.repeatDays?.takeIf { it > 0 }?.let { Text("每 $it 天", style = Infoset.type.bodySmall) }
                         task.remindMinutes?.let { Text("提前 $it 分钟提醒", style = Infoset.type.bodySmall) }

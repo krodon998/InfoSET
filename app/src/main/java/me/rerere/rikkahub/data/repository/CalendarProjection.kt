@@ -14,7 +14,7 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
     private val dates = events.associateWith { it.localStart() }
     private val singles = events.filter { it.repeatDays == 0 }.groupBy { dates.getValue(it).toLocalDate() }
     private val repeating = events.filter { it.repeatDays > 0 }
-    private val spans = tasks.mapNotNull { t -> t.calendarRange()?.let { it to t } }
+    private val spans = tasks.flatMap { t -> t.calendarSpans().map { it to t } }
     private val plans = spans.flatMap { (span, task) ->
         listOf(span.start, span.endInclusive).distinct().map { it to task }
     }.groupBy({ it.first }, { it.second })
@@ -44,6 +44,7 @@ internal class CalendarProjection(events: List<CalendarEvent>, tasks: List<TaskE
             }
         }
         val tasks = spans.filter { it.first.endInclusive >= from }
+            .distinctBy { it.second.id }
             .groupBy({ maxOf(it.first.start, from) }, { it.second })
         return (upcoming.keys + tasks.keys).filter { it >= from }.sorted().map { date ->
             date to DayPlan(

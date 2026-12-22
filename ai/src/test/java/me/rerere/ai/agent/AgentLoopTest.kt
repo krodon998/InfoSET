@@ -1042,6 +1042,32 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `only validated private task status reaches the next step`() = runTest {
+        val ref = "31bb7f3c-310e-4bb7-8ceb-c72d5d23b16b"
+        val args = """{"action":"execute","tool_name":"infoset_vault_intent","arguments":{"action":"status","ref":"$ref"}}"""
+        val receipt = """{"ref":"$ref","version":2,"taskId":"visible-plan","state":"IN_PROGRESS","completedSteps":1,"totalSteps":3}"""
+        var count = 0
+        val directory = tool("infoset_tool_directory") {
+            val reply = if (++count == 1) receipt else receipt.dropLast(1) + ""","body":"synthetic-secret"}"""
+            listOf(UIMessagePart.Text(reply))
+        }
+        provider.stream {
+            toolCall("status-ok", directory.name, args)
+            toolCall("status-bad", directory.name, args)
+            finish()
+        }
+        provider.stream { text("ok"); finish() }
+        val events = runToEnd(request(tools = listOf(directory)))
+        val live = provider.requests.last().messages.last()
+        assertEquals(receipt, live.tool("status-ok").outputText())
+        assertEquals("受保护的私密操作", live.tool("status-bad").outputText())
+        assertFalse(provider.requests.toString().contains("synthetic-secret"))
+        assertFalse(events.toString().contains("synthetic-secret"))
+        assertFalse(events.finished().message.toString().contains("visible-plan"))
+        assertFalse(events.finished().message.toString().contains(ref))
+    }
+
+    @Test
     fun `directory vault rejects malformed args and shields failed outputs`() = runTest {
         val marker = "synthetic-private-error"
         var calls = 0

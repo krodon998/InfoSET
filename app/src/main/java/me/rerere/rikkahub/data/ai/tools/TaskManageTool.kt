@@ -33,7 +33,7 @@ internal fun taskManageTool(
     scheduler: RecoverySchedulerRepository? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId to generate one or reuse a stable taskId for retries. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
+    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId to generate one or reuse a stable taskId for retries. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
@@ -63,7 +63,7 @@ internal fun taskManageTool(
             }
             else -> error("Unknown task scope")
         }
-        fun project(row: TaskEntity) = buildJsonObject {
+        fun project(row: TaskEntity, progress: TaskProgress?) = buildJsonObject {
             put("taskId", row.id)
             put("ownerId", row.ownerId)
             put("createdAt", row.createdAt)
@@ -71,6 +71,11 @@ internal fun taskManageTool(
             else if (row.archivedAt != null) put("status", "archived")
             else {
                 put("status", if (row.completedAt != null) "completed" else "active")
+                if (progress != null) {
+                    put("executionState", progress.state.name)
+                    put("completedSteps", progress.done)
+                    put("totalSteps", progress.total)
+                }
                 put("title", row.title)
                 put("details", row.details.orEmpty())
                 put("repeatDays", row.repeatDays ?: 0)
@@ -90,13 +95,14 @@ internal fun taskManageTool(
             require(limit in 1..100)
             val now = Instant.now()
             val source = if (requested == "ARCHIVED") repository.observeManaged(owner).first() else repository.observeOwned(owner).first()
+            val progress = taskProgressById(source)
             val rows = source.filter {
                 val statusMatch = if (requested == "ARCHIVED") it.archivedAt != null && it.deletedAt == null
                     else it.archivedAt == null && it.deletedAt == null && TaskList.valueOf(requested).includes(it, now)
                 statusMatch && it.id > arg("after").orEmpty() && it.title.contains(arg("query").orEmpty(), true)
             }.sortedBy { it.id }.take(limit + 1)
             buildJsonObject {
-                put("tasks", JsonArray(rows.take(limit).map(::project)))
+                put("tasks", JsonArray(rows.take(limit).map { project(it, progress[it.id]) }))
                 if (rows.size > limit) put("next", rows[limit - 1].id)
             }
         } else if (action.startsWith("bulk_")) {
@@ -172,11 +178,12 @@ internal fun taskManageTool(
                 "delete" -> repository.retire(owner, id, true)
                 else -> error("Unknown task action")
             }
-            val persisted = created ?: requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
+            val snapshot = repository.snapshotAll(owner)
+            val persisted = requireNotNull(snapshot.firstOrNull { it.id == id }) { "Task unavailable" }
             if (action != "read") home.recordAudit("TASK_" + action.uppercase(),
                 DaddyCapability.TOOL_EXECUTE, sourceRef = actor, targetRef = id,
                 result = "SUCCEEDED", executionSource = "CHAT_TOOL")
-            project(persisted)
+            project(persisted, taskProgressById(snapshot)[id])
         }
         if (action !in setOf("list","read")) {
             scheduler?.reconcile(RecoveryReconcileReason.APP_START)

@@ -72,6 +72,9 @@ class TaskRepository(private val dao: TaskDAO) {
         require(minutes==null || (minutes in 0..10080 && due!=null))
     }
 
+    internal suspend fun setCompletedIfUnchanged(expected: TaskEntity, done: Boolean) =
+        dao.setCompletedIfUnchanged(expected, done, System.currentTimeMillis())
+
     suspend fun complete(actor: String, id: String) = dao.setCompleted(actor, id, true, System.currentTimeMillis())
 
     suspend fun reopen(actor: String, id: String) = dao.setCompleted(actor, id, false, System.currentTimeMillis())

@@ -341,6 +341,41 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         check(target(id).delete())
     }
 
+    private fun intentRow(actor: String, id: UUID): JsonObject {
+        check(root.name == actor)
+        val row = load(id)
+        check(row.field("kind") == "INT" && row.field("source_tag").startsWith("AIRE-INT-"))
+        if ("receipt" in row) check(row.field("digest") == journalHash(row.field("body")))
+        return row
+    }
+
+    fun intentTask(actor: String, id: UUID): IntentTaskRecord = synchronized(lock) {
+        val row = intentRow(actor, id)
+        val target = row["intentTask"]?.jsonObject?.let {
+            check(it.field("owner") == actor)
+            IntentTaskTarget(it.field("id"), it.field("createdAt").toLong(), it["occurrence"]?.jsonPrimitive?.long)
+        }
+        IntentTaskRecord(row.field("version").toLong(), target)
+    }
+
+    fun changeIntentTask(actor: String, id: UUID, expected: IntentTaskRecord, target: IntentTaskTarget?) =
+        synchronized(lock) {
+            check(intentTask(actor, id) == expected)
+            if (expected.target == target) return@synchronized expected
+            check(expected.target == null || target == null)
+            val data = intentRow(actor, id).toMutableMap()
+            if (target == null) data.remove("intentTask") else data["intentTask"] = buildJsonObject {
+                put("owner", actor)
+                put("id", target.id)
+                put("createdAt", target.createdAt)
+                target.occurrence?.let { put("occurrence", it) }
+            }
+            val next = IntentTaskRecord(Math.addExact(expected.version, 1L), target)
+            data["version"] = JsonPrimitive(next.version)
+            save(id, JsonObject(data))
+            intentTask(actor, id).also { check(it == next) }
+        }
+
     fun remove(id: UUID) = synchronized(lock) {
         aireRecord(id)
         check(target(id).delete())
@@ -371,6 +406,9 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         save(id, JsonObject(next))
     }
 }
+
+internal data class IntentTaskTarget(val id: String, val createdAt: Long, val occurrence: Long?)
+internal data class IntentTaskRecord(val version: Long, val target: IntentTaskTarget?)
 
 internal data class JournalStamp(
     val id: UUID,

@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.VAULT_APPEND
+import me.rerere.ai.core.VAULT_INTENT
+import me.rerere.ai.core.validIntentArguments
 import me.rerere.ai.core.VaultWriteError
 import me.rerere.ai.core.validAppendArguments
 
@@ -10,6 +12,9 @@ import me.rerere.ai.core.validAppendArguments
 internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?): String? {
     if (name == VAULT_APPEND && (args == null || !validAppendArguments(args))) {
         return VaultWriteError.INVALID_ARGUMENT.json()
+    }
+    if (name == VAULT_INTENT && (args == null || !validIntentArguments(args))) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
     }
     val spec = schema as? InputSchema.Obj
     val key = when {

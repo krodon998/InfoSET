@@ -134,6 +134,19 @@ class VaultMessageBoundaryTest {
         assertSame(ordinary, ordinary.sealPrivateVaultParts())
     }
 
+    @Test fun privateIntentAndItsAssociationDoNotEnterHistoryOrExport() {
+        val ref = "ebb0da76-5b52-4eef-802f-7f181ad4b03c"
+        val args = """{"action":"link","ref":"$ref","version":1,"taskId":"public-task-456"}"""
+        val result = listOf(UIMessagePart.Text("""{"ref":"$ref","state":"DONE","body":"synthetic-private"}"""))
+        val direct = UIMessagePart.Tool("intent-a", "infoset_vault_intent", args, result)
+        val wrapped = UIMessagePart.Tool("intent-b", "infoset_tool_directory",
+            """{"action":"execute","tool_name":"infoset_vault_intent","arguments":$args}""", result)
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(direct, wrapped))
+        val text = Json.encodeToString(message.forOrdinaryExport()) + Json.encodeToString(message.toDto())
+        for (value in listOf(ref, "public-task-456", "synthetic-private")) assertFalse(value in text)
+        assertTrue(message.forOrdinaryExport().parts.all { it is UIMessagePart.Text })
+    }
+
     @Test fun directoryVaultSearchAndMalformedEnvelopesAreSealedForExports() {
         val marker = "synthetic-private-ref"
         val search = UIMessagePart.Tool(
