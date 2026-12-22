@@ -56,13 +56,23 @@ internal data class ReviewProgress(
     val pendingDecision: Boolean = false,
     val carryIds: List<String> = emptyList(),
     val allowDelete: Boolean = false,
+    val decisionSteps: Int = 0,
+    val generation: Int = 0,
+    val mergeSkipped: Int = 0,
 ) {
+    fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
+        !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
+            step == decisionSteps && epoch == generation
+
+    fun pauseWith(reason: String = "") = copy(paused = true, failure = reason, generation = generation + 1)
+
     fun requiresDeleteApproval(note: ReviewNote) = note.retireReason != null && !allowDelete
 
     fun dismiss(ids: Set<String>): ReviewProgress {
         check(done || paused)
         val remaining = notes.filterNot { it.id in ids }
         return copy(notes = remaining, skipped = skipped + notes.size - remaining.size,
+            mergeSkipped = mergeSkipped + notes.count { it.id in ids && it.merge != null },
             ledgerIds = ledgerIds.take(ledgerCursor) + ledgerIds.drop(ledgerCursor).filterNot { it in ids })
     }
 
@@ -79,14 +89,19 @@ internal data class ReviewProgress(
         if (skipped == 0) "" else " · 跳过 $skipped"
     val label: String get() = when {
         done -> "复核完成 · $total 批"
-        readyForDecision -> (if (paused) "已暂停 · " else "") + "上交账本与更新记忆决策"
+        readyForDecision -> (if (paused) "已暂停 · " else "") + "上交账本与更新记忆决策 · 第 ${decisionSteps + 1} 步"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "整理账本 $ledgerCursor / " + ledgerIds.size
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"
     }
     fun advanceLedger(cursor: Int, writes: Int): ReviewProgress {
-        check(bindingLedger && ledgerCursor == cursor && writes >= 0)
+        check(!paused && bindingLedger && ledgerCursor == cursor && writes >= 0)
         return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes)
+    }
+
+    fun advanceDecision(expected: Int, finished: Boolean): ReviewProgress {
+        check(!paused && readyForDecision && expected == decisionSteps)
+        return copy(decisionSteps = decisionSteps + 1, pendingDecision = !finished)
     }
 
     fun withUndo(item: ReviewChange, receipt: String): ReviewProgress {
@@ -101,7 +116,7 @@ internal data class ReviewProgress(
     }
 
     fun advance(expected: Int, additions: List<ReviewNote>, missed: Int): ReviewProgress {
-        check(!paused && !done && !bindingLedger && completed == expected)
+        check(!paused && completed < total && completed == expected)
         val current = batch
         val touched = additions.flatMap { listOfNotNull(it.id, it.merge) }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)
@@ -148,6 +163,45 @@ internal fun memoryReferences(
 
 private val spaces = Regex("\\s+")
 internal fun MemoryAtom.reviewText() = statement.trim().replace(spaces, " ")
+
+// A legacy ledger comparison stamped the quotation's message time into occurredAt.
+// Only invite an individual review for this narrow case. Never bypass sameFact's date guard.
+internal fun repeatedLedgerPreference(a: MemoryAtom, b: MemoryAtom): Boolean {
+    if (a.occurredAt == b.occurredAt || a.sourceKind != "CHAT" || b.sourceKind != "CHAT") return false
+    fun eligible(x: MemoryAtom) = x.change == "与长期账本对照后保留的聊天原话" &&
+        "偏好" in x.tags && "助手" !in x.tags && !storyMaterial.containsMatchIn(x.tags.joinToString()) &&
+        x.event == null && x.place == null && x.occurredAt != null
+    return eligible(a) && eligible(b) && canCoalesce(a, b.copy(occurredAt = a.occurredAt)) &&
+        a.reviewText() == b.reviewText()
+}
+
+/** Pack candidates before freezing a NEW run's IDs. A key is only a hint, never proof of identity.
+ * All matched pairs occupy adjacent even/odd slots and therefore stay in the same 16-star batch.
+ * Unmatched rows retain their original order. No search escapes the selected portion. */
+internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
+    val paired = hashSetOf<String>()
+    val result = ArrayList<MemoryAtom>(selected.size)
+    fun collect(key: (MemoryAtom) -> String, compatible: (MemoryAtom, MemoryAtom) -> Boolean) {
+        val waiting = mutableMapOf<String, MemoryAtom>()
+        for (atom in selected) {
+            if (atom.id in paired || atom.pinned || atom.state != MemoryAtomState.ACTIVE ||
+                atom.sourceKind == "MARKDOWN") continue
+            val k = key(atom)
+            if (k.isBlank()) continue
+            val other = waiting.put(k, atom) ?: continue
+            if (!compatible(other, atom)) continue
+            waiting.remove(k)
+            paired += other.id
+            paired += atom.id
+            result += other
+            result += atom
+        }
+    }
+    collect({ it.reviewText() }, ::sameFact)
+    collect({ reviewMatchKey(it.statement) }) { a, b -> canCoalesce(a, b) || repeatedLedgerPreference(a, b) }
+    selected.filterTo(result) { it.id !in paired }
+    return result
+}
 
 /** Even a confident model cannot override mismatching event metadata or a protected source. */
 internal fun canCoalesce(a: MemoryAtom, b: MemoryAtom): Boolean =

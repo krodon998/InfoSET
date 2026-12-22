@@ -1,0 +1,94 @@
+package me.rerere.rikkahub.ui.pages.assistant.detail
+
+import me.rerere.rikkahub.data.model.MemoryAtom
+import me.rerere.rikkahub.data.repository.ReviewChange
+import me.rerere.rikkahub.data.repository.ReviewNote
+import me.rerere.rikkahub.data.repository.ReviewProgress
+import me.rerere.rikkahub.data.repository.StarReview
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GalaxyReviewStatusTest {
+    private val report = ReviewReport("review/run/16", "整理账本 16 / 342", "", 0,
+        done = false, paused = false, failed = false)
+
+    @Test fun initialQueryDoesNotOfferResumeUntilWorkManagerAnswers() {
+        val querying = report.signal(null, ReviewQueue.CHECKING)
+        assertTrue(querying.checking)
+        assertFalse(querying.active)
+        val interrupted = report.signal(null, ReviewQueue.MISSING)
+        assertFalse(interrupted.checking)
+        assertFalse(interrupted.active)
+        assertEquals("整理账本 16 / 342 · 已中断，可继续", interrupted.title)
+    }
+
+    @Test fun queuedAndRunningCheckpointsHaveDifferentLabelsAndBothAllowPause() {
+        val queued = report.signal(null, ReviewQueue.WAITING)
+        assertTrue(queued.active)
+        assertEquals("整理账本 16 / 342 · 排队中", queued.title)
+        val running = report.signal(null, ReviewQueue.RUNNING)
+        assertTrue(running.active)
+        assertEquals("整理账本 16 / 342 · 运行中", running.title)
+        val retrying = report.signal(null, ReviewQueue.RETRYING)
+        assertTrue(retrying.active)
+        assertEquals("整理账本 16 / 342 · 等待自动重试", retrying.title)
+    }
+
+    @Test fun livePhaseIsVisibleDuringLockContentionAndDecisionHandoff() {
+        val waiting = report.signal("等待同库任务", ReviewQueue.RUNNING)
+        assertEquals("整理账本 16 / 342 · 等待同库任务", waiting.title)
+        val deciding = report.copy(label = "上交账本与更新记忆决策 · 第 2 步", pending = 3)
+            .signal("正在上交与统合记忆", ReviewQueue.MISSING)
+        assertTrue(deciding.active)
+        assertEquals("上交账本与更新记忆决策 · 第 2 步 · 正在上交与统合记忆", deciding.title)
+    }
+
+    @Test fun persistedPauseFailureAndCompletionOverrideLateWorkerNotifications() {
+        val paused = report.copy(label = "已暂停 · 整理账本 16 / 342", paused = true)
+        val failed = paused.copy(failed = true)
+        val done = report.copy(label = "复核完成 · 58 批", done = true)
+        for (queue in ReviewQueue.entries) {
+            assertEquals(ReviewSignal(paused.label), paused.signal("旧批次", queue))
+            assertEquals(ReviewSignal(failed.label + " · 可重试"), failed.signal("旧批次", queue))
+            assertEquals(ReviewSignal(done.label), done.signal("旧批次", queue))
+        }
+    }
+
+    @Test fun manualMergesCountOnlySuccessfulPairsAndRetainIndividualUndoReceipts() {
+        val notes = listOf(ReviewNote("a", 1, merge = "b"), ReviewNote("c", 1, tags = listOf("偏好")),
+            ReviewNote("d", 1, merge = "e"), ReviewNote("f", 1, merge = "g"))
+        val prior = ReviewChange("x", "已合并", "existing")
+        val p = ReviewProgress("run", "g", 1, listOf("a", "b", "c", "d", "e", "f", "g"), 0, 16,
+            paused = true, merged = 1, notes = notes, changes = listOf(prior), receipts = listOf(prior.receipt),
+            skipped = 30, mergeSkipped = 2)
+        val ids = setOf("a", "c", "d")
+        val receipts = linkedMapOf("a" to "first", "d" to "second")
+        assertEquals("本轮合并 · 成功 1 · 待确认 3 · 跳过 2", p.mergeSummary())
+        assertTrue(runCatching { p.confirmedNotes(ids, mapOf("a" to "first")) }.isFailure)
+        val updated = p.confirmedNotes(ids, receipts)
+        assertTrue(updated.paused)
+        assertEquals("本轮合并 · 成功 3 · 待确认 1 · 跳过 2", updated.mergeSummary())
+        assertEquals(listOf(notes.last()), updated.notes)
+        assertEquals(listOf("existing", "first", "second"), updated.receipts)
+        assertEquals(listOf(ReviewChange("d", "已合并", "second"), ReviewChange("a", "已合并", "first"), prior),
+            updated.changes)
+        assertTrue(runCatching { updated.confirmedNotes(ids, receipts) }.isFailure)
+        val undone = updated.withUndo(updated.changes.first(), "undo-second")
+        assertEquals(2, undone.merged)
+        assertFalse(undone.changes.first().canUndo)
+        assertTrue(undone.changes[1].canUndo)
+        assertEquals("本轮合并 · 成功 2 · 待确认 0 · 跳过 3", undone.dismiss(setOf("f")).mergeSummary())
+    }
+
+    @Test fun differentMentionTimesRequireIndividualSelection() {
+        val atom = MemoryAtom("a", "home", "我喜欢蓝色", occurredAt = 1L, createdAt = 1L, updatedAt = 1L)
+        val merge = StarReview(atom, merge = atom.copy(id = "b", occurredAt = 2L))
+        assertTrue(merge.differentMentionTimes)
+        assertFalse(merge.canBulkConfirm)
+        assertTrue(merge.copy(merge = atom.copy(id = "b")).canBulkConfirm)
+        assertTrue(StarReview(atom, tags = listOf("偏好")).canBulkConfirm)
+        assertFalse(StarReview(atom, retireReason = "重复").canBulkConfirm)
+    }
+}

@@ -82,6 +82,7 @@ private fun meaning(s: String) = s.lowercase().replace(spaces, "").removePrefix(
     .replace("iprefer", "ilike").replace("ilove", "ilike")
     .replace("我爱吃", "我喜欢吃").replace("我不爱吃", "我不喜欢吃")
 private val exclusive = listOf("我叫", "我来自", "我住在", "我的生日是", "我的专业是", "我的生日在", "ilivein", "mynameis")
+internal fun reviewMatchKey(statement: String): String = meaning(statement)
 private fun polarity(s: String) = s.replace("不喜欢", "喜欢").replace("ihate", "ilike")
 
 internal fun identifyConflicts(rows: List<AtomCandidate>): List<AtomCandidate> {

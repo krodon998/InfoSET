@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
 import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -35,6 +37,15 @@ internal fun MemoryAtom.ledgerFact(): LedgerFact? {
 
 internal data class LedgerPage(val basis: String, val refs: List<String>) {
     fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
+
+    // A sibling's Markdown is not evidence. Only currently eligible members of that
+    // very galaxy, with the exact fingerprint originally submitted, may participate.
+    fun submitted(entries: List<LedgerFact>, currentBasis: String, sibling: Boolean): List<LedgerFact>? {
+        if (basis != currentBasis && (!sibling || refs.isEmpty())) return null
+        val members = entries.associateBy { it.ref }
+        if (!refs.all { it in members }) return null
+        return resolve(members)
+    }
 }
 
 internal fun parseLedger(content: String?): LedgerPage? {
@@ -78,14 +89,22 @@ internal interface LedgerResume {
     fun clear(key: String)
 }
 
+// A review turn owns one model page across *all* ledgers and the final decision.
+// Empty inputs and already-complete cursors require no model call.
+internal class LedgerReviewTurn {
+    private var available = true
+    fun takePage(): Boolean = available.also { available = false }
+}
+
 // Remaining space is measured in text, never in the number of stars in a galaxy.
 // The running selection participates in every comparison, including the final partial page.
 internal suspend fun rollLedger(
     input: List<LedgerFact>, budget: Int, pageBudget: Int = 4800,
     resume: LedgerCursor? = null, basis: String = "",
     save: (LedgerCursor) -> Unit = {},
+    turn: LedgerReviewTurn? = null,
     choose: suspend (List<LedgerFact>) -> List<Int>,
-): List<LedgerFact> {
+): List<LedgerFact>? {
     require(budget > 0 && pageBudget > 0)
     val unique = input.distinctBy { it.text }
     val checkpoint = resume?.takeIf { it.basis == basis && it.through in 1..unique.size }
@@ -95,8 +114,10 @@ internal suspend fun rollLedger(
     if (through == 0) winners = emptyList()
     var pending = mutableListOf<LedgerFact>()
     var size = 0
-    suspend fun flush() {
-        if (pending.isEmpty()) return
+    suspend fun flush(): Boolean {
+        if (pending.isEmpty()) return true
+        if (turn?.takePage() == false) return false
+        currentCoroutineContext().ensureActive()
         val candidates = winners + pending
         var left = budget
         var refs = 0
@@ -111,19 +132,20 @@ internal suspend fun rollLedger(
                 true
             }
         }
+        currentCoroutineContext().ensureActive()
         through += pending.size
         save(LedgerCursor(basis, through, winners.map { it.ref }))
         pending = mutableListOf()
         size = 0
+        return true
     }
-    for (fact in unique.drop(through)) {
+    for (fact in unique.subList(through, unique.size)) {
         val cost = fact.cost + fact.context.length + 36
-        if (size + cost > pageBudget) flush()
+        if (size + cost > pageBudget && !flush()) return null
         pending += fact
         size += cost
     }
-    flush()
-    return winners
+    return if (flush()) winners else null
 }
 
 

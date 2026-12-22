@@ -186,6 +186,7 @@ internal fun buildMemoryOrganizationPrompt(fullReview: Boolean, ledgerOnly: Bool
     )
     if (ledgerOnly) {
         appendLine("这是星系复核后的账本整理。按 galaxy 主题归纳本批可长期保留的事实与变更，读现有账本，调用记忆文件工具原位更新。避免重复写入已有内容。不得改变原子、星系和 GitHub 来源镜像。")
+        appendLine("已提供完整正文和版本的文件可直接使用，勿重复读取。先核对整批，同一文件的改动尽量合并，不同文件可同时调用。整批已处理完才能在最后一个写入调用带 finish_batch=true，写入均成功后系统会直接收尾。无需更新时直接结束。")
     } else appendLine(GALAXY_ASSIGNMENT_PROMPT)
     appendLine("对长期约定和偏好按证据日期就地更新，标明变更及旧约定的有效期。重复表述合并来源，保留独立事件。无法确定时保留分歧，不把助手猜测升级为双方约定。")
     appendLine(

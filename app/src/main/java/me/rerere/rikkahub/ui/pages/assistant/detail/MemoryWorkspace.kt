@@ -21,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -41,11 +44,13 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.StarReview
 import me.rerere.rikkahub.data.repository.GalaxyReviews
+import me.rerere.rikkahub.data.repository.ReviewChange
 import me.rerere.rikkahub.data.repository.ReviewProgress
 import me.rerere.rikkahub.data.repository.reviewable
 import me.rerere.rikkahub.data.repository.reviewText
 import me.rerere.rikkahub.data.repository.restore
 import androidx.compose.ui.platform.LocalContext
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.repository.memoryId
@@ -90,6 +95,78 @@ private fun MemoryTile(title: String, detail: String, selected: Boolean, tag: St
     }
 }
 
+// The list only needs counters and the checkpoint tag, never the whole decrypted review.
+internal data class ReviewReport(
+    val tag: String, val label: String, val summary: String, val pending: Int,
+    val done: Boolean, val paused: Boolean, val failed: Boolean,
+)
+
+private fun GalaxyReviews.report(p: ReviewProgress) = ReviewReport(
+    tag(p), p.label, p.summary, p.notes.size, p.done, p.paused, p.failure.isNotBlank(),
+)
+
+internal enum class ReviewQueue { CHECKING, MISSING, WAITING, RETRYING, RUNNING }
+
+internal data class ReviewSignal(val title: String, val active: Boolean = false, val checking: Boolean = false)
+
+internal fun ReviewReport.signal(phase: String?, queue: ReviewQueue): ReviewSignal = when {
+    done -> ReviewSignal(label)
+    paused -> ReviewSignal(if (failed) "$label · 可重试" else label)
+    !phase.isNullOrBlank() -> ReviewSignal("$label · $phase", active = true)
+    queue == ReviewQueue.RUNNING -> ReviewSignal("$label · 运行中", active = true)
+    queue == ReviewQueue.RETRYING -> ReviewSignal("$label · 等待自动重试", active = true)
+    queue == ReviewQueue.WAITING -> ReviewSignal("$label · 排队中", active = true)
+    queue == ReviewQueue.CHECKING -> ReviewSignal("$label · 核对进度中", checking = true)
+    else -> ReviewSignal("$label · 已中断，可继续")
+}
+
+@Composable
+private fun reviewSignal(session: GalaxyReviews, report: ReviewReport): ReviewSignal {
+    if (report.done || report.paused) return report.signal(null, ReviewQueue.MISSING)
+    val app = LocalContext.current.applicationContext
+    val activity = GalaxyReviews.activity.collectAsState()
+    val phase by remember(report.tag) { derivedStateOf { activity.value[report.tag] } }
+    // A finished predecessor and its queued successor can coexist. Match the exact checkpoint.
+    val jobs by remember(session) {
+        WorkManager.getInstance(app).getWorkInfosByTagFlow(session.name)
+            .map { rows -> rows.filterNot { it.state.isFinished } }.distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val current = jobs?.filter { session.matches(report.tag, it) }
+    return report.signal(phase, when {
+        current == null -> ReviewQueue.CHECKING
+        // The checkpoint is saved just before the successor is enqueued. A matching job or
+        // phase cancels this one-shot grace period, without polling or restarting the task.
+        current.isEmpty() && phase.isNullOrBlank() -> key(report.tag) {
+            produceState(ReviewQueue.CHECKING) {
+                delay(1_000)
+                value = ReviewQueue.MISSING
+            }.value
+        }
+        current.any { it.state == WorkInfo.State.RUNNING } -> ReviewQueue.RUNNING
+        current.any { it.runAttemptCount > 0 } -> ReviewQueue.RETRYING
+        else -> ReviewQueue.WAITING
+    })
+}
+
+@Composable
+private fun reviewReport(session: GalaxyReviews): ReviewReport? {
+    val report by produceState<ReviewReport?>(null, session) {
+        var opening = true
+        session.updates.collect {
+            try {
+                val snapshot = withContext(Dispatchers.IO) { session.read() }
+                value = snapshot?.let { session.report(it) }
+                if (opening && snapshot != null && !snapshot.done && !snapshot.paused) {
+                    withContext(Dispatchers.IO) { session.recoverIfIdle(snapshot) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the last readable report and the manual resume action. */ }
+            finally { opening = false }
+        }
+    }
+    return report
+}
+
 @Composable
 internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
     assistant: Assistant, ledgers: Map<String, MemoryFile> = emptyMap(),
@@ -122,17 +199,11 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
     val shown = if (archived) rows.filter { it.status == "ARCHIVED" } else active
     if (shown.isEmpty()) Text(if (archived) "还没有归档星系" else "从新建一个星系开始")
     val app = LocalContext.current.applicationContext
-    val rev by GalaxyReviews.revision.collectAsState()
-    val reports by produceState<Map<String, Pair<String, Int>>>(emptyMap(), library, assistant.id, shown.map { it.id }, rev) {
-        value = withContext(Dispatchers.IO) {
-            shown.mapNotNull { row ->
-                runCatching { GalaxyReviews(app, assistant.id, library, row.id).read() }.getOrNull()?.let {
-                    row.id to ((it.label + "\n" + it.summary) to it.notes.size)
-                }
-            }.toMap()
-        }
+    val sessions = shown.associate { row ->
+        row.id to key(assistant.id, library, row.id) { remember { GalaxyReviews(app, assistant.id, library, row.id) } }
     }
-    val waiting = shown.filter { (reports[it.id]?.second ?: 0) > 0 }
+    val reports = sessions.mapValues { (_, session) -> key(session.name) { reviewReport(session) } }
+    val waiting = shown.filter { (reports[it.id]?.pending ?: 0) > 0 }
     var inbox by remember(library, assistant.id) { mutableStateOf(false) }
     var openPending by remember(library, assistant.id) { mutableStateOf(false) }
     if (waiting.isNotEmpty()) {
@@ -142,7 +213,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
                 start(waiting.first(), "复核")
             } else inbox = true
         }, modifier = Modifier.fillMaxWidth().testTag("memory.review.inbox")) {
-            Text("待确认 " + waiting.sumOf { reports[it.id]?.second ?: 0 } + " 条  ›")
+            Text("待确认 " + waiting.sumOf { reports[it.id]?.pending ?: 0 } + " 条  ›")
         }
         if (inbox) SoftwareAlertDialog(onDismissRequest = { inbox = false },
             title = { Text("选择待确认的星系") },
@@ -155,7 +226,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
                             openPending = true
                             start(row, "复核")
                         }, Modifier.fillMaxWidth()) {
-                            Text(row.name + " · " + reports[row.id]?.second + " 条  ›")
+                            Text(row.name + " · " + reports[row.id]?.pending + " 条  ›")
                         }
                     }
                 }
@@ -168,8 +239,16 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
             "memory.galaxy." + g.id, { if (archived) edit() else open(g.id) }, edit,
             ledger = if (archived) null else ({ start(g, "账本") }))
         reports[g.id]?.let { report ->
-            TextButton(onClick = { openPending = report.second > 0; start(g, "复核") }) {
-                Text(report.first + "  ›", style = MaterialTheme.typography.labelMedium)
+            val session = sessions.getValue(g.id)
+            val signal = key(session.name) { reviewSignal(session, report) }
+            // Inspecting progress must not pause a running batch with outstanding suggestions.
+            TextButton(onClick = { openPending = false; start(g, "复核") },
+                modifier = Modifier.fillMaxWidth().testTag("memory.review.progress." + g.id)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Text(signal.title + "  ›", style = MaterialTheme.typography.labelMedium)
+                    Text(report.summary, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -194,10 +273,12 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
         return
     }
     if (action == "复核" && g != null) {
-        GalaxyReviewDialog(rows.firstOrNull { it.id == g.id } ?: g, rows, atoms, assistant, openPending) { message ->
-            openPending = false
-            action = ""
-            note = message
+        key(assistant.id, library, g.id) {
+            GalaxyReviewDialog(rows.firstOrNull { it.id == g.id } ?: g, rows, atoms, assistant, openPending) { message ->
+                openPending = false
+                action = ""
+                note = message
+            }
         }
         return
     }
@@ -216,7 +297,8 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
                     "管理" -> {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SetGlassAction(HugeIcons.Refresh01, "交给 Aire 复核", Modifier.weight(1f),
-                                enabled = !running && g != null && g.lockLevel != "FIXED" && g.atomIds.isNotEmpty()) {
+                                enabled = g != null && (reports[g.id] != null ||
+                                    !running && g.lockLevel != "FIXED" && g.atomIds.isNotEmpty())) {
                                 action = "复核"
                             }
                             SetGlassAction(HugeIcons.View, "星系账本", Modifier.weight(1f),
@@ -484,6 +566,34 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     )
 }
 
+internal fun ReviewProgress.confirmedNotes(applied: Set<String>, mergeReceipts: Map<String, String>): ReviewProgress {
+    check(done || paused)
+    val confirmed = notes.filter { it.id in applied }
+    check(confirmed.size == applied.size && confirmed.filter { it.merge != null }.map { it.id }.toSet() == mergeReceipts.keys)
+    val merges = mergeReceipts.map { (id, receipt) -> ReviewChange(id, "已合并", receipt) }
+    return copy(
+        notes = notes.filterNot { it.id in applied },
+        merged = merged + merges.size,
+        receipts = receipts + mergeReceipts.values,
+        changes = merges.asReversed() + changes,
+    )
+}
+
+internal fun ReviewProgress.mergeSummary() =
+    "本轮合并 · 成功 $merged · 待确认 ${notes.count { it.merge != null }} · 跳过 $mergeSkipped"
+
+internal val StarReview.differentMentionTimes: Boolean
+    get() = merge != null && atom.occurredAt != merge.occurredAt
+
+internal val StarReview.canBulkConfirm: Boolean
+    get() = retireReason == null && !differentMentionTimes
+
+private fun StarReview.mentionTimes(): String {
+    val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.MEDIUM)
+    fun time(value: Long?) = value?.let { format.format(java.util.Date(it)) } ?: "时间未知"
+    return time(atom.occurredAt) + " / " + time(merge?.occurredAt)
+}
+
 @Composable
 private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
     assistant: Assistant, openPending: Boolean, exit: (String) -> Unit) {
@@ -498,32 +608,31 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     val app = LocalContext.current.applicationContext
     val home = koinInject<me.rerere.rikkahub.data.repository.DaddyHomeRepository>()
     val session = remember(assistant.id, library, source.id) { GalaxyReviews(app, assistant.id, library, source.id) }
-    val rev by GalaxyReviews.revision.collectAsState()
     var loaded by remember(session) { mutableStateOf(false) }
     var readFailed by remember(session) { mutableStateOf(false) }
     var status by remember(session) { mutableStateOf("") }
     MemoryNotice(status) { status = "" }
-    val state by produceState<ReviewProgress?>(null, session, rev) {
-        try {
-            value = withContext(Dispatchers.IO) { session.read() }
-            readFailed = false
-            loaded = true
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { readFailed = true; loaded = false; status = "读取进度失败，原进度已保留" }
+    val state by produceState<ReviewProgress?>(null, session) {
+        session.updates.collect {
+            try {
+                value = withContext(Dispatchers.IO) { session.read() }
+                readFailed = false
+                loaded = true
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { readFailed = true; loaded = false; status = "读取进度失败，原进度已保留" }
+        }
     }
-    val work by remember(session) { WorkManager.getInstance(app).getWorkInfosByTagFlow(session.name) }
-        .collectAsState(initial = emptyList())
     val p = state
+    val signal = p?.let { reviewSignal(session, session.report(it)) }
     var allowDelete by remember(session) { mutableStateOf(true) }
     var pendingOnly by remember(session) { mutableStateOf(openPending) }
     var history by remember(session) { mutableStateOf(false) }
-    val active = work.any { !it.state.isFinished }
     var offset by remember(session) { mutableIntStateOf(0) }
     var portion by remember(session) { mutableIntStateOf(Int.MAX_VALUE) }
     var remainder by remember(session) { mutableStateOf<List<String>?>(null) }
     val byId = remember(atoms) { atoms.associateBy { it.id } }
     val byGalaxy = remember(rows) { rows.associateBy { it.id } }
-    val ordered = remember(source.atomIds, rows, atoms, remainder) {
+    val ordered = if (!loaded || p != null) emptyList() else remember(source.atomIds, rows, atoms, remainder) {
         val fixed = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
         val available = atoms.filter { it.id in source.atomIds && it.id !in fixed && it.reviewable() }
         remainder?.let { ids ->
@@ -537,10 +646,10 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     val enabled = assistant.enableMemory && assistant.atomizationModelEnabled && source.status == "ACTIVE" &&
         source.lockLevel != "FIXED"
     val changes = remember(p, byId, byGalaxy) { p?.notes.orEmpty().mapNotNull { it.restore(byId, byGalaxy) } }
-    val bulk = changes.filter { it.retireReason == null }.mapTo(mutableSetOf()) { it.atom.id }
+    val bulk = changes.filter { it.canBulkConfirm }.mapTo(mutableSetOf()) { it.atom.id }
     val picked = changes.filter { it.atom.id in chosen }
     val stable = p != null && (p.done || p.paused)
-    val pause = p != null && !p.done && !p.paused && active
+    val pause = signal?.active == true
     fun launchChange(block: suspend () -> Unit) {
         busy = true
         status = ""
@@ -619,7 +728,8 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     },
         title = { Text("复核「" + source.name + "」") },
         text = {
-            Column(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val scroll = if (pendingOnly) Modifier else Modifier.verticalScroll(rememberScrollState())
+            Column(Modifier.heightIn(max = 460.dp).then(scroll), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!enabled) Text("需要开启记忆和模型处理，并选取可整理的星系。")
                 if (p == null && loaded) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
@@ -642,22 +752,21 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 }
                 if (p != null && !pendingOnly) {
                     // When the review hands off to the ledger, the label and bar must use its cursor.
-                    if (p.readyForDecision) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else LinearProgressIndicator(progress = {
+                    if (!p.readyForDecision) LinearProgressIndicator(progress = {
                         if (p.bindingLedger) p.ledgerCursor.toFloat() / p.ledgerIds.size.coerceAtLeast(1)
                         else p.completed.toFloat() / p.total.coerceAtLeast(1)
                     }, modifier = Modifier.fillMaxWidth())
-                    Text(p.label + when {
-                        stable -> ""
-                        active -> " · 后台整理中"
-                        else -> " · 等待继续"
-                    })
+                    Text(signal?.title ?: p.label, Modifier.testTag("memory.review.status"))
                     if (p.notes.isEmpty()) Text(p.summary, color = MaterialTheme.colorScheme.primary)
                     else TextButton({
                         pendingOnly = true
                     }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("memory.review.pending")) {
                         Text(p.summary + if (stable) "  ›" else " · 暂停并处理  ›")
                     }
+                    Text(p.mergeSummary(), Modifier.testTag("memory.review.merges"),
+                        style = MaterialTheme.typography.labelMedium)
+                    Text("入库时为同一事实合并来源，不计入本轮。合并前需核对日期、主体和否定表述。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (p.failure.isNotEmpty()) Text(p.failure, style = MaterialTheme.typography.bodySmall)
                     if (p.changes.isNotEmpty()) TextButton(onClick = { history = true; status = "" }) {
                         Text(if (stable) "查看整理记录与撤回" else "查看整理记录 · 暂停后可撤回")
@@ -696,7 +805,11 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 if (stable && changes.isNotEmpty() && pendingOnly) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         if (bulk.isNotEmpty()) TextButton(onClick = { chosen = if (chosen.containsAll(bulk)) emptySet() else bulk },
-                            enabled = !busy) { Text(if (chosen.containsAll(bulk)) "清空" else "全选非删除项") }
+                            enabled = !busy) { Text(when {
+                                chosen.containsAll(bulk) -> "清空"
+                                changes.any { it.differentMentionTimes } -> "全选常规项"
+                                else -> "全选非删除项"
+                            }) }
                         if (chosen.isNotEmpty()) TextButton({ skip(chosen) }, enabled = !busy) { Text("跳过所选") }
                     }
                     androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false),
@@ -712,6 +825,13 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                                 }).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(id in chosen, onCheckedChange = null)
                                 Column(Modifier.padding(start = 10.dp)) {
+                                    if (proposal.differentMentionTimes) {
+                                        Text("提及时间不同，请单独核对", style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary)
+                                        Text(remember(proposal) { proposal.mentionTimes() },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                     Text(atom.statement, style = MaterialTheme.typography.bodyMedium)
                                     atom.sourceExcerpt?.takeIf { it.isNotBlank() && it != atom.statement }?.let {
                                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -735,7 +855,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
         confirmButton = {
             val applying = stable && picked.isNotEmpty()
             val count = picked.count { it.retireReason != null }
-            TextButton(enabled = loaded && !busy && (pause || enabled && when {
+            TextButton(enabled = loaded && !busy && signal?.checking != true && (pause || enabled && when {
                 p == null -> page.isNotEmpty()
                 p.done -> applying
                 else -> true
@@ -753,46 +873,47 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                         GalaxyReviews.lock.withLock {
                             val live = requireNotNull(session.read())
                             check(live == p && (live.done || live.paused))
-                                val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
-                                check(current.enableMemory && current.memoryId == library)
-                                db.withTransaction {
-                                    val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
-                                    for (g in listOf(source) + picked.mapNotNull { it.move }) {
-                                        val actual = galaxies.getValue(g.id)
-                                        check(actual.revision == g.revision && actual.status == "ACTIVE" &&
-                                            actual.lockLevel != "FIXED" && actual.name == g.name)
-                                    }
-                                    val scopes = repository.recallScopes(library)
-                                    val originals = picked.flatMap { listOfNotNull(it.atom, it.merge) }
-                                    val memberships = originals.associate { atom ->
-                                        check(atom.id !in scopes && repository.getAtom(library, atom.id)?.updatedAt == atom.updatedAt)
-                                        val ids = service.memberships(library, atom.id).map { it.galaxyId }
-                                        check(source.id in ids && ids.none { galaxies[it]?.lockLevel == "FIXED" })
-                                        atom.id to ids.filter { galaxies[it]?.status == "ACTIVE" }
-                                    }
-                                    for (proposal in picked) {
-                                        val atom = proposal.atom
-                                        when {
-                                            proposal.retireReason != null -> check(edit.delete(library,
-                                                atom.id, atom.updatedAt) is MemoryAtomEditResult.Success)
-                                            proposal.rewrite != null -> check(edit.update(library, atom.id,
-                                                atom.updatedAt, MemoryAtomEditDraft.from(atom).copy(statement = proposal.rewrite))
-                                                is MemoryAtomEditResult.Success)
-                                            proposal.move != null -> service.setMemberships(library, UniverseActor.User,
-                                                atom.id, (memberships.getValue(atom.id) - source.id + proposal.move.id).distinct(),
-                                                reason = "已确认的星系复核")
-                                            proposal.merge != null -> merge.merge(library, atom.id,
-                                                listOf(proposal.merge.id), listOf(atom.statement, proposal.merge.statement)
-                                                    .distinct().joinToString("\n"))
-                                            else -> {
-                                                val draft = MemoryAtomEditDraft.from(atom).copy(tags = requireNotNull(proposal.tags))
-                                                check(edit.update(library, atom.id, atom.updatedAt, draft) is MemoryAtomEditResult.Success)
-                                            }
+                            val current = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
+                            check(current.enableMemory && current.memoryId == library)
+                            val updated = db.withTransaction {
+                                val mergeReceipts = linkedMapOf<String, String>()
+                                val galaxies = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
+                                for (g in listOf(source) + picked.mapNotNull { it.move }) {
+                                    val actual = galaxies.getValue(g.id)
+                                    check(actual.revision == g.revision && actual.status == "ACTIVE" &&
+                                        actual.lockLevel != "FIXED" && actual.name == g.name)
+                                }
+                                val scopes = repository.recallScopes(library)
+                                val originals = picked.flatMap { listOfNotNull(it.atom, it.merge) }
+                                val memberships = originals.associate { atom ->
+                                    check(atom.id !in scopes && repository.getAtom(library, atom.id)?.updatedAt == atom.updatedAt)
+                                    val ids = service.memberships(library, atom.id).map { it.galaxyId }
+                                    check(source.id in ids && ids.none { galaxies[it]?.lockLevel == "FIXED" })
+                                    atom.id to ids.filter { galaxies[it]?.status == "ACTIVE" }
+                                }
+                                for (proposal in picked) {
+                                    val atom = proposal.atom
+                                    when {
+                                        proposal.retireReason != null -> check(edit.delete(library,
+                                            atom.id, atom.updatedAt) is MemoryAtomEditResult.Success)
+                                        proposal.rewrite != null -> check(edit.update(library, atom.id,
+                                            atom.updatedAt, MemoryAtomEditDraft.from(atom).copy(statement = proposal.rewrite))
+                                            is MemoryAtomEditResult.Success)
+                                        proposal.move != null -> service.setMemberships(library, UniverseActor.User,
+                                            atom.id, (memberships.getValue(atom.id) - source.id + proposal.move.id).distinct(),
+                                            reason = "已确认的星系复核")
+                                        proposal.merge != null -> mergeReceipts[atom.id] = merge.merge(library, atom.id,
+                                            listOf(proposal.merge.id), listOf(atom.statement, proposal.merge.statement)
+                                                .distinct().joinToString("\n"))
+                                        else -> {
+                                            val draft = MemoryAtomEditDraft.from(atom).copy(tags = requireNotNull(proposal.tags))
+                                            check(edit.update(library, atom.id, atom.updatedAt, draft) is MemoryAtomEditResult.Success)
                                         }
                                     }
-                                    Unit
                                 }
-                            session.saveAfterEdit(live.copy(notes = live.notes.filterNot { it.id in chosen }), home)
+                                live.confirmedNotes(picked.mapTo(hashSetOf()) { it.atom.id }, mergeReceipts)
+                            }
+                            session.saveAfterEdit(updated, home)
                         }
                     }
                     chosen = emptySet()
@@ -804,6 +925,8 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 applying -> "确认 ${picked.size} 项"
                 p.done -> "整理完成"
                 pause -> "暂停"
+                signal?.checking == true -> "核对进度中"
+                p.failure.isNotBlank() -> "继续重试"
                 else -> "继续整理"
             }) }
         })

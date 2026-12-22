@@ -2,9 +2,11 @@ package me.rerere.rikkahub.data.ai
 
 import java.util.UUID
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessage
@@ -25,10 +27,11 @@ private suspend fun AtomicMemoryRepository.liveFacts(
 ): Map<String, LedgerFact> {
     val excluded = recallScopes(library).keys + excludedSources(library, intent)
     return (rows ?: getAtoms(library)).asSequence().filter { it.memoryId == library && it.id !in excluded &&
-        (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) &&
-        !intent.personal(it) }
-        .mapNotNull { atom -> atom.ledgerFact()?.takeIf { wanted == null || it.ref in wanted }?.let { atom.id to it } }
-        .toMap()
+        (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) }
+        .mapNotNull { atom ->
+            val fact = atom.ledgerFact() ?: return@mapNotNull null
+            if ((wanted == null || fact.ref in wanted) && !intent.personal(atom)) atom.id to fact else null
+        }.toMap()
 }
 
 // The remote Markdown body never becomes a system message. Resolve selected references locally again.
@@ -39,8 +42,12 @@ internal suspend fun liveDecision(
     val page = parseLedger(file?.content) ?: return ""
     if (page.refs.isEmpty()) return ""
     val live = atoms.liveFacts(memoryId, intent, rows ?: atoms.getAtoms(memoryId), page.refs.toSet())
+    return page.injection(live.values.associateBy { it.ref })
+}
+
+private fun LedgerPage.injection(live: Map<String, LedgerFact>): String {
     var left = 1320
-    return page.resolve(live.values.associateBy { it.ref }).filter {
+    return resolve(live).filter {
         if (left < it.cost) false else { left -= it.cost; true }
     }.joinToString("\n") { "- " + it.text }
 }
@@ -48,11 +55,19 @@ internal suspend fun liveDecision(
 internal suspend fun memoryStageContext(
     records: MemoryRepository, actor: Assistant, stage: String, project: String = "",
     settings: Settings? = null, atoms: AtomicMemoryRepository? = null, archived: Set<String> = emptySet(),
+    rows: List<MemoryAtom>? = null,
 ): String {
     check(actor.enableMemory)
     val guard = RecallIntent("", archived)
     val prior = if (atoms == null) "" else liveDecision(records.getFile(actor.memoryId, MEMORY_DECISION_PATH),
-        atoms, actor.memoryId, guard)
+        atoms, actor.memoryId, guard, rows)
+    return stagePrompt(records, actor, stage, project, settings, guard, prior)
+}
+
+private suspend fun stagePrompt(
+    records: MemoryRepository, actor: Assistant, stage: String, project: String,
+    settings: Settings?, guard: RecallIntent, prior: String,
+): String {
     val modes = settings?.modeInjections.orEmpty().filter { it.isActiveFor(actor.modeInjectionIds) }
         .sortedByDescending { it.priority }.joinToString("\n") { it.content }.take(3200)
     return buildString {
@@ -77,7 +92,20 @@ internal class MemoryDecisions(
     private val onChange: (String) -> Unit,
     private val resume: LedgerResume? = null,
 ) {
-    suspend fun run(library: String, actorId: Uuid, galaxyId: String?, decide: Boolean): Int {
+    suspend fun run(library: String, actorId: Uuid, galaxyId: String?, decide: Boolean): Int =
+        checkNotNull(publish(library, actorId, galaxyId, decide, reviewTarget = null))
+
+    suspend fun reviewStep(library: String, actorId: Uuid, galaxyId: String): Boolean {
+        checkNotNull(resume) { "星系整理需要本地账本断点" }
+        return publish(library, actorId, galaxyId = null, decide = true, reviewTarget = galaxyId) != null
+    }
+
+    // null is a durable yield, never an empty selection. The next turn may belong to
+    // another review in the same library, so all turns share the same per-path cursor.
+    private suspend fun publish(
+        library: String, actorId: Uuid, galaxyId: String?, decide: Boolean, reviewTarget: String?,
+    ): Int? {
+        val turn = reviewTarget?.let { LedgerReviewTurn() }
         suspend fun checkOwner(): Assistant {
             currentCoroutineContext().ensureActive()
             val a = requireNotNull(store.awaitLoaded().getAssistantById(actorId))
@@ -92,37 +120,52 @@ internal class MemoryDecisions(
         val privacy = RecallIntent("", archived)
         val all = galaxies.observe(library).first().filter { it.status == "ACTIVE" && !privacy.sensitive(it.name) }
             .sortedBy { it.id }
-        if (galaxyId != null) require(all.any { it.id == galaxyId }) { "该星系已变动" }
+        (reviewTarget ?: galaxyId)?.let { target ->
+            require(all.any { it.id == target }) { "该星系已变动" }
+        }
         val facts = atoms.liveFacts(library, privacy)
-        val live = facts.values.associateBy { it.ref }
-        val prefix = memoryStageContext(records, actor, "长期记忆", settings = settings, atoms = atoms, archived = archived)
         val previous = records.getFiles(library).filter { isMemoryProjection(it.path) }.associateBy { it.path }
+        val injected = parseLedger(previous[MEMORY_DECISION_PATH]?.content)
+            ?.injection(facts.values.associateBy { it.ref }).orEmpty()
+        val prefix = stagePrompt(records, actor, "长期记忆", "", settings, privacy, injected)
         val identity = memoryStamp(actor.systemPrompt + "\n" + settings.modeInjections
             .filter { it.isActiveFor(actor.modeInjectionIds) }.sortedByDescending { it.priority }
             .joinToString("\n") { it.content })
         var changed = false
         var submitted = 0
-        suspend fun submit(path: String, title: String, entries: List<LedgerFact>, final: Boolean): List<LedgerFact> {
+        suspend fun submit(
+            path: String, title: String, entries: List<LedgerFact>, final: Boolean, sibling: Boolean = false,
+        ): List<LedgerFact>? {
             val old = previous[path]
             val prior = parseLedger(old?.content)
+            check(old == null || prior != null) { "同名文件已被手动修改，保留原件" }
             val key = "$library/$actorId/$path"
             val basis = memoryStamp("v2\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
-            val fresh = prior?.basis == basis && prior.refs.all { it in live }
+            val cached = prior?.submitted(entries, basis, sibling)
+            // Never stamp a sibling's prior report as newly reviewed, or discard a
+            // newer in-flight cursor belonging to that galaxy's own review.
+            if (sibling && cached != null) return cached
             val budget = if (final) 1320 else 3700
-            val selected = if (fresh) requireNotNull(prior).resolve(live) else {
+            val selected = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
                 val ordered = entries.sortedByDescending { it.ref in remembered }
-                val checkpointBasis = memoryStamp(basis + old?.version + prefix)
-                rollLedger(ordered, budget, resume = resume?.load(key), basis = checkpointBasis,
+                // Profile, preferences and earlier decisions are re-injected on every
+                // page. A concurrent update to these must not reset the source offset.
+                val checkpointBasis = memoryStamp("$basis\n${old?.version}")
+                val saved = resume?.load(key)?.let { cursor ->
+                    if (cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix))
+                        cursor.copy(basis = checkpointBasis) else cursor
+                }
+                rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
                     save = { cursor -> resume?.save(key, cursor) }) { page ->
                     val active = checkOwner()
                     select(active, prefix, path, title, page, budget, final)
-                }
+                } ?: return null
             }
             val document = ledgerDocument(title, basis, selected)
-            if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null)) {
+            if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
+                    (reviewTarget != null && !sibling))) {
                 checkOwner()
-                check(old == null || prior != null) { "同名文件已被手动修改，保留原件" }
                 check(records.writeFile(library, path, document, old?.version ?: MemoryRepository.NEW_FILE_VERSION)
                     is MemoryWriteResult.Success) { "账本有并行变动，请重新整理" }
                 changed = true
@@ -130,13 +173,23 @@ internal class MemoryDecisions(
             resume?.clear(key)
             return selected
         }
-        val candidates = mutableListOf<LedgerFact>()
-        for (row in all) {
+        val reports = mutableMapOf<String, List<LedgerFact>>()
+        // Submit the selected galaxy first. Build the decision in canonical order
+        // below, independent of which of several reviews obtains the next turn.
+        val ordered = if (reviewTarget == null) all else all.sortedByDescending { it.id == reviewTarget }
+        for (row in ordered) {
             if (galaxyId != null && row.id != galaxyId) continue
             val entries = row.atomIds.sorted().mapNotNull(facts::get)
-            val report = submit(galaxyLedgerPath(row.id), row.name + " · 长期账本", entries, false)
+            val report = submit(galaxyLedgerPath(row.id), row.name + " · 长期账本", entries, final = false,
+                sibling = reviewTarget != null && row.id != reviewTarget) ?: return null
             if (report.isNotEmpty() || galaxyId != null) submitted++
-            if (decide) candidates += report.map { it.copy(context = row.name.take(64) + " " + it.context) }
+            if (decide) reports[row.id] = report
+        }
+        if (decide) {
+            val candidates = all.flatMap { row ->
+                reports[row.id].orEmpty().map { it.copy(context = row.name.take(64) + " " + it.context) }
+            }.distinctBy { it.ref }
+            submitted = submit(MEMORY_DECISION_PATH, "记忆决策", candidates, final = true)?.size ?: return null
         }
         if (galaxyId == null) {
             val current = all.mapTo(hashSetOf()) { galaxyLedgerPath(it.id) }
@@ -147,7 +200,6 @@ internal class MemoryDecisions(
                 changed = true
             }
         }
-        if (decide) submitted = submit(MEMORY_DECISION_PATH, "记忆决策", candidates.distinctBy { it.ref }, true).size
         val sync = store.awaitLoaded().memorySync[library]
         if ((changed || decide) && sync?.enabled == true && sync.categories.isNotEmpty()) onChange(library)
         return submitted
@@ -179,19 +231,29 @@ internal class MemoryDecisions(
         val preferred = settings.providers.firstOrNull { p -> p.models.any { it.id == modelId } }
             ?.let { ModelCandidateRef(it.id, modelId) }
         val task = "memory-decision/" + UUID.randomUUID()
-        val output = runtime.executeSingleStep(
-            taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
-            usageTag = UsageTag(UsageSource.MEMORY, actor.id, null), preferredCandidate = preferred,
-            request = { prepared ->
-                val model = prepared.model.copy(tools = emptySet())
-                val level = settings.memoryModelReasoningLevel
-                val params = backgroundTextGenerationParams(model,
-                    memoryCacheSession(actor.id, actor.memoryId, "ledger", path, model.id.toString()),
-                    if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
-                runtime.annotateAttempt(prepared.attempt.id, params)
-                prepared.provider.generateText(prepared.providerSetting,
-                    listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
-            })
+        val output = try {
+            runtime.executeSingleStep(
+                taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
+                usageTag = UsageTag(UsageSource.MEMORY, actor.id, null), preferredCandidate = preferred,
+                request = { prepared ->
+                    val model = prepared.model.copy(tools = emptySet())
+                    val level = settings.memoryModelReasoningLevel
+                    val params = backgroundTextGenerationParams(model,
+                        memoryCacheSession(actor.id, actor.memoryId, "ledger", path, model.id.toString()),
+                        if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
+                    runtime.annotateAttempt(prepared.attempt.id, params)
+                    prepared.provider.generateText(prepared.providerSetting,
+                        listOf(UIMessage.system(prompt), UIMessage.user(input.toString())), params).message.toText()
+                })
+        } catch (failure: Throwable) {
+            // A new request gets a new task ID. Only the saved ledger page can be
+            // resumed, so don't leave a running or waiting runtime attempt behind.
+            withContext(NonCancellable) {
+                runCatching { runtime.abandonTask(task, "memory_decision_interrupted") }
+                    .onFailure { failure.addSuppressed(it) }
+            }
+            throw failure
+        }
         return selectedOrdinals(output, facts.size)
     }
 }

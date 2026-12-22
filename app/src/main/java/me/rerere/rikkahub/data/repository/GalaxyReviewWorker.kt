@@ -5,12 +5,17 @@ import androidx.room.withTransaction
 import androidx.work.*
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -34,33 +39,56 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     val name = "galaxy-review/$id"
 
     companion object {
-        val revision = MutableStateFlow(0L)
+        private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+        val activity = MutableStateFlow<Map<String, String>>(emptyMap())
         // The lock only covers state transitions and local writes, never inference.
         val lock = Mutex()
     }
 
-    fun read(): ReviewProgress? = synchronized(revision) {
+    val updates = revisions.map { it[name] ?: 0L }.distinctUntilChanged()
+    private fun changed() {
+        revisions.update { it + (name to ((it[name] ?: 0L) + 1L)) }
+    }
+
+    fun read(): ReviewProgress? = synchronized(revisions) {
         if (File(dir, "$id.snapshot").exists() || File(dir, "$id.snapshot.bak").exists())
             cache.read(id).also { check(it.source == source) } else null
     }
 
-    fun save(value: ReviewProgress) = synchronized(revision) {
+    fun save(value: ReviewProgress) = synchronized(revisions) {
         cache.write(id, value)
-        revision.value++
-        Unit
+        changed()
     }
 
-    fun enqueue(p: ReviewProgress) {
-        val request = OneTimeWorkRequestBuilder<GalaxyReviewWorker>().addTag(name)
+    fun tag(p: ReviewProgress) = "$name/${p.run}/${p.completed}/${p.ledgerCursor}/${p.decisionSteps}/${p.generation}"
+
+    fun matches(tag: String, info: WorkInfo): Boolean = !info.state.isFinished && name in info.tags &&
+        (tag in info.tags || (tag.endsWith("/0/0") && info.tags.none { it.startsWith("$name/") }))
+
+    private val manager get() = WorkManager.getInstance(app)
+
+    suspend fun enqueue(p: ReviewProgress, replace: Boolean = false) {
+        check(!p.done && !p.paused)
+        val request = OneTimeWorkRequestBuilder<GalaxyReviewWorker>().addTag(name).addTag(tag(p))
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
             .setInputData(workDataOf("actor" to actor.toString(), "library" to library, "source" to source,
-                "run" to p.run, "completed" to p.completed, "ledger" to p.ledgerCursor)).build()
-        WorkManager.getInstance(app).enqueueUniqueWork(name, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+                "run" to p.run, "completed" to p.completed, "ledger" to p.ledgerCursor,
+                "decision" to p.decisionSteps, "generation" to p.generation)).build()
+        // Wait for the database commit before the UI can try to repair an orphan.
+        val policy = if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.APPEND_OR_REPLACE
+        manager.enqueueUniqueWork(name, policy, request).await()
+    }
+
+    suspend fun recoverIfIdle(p: ReviewProgress) = lock.withLock {
+        if (p.done || p.paused || read() != p) return@withLock
+        val key = tag(p)
+        if (manager.getWorkInfosByTagFlow(name).first().none { matches(key, it) }) enqueue(p)
     }
 
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
         remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false) = lock.withLock {
         check(read() == null && row.id == source && row.memoryId == library)
-        val ready = page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library }
+        val ready = reviewOrder(page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library })
         require(ready.isNotEmpty())
         val initial = ReviewProgress(UUID.randomUUID().toString(), source, row.revision,
             ready.map { it.id }, offset, portion, versions = ready.associate { it.id to it.updatedAt },
@@ -75,11 +103,15 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     suspend fun pause(run: String, pause: Boolean, home: DaddyHomeRepository) = lock.withLock {
         val old = requireNotNull(read())
         check(old.run == run && !old.done)
-        val p = old.copy(paused = pause, failure = "")
+        if (old.paused == pause) {
+            if (!pause && manager.getWorkInfosByTagFlow(name).first().none { matches(tag(old), it) }) enqueue(old)
+            return@withLock
+        }
+        val p = if (pause) old.pauseWith() else old.copy(paused = false, failure = "", generation = old.generation + 1)
         if (!pause) home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(p)
-        if (!pause) enqueue(p)
+        if (pause) manager.cancelUniqueWork(name).await() else enqueue(p, replace = true)
     }
 
     // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
@@ -88,19 +120,19 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             save(value)
             return
         }
-        val updated = value.copy(pendingDecision = true, paused = false, failure = "")
+        val updated = value.copy(pendingDecision = true, paused = false, failure = "",
+            decisionSteps = 0, generation = value.generation + 1)
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", value.run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(updated)
         enqueue(updated)
     }
 
-    fun clear(run: String) = synchronized(revision) {
+    fun clear(run: String) = synchronized(revisions) {
         val old = requireNotNull(read())
         check(old.run == run && (old.done || old.paused))
         cache.discard(id)
-        revision.value++
-        Unit
+        changed()
     }
 }
 
@@ -132,13 +164,19 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     private val merge by inject<AtomMergeService>()
     private val maintenance by inject<DreamMaintenance>()
     private val archive by inject<ConversationRepository>()
-    private val dreams by inject<me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler>()
+    private val dreams by inject<MemoryConsolidationScheduler>()
     private val owner get() = Uuid.parse(requireNotNull(inputData.getString("actor")))
     private val library get() = requireNotNull(inputData.getString("library"))
     private val source get() = requireNotNull(inputData.getString("source"))
     private val session by lazy { GalaxyReviews(applicationContext, owner, library, source) }
-    private fun current() = session.read()?.takeIf { !it.done && it.run == inputData.getString("run") &&
-        it.completed == inputData.getInt("completed", -1) && it.ledgerCursor == inputData.getInt("ledger", 0) }
+    private fun current() = session.read()?.takeIf {
+        it.accepts(inputData.getString("run"), inputData.getInt("completed", -1),
+            inputData.getInt("ledger", 0), inputData.getInt("decision", 0), inputData.getInt("generation", 0))
+    }
+
+    private fun activity(p: ReviewProgress, label: String) {
+        GalaxyReviews.activity.update { it + (session.tag(p) to label) }
+    }
 
     private class ReviewExpired : Exception()
 
@@ -151,15 +189,22 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        var key: String? = null
         try {
-            val p = current()?.takeUnless { it.paused } ?: return@withContext Result.success()
+            val p = current() ?: return@withContext Result.success()
+            key = session.tag(p)
             checkAccess()
             if (p.readyForDecision) {
-                dreams.completeMemoryCycle(library, owner)
-                GalaxyReviews.lock.withLock {
-                    val live = current()?.takeIf { it.readyForDecision && !it.paused } ?: return@withLock
+                activity(p, "等待同库任务")
+                val finished = dreams.publishReviewStep(library, owner, source) {
+                    check(current()?.readyForDecision == true)
                     checkAccess()
-                    checkpoint(live.copy(pendingDecision = false))
+                    activity(p, "正在汇总")
+                }
+                GalaxyReviews.lock.withLock {
+                    val live = current() ?: return@withLock
+                    checkAccess()
+                    checkpoint(live.advanceDecision(p.decisionSteps, finished))
                 }
                 return@withContext Result.success()
             }
@@ -167,29 +212,39 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
                 finishLedger(p)
                 return@withContext Result.success()
             }
-            if (p.prepared == null) prepare(p)
+            if (p.prepared == null) {
+                activity(p, "正在复核")
+                prepare(p)
+            }
+            activity(p, "正在保存")
             GalaxyReviews.lock.withLock {
                 val live = current() ?: return@withLock
-                if (live.paused || live.prepared == null) return@withLock
+                if (live.prepared == null) return@withLock
                 checkAccess()
                 val next = applyPrepared(live)
                 checkpoint(next)
             }
             Result.success()
+        } catch (_: MemoryConsolidationScheduler.ReviewQueueBusy) {
+            if (current() != null) Result.retry() else Result.success()
         } catch (_: ReviewExpired) {
             pauseAfterError("本轮整理授权已过期，点继续仅授权本轮。")
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            pauseAfterError("本步处理超时，已保留进度。点继续从最近的进度重试。")
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive()
             pauseAfterError()
         } catch (_: Exception) {
             pauseAfterError()
+        } finally {
+            key?.let { tag -> GalaxyReviews.activity.update { it - tag } }
         }
     }
 
     private suspend fun pauseAfterError(reason: String = "本批未完成，已保留进度。请检查模型额度、连接和星系状态后继续。"): Result {
         GalaxyReviews.lock.withLock {
-            current()?.let { session.save(it.copy(paused = true,
-                failure = reason)) }
+            current()?.let { session.save(it.pauseWith(reason)) }
         }
         return Result.success()
     }
@@ -208,6 +263,21 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     }
 
     private suspend fun finishLedger(p: ReviewProgress) {
+        activity(p, "等待同库任务")
+        val writes = dreams.afterGalaxyReview(library, owner) {
+            val live = requireNotNull(current())
+            checkAccess()
+            activity(p, "正在处理本批")
+            ledgerSelection(live)
+        }
+        GalaxyReviews.lock.withLock {
+            val live = current() ?: return@withLock
+            checkAccess()
+            checkpoint(live.advanceLedger(p.ledgerCursor, writes))
+        }
+    }
+
+    private suspend fun ledgerSelection(p: ReviewProgress): Set<String> {
         // Re-read after all moves/deletions. Never use a generated claim, stale source, or a pending correction.
         val rows = galaxies.observeAll(library).first()
         val row = rows.first { it.id == source && it.status == "ACTIVE" && it.lockLevel != "FIXED" }
@@ -215,20 +285,12 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         excluded += atoms.recallScopes(library).keys
         excluded += p.notes.flatMap { listOfNotNull(it.id, it.merge) }
         val privacy = me.rerere.rikkahub.data.ai.RecallIntent("")
-        val selected = p.ledgerBatch.filterTo(linkedSetOf()) { id ->
+        return p.ledgerBatch.filterTo(linkedSetOf()) { id ->
             if (id !in row.atomIds || id in excluded) return@filterTo false
             val atom = atoms.getAtom(library, id) ?: return@filterTo false
             atom.state == MemoryAtomState.ACTIVE && atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE &&
                 atom.negativeFeedbackCount == 0 && atom.reviewable() && !privacy.personal(atom) &&
                 (atom.updatedAt == p.versions[id] || p.changes.any { it.atomId == id && it.undo == null })
-        }
-        if (current()?.paused != false) return
-        checkAccess()
-        val pass = if (selected.isEmpty()) null else requireNotNull(dreams.afterGalaxyReview(library, selected, owner))
-        check(pass?.error == null)
-        GalaxyReviews.lock.withLock {
-            val live = current() ?: return@withLock
-            checkpoint(live.advanceLedger(p.ledgerCursor, pass?.changedPaths?.size ?: 0))
         }
     }
 
@@ -265,14 +327,16 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             val settings = store.awaitLoaded()
             val injection = me.rerere.rikkahub.data.ai.memoryStageContext(records,
                 requireNotNull(settings.getAssistantById(owner)), "星系复核", settings = settings, atoms = atoms,
-                archived = guard.excludedWindows)
+                archived = guard.excludedWindows, rows = if (pairs.isEmpty()) all else null)
             val unresolved = p.notes.flatMapTo(hashSetOf()) { listOfNotNull(it.id, it.merge) }
             val carry = p.carryIds.mapNotNull { byId[it] }.filter {
-                it.id in row.atomIds && it.id !in fixed && it.id !in scopes && it.id !in unresolved &&
+                it.id in row.atomIds && it.id !in fixed && it.id !in scopes && it.id !in unresolved && it.id !in used &&
                     it.state == MemoryAtomState.ACTIVE
             }.joinToString("\n") { it.statement.safePrefix(120) }
-            auditGalaxy(runtime, store, owner, row, rows, remaining, (carry + "\n" + background).trim(),
-                ledger, injection).map { it.note() }
+            withTimeout(240_000L) {
+                auditGalaxy(runtime, store, owner, row, rows, remaining, (carry + "\n" + background).trim(),
+                    ledger, injection).map { it.note() }
+            }
         }
         GalaxyReviews.lock.withLock {
             val live = current() ?: return@withLock
@@ -307,7 +371,7 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
         val scopes = atoms.recallScopes(library)
         val affected = listOfNotNull(note.id, note.merge)
         val members = affected.associateWith { id -> service.memberships(library, id).map { it.galaxyId } }
-        fun skip() = p.copy(skipped = p.skipped + 1)
+        fun skip() = p.copy(skipped = p.skipped + 1, mergeSkipped = p.mergeSkipped + if (note.merge == null) 0 else 1)
         fun ask() = p.copy(notes = p.notes + note)
         if (affected.any { id -> id !in p.batch || id in scopes || source !in members.getValue(id) ||
                 members.getValue(id).any { rows[it]?.lockLevel == "FIXED" } }) return skip()
@@ -315,6 +379,16 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             ?: return skip()
         if (db.daddyHomeDao().findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", p.run, System.currentTimeMillis()) == null) throw ReviewExpired()
+        val peer = note.merge?.let { id ->
+            val b = atoms.getAtom(library, id)?.takeIf { it.updatedAt == note.mergeVersion && it.reviewable() }
+                ?: return skip()
+            if (a.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE ||
+                b.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE ||
+                (a.occurredAt != b.occurredAt && !repeatedLedgerPreference(a, b))) return skip()
+            if (a.occurredAt != b.occurredAt) return ask()
+            if (!sameFact(a, b) && (a.statement.length > 800 || b.statement.length > 800)) return skip()
+            b
+        }
         if (a.pinned || a.state != MemoryAtomState.ACTIVE || p.requiresDeleteApproval(note)) return ask()
         if (note.retireReason != null || note.rewrite != null) {
             val receipt = maintenance.review(library, owner, a, p.run, note) ?: return ask()
@@ -332,16 +406,16 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             receipts = next.receipts + ids,
             changes = listOf(ReviewChange(a.id, action, ids.last())) + next.changes)
         return when {
-            note.merge != null -> {
-                val b = atoms.getAtom(library, note.merge)?.takeIf { it.updatedAt == note.mergeVersion && it.reviewable() }
-                    ?: return skip()
+            peer != null -> {
+                val b = peer
                 val text = mergeText(a, b) ?: return ask()
                 val linked = atoms.getAtoms(library).filter { it.id != a.id && it.id != b.id &&
                     it.state != MemoryAtomState.TOMBSTONED && b.id in it.relations }
                 if (linked.any { it.pinned || it.id in scopes || service.memberships(library, it.id)
                         .any { m -> rows[m.galaxyId]?.lockLevel == "FIXED" } }) return ask()
                 val receipt = merge.merge(library, a.id, listOf(b.id), text)
-                logged(p.copy(merged = p.merged + 1), "已合并", receipt)
+                val ledger = if (b.id in p.ledgerIds) (p.ledgerIds - b.id + a.id).distinct() else p.ledgerIds
+                logged(p.copy(merged = p.merged + 1, ledgerIds = ledger), "已合并", receipt)
             }
             note.destination != null -> {
                 val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&

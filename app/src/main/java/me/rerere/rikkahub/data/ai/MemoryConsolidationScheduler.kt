@@ -15,6 +15,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
 import me.rerere.rikkahub.service.AppDiagnosticCenter
@@ -84,6 +86,9 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean =
+        error("未配置星系上交")
+
     suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
         error("未配置记忆决策")
 
@@ -180,20 +185,45 @@ class MemoryConsolidationScheduler(
         return run(memoryId, manual = false, selection = selection, owner = owner)
     }
 
-    internal suspend fun afterGalaxyReview(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
-        if (selection.isEmpty()) return null
-        return synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+    // A queue timeout has made no model call and is safe to reschedule. A timed-out
+    // model call must be surfaced to the owner, never blindly replayed.
+    internal class ReviewQueueBusy : Exception()
+
+    private suspend fun <T> reviewTurn(memoryId: String, step: suspend () -> T): T {
+        val mutex = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }
+        var acquired = false
+        try {
+            // Track ownership even if cancellation races with the timeout boundary.
+            withTimeoutOrNull(3.minutes) {
+                mutex.lock()
+                acquired = true
+            } ?: throw ReviewQueueBusy()
             updateStatus(memoryId) { it.copy(running = true) }
-            val hold = keepAlive.acquire()
-            try {
-                worker.organizeReviewed(memoryId, selection, owner)?.also { result ->
-                    updateStatus(memoryId) { it.copy(lastRun = result) }
-                }
-            } finally {
-                hold.close()
+            return keepAlive.acquire().use { withTimeout(4.minutes) { step() } }
+        } finally {
+            if (acquired) {
                 updateStatus(memoryId) { it.copy(running = false) }
+                mutex.unlock()
             }
         }
+    }
+
+    internal suspend fun afterGalaxyReview(
+        memoryId: String, owner: Uuid, selectLive: suspend () -> Set<String>,
+    ): Int = reviewTurn(memoryId) {
+        val selection = selectLive()
+        if (selection.isEmpty()) return@reviewTurn 0
+        val result = requireNotNull(worker.organizeReviewed(memoryId, selection, owner))
+        updateStatus(memoryId) { it.copy(lastRun = result) }
+        check(result.error == null)
+        result.changedPaths.size
+    }
+
+    internal suspend fun publishReviewStep(
+        memoryId: String, actor: Uuid, galaxyId: String, checkLive: suspend () -> Unit,
+    ): Boolean = reviewTurn(memoryId) {
+        checkLive()
+        worker.publishReviewStep(memoryId, actor, galaxyId)
     }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =

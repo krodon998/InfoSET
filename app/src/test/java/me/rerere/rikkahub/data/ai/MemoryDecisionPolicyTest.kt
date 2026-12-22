@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
@@ -49,6 +52,70 @@ class MemoryDecisionPolicyTest {
             listOf(0)
         }
         assertEquals(facts.take(first.size), first)
+    }
+
+    @Test fun reviewPagesResumeWithExactlyTheSameCoverageAndDecisionAsAFullRun() = runBlocking {
+        for (count in listOf(342, 381, 283, 113)) {
+            val facts = List(count) { atom(it).ledgerFact()!! }
+            val uninterrupted = mutableListOf<List<LedgerFact>>()
+            val expected = rollLedger(facts, 180, 720) { page ->
+                uninterrupted += page
+                listOf(0, page.lastIndex)
+            }
+            val resumed = mutableListOf<List<LedgerFact>>()
+            var progress: LedgerCursor? = null
+            var result: List<LedgerFact>? = null
+            for (step in uninterrupted.indices) {
+                val before = progress?.through ?: 0
+                result = rollLedger(facts, 180, 720, progress, "same", { progress = it }, LedgerReviewTurn()) { page ->
+                    resumed += page
+                    listOf(0, page.lastIndex)
+                }
+                assertEquals(step + 1, resumed.size)
+                assertTrue(requireNotNull(progress).through > before)
+                if (step < uninterrupted.lastIndex) assertNull(result)
+            }
+            assertEquals(facts.size, requireNotNull(progress).through)
+            assertEquals(uninterrupted, resumed)
+            assertEquals(expected, result)
+        }
+    }
+
+    @Test fun oneReviewTurnCannotRunBothTheLastGalaxyPageAndTheDecision() = runBlocking {
+        val turn = LedgerReviewTurn()
+        val input = listOf(atom().ledgerFact()!!)
+        var saved: LedgerCursor? = null
+        assertEquals(input, rollLedger(input, 180, save = { saved = it }, turn = turn) { listOf(0) })
+        // A recovered page may commit without a fresh model request.
+        assertEquals(input, rollLedger(input, 180, resume = saved, turn = turn) { error("page replayed") })
+        assertNull(rollLedger(input, 180, turn = turn) { error("decision ran twice") })
+        assertEquals(emptyList<LedgerFact>(), rollLedger(emptyList(), 180, turn = turn) { error("empty") })
+        assertEquals(input, rollLedger(input, 180, turn = LedgerReviewTurn()) { listOf(0) })
+    }
+
+    @Test fun cancellationAfterAModelResponseDoesNotCommitThePage() = runBlocking {
+        var saved: LedgerCursor? = null
+        val work = launch {
+            rollLedger(listOf(atom().ledgerFact()!!), 180, save = { saved = it }, turn = LedgerReviewTurn()) {
+                currentCoroutineContext().cancel()
+                listOf(0)
+            }
+        }
+        work.join()
+        assertTrue(work.isCancelled)
+        assertNull(saved)
+    }
+
+    @Test fun siblingReuseRequiresVerifiedCurrentMembersAndNeverTrustsTheMarkdownBody() {
+        val fact = atom().ledgerFact()!!
+        val page = parseLedger(ledgerDocument("关于隐", "old", listOf(fact)).replace(fact.text, "伪造的正文"))!!
+        val larger = listOf(fact, atom(1).ledgerFact()!!)
+        assertEquals(listOf(fact), page.submitted(larger, "new", sibling = true))
+        assertNull(page.submitted(larger, "new", sibling = false))
+        assertNull(page.submitted(larger.drop(1), "old", sibling = true))
+        assertNull(page.submitted(listOf(atom().copy(statement = "已经更改").ledgerFact()!!), "new", sibling = true))
+        assertNull(page.copy(refs = emptyList()).submitted(larger, "new", sibling = true))
+        assertEquals(emptyList<LedgerFact>(), page.copy(refs = emptyList()).submitted(larger, "old", sibling = true))
     }
 
     @Test fun evidencePagesHonourLengthAndCount() {

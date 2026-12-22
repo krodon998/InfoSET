@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +28,20 @@ class MemoryConsolidationSchedulerTest {
 
     /** 扮演数据库和模型：[pending] 是还没整理的轮数，整理成功后清掉 */
     private inner class FakeWorker : MemoryConsolidationWorker {
+        val order = mutableListOf<String>()
+
+        override suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean {
+            order += galaxyId
+            gate?.await()
+            return false
+        }
+
+        override suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun {
+            order += selected.single()
+            return MemoryConsolidationRun(memoryId, 1L, false, changedPaths = listOf("/profile.md"),
+                error = failure?.message)
+        }
+
         override suspend fun organizeDrifters(memoryId: String) = MemoryConsolidationRun(
             memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37
         )
@@ -101,6 +118,62 @@ class MemoryConsolidationSchedulerTest {
     }
 
     private val worker = FakeWorker()
+
+    @Test fun handoffYieldsBetweenPagesAndRechecksTheSelectionAfterWaiting() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val first = async { scheduler.publishReviewStep(memoryId, actor, "first") {} }
+        runCurrent()
+        var valid = true
+        val second = async { scheduler.afterGalaxyReview(memoryId, actor) { if (valid) setOf("old") else emptySet() } }
+        val third = async { scheduler.afterGalaxyReview(memoryId, actor) { setOf("third") } }
+        runCurrent()
+        assertEquals(listOf("first"), worker.order)
+        assertEquals(1, activeHolds)
+        valid = false
+        worker.gate!!.complete(Unit)
+        assertFalse(first.await())
+        assertFalse(scheduler.publishReviewStep(memoryId, actor, "last") {})
+        assertEquals(0, second.await())
+        assertEquals(1, third.await())
+        assertEquals(listOf("first", "third", "last"), worker.order)
+        assertEquals(0, activeHolds)
+    }
+
+    @Test fun queuedTimeoutNeverRunsTheBatchAndModelTimeoutReleasesTheLibrary() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val slow = async { runCatching { scheduler.publishReviewStep(memoryId, actor, "slow") {} } }
+        runCurrent()
+        val queue = runCatching { scheduler.afterGalaxyReview(memoryId, actor) { error("should never run") } }
+        assertTrue(queue.exceptionOrNull() is MemoryConsolidationScheduler.ReviewQueueBusy)
+        assertTrue(scheduler.statusOf(memoryId).first().running)
+        assertTrue(slow.await().exceptionOrNull() is TimeoutCancellationException)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
+        assertEquals(0, activeHolds)
+        assertEquals(1, scheduler.afterGalaxyReview(memoryId, actor) { setOf("next") })
+        assertEquals(listOf("slow", "next"), worker.order)
+    }
+
+    @Test fun cancelledReviewAndRevokedAccessDoNotAdvanceOrBlockOtherLibraries() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val slow = async { scheduler.publishReviewStep(memoryId, actor, "slow") {} }
+        runCurrent()
+        assertEquals(1, scheduler.afterGalaxyReview("other", actor) { setOf("unrelated") })
+        slow.cancelAndJoin()
+        assertTrue(runCatching {
+            scheduler.publishReviewStep(memoryId, actor, "revoked") { error("revoked") }
+        }.isFailure)
+        worker.failure = IllegalStateException("failed")
+        assertTrue(runCatching { scheduler.afterGalaxyReview(memoryId, actor) { setOf("retry") } }.isFailure)
+        assertEquals(listOf("slow", "unrelated", "retry"), worker.order)
+        assertEquals(0, activeHolds)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
+    }
     private var appVisible = true
     private var activeHolds = 0
     private var totalHolds = 0

@@ -5,6 +5,68 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewProgressTest {
+    @Test fun matchingAcrossSixteenKeepsTheSelectionAndNeedsTheOriginalMergeChecks() {
+        val original = List(33) { atom("id$it", "不同事项 $it") }.toMutableList()
+        original[15] = atom("one", "我喜欢蓝色")
+        original[16] = atom("two", "我喜欢蓝色")
+        original[10] = atom("other", "我偏爱紫色")
+        original[32] = atom("third", "我喜欢紫色")
+        val ordered = reviewOrder(original)
+        assertEquals(original.map { it.id }.sorted(), ordered.map { it.id }.sorted())
+        assertEquals(listOf("one", "two", "other", "third"), ordered.take(4).map { it.id })
+        val pairs = ordered.chunked(16).flatMap(::exactPairs)
+        assertEquals("two", pairs.single().merge)
+        assertTrue(exactPairs(original.take(16)).isEmpty())
+        assertEquals(ordered, reviewOrder(original))
+    }
+
+    @Test fun separateMessageDatesNeverAutoMergeAndDismissingCountsOnce() {
+        val a = atom("a", "我喜欢蓝色").copy(sourceKind = "CHAT", tags = listOf("偏好"), occurredAt = 10,
+            change = "与长期账本对照后保留的聊天原话")
+        val b = a.copy(id = "b", occurredAt = 100)
+        assertTrue(repeatedLedgerPreference(a, b))
+        assertFalse(repeatedLedgerPreference(a, b.copy(event = "聚会")))
+        assertFalse(repeatedLedgerPreference(a, b.copy(statement = "我不喜欢蓝色")))
+        assertFalse(repeatedLedgerPreference(a, b.copy(change = null)))
+        assertFalse(repeatedLedgerPreference(a, b.copy(pinned = true)))
+        assertNull(mergeText(a, b))
+        assertTrue(exactPairs(listOf(a, b)).isEmpty())
+        val p = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 2, paused = true,
+            notes = listOf(ReviewNote("a", 1, merge = "b", mergeVersion = 1)))
+        assertEquals(1, p.dismiss(setOf("a")).dismiss(setOf("a")).mergeSkipped)
+    }
+
+    @Test fun legacyProgressResumesFromExactCursorAndRejectsOldJobsAfterPause() {
+        val old = """{"run":"r","source":"g","revision":1,"ids":["a"],"offset":0,"portion":1,
+            "completed":1,"ledgerIds":["a","b"],"ledgerCursor":1,"pendingDecision":true}"""
+        val p = kotlinx.serialization.json.Json.decodeFromString(ReviewProgress.serializer(), old)
+        assertTrue(p.accepts("r", 1, 1, 0, 0))
+        assertEquals(listOf("b"), p.ledgerBatch)
+        val paused = p.pauseWith()
+        assertFalse(paused.accepts("r", 1, 1, 0, 0))
+        assertTrue(runCatching { paused.advanceLedger(1, 1) }.isFailure)
+        val resumed = paused.copy(paused = false)
+        assertFalse(resumed.accepts("r", 1, 1, 0, 0))
+        assertTrue(resumed.accepts("r", 1, 1, 0, 1))
+        assertFalse(resumed.accepts("old", 1, 1, 0, 1))
+        assertFalse(resumed.accepts("r", 1, 0, 0, 1))
+    }
+
+    @Test fun multipleHandoffPagesNeverReplayACompletedPageOrFinishEarly() {
+        val first = ReviewProgress("r", "g", 1, listOf("a"), 0, 1, completed = 1, pendingDecision = true)
+        assertTrue(runCatching { first.advance(1, emptyList(), 0) }.isFailure)
+        val second = first.advanceDecision(0, false)
+        assertFalse(second.done)
+        assertTrue(second.readyForDecision)
+        assertFalse(second.accepts("r", 1, 0, 0, 0))
+        assertTrue(second.accepts("r", 1, 0, 1, 0))
+        assertTrue(runCatching { second.advanceDecision(0, true) }.isFailure)
+        assertTrue(runCatching { second.pauseWith().advanceDecision(1, true) }.isFailure)
+        val done = second.advanceDecision(1, true)
+        assertTrue(done.done)
+        assertFalse(done.accepts("r", 1, 0, 2, 0))
+    }
+
     private fun atom(id: String, text: String = "一起看月亮的约定") =
         MemoryAtom(id, "shared", text, createdAt = 0, updatedAt = 1)
 
