@@ -58,16 +58,6 @@ class SkillManager(
 
     fun findSkill(name: String): SkillMetadata? = listSkills().firstOrNull { it.name == name }
 
-    /** Read the effective skill body. A user skill with the same name overrides the APK copy. */
-    suspend fun readSkillBody(name: String): String? = withContext(Dispatchers.IO) {
-        val skill = findSkill(name) ?: return@withContext null
-        runCatching {
-            SkillFrontmatterParser.extractBody(skill.skillFile.readText()).trim()
-        }.onFailure {
-            Log.w(TAG, "readSkillBody: Failed to read $name", it)
-        }.getOrNull()?.takeIf(String::isNotBlank)
-    }
-
     private fun listBuiltinSkills(): List<SkillMetadata> {
         ensureBuiltinSkillsExtracted()
         return listSkillsIn(getBuiltinSkillsDir(), builtin = true)
