@@ -358,7 +358,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 return@withContext if (retry) Result.retry() else Result.failure()
             }
         } else WindowDigest("", emptyMap())
-        var review: IdleReviewBatch? = null
+        var pendingIdleReview: IdleReviewBatch? = null
         val completed = AtomQueue.lock.withLock {
             val chat = archive.getConversationById(Uuid.parse(id)) ?: return@withLock Result.success()
             val actor = store.awaitLoaded().getAssistantById(chat.assistantId)
@@ -442,7 +442,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 AtomQueue.save(applicationContext, actor, id, prepared)
                 val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
                 if (idle) {
-                    review = requireNotNull(committed.idleBatch)
+                    pendingIdleReview = requireNotNull(committed.idleBatch)
                 } else if (end < messages.size) {
                     AtomQueue.enqueue(applicationContext, chat.id, true, trigger, true)
                 } else {
@@ -462,7 +462,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 if (runAttemptCount < 2) Result.retry() else Result.failure()
             }
         }
-        review?.let { reviewBatch(owner, id, it) } ?: completed
+        pendingIdleReview?.let { reviewBatch(owner, id, it) } ?: completed
     }
 
     /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
