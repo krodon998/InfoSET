@@ -30,8 +30,17 @@ interface MemoryAtomDAO {
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     suspend fun getAtoms(memoryId: String): List<MemoryAtomEntity>
 
+    @Query(
+        "SELECT id FROM memory_atom WHERE memory_id = :memoryId AND source_kind IS NOT 'MARKDOWN' " +
+            "ORDER BY pinned DESC, updated_at DESC, id"
+    )
+    suspend fun syncAtomIds(memoryId: String): List<String>
+
     @Query("SELECT EXISTS(SELECT 1 FROM memory_atom WHERE source_kind = 'CHAT' AND source_ref IN (:refs))")
     suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' AND id IN (:ids)")
+    suspend fun visibleAtomsById(memoryId: String, ids: List<String>): List<MemoryAtomEntity>
 
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?

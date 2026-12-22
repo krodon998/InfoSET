@@ -20,12 +20,12 @@ internal data class EvidenceBundle(val context: List<QuotedSpan>, val interpreta
 internal data class EvidenceLine(val source: String, val text: String, val speaker: String?, val stamp: String)
 
 internal fun AtomCandidate.matchesEvidence(lookup: (String) -> EvidenceLine?): Boolean =
-    evidence.all { quote ->
-        val actual = lookup(quote.source)
-        actual != null && actual.source == quote.source && quote.quote.isNotBlank() &&
-            quote.quote in actual.text && (quote.speaker == null) == (actual.speaker == null) &&
-            (quote.stamp == null || actual.stamp == quote.stamp)
-    }
+    evidence.all { quote -> quote.matches(lookup(quote.source)) }
+
+private fun AtomQuote.matches(actual: EvidenceLine?): Boolean =
+    actual != null && actual.source == source && quote.isNotBlank() &&
+        quote in actual.text && (speaker == null) == (actual.speaker == null) &&
+        (stamp == null || actual.stamp == stamp)
 
 private val vague = Regex("""(?i)(?:这[个位件款种只项些样]|那[个位件款种只项些样]|这个|那个|刚才的|上面的|前一个|后一个|前者|后者|就它|就这|喜欢它|喜欢这|喜欢那|like (?:this|that|it)\b)""")
 internal fun needsAntecedent(quote: String): Boolean =
@@ -137,6 +137,71 @@ internal fun atomPage(
         if (room < 96) break
     }
     return AtomPage(at, 0, null, stop, pieces)
+}
+
+/** Only identifiers, stamps and bounded excerpts leave the Room read. Never retain the message
+ * object or its model snapshots, tool calls and attachments across suspension. */
+internal data class AtomTurn(val id: String, val role: String, val millis: Long, val line: EvidenceLine?) {
+    fun mark() = AtomMark(id, role, millis, line?.stamp)
+}
+
+internal data class AtomMark(val id: String, val role: String, val millis: Long, val stamp: String?)
+
+internal data class AtomRead(
+    val from: Int,
+    val total: Int,
+    val page: AtomPage,
+    val lines: Map<Int, EvidenceLine>,
+    val marks: Map<Int, AtomMark>,
+) {
+    fun unchanged(keys: List<String>, cursor: AtomCursor, read: (Int) -> AtomTurn): Boolean {
+        if (keys.size < page.examined || resumePosition(keys, cursor.position, cursor.anchor) != from) return false
+        return marks.all { (index, before) ->
+            val now = read(index)
+            now.id == before.id && now.role == before.role && now.line?.stamp == before.stamp
+        }
+    }
+}
+
+internal fun readAtomBatch(keys: List<String>, cursor: AtomCursor, read: (Int) -> AtomTurn): AtomRead {
+    val from = resumePosition(keys, cursor.position, cursor.anchor)
+    val marks = linkedMapOf<Int, AtomMark>()
+    val lines = linkedMapOf<Int, EvidenceLine>()
+    if (from < keys.size) for (index in (from - 6).coerceAtLeast(0) until from) {
+        val turn = read(index)
+        marks[index] = turn.mark()
+        val line = turn.line ?: continue
+        lines[index - from] = line.copy(text = line.text.safeTail(280))
+    }
+    val page = atomPage(cursor, from, keys.size) { index ->
+        val turn = read(index)
+        marks[index] = turn.mark()
+        turn.line?.also { lines[index - from] = it.copy(text = "") }
+    }
+    // atomPage can inspect the first turn which did not fit. It belongs to the next request.
+    marks.remove(page.examined)
+    lines.remove(page.examined - from)
+    for ((index, piece) in page.pieces) lines[index] = lines.getValue(index).copy(text = piece)
+    return AtomRead(from, keys.size, page, lines, marks)
+}
+
+/** Match full-source quotations one turn at a time. A batch of pending rows can refer to many
+ * earlier pages, including the same source more than once. Preserve last-selected ID lookup. */
+internal fun verifiedQuotes(
+    window: String, rows: List<AtomCandidate>, keys: List<String>, read: (Int) -> EvidenceLine?,
+): Set<AtomQuote> {
+    val wanted = rows.flatMap { it.evidence }.groupBy { it.source }
+    val result = hashSetOf<AtomQuote>()
+    val seen = hashSetOf<String>()
+    for (i in keys.indices.reversed()) {
+        val ref = "$window#${keys[i]}"
+        val quotes = wanted[ref] ?: continue
+        if (!seen.add(ref)) continue
+        val line = read(i)
+        for (quote in quotes) if (quote.matches(line)) result += quote
+        if (seen.size == wanted.size) break
+    }
+    return result
 }
 
 internal val atomExtractionPrompt = """

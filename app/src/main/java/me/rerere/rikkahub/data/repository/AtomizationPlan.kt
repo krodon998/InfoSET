@@ -104,6 +104,35 @@ internal fun candidatesForReview(
     return ledger + ordinary.filter { it.confidence >= .4 }.sortedByDescending { it.conflict }.take(room - ledger.size)
 }
 
+// A pair of UTF-16 code units fits losslessly in one Int. Keep the original windowed(2)
+// set semantics (including emoji and repeated pairs) without a String and hash entry per pair.
+internal fun atomPairs(text: String): IntArray {
+    if (text.length < 2) return IntArray(0)
+    val pairs = IntArray(text.length - 1) { (text[it].code shl 16) or text[it + 1].code }
+    pairs.sort()
+    var n = 1
+    for (i in 1 until pairs.size) if (pairs[i] != pairs[n - 1]) pairs[n++] = pairs[i]
+    return if (n == pairs.size) pairs else pairs.copyOf(n)
+}
+
+internal fun sharedAtomPairs(first: IntArray, second: IntArray): Int {
+    var left = 0
+    var right = 0
+    var count = 0
+    while (left < first.size && right < second.size) {
+        when {
+            first[left] < second[right] -> left++
+            first[left] > second[right] -> right++
+            else -> {
+                count++
+                left++
+                right++
+            }
+        }
+    }
+    return count
+}
+
 /** Local, conservative extraction. No provider calls, quoted tool output or cross-library matches. */
 internal class AtomizationPlan(atoms: List<MemoryAtom>) {
     private val ledger = LedgerIndex(atoms)
@@ -115,17 +144,17 @@ internal class AtomizationPlan(atoms: List<MemoryAtom>) {
     private val excerpts = indexed.asSequence().map { it.second }
         .filter { it.sourceKind == "CHAT" && !it.sourceExcerpt.isNullOrBlank() }
         .groupBy { it.sourceRef }
-    private val features = indexed.map { (key, _) -> key.windowed(2).toSet() }
+    private val features by lazy(LazyThreadSafetyMode.NONE) { indexed.map { (key, _) -> atomPairs(key) } }
 
     // Keep fuzzy matches in review. Similar word pairs alone never authorize an edit.
     private fun closestPhrase(key: String): Pair<String, MemoryAtom>? {
         if (key.length < 8) return null
-        val query = key.windowed(2).toSet()
+        val query = atomPairs(key)
         var score = .75
         var best: Int? = null
         for ((i, row) in features.withIndex()) {
             if (row.size !in (query.size * .6).toInt()..(query.size * 1.6).toInt()) continue
-            val match = 2.0 * query.count { it in row } / (row.size + query.size)
+            val match = 2.0 * sharedAtomPairs(query, row) / (row.size + query.size)
             if (match > score) {
                 best = i
                 score = match

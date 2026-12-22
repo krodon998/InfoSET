@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.onEach
+import androidx.room.withTransaction
+import me.rerere.rikkahub.data.ai.isMemoryProjection
+import me.rerere.rikkahub.data.db.AppDatabase
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -95,19 +97,25 @@ class AssistantDetailVM internal constructor(
 
     private val libraries = assistant.map { memoryIdOf(it) }.distinctUntilChanged()
 
-    // Markdown writes already maintain their projections. Reconcile older imports only while the
-    // management view needs these files; opening the sky should not rewrite every source edge.
-    val memories = libraries.flatMapLatest { library ->
-        memoryRepository.getFilesFlow(library).onEach { files ->
-            try {
-                withContext(Dispatchers.IO) { atomicMemoryRepository.importMarkdownFiles(library, files) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                diagnosticCenter.report(error, title = "记忆原子导入失败")
+    // Current writes maintain their own projections. Reconcile old imports once per entry,
+    // loading only one source body at a time, never re-importing on each ledger update.
+    internal suspend fun reconcileLegacyFiles(database: AppDatabase, library: String) = withContext(Dispatchers.IO) {
+        try {
+            val files = database.memoryDao()
+            for (path in files.syncFilePaths(library)) {
+                if (isMemoryProjection(path)) continue
+                database.withTransaction {
+                    // A file may have been edited or removed since the path scan.
+                    val row = files.getFile(library, path) ?: return@withTransaction
+                    atomicMemoryRepository.syncMarkdownFile(library, MemoryFile(row.path, row.content, row.updatedAt))
+                }
             }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticCenter.report(error, title = "记忆原子导入失败")
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), emptyList())
+    }
 
     val memoryAtoms = libraries.flatMapLatest { library ->
         atomicMemoryRepository.observeVisibleAtoms(library)

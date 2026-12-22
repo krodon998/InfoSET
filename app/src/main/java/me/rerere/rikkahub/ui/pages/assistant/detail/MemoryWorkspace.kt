@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -168,8 +169,17 @@ private fun reviewReport(session: GalaxyReviews): ReviewReport? {
 }
 
 @Composable
-internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
-    assistant: Assistant, ledgers: Map<String, MemoryFile> = emptyMap(),
+internal fun observedMemoryFile(library: String, path: String): MemoryFile? = key(library, path) {
+    val database = koinInject<AppDatabase>()
+    remember(database, library, path) {
+        database.memoryDao().observeFile(library, path).map { row ->
+            row?.let { MemoryFile(it.path, it.content, it.updatedAt) }
+        }
+    }.collectAsStateWithLifecycle(initialValue = null).value
+}
+
+@Composable
+internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, refresh: ((String?) -> Unit)? = null, open: (String) -> Unit) {
     val service = koinInject<MemoryGalaxyService>()
     val scope = rememberCoroutineScope()
@@ -260,7 +270,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
             text = {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MemoryResult("星系账本", ledgers[galaxyLedgerPath(g.id)], "memory.galaxy.ledger", true)
+                    MemoryResult("星系账本", observedMemoryFile(library, galaxyLedgerPath(g.id)), "memory.galaxy.ledger", true)
                     if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             },
@@ -274,7 +284,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
     }
     if (action == "复核" && g != null) {
         key(assistant.id, library, g.id) {
-            GalaxyReviewDialog(rows.firstOrNull { it.id == g.id } ?: g, rows, atoms, assistant, openPending) { message ->
+            GalaxyReviewDialog(rows.firstOrNull { it.id == g.id } ?: g, rows, assistant, openPending) { message ->
                 openPending = false
                 action = ""
                 note = message
@@ -594,8 +604,25 @@ private fun StarReview.mentionTimes(): String {
     return time(atom.occurredAt) + " / " + time(merge?.occurredAt)
 }
 
+// The running progress view needs no atom bodies. Pending pairs may refer to moved
+// atoms, and undo entries may refer to atoms no longer in this galaxy.
+internal fun reviewMemberIds(
+    members: Set<String>, loaded: Boolean, progress: ReviewProgress?, history: Boolean,
+): Set<String> = when {
+    !loaded -> emptySet()
+    progress == null -> members
+    history -> progress.changes.mapTo(hashSetOf()) { it.atomId }
+    !progress.done && !progress.paused -> emptySet()
+    else -> buildSet {
+        for (note in progress.notes) {
+            add(note.id)
+            note.merge?.let { add(it) }
+        }
+    }
+}
+
 @Composable
-private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, atoms: List<MemoryAtom>,
+private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     assistant: Assistant, openPending: Boolean, exit: (String) -> Unit) {
     val store = koinInject<SettingsStore>()
     val db = koinInject<AppDatabase>()
@@ -630,6 +657,21 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     var offset by remember(session) { mutableIntStateOf(0) }
     var portion by remember(session) { mutableIntStateOf(Int.MAX_VALUE) }
     var remainder by remember(session) { mutableStateOf<List<String>?>(null) }
+    val required = remember(source.atomIds, loaded, p, history) {
+        reviewMemberIds(source.atomIds, loaded, p, history)
+    }
+    // Reset the result when switching dialogs. Never offer to dismiss "missing" notes
+    // while the first scoped read is still in flight.
+    val result = if (required.isEmpty()) emptyList() else key(library, required) {
+        remember(db, library, required) {
+            db.invalidationTracker.createFlow("memory_atom").map {
+                withContext(Dispatchers.IO) {
+                    db.withTransaction { repository.visibleAtomsById(library, required) }
+                }
+            }
+        }.collectAsStateWithLifecycle(initialValue = null).value
+    }
+    val atoms = result.orEmpty()
     val byId = remember(atoms) { atoms.associateBy { it.id } }
     val byGalaxy = remember(rows) { rows.associateBy { it.id } }
     val ordered = if (!loaded || p != null) emptyList() else remember(source.atomIds, rows, atoms, remainder) {
@@ -771,7 +813,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                     if (p.changes.isNotEmpty()) TextButton(onClick = { history = true; status = "" }) {
                         Text(if (stable) "查看整理记录与撤回" else "查看整理记录 · 暂停后可撤回")
                     }
-                    if (stable && p.notes.size > changes.size) Text("有 ${p.notes.size - changes.size} 条已变化，已跳过")
+                    if (stable && result != null && p.notes.size > changes.size) Text("有 ${p.notes.size - changes.size} 条已变化，已跳过")
                     if (stable) TextButton(enabled = !busy, onClick = {
                         launchChange {
                             withContext(Dispatchers.IO) {
@@ -790,14 +832,18 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                         }
                     }) { Text(if (p.done && p.nextIds.isNotEmpty()) "略过剩余建议，下一组" else "结束本轮并清除待确认项") }
                 }
-                if (busy || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (busy || result == null || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (pendingOnly && p != null) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(if (stable) "待确认 " + changes.size + " 条" else "暂停整理中")
+                        Text(when {
+                            !stable -> "暂停整理中"
+                            result == null -> "读取待确认项"
+                            else -> "待确认 " + changes.size + " 条"
+                        })
                         TextButton({ pendingOnly = false; chosen = emptySet() }) { Text("整理进度") }
                     }
-                    if (stable && changes.size < p.notes.size) {
+                    if (stable && result != null && changes.size < p.notes.size) {
                         TextButton({ skip(p.notes.mapTo(hashSetOf()) { it.id } - changes.map { it.atom.id }.toSet()) },
                             enabled = !busy) { Text("清除已失效建议 · " + (p.notes.size - changes.size)) }
                     }
@@ -855,7 +901,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
         confirmButton = {
             val applying = stable && picked.isNotEmpty()
             val count = picked.count { it.retireReason != null }
-            TextButton(enabled = loaded && !busy && signal?.checking != true && (pause || enabled && when {
+            TextButton(enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
                 p == null -> page.isNotEmpty()
                 p.done -> applying
                 else -> true

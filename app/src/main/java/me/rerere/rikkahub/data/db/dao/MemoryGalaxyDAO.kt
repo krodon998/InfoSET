@@ -34,6 +34,9 @@ interface MemoryGalaxyDAO {
     )
     fun observeMemberships(memoryId: String): Flow<List<MemoryGalaxyMembershipEntity>>
 
+    @Query("SELECT id FROM memory_galaxy WHERE memory_id = :memoryId ORDER BY id")
+    suspend fun syncGalaxyIds(memoryId: String): List<String>
+
     @Query("SELECT * FROM memory_galaxy WHERE id = :id LIMIT 1")
     suspend fun getGalaxy(id: String): MemoryGalaxyEntity?
 

@@ -62,6 +62,7 @@ import androidx.compose.ui.util.fastForEach
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -151,9 +152,12 @@ fun AssistantMemoryPage(
     var showInfo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
     val managing = management && galaxySettingsDestination == null && initialSection !in listOf("windows", "grants")
-    val memories = if (managing) vm.memories.collectAsStateWithLifecycle().value else emptyList()
+    var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
+        mutableStateOf(initialSection?.substringBefore('/'))
+    }
     // V2 owns its snapshot; do not subscribe to a second copy of every atom and galaxy in its parent.
-    val visibleMemoryAtoms = if (managing || !management && !settings.memoryUniverseV2)
+    val needsAtoms = managing && (selectedSection == "organize" || selectedSection == "decisions")
+    val visibleMemoryAtoms = if (needsAtoms || !management && !settings.memoryUniverseV2)
         vm.memoryAtoms.collectAsStateWithLifecycle().value else emptyList()
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val step by vm.step.collectAsStateWithLifecycle()
@@ -168,16 +172,16 @@ fun AssistantMemoryPage(
     val memoryGalaxyService = koinInject<MemoryGalaxyService>()
     val eventRunner = koinInject<EventRunner>()
     val database = koinInject<AppDatabase>()
-    val memoryGalaxies = if (managing) remember(memoryGalaxyRepository, vm.memoryId) {
+    val memoryGalaxies = if (needsAtoms || managing && selectedSection == "galaxies") remember(memoryGalaxyRepository, vm.memoryId) {
         memoryGalaxyRepository.observeAll(vm.memoryId)
     }.collectAsStateWithLifecycle(initialValue = emptyList()).value else emptyList()
+    if (managing) LaunchedEffect(database, vm.memoryId) {
+        vm.reconcileLegacyFiles(database, vm.memoryId)
+    }
     if (managing) LaunchedEffect(memoryGalaxyService, vm.memoryId) {
         memoryGalaxyService.ensureUniverseBootstrap(vm.memoryId)
     }
     val scope = rememberCoroutineScope()
-    var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
-        mutableStateOf(initialSection?.substringBefore('/'))
-    }
     val sourceWindow = initialSection?.takeIf { it.startsWith("organize/tags/") }?.substringAfterLast('/')
     var fromGalaxy by remember(vm.memoryId) { mutableStateOf<String?>(null) }
     val returnToMap: () -> Unit = {
@@ -402,8 +406,7 @@ fun AssistantMemoryPage(
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
                             vm::organizeSelected, onDecide = { selectedSection = "decisions" })
                         if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
-                            visibleMemoryAtoms, assistant,
-                            ledgers = memories.associateBy { it.path },
+                            assistant,
                             running = consolidation.running || stepBusy, refresh = vm::updateLedger) { galaxy ->
                             fromGalaxy = galaxy
                             selectedSection = "organize"
@@ -413,9 +416,17 @@ fun AssistantMemoryPage(
                             if (assistant.enableMemory && !assistant.atomizationModelEnabled) {
                                 TextButton({ selectedSection = "atoms" }) { Text("前往启用模型处理") }
                             }
-                            val ledgers = memories.associateBy { it.path }
+                            val library = vm.memoryId
+                            val paths by key(library) {
+                                remember(database, library) {
+                                    database.invalidationTracker.createFlow("memory_file").map {
+                                        database.memoryDao().syncFilePaths(library).toHashSet()
+                                    }
+                                }.collectAsStateWithLifecycle(initialValue = hashSetOf<String>())
+                            }
+                            val decision = observedMemoryFile(library, MEMORY_DECISION_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
-                            val submitted = active.count { galaxyLedgerPath(it.id) in ledgers }
+                            val submitted = active.count { galaxyLedgerPath(it.id) in paths }
                             Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SetGlassAction(HugeIcons.Refresh01, "汇总账本", Modifier.weight(1f).testTag("memory.ledger.all"),
@@ -423,7 +434,7 @@ fun AssistantMemoryPage(
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
                                     enabled = ready) { vm.decideMemory() }
                             }
-                            MemoryResult("上次决策内容", ledgers[MEMORY_DECISION_PATH], "memory.decision.result")
+                            MemoryResult("上次决策内容", decision, "memory.decision.result")
                             if (assistant.enableMemory) {
                                 MemoryConsolidationSection(status = consolidation, onOrganize = vm::organizeMemory,
                                     onDrifters = vm::organizeDrifters, busy = stepBusy)

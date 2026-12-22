@@ -815,6 +815,35 @@ class MemoryGalaxyServiceTest {
     }
 
     @Test
+    fun boundedHistoryKeepsManualRemovalAndFilteredPageOrder() = runBlocking<Unit> {
+        create("g")
+        val blocked = atoms.create(library, "removed by user")
+        val fresh = atoms.create(library, "new member")
+        service.assign(library, user, listOf(blocked.id), "g")
+        val removal = service.unassign(library, user, listOf(blocked.id), "g")
+        val seed = requireNotNull(universe.change(removal.changeId))
+        // Newer manual receipts with no effective transition must not hide the older removal.
+        repeat(132) { n ->
+            universe.insertChange(seed.copy(
+                id = "newer-" + n.toString().padStart(3, '0'),
+                kind = "ASSIGN", beforeJson = seed.afterJson, affectedAtomCount = 0, createdAt = now++,
+            ))
+        }
+        service.assign(library, auto, listOf(blocked.id, fresh.id), "g")
+        assertTrue(dao.getMembershipsForAtom(blocked.id).isEmpty())
+        assertEquals("g", dao.getMembershipsForAtom(fresh.id).single().galaxyId)
+        assertEquals(listOf(removal.changeId), universe.recentStructureIds(library, 500))
+        assertTrue(universe.recentStructureIds(library, 128).isEmpty())
+        val inspector = ChangeInspectorReadModel(service)
+        val page = inspector.loadPage(library, ChangeActorFilter.USER, page = 13, pageSize = 10)
+        assertEquals(listOf("newer-001", "newer-000", removal.changeId), page.items.take(3).map { it.id })
+        assertFalse(page.hasMore)
+        val first = service.history(library, atomId = blocked.id, pageSize = 1)
+        assertEquals(removal.changeId, first.single().id)
+        assertEquals(seed.beforeJson, first.single().beforeJson)
+    }
+
+    @Test
     fun d15_autoOnlyAddsAndDoesNotUndoManualRemoval() = runBlocking<Unit> {
         create("g")
         val atom = atoms.create(library, "body")

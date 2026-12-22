@@ -73,6 +73,9 @@ import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+// Both legacy arrays and the newer envelope are present in migrated databases.
+private const val ATOM_SELECTED_PATH = """(CASE json_type(messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || select_index || ']')"""
+
 private class ImportedHistoryPagingSource(
     private val dao: MessageNodeDAO,
     private val database: AppDatabase,
@@ -538,6 +541,72 @@ class ConversationRepository(
                 conversationSummaryToConversation(entity)
             }
         }
+
+    internal suspend fun atomHeader(id: Uuid): Conversation? =
+        conversationDAO.getConversationById(id.toString())?.let { conversationEntityToConversation(it, emptyList()) }
+
+    /** Resolve selected message identities and load only requested turns in the same read snapshot.
+     * The block is synchronous so neither a cursor nor the transaction crosses a model call. */
+    internal suspend fun <T> withAtomMessages(
+        id: Uuid, block: (Conversation, List<String>, (Int) -> UIMessage) -> T,
+    ): T? = database.withTransaction {
+        val header = atomHeader(id) ?: return@withTransaction null
+        val sql = database.openHelper.readableDatabase
+        val window = id.toString()
+        fun selected(node: String, useJson: Boolean): UIMessage? {
+            val expression = if (useJson) "json_extract(messages, $ATOM_SELECTED_PATH)" else "messages"
+            val args = arrayOf(window, node)
+            fun read(chunk: Boolean): String {
+                // A single selected turn can exceed CursorWindow. Fetch its UTF-8 bytes in slices
+                // before decoding, without skipping the rest of the page or splitting a code point.
+                val payload = if (chunk) "substr(CAST($expression AS BLOB), ?, 262144)" else expression
+                val query = "SELECT select_index, $payload FROM message_node WHERE conversation_id = ? AND id = ?"
+                if (!chunk) return sql.query(query, args).use { c ->
+                    check(c.moveToFirst())
+                    c.getString(1)
+                }
+                val bytes = java.io.ByteArrayOutputStream()
+                do {
+                    val part = sql.query(query, arrayOf<Any>(bytes.size() + 1, window, node)).use { c ->
+                        check(c.moveToFirst())
+                        c.getBlob(1)
+                    }
+                    bytes.write(part)
+                } while (part.size == 262144)
+                return bytes.toString("UTF-8")
+            }
+            val raw = try { read(false) } catch (_: SQLiteBlobTooBigException) { read(true) }
+            val message = if (useJson) JsonInstant.decodeFromString<UIMessage>(raw) else {
+                val versions = decodeMessageNodePayload(raw).messages
+                if (versions.isEmpty()) return null
+                sql.query("SELECT select_index FROM message_node WHERE conversation_id = ? AND id = ?", args).use { c ->
+                    check(c.moveToFirst())
+                    versions[c.getInt(0)]
+                }
+            }
+            return message.sealPrivateVaultParts()
+        }
+
+        val useJson = try {
+            sql.query("SELECT json_type('[]')").use { it.moveToFirst() }
+        } catch (_: android.database.sqlite.SQLiteException) { false }
+        val projection = if (useJson) "json_extract(messages, $ATOM_SELECTED_PATH || '.id')" else "NULL"
+        val nodes = arrayListOf<String>()
+        val keys = arrayListOf<String>()
+        sql.query("SELECT id, $projection FROM message_node WHERE conversation_id = ? ORDER BY node_index",
+            arrayOf(window)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val node = cursor.getString(0)
+                val key = if (cursor.isNull(1)) selected(node, false)?.id?.toString() ?: continue
+                    else cursor.getString(1)
+                nodes += node
+                keys += key
+            }
+        }
+        block(header, keys) { index ->
+            requireNotNull(selected(nodes[index], useJson)).also { check(it.id.toString() == keys[index]) }
+        }
+    }
 
     suspend fun getConversationById(uuid: Uuid): Conversation? {
         val entity = conversationDAO.getConversationById(uuid.toString())

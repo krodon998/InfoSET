@@ -52,6 +52,64 @@ class AtomEvidenceTest {
         assertTrue(direct.fact.contains("我喜欢这个"))
     }
 
+    @Test fun largeWindowsReadOnlyTheCurrentSliceAndSixSupportingTurns() {
+        val keys = object : AbstractList<String>() {
+            override val size = 1_000_000
+            override fun get(index: Int) = index.toString()
+        }
+        val state = AtomCursor(position = 800_000, anchor = "799999")
+        val touched = mutableListOf<Int>()
+        fun read(i: Int): AtomTurn {
+            touched += i
+            return AtomTurn(keys[i], "USER", 123, line(keys[i], "蓝色".repeat(400)))
+        }
+        val batch = readAtomBatch(keys, state, ::read)
+        assertEquals(799994, touched.first())
+        assertTrue(touched.size < 25)
+        assertEquals(280, batch.lines.getValue(-6).text.length)
+        assertEquals((799994 until batch.page.examined).toList(), batch.marks.keys.toList())
+        assertEquals(batch.page.pieces.keys, batch.lines.keys.filter { it >= 0 }.toSet())
+        assertTrue(batch.unchanged(keys, state, ::read))
+        assertFalse(batch.unchanged(keys, state) { if (it == 799997) read(it).copy(line = null) else read(it) })
+        assertFalse(batch.unchanged(keys, state) { if (it == 800000) read(it).copy(role = "ASSISTANT") else read(it) })
+    }
+
+    @Test fun partialTurnUsesOriginalStampAndVerificationOnlyReadsReferencedVersions() {
+        val keys = listOf("old", "a", "b", "extra")
+        val candidate = parse().single()
+        val visited = mutableListOf<Int>()
+        val verified = verifiedQuotes("w", listOf(candidate, candidate), keys) {
+            visited += it
+            turns[it - 2]
+        }
+        assertEquals(listOf(2, 1), visited)
+        assertTrue(candidate.evidence.all { it in verified })
+        assertFalse(candidate.evidence.all { it in verifiedQuotes("w", listOf(candidate), keys) { i ->
+            turns[i - 2]?.copy(stamp = "changed")
+        } })
+        val long = line("b", "蓝色".repeat(25_000))
+        val state = AtomCursor(position = 2, anchor = "a", offset = 9000, partialStamp = long.stamp)
+        val batch = readAtomBatch(keys, state) { AtomTurn(keys[it], "USER", 1, if (it == 2) long else null) }
+        assertEquals(2, batch.page.end)
+        assertEquals(3, batch.page.examined)
+        assertTrue(batch.page.offset > 9000)
+        assertEquals(long.stamp, batch.lines.getValue(0).stamp)
+        assertEquals(long.text.substring(9000 - 240, batch.page.offset), batch.lines.getValue(0).text)
+        val moved = readAtomBatch(listOf("a", "b"), state) { AtomTurn(keys[it + 1], "USER", 1, if (it == 1) long else null) }
+        assertEquals(1, moved.from)
+        assertEquals(long.text.take(moved.page.offset), moved.lines.getValue(0).text)
+    }
+
+    @Test fun compactPairsPreserveEveryFuzzyMatchIncludingRepeatedAndSurrogatePairs() {
+        val texts = listOf("", "蓝", "蓝色蓝色蓝", "蓝白星球⭐️", "Aire 喜欢蓝色", "🍎🌙🍎🌙", "🌙🍎", "xx".repeat(10000))
+        for (a in texts) for (b in texts) {
+            val expected = a.windowed(2).toSet()
+            val other = b.windowed(2).toSet()
+            assertEquals(expected.size, atomPairs(a).size)
+            assertEquals(expected.intersect(other).size, sharedAtomPairs(atomPairs(a), atomPairs(b)))
+        }
+    }
+
     @Test fun fixedWindowCountIsSeparateFromModelPages() {
         val data = (0..630).map { line(it.toString(), if (it % 2 == 0) "短消息" else "x".repeat(500)) }
         var cursor = AtomCursor()

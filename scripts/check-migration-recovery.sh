@@ -76,6 +76,10 @@ run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredBooksKeepVersionsOrderAndOwnership' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#boundedHistoryKeepsManualRemovalAndFilteredPageOrder' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_chainedUndoRunsNewestFirstInOneTransaction' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_cascadeFailureRollsBackEarlierUndoSteps' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d15_autoOnlyAddsAndDoesNotUndoManualRemoval' both
 run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#ledgerRefreshIsScopedVersionedAndPreservesManualPlacement' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#skyKeepsTenDrawsAndPreservesSavedSnapshotsAndPool' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#datedBoxUsesOriginalScheduleOnFirstImportAndRetry' both

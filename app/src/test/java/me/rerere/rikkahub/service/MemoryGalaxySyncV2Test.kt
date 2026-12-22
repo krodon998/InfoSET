@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.service
 
+import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.datastore.MemorySyncCategory
 import me.rerere.rikkahub.data.datastore.MemorySyncPolicy
 import me.rerere.rikkahub.data.memory.universe.sync.GalaxySyncV2Layout
@@ -9,6 +10,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemoryGalaxySyncV2Test {
+    @Test
+    fun inventoryReadsOnlyTheCurrentLocalBodyAndVisitsRemoteOnlyPathsLast() = runBlocking {
+        val keys = (1..411).mapTo(linkedSetOf()) { "changes/$it.json" }
+        val inventory = MemorySyncInventory(keys, linkedSetOf("changes/412.json", "changes/2.json"))
+        val reads = mutableListOf<String>()
+        val paths = inventory.paths.iterator()
+        repeat(411) { i ->
+            assertEquals(i, reads.size)
+            val path = paths.next()
+            assertEquals("changes/${i + 1}.json", path)
+            assertEquals("body-$path", inventory.readLocal(path) {
+                reads.add(it)
+                "body-$it"
+            })
+        }
+        val remoteOnly = paths.next()
+        assertEquals("changes/412.json", remoteOnly)
+        assertEquals(null, inventory.readLocal(remoteOnly) { error("unexpected local read") })
+        assertTrue(!paths.hasNext())
+    }
+
+    @Test
+    fun deletedAfterInventoryCannotBeTreatedAsRemoteOnly() = runBlocking {
+        val inventory = MemorySyncInventory(setOf("a.json"), setOf("a.json"))
+        val result = runCatching { inventory.readLocal("a.json") { null } }
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+    }
+
+
     @Test
     fun d18_v2GalaxyRootNeverWritesLegacyV1Directory() {
         val policy = MemorySyncPolicy(directory = "InfoSET/忆脉")

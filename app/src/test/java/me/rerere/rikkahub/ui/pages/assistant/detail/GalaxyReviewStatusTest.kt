@@ -91,4 +91,31 @@ class GalaxyReviewStatusTest {
         assertTrue(StarReview(atom, tags = listOf("偏好")).canBulkConfirm)
         assertFalse(StarReview(atom, retireReason = "重复").canBulkConfirm)
     }
+
+    @Test fun progressUsesNoBodiesEvenForLargeRunningLedgers() {
+        val ids = List(10_000) { "member-$it" }
+        val members = ids.toSet()
+        val p = ReviewProgress("run", "g", 1, ids, 0, 16, completed = 625, ledgerIds = ids,
+            ledgerCursor = 32, notes = listOf(ReviewNote("pending", 1)))
+        assertTrue(reviewMemberIds(members, false, null, false).isEmpty())
+        assertTrue(reviewMemberIds(members, true, p, false).isEmpty())
+        assertTrue(reviewMemberIds(members, true, p.copy(ledgerCursor = ids.size, pendingDecision = true), false).isEmpty())
+        assertEquals(members, reviewMemberIds(members, true, null, false))
+    }
+
+    @Test fun pausedAndCompletedReviewsLoadBothSidesOfEachPendingPair() {
+        val p = ReviewProgress("run", "g", 1, listOf("one", "two"), 0, 16,
+            notes = listOf(ReviewNote("one", 1, merge = "moved"), ReviewNote("other", 1)))
+        for (stable in listOf(p.copy(paused = true), p.copy(completed = p.total))) {
+            assertEquals(setOf("one", "moved", "other"), reviewMemberIds(p.ids.toSet(), true, stable, false))
+        }
+    }
+
+    @Test fun undoHistoryIncludesFormerMembersWithoutLoadingOtherAtoms() {
+        val p = ReviewProgress("run", "g", 1, listOf("one", "two"), 0, 16, paused = true,
+            notes = listOf(ReviewNote("two", 1)), changes = listOf(
+                ReviewChange("former", "已改写", "a"), ReviewChange("former", "已归类", "b")))
+        assertEquals(setOf("former"), reviewMemberIds(p.ids.toSet(), true, p, true))
+        assertEquals(setOf("two"), reviewMemberIds(p.ids.toSet(), true, p, false))
+    }
 }

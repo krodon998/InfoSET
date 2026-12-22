@@ -80,22 +80,24 @@ private fun UIMessage.evidenceLine(window: String, actor: Assistant): EvidenceLi
     return EvidenceLine(ref, text, speaker, atomDigest("$ref/$role/$text"))
 }
 
-private fun unchangedPage(chat: Conversation, original: List<UIMessage>, from: Int, end: Int): Boolean {
-    val current = chat.currentMessages
-    if (current.size < end) return false
-    return ((from - 6).coerceAtLeast(0) until end).all { i ->
-        val prior = original[i]
-        val now = current[i]
-        now.id == prior.id && now.role == prior.role && now.eligibleText() == prior.eligibleText()
-    }
+private fun UIMessage.atomTurn(window: String, actor: Assistant) = AtomTurn(
+    id.toString(), role.name, createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds(),
+    evidenceLine(window, actor),
+)
+
+private suspend fun ConversationRepository.verifySources(
+    window: String, actor: Assistant, rows: List<AtomCandidate>,
+): (AtomCandidate) -> Boolean {
+    if (rows.isEmpty()) return { false }
+    val matches = requireNotNull(withAtomMessages(Uuid.parse(window)) { header, keys, read ->
+        check(header.assistantId == actor.id)
+        verifiedQuotes(window, rows, keys) { read(it).evidenceLine(window, actor) }
+    })
+    return { row -> row.evidence.all { it in matches } }
 }
 
-private fun Conversation.verifier(actor: Assistant): (AtomCandidate) -> Boolean {
-    val window = id.toString()
-    val messages = currentMessages.associateBy { AtomicMemoryRepository.chatSourceRef(window, it.id.toString()) }
-    val cache = mutableMapOf<String, EvidenceLine?>()
-    return { row -> row.matchesEvidence { ref -> cache.getOrPut(ref) { messages[ref]?.evidenceLine(window, actor) } } }
-}
+private suspend fun ConversationRepository.hasAtomWork(id: Uuid, state: AtomCursor): Boolean? =
+    withAtomMessages(id) { _, keys, _ -> resumePosition(keys, state.position, state.anchor) < keys.size }
 
 internal object AtomQueue {
     val revision = MutableStateFlow(0L)
@@ -195,8 +197,7 @@ internal object AtomQueue {
         var validate: ((AtomCandidate) -> Boolean)? = null
         service.prepareCategories(actor.memoryId)
         val receipt = service.commitCandidates(actor.memoryId, state.writing, key) { row ->
-            val verify = validate ?: requireNotNull(archive.getConversationById(Uuid.parse(window)))
-                .also { check(it.assistantId == actor.id) }.verifier(actor).also { validate = it }
+            val verify = validate ?: archive.verifySources(window, actor, state.writing).also { validate = it }
             check(verify(row)) { "来源已变化" }
         }
         return state.copy(
@@ -289,7 +290,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val idle = trigger == "idle_main"
         fun Assistant.allowed() = enableMemory && atomizationEnabled && flush && (trigger.isEmpty() ||
             (idle && atomizationTrigger == trigger && atomizationWindow == id && autoConsolidateMemory && atomizationModelEnabled))
-        val initial = archive.getConversationById(Uuid.parse(id)) ?: return@withContext Result.success()
+        val initial = archive.atomHeader(Uuid.parse(id)) ?: return@withContext Result.success()
         val owner = store.awaitLoaded().getAssistantById(initial.assistantId)
             ?.takeIf { it.allowed() } ?: return@withContext Result.success()
         if (idle) {
@@ -324,14 +325,14 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 return@withContext Result.success()
             }
         }
-        val original = initial.currentMessages
-        val from = resumePosition(original.map { it.id.toString() }, oldState.position, oldState.anchor)
+        val snapshot = archive.withAtomMessages(initial.id) { header, keys, read ->
+            if (header.assistantId != owner.id) return@withAtomMessages null
+            readAtomBatch(keys, oldState) { read(it).atomTurn(id, owner) }
+        } ?: return@withContext Result.success()
+        val from = snapshot.from
+        val page = snapshot.page
         val useModel = owner.atomizationModelEnabled
-        val cache = mutableMapOf<Int, EvidenceLine?>()
-        fun lineAt(n: Int): EvidenceLine? = cache.getOrPut(n) { original[n].evidenceLine(id, owner) }
-        val page = atomPage(oldState, from, original.size, ::lineAt)
-        val slice = original.subList(from, page.examined)
-        if (slice.isEmpty() && oldState.writing.isEmpty()) {
+        if (from == page.examined && oldState.writing.isEmpty()) {
             AtomQueue.lock.withLock {
                 if (AtomQueue.read(applicationContext, owner, id) == oldState) {
                     AtomQueue.save(applicationContext, owner, id, oldState.copy(position = from, paused = true,
@@ -341,23 +342,17 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             return@withContext Result.success()
         }
         if (!flush && oldState.writing.isEmpty() &&
-            initial.currentMessages.size - from < owner.atomizationInterval.coerceIn(1, 100)) return@withContext Result.success()
-        val lines = linkedMapOf<Int, EvidenceLine>()
-        // Negative local ordinals allow exact support across page boundaries without extracting those turns twice.
-        for (i in (from - 6).coerceAtLeast(0) until from) {
-            val line = lineAt(i) ?: continue
-            lines[i - from] = line.copy(text = line.text.safeTail(280))
-        }
-        for ((i, piece) in page.pieces) lines[i] = requireNotNull(lineAt(from + i)).copy(text = piece)
+            snapshot.total - from < owner.atomizationInterval.coerceIn(1, 100)) return@withContext Result.success()
+        val lines = snapshot.lines
         val continuing = from == oldState.position &&
-            (oldState.offset == 0 || lineAt(from)?.stamp == oldState.partialStamp)
+            (oldState.offset == 0 || snapshot.marks[from]?.stamp == oldState.partialStamp)
         val prior = oldState.digest.takeIf {
             continuing && (from > 0 || oldState.offset > 0) && !extractionPrivacy.maintenanceRestricted(it)
         }.orEmpty()
         setProgress(workDataOf("reading" to "第 " + (oldState.batchNumber + 1) + " 批 · " +
-            (from + 1) + "–" + page.examined + " / " + original.size +
+            (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
-        val digest = if (useModel && slice.isNotEmpty()) {
+        val digest = if (useModel && from < page.examined) {
             try {
                 selectEvidence(initial, lines, prior, owner.memoryId)
             } catch (cancel: CancellationException) {
@@ -381,24 +376,26 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         } else WindowDigest(prior, emptyMap())
         var pendingIdleReview: IdleReviewBatch? = null
         val completed = AtomQueue.lock.withLock {
-            val chat = archive.getConversationById(Uuid.parse(id)) ?: return@withLock Result.success()
+            val chat = archive.atomHeader(Uuid.parse(id)) ?: return@withLock Result.success()
             val actor = store.awaitLoaded().getAssistantById(chat.assistantId)
                 ?.takeIf { it.allowed() } ?: return@withLock Result.success()
             try {
                 var state = AtomQueue.read(applicationContext, actor, id)
                 if (state.paused) return@withLock Result.success()
-                if (actor.id != owner.id || actor.memoryId != owner.memoryId || useModel != actor.atomizationModelEnabled ||
-                    oldState != state || resumePosition(chat.currentMessages.map { it.id.toString() }, state.position, state.anchor) != from ||
-                    !unchangedPage(chat, original, from, page.examined)) {
+                val checked = if (actor.id != owner.id || actor.memoryId != owner.memoryId ||
+                    useModel != actor.atomizationModelEnabled || oldState != state) null
+                else archive.withAtomMessages(chat.id) { header, keys, read ->
+                    if (header.assistantId != actor.id ||
+                        !snapshot.unchanged(keys, state) { read(it).atomTurn(id, actor) }) return@withAtomMessages null
+                    keys.size to keys.getOrNull(page.end - 1)
+                }
+                if (checked == null) {
                     AtomQueue.enqueue(applicationContext, chat.id, flush, trigger, true)
                     return@withLock Result.success()
                 }
                 state = AtomQueue.finish(applicationContext, actor, id, state, archive, service)
-                val messages = chat.currentMessages
-                val keys = messages.map { it.id.toString() }
-                val start = resumePosition(keys, state.position, state.anchor)
-                if (!flush &&
-                    messages.size - start < actor.atomizationInterval.coerceIn(1, 100)) {
+                val (total, anchor) = checked
+                if (!flush && total - from < actor.atomizationInterval.coerceIn(1, 100)) {
                     return@withLock Result.success()
                 }
                 AtomQueue.save(applicationContext, actor, id, state.copy(status = "提取中"))
@@ -411,7 +408,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     it.id in excluded || it.id in archived || guard.maintenanceRestricted(it)
                 })
                 val rows = pageCandidates(index, lines, digest, useModel, prior)
-                val verified = chat.verifier(actor)
+                val verified = archive.verifySources(id, actor, state.pending + rows)
                 val priorRows = state.pending.mapTo(hashSetOf()) { it.source to it.statement }
                 val combined = identifyConflicts((state.pending + rows).distinctBy { it.source to it.statement })
                 val fresh = combined.filter {
@@ -428,8 +425,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val review = candidatesForReview(fresh, auto, reviewRoom(state.acceptedCount + auto.size, state.reviewCount))
                     .map { row ->
                         if (row.ledgerId == null) row else {
-                            val message = slice.first { it.id.toString() == row.source.substringAfter('#') }
-                            row.copy(evidenceAt = message.createdAt.toInstant(TimeZone.currentSystemDefault()).toEpochMilliseconds())
+                            val mark = snapshot.marks.values.first { it.id == row.source.substringAfter('#') }
+                            row.copy(evidenceAt = mark.millis)
                         }
                     }
                 val pending = (state.pending + review).distinctBy { it.source to it.statement }
@@ -441,10 +438,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     batchEnd = if (page.finishedBatch) 0 else page.batchEnd,
                     batchNumber = state.batchNumber + if (page.finishedBatch) 1 else 0,
                     idleBatch = if (idle) IdleReviewBatch(UUID.randomUUID().toString(),
-                        slice.mapTo(linkedSetOf()) { AtomicMemoryRepository.chatSourceRef(id, it.id.toString()) }
+                        (from until page.examined).mapTo(linkedSetOf()) {
+                            AtomicMemoryRepository.chatSourceRef(id, snapshot.marks.getValue(it).id)
+                        }
                     ) else state.idleBatch,
                     digest = digest.summary.takeIf { extractableMemory(it) }.orEmpty(),
-                    anchor = keys.getOrNull(end - 1),
+                    anchor = anchor,
                     pending = pending,
                     status = if (pending.isEmpty()) "已处理" else "待审阅",
                     acceptedCount = state.acceptedCount + auto.size,
@@ -458,7 +457,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
                 if (idle) {
                     pendingIdleReview = requireNotNull(committed.idleBatch)
-                } else if (end < messages.size) {
+                } else if (end < total) {
                     AtomQueue.enqueue(applicationContext, chat.id, true, trigger, true)
                 } else {
                     AtomQueue.save(applicationContext, actor, id, committed.copy(paused = true, status = "已读完 · 已暂停"))
@@ -482,7 +481,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
 
     /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
     private suspend fun reviewBatch(owner: Assistant, id: String, batch: IdleReviewBatch): Result {
-        val chat = archive.getConversationById(Uuid.parse(id)) ?: return Result.success()
+        val chat = archive.atomHeader(Uuid.parse(id)) ?: return Result.success()
         val latest = store.awaitLoaded().getAssistantById(chat.assistantId)
         if (latest == null || latest.id != owner.id || latest.memoryId != owner.memoryId || !latest.enableMemory ||
             !latest.atomizationEnabled || !latest.atomizationModelEnabled || !latest.autoConsolidateMemory ||
@@ -517,9 +516,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val result = if (selection.isEmpty()) null else dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
             val ok = selection.isEmpty() || result != null && result.error == null
             val retry = !ok && runAttemptCount < 2 && result?.error?.let(::retryIdleFailure) == true
-            val current = archive.getConversationById(chat.id) ?: return Result.success()
-            val keys = current.currentMessages.map { it.id.toString() }
-            val more = resumePosition(keys, committed.position, committed.anchor) < keys.size
+            val more = archive.hasAtomWork(chat.id, committed) ?: return Result.success()
             // An empty selection is an explicit checkpoint: reopening it runs only the final decision.
             val finalize = ok && !more && pendingIds.size == selection.size
             val expected = if (finalize) prepared.copy(selected = emptySet()) else prepared
@@ -532,14 +529,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 setProgress(workDataOf("reading" to "做梦中 · 统合长期记忆"))
                 dreams.completeMemoryCycle(owner.memoryId, owner.id)
             }
-            val after = if (finalize) {
-                archive.getConversationById(chat.id) ?: return Result.success()
-            } else current
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
                 if (saved.paused || saved.idleBatch != expected) return Result.success()
-                val latestKeys = after.currentMessages.map { it.id.toString() }
-                val resume = resumePosition(latestKeys, saved.position, saved.anchor) < latestKeys.size
+                val resume = if (!finalize && saved.position == committed.position && saved.anchor == committed.anchor) more
+                    else archive.hasAtomWork(chat.id, saved) ?: return Result.success()
                 val next = saved.finishIdle(expected, ok, resume, selection, retry)
                 AtomQueue.save(applicationContext, owner, id, next)
                 if (retry) return Result.retry()

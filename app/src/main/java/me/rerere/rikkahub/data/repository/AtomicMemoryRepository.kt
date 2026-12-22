@@ -35,6 +35,15 @@ class AtomicMemoryRepository(
     internal fun observeVisibleAtoms(memoryId: String): Flow<List<MemoryAtom>> =
         dao.observeVisibleAtoms(memoryId).map { atoms -> atoms.map(MemoryAtomEntity::toModel) }
 
+    // Review and undo dialogs know their member IDs. Keep each cursor below the SQLite bind limit.
+    internal suspend fun visibleAtomsById(memoryId: String, ids: Set<String>): List<MemoryAtom> {
+        val result = ArrayList<MemoryAtom>(ids.size)
+        for (page in ids.asSequence().chunked(100)) {
+            dao.visibleAtomsById(memoryId, page).mapTo(result, MemoryAtomEntity::toModel)
+        }
+        return result
+    }
+
     fun observeRecentTraces(memoryId: String) = dao.observeRecentTraces(memoryId)
 
     suspend fun getAtoms(memoryId: String): List<MemoryAtom> = dao.getAtoms(memoryId).map(MemoryAtomEntity::toModel)
