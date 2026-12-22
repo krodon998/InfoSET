@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.UiPatches
+import me.rerere.rikkahub.data.ai.intelligent.uiPatches
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
@@ -419,6 +423,24 @@ class ChatVM(
             memoryCandidate = memoryCandidate,
             requestResponse = requestResponse,
         )
+    }
+
+    private val uiWrites = Mutex()
+
+    internal suspend fun archivedUi(window: Uuid): UiPatches =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.getConversation(window)?.uiPatches().orEmpty()
+        }
+
+    internal fun interact(action: UiAction, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                uiWrites.withLock { chatService.interact(action) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            done(ok)
+        }
     }
 
     suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =

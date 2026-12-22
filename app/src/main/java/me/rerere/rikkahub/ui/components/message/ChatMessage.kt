@@ -132,6 +132,7 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
+import me.rerere.rikkahub.ui.components.intelligent.InlineAnswer
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -345,6 +346,8 @@ fun ChatMessage(
                 }
             }
             MessagePartsBlock(
+                node = node,
+                readOnly = readOnly,
                 message = message,
                 assistant = assistant,
                 annotations = message.annotations,
@@ -586,6 +589,8 @@ private const val COLLAPSED_VISIBLE_STEPS = 2
 @OptIn(FlowPreview::class)
 @Composable
 private fun MessagePartsBlock(
+    node: MessageNode,
+    readOnly: Boolean,
     message: UIMessage,
     assistant: Assistant?,
     model: Model?,
@@ -885,17 +890,19 @@ private fun MessagePartsBlock(
                                                             "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
                                                     },
                                                 ) {
-                                                    ChatBubbleText(
-                                                        sourceId = message.id.toString(),
-                                                        content = segment.text.replaceRegexes(
-                                                            assistant = assistant,
-                                                            scope = AssistantAffectScope.ASSISTANT,
-                                                            visual = true,
-                                                        ),
-                                                        streaming =
-                                                        streamingText && segment.index == messageSegments.lastIndex,
-                                                        onClickCitation = handleClickCitation,
-                                                    )
+                                                    val live = streamingText && segment.index == messageSegments.lastIndex
+                                                    InlineAnswer(node, message, block.index, segment.text, live, loading || readOnly) { prose, tail ->
+                                                        ChatBubbleText(
+                                                            sourceId = message.id.toString(),
+                                                            content = prose.replaceRegexes(
+                                                                assistant = assistant,
+                                                                scope = AssistantAffectScope.ASSISTANT,
+                                                                visual = true,
+                                                            ),
+                                                            streaming = tail,
+                                                            onClickCitation = handleClickCitation,
+                                                        )
+                                                    }
                                                     if (menuTarget != null && menuTarget.partIndex == block.index &&
                                                         menuTarget.segmentIndex == segment.index
                                                     ) {
@@ -907,17 +914,19 @@ private fun MessagePartsBlock(
                                     }
                                 }
                             } else {
-                                MarkdownBlock(
-                                    content = segments.joinToString("\n\n") { it.text }.replaceRegexes(
-                                        assistant = assistant,
-                                        scope = AssistantAffectScope.ASSISTANT,
-                                        visual = true,
-                                    ),
-                                    streaming = streamingText,
-                                    onClickCitation = handleClickCitation,
-                                    modifier = Modifier
-                                        .animateContentSize()
-                                )
+                                InlineAnswer(node, message, block.index, part.text, streamingText, loading || readOnly) { prose, tail ->
+                                    MarkdownBlock(
+                                        content = prose.replaceRegexes(
+                                            assistant = assistant,
+                                            scope = AssistantAffectScope.ASSISTANT,
+                                            visual = true,
+                                        ),
+                                        streaming = tail,
+                                        onClickCitation = handleClickCitation,
+                                        modifier = Modifier
+                                            .animateContentSize()
+                                    )
+                                }
                             }
                         }
                     }

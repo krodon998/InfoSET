@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.components.intelligent.UiMessageHost
 import me.rerere.rikkahub.ui.components.message.BubbleMotion
 import me.rerere.rikkahub.ui.components.message.FlightOverlay
 import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
@@ -1353,6 +1354,7 @@ private fun ChatPageContent(
                         }
                     },
                 ) { timelineInsets ->
+                    UiMessageHost(conversation, vm::archivedUi, vm::interact) {
                     ChatList(
                         archive = archive,
                         assistant = assistant,
@@ -1517,6 +1519,7 @@ private fun ChatPageContent(
                             vm.updateConversationSystemPrompt(newPrompt)
                         },
                     )
+                    }
                 }
                 val failedHistoryAnchor = vm.failedHistoryPage
                 val pagingHistoryFailed = archive?.loadState?.let { state ->

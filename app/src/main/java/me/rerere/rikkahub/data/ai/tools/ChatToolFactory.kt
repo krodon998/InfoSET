@@ -363,6 +363,7 @@ class ChatToolFactory internal constructor(
                 ))
             }
             add(discoverHistorySources(toList()))
+            if (wake == null) add(uiGuideTool())
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))

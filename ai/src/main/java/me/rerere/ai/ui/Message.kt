@@ -64,6 +64,8 @@ data class UIMessage(
     val hiddenSegments: Set<String> = emptySet(),
     val toolLifecycle: ToolTurnSnapshot? = null,
     val turnTiming: TurnTiming? = null,
+    // Local form values belong to this message version, never to a provider request.
+    val inlineUiState: Map<String, String> = emptyMap(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -210,6 +212,7 @@ fun UIMessage.withDirectCorrection(
 
 /** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
 fun UIMessage.asModelHistoryVersion(): UIMessage {
+    if (inlineUiState.isNotEmpty()) return copy(inlineUiState = emptyMap()).asModelHistoryVersion()
     val revision = messageRevision ?: return this
     return copy(
         parts = revision.originalParts,
@@ -243,6 +246,7 @@ fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveB
  * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
  */
 fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    inlineUiState = emptyMap(),
     parts = emptyList(),
     annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
     translation = null,

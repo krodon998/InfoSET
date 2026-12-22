@@ -9,6 +9,8 @@ import android.app.Application
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.applyUiAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -2673,6 +2675,22 @@ class ChatService(
         mutate(conversationId) { conversation ->
             conversation.editMessage(messageId, parts.replaceUserRegexes(settings.getStoredAssistantOf(conversation)))
         }
+    }
+
+    internal suspend fun interact(action: UiAction): Boolean = withContext(Dispatchers.IO) {
+        val window = action.address.window
+        val event = withLoadedSession(window, createIfMissing = false) { session ->
+            var part: UIMessagePart.Text? = null
+            session.update { current ->
+                val change = current.applyUiAction(action)
+                part = change.event
+                change.updated
+            }
+            if (part == null) session.flush()
+            part
+        }
+        // Local controls do not dispatch the inbox or wake any model.
+        if (event == null) true else sendMessage(window, listOf(event)).await()
     }
 
     suspend fun correctTextPart(

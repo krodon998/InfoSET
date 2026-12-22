@@ -14,6 +14,23 @@ import kotlin.uuid.Uuid
 
 class UIMessageSerializationTest {
     @Test
+    fun inlineValuesSurviveMigrationButStayOutOfModelHistoryAndTombstones() {
+        val message = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text("old answer")))
+        val old = Json.encodeToString(message)
+        assertFalse("inlineUiState" in old)
+        val migrated = Json.decodeFromString<UIMessage>(old).withStablePartIds()
+        assertTrue(migrated.inlineUiState.isEmpty())
+        assertEquals(message.partIdAt(0), migrated.partIdAt(0))
+        val edited = migrated.copy(inlineUiState = mapOf("part:surface" to """{"note":"unsent-entry"}"""))
+        val reopened = Json.decodeFromString<UIMessage>(Json.encodeToString(edited))
+        assertEquals(edited.inlineUiState, reopened.inlineUiState)
+        val corrected = reopened.withDirectCorrection(listOf(UIMessagePart.Text("revised answer")))
+        assertEquals(migrated.parts, corrected.asModelHistoryVersion().parts)
+        assertFalse("unsent-entry" in Json.encodeToString(corrected.asModelHistoryVersion()))
+        assertFalse("unsent-entry" in Json.encodeToString(corrected.asPermanentDeleteTombstone()))
+    }
+
+    @Test
     fun timingIsOptionalAndResumesWithoutAddingAnApprovalMessage() {
         val sample = UIMessage.assistant("text")
         val legacy = Json.encodeToString(sample)

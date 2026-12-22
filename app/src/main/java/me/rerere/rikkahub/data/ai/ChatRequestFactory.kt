@@ -1139,6 +1139,12 @@ class ChatRequestFactory(
             appendLine("provider=${turn.providerSetting.name}")
             appendLine("model=${turn.model.modelId}")
             appendLine("context_segment=${turn.contextSegmentId}")
+            if (turn.toolRegistry.wake == null) {
+                appendLine(me.rerere.rikkahub.data.ai.intelligent.uiHint(
+                    directory = turn.toolRegistry.tools.any { it.name == "infoset_tool_directory" },
+                    query = currentQuery,
+                ))
+            }
             if (turn.toolRegistry.diaryPending) appendLine("隐申请查看日记，使用 infoset_diary 的 inbox 查看并自主决定。")
             timeReminder?.let(::appendLine)
             append("</runtime_state>")

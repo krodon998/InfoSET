@@ -22,6 +22,28 @@ class ToolDirectoryToolTest {
     private val model = Model(modelId = "fixture", abilities = listOf(ModelAbility.TOOL))
 
     @Test
+    fun inlineUiCatalogIsOptInAndRequiresNoHostPermission() = runBlocking {
+        val guide = uiGuideTool()
+        val directory = toolDirectoryTool(listOf(guide), model)
+        suspend fun invoke(input: JsonObject): String {
+            assertFalse(directory.needsApproval(input))
+            return (directory.execute(input).single() as UIMessagePart.Text).text
+        }
+        val search = invoke(buildJsonObject { put("action", "search"); put("query", "infoset_ui_guide") })
+        assertTrue(guide.name in search)
+        assertFalse("repeatCount" in search)
+        val description = invoke(buildJsonObject { put("action", "describe"); put("tool_name", guide.name) })
+        val spec = kotlinx.serialization.json.Json.parseToJsonElement(description).jsonObject
+        val catalog = invoke(buildJsonObject {
+            put("action", "execute")
+            put("tool_name", guide.name)
+            put("schema_version", spec.getValue("schema_version"))
+            put("arguments", buildJsonObject {})
+        })
+        assertTrue("infoset-ui" in catalog && "repeatCount" in catalog && "receive" in catalog)
+    }
+
+    @Test
     fun searchDescribeAndExecuteStayBehindOneProviderTool() = runBlocking {
         val window = Tool(
             name = "window_timeline_visibility",
