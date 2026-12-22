@@ -6,6 +6,7 @@ import kotlin.coroutines.CoroutineContext
 /** Only a running call made by the paired assistant. No persisted global grants or inherited UI privileges. */
 internal class ConnectedToolCall(
     private val name: String,
+    private val handoffWork: Boolean = false,
     private val active: () -> Boolean,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ConnectedToolCall>
@@ -23,7 +24,8 @@ internal class ConnectedToolCall(
             "GITHUB_REPOSITORY_WRITE" -> !repository.isNullOrBlank() &&
                 name in setOf("github_project_files", "memory_ledger")
             "PRIVATE_VAULT_READ" -> privateReader
-            "PRIVATE_VAULT_APPEND" -> name in setOf("infoset_vault_append", "infoset_vault_intent")
+            "PRIVATE_VAULT_APPEND" -> name == "infoset_vault_append" ||
+                (name == "infoset_vault_intent" && handoffWork)
             "PRIVATE_VAULT_ORGANIZE" -> name in setOf("infoset_vault_organize", "infoset_vault_intent", "infoset_vault_sources")
             "TASK_USER_MANAGE" -> name in setOf("infoset_tasks", "infoset_agenda", "infoset_event_inbox")
             "FAVORITES_WRITE" -> name == "infoset_favorites"

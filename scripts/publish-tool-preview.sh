@@ -4,7 +4,7 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY,,}" == krodon998/infoset && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-version=0.1.0-preview.1223-rc.2
+version=0.1.0-preview.1223-rc.3
 tag=v$version
 upgrade=v0.1.0-preview.1222-rc.1
 root=InfoSET-$version
@@ -28,7 +28,7 @@ from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
 draft = (base / 'software-94.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(357, 362))
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(357, 363))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']

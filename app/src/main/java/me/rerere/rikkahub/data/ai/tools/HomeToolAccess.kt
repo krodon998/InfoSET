@@ -4,6 +4,8 @@ import android.content.Context
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.repository.ConnectedToolCall
@@ -40,7 +42,11 @@ internal object HomeToolAccess {
             execute = { input ->
                 currentCoroutineContext().ensureActive()
                 if (authorized()) {
-                    withContext(ExecutionApproval(true) + ConnectedToolCall(original.name, authorized)) {
+                    // Retain only this operation's permission, never private arguments or a global grant.
+                    val handoffWork = original.name == "infoset_vault_intent" &&
+                        (input as? JsonObject)?.get("action") == JsonPrimitive("handoff_work")
+                    val call = ConnectedToolCall(original.name, handoffWork, authorized)
+                    withContext(ExecutionApproval(true) + call) {
                         check(authorized()) { "工具直连已关闭" }
                         scoped.execute(input)
                     }

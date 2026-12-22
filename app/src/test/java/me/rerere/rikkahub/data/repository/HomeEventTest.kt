@@ -101,6 +101,36 @@ class HomeEventTest {
         assertFalse(git.includes("GITHUB_REPOSITORY_WRITE", "owner/test"))
     }
 
+    @Test fun connectedIntentMayAppendOnlyForTheCurrentHandoffWorkCall() = runBlocking {
+        var live = true
+        var checked = 0
+        val intent = Tool("infoset_vault_intent", "test", execute = { input ->
+            val call = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall])
+            val handoff = (input as? JsonObject)?.get("action") == JsonPrimitive("handoff_work")
+            assertEquals(handoff, call.includes("PRIVATE_VAULT_APPEND", null))
+            assertTrue(call.includes("PRIVATE_VAULT_READ", null))
+            assertFalse(call.includes("PRIVATE_VAULT_DELETE", null))
+            live = false
+            assertFalse(call.includes("PRIVATE_VAULT_APPEND", null))
+            checked++
+            emptyList()
+        })
+        val bound = HomeToolAccess.bind(intent, intent) { live }
+        for (action in listOf("list", "review", "handoff_review", "work", "handoff_work", "handoff_archive", "batch")) {
+            live = true
+            bound.execute(buildJsonObject {
+                put("action", action)
+                put("ref", "00000000-0000-0000-0000-000000000001")
+                put("version", 1)
+                if (action == "batch") put("operation", "handoff_work")
+            })
+            assertNull(kotlinx.coroutines.currentCoroutineContext()[ConnectedToolCall])
+        }
+        assertEquals(7, checked)
+        assertFalse(ConnectedToolCall("infoset_reading", handoffWork = true) { true }
+            .includes("PRIVATE_VAULT_APPEND", null))
+    }
+
     @Test fun linkedCapabilitiesAreIsolatedToTheirToolAndDisappearOnRevocation() = runBlocking {
         var live = true
         val file = Tool("github_project_files", "read", needsApproval = { true }, execute = {
