@@ -101,7 +101,6 @@ private class ExportEntry(val state: ContextPresetSlotState, val slot: ContextSl
         ContextSlotSourceType.CUSTOM_PROMPT, ContextSlotSourceType.MODE_INJECTION,
         ContextSlotSourceType.WORLDBOOK -> slot.content
         ContextSlotSourceType.ADULT_PERMISSION -> PERMISSION_TEXT
-        ContextSlotSourceType.ADULT_PERMISSION_ANCHOR -> PERMISSION_ANCHOR_TEXT
         else -> ""
     }
 
