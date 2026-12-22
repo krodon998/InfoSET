@@ -1,5 +1,15 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.rerere.rikkahub.data.ai.afterPresetEdit
+import me.rerere.rikkahub.data.ai.editPreset
+import me.rerere.rikkahub.data.ai.presetDocument
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -118,13 +128,67 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
     var savedNotice by remember { mutableStateOf<String?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    LaunchedEffect(settings.contextConfiguration.version, settings.modeInjections, settings.lorebooks) {
-        draft = settings.contextConfiguration.withMaterializedLegacySlots(settings)
+    LaunchedEffect(settings.init, settings.contextConfiguration.version, settings.modeInjections, settings.lorebooks) {
+        val loaded = settings.contextConfiguration.withMaterializedLegacySlots(settings)
+        draft = draft.afterPresetEdit(loaded)
+    }
+
+    val scope = rememberCoroutineScope()
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
+        val file = vm.pendingPresetExport
+        vm.pendingPresetExport = null
+        if (uri != null && file != null) {
+            val resolver = context.applicationContext.contentResolver
+            scope.launch {
+                savedNotice = try {
+                    withContext(Dispatchers.IO) {
+                        checkNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use {
+                            it.write(file.markdown)
+                        }
+                    }
+                    "已导出 Markdown"
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    "文件写入失败，请重新选择保存位置"
+                }
+            }
+        } else if (uri != null) {
+            savedNotice = "导出已中断，请重新选择预设"
+        }
+    }
+
+    fun exportPreset(id: String) {
+        try {
+            val file = draft.presetDocument(id, draft.version)
+            vm.pendingPresetExport = file
+            documentPicker.launch(file.fileName)
+        } catch (_: Exception) {
+            vm.pendingPresetExport = null
+            savedNotice = "未能打开文件保存窗口"
+        }
     }
 
     val displayed = remember(draft) { draft.previewSlots() }
     var saving by remember { mutableStateOf(false) }
     val canSave = !saving && !settings.init
+    fun managePreset(id: String, name: String?) {
+        if (!canSave) return
+        val version = draft.version
+        saving = true
+        savedNotice = null
+        vm.updateConfirmed({ live ->
+            live.copy(contextConfiguration = live.contextConfiguration.editPreset(id, version, "user", name))
+        }) { ok ->
+            saving = false
+            savedNotice = when {
+                !ok -> "预设未保存，请核对最新配置"
+                name == null -> "已删除预设，可恢复上一版"
+                else -> "预设已重命名"
+            }
+        }
+    }
+
     fun persist(reason: String, source: String = "context_workbench", undo: Boolean = false) {
         if (!canSave) return
         val snapshot = draft
@@ -231,19 +295,33 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                     color = MaterialTheme.colorScheme.surfaceContainer,
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("上下文预设", style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("上下文预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            if (draft.presets.isNotEmpty()) Text(
+                                "长按管理", style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = draft.activePresetId == null,
+                                enabled = canSave,
                                 onClick = { draft = draft.copy(activePresetId = null) },
                                 label = { Text("当前配置") },
                             )
                             draft.presets.forEach { preset ->
-                                FilterChip(
-                                    selected = draft.activePresetId == preset.id,
-                                    onClick = { draft = draft.copy(activePresetId = preset.id) },
-                                    label = { Text(preset.name) },
-                                )
+                                key(preset.id) {
+                                    ContextPresetChip(
+                                        preset = preset,
+                                        active = draft.activePresetId == preset.id,
+                                        enabled = canSave,
+                                        version = draft.version,
+                                        onSelect = { draft = draft.copy(activePresetId = preset.id) },
+                                        onRename = { managePreset(preset.id, it) },
+                                        onExport = { exportPreset(preset.id) },
+                                        onDelete = { managePreset(preset.id, null) },
+                                    )
+                                }
                             }
                         }
                         TextButton(onClick = { showPreset = true }, enabled = canSave && draft.presets.size < 100) {

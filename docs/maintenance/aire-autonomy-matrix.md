@@ -171,3 +171,13 @@ promote 只接收另写的公开标题。先在加密 INT 内保留随机任务�
 infoset_tasks.create 沿用只填标题即可创建的入口，可提供 requestId 或 taskId 防止重试重复。按作者核对标题、计划、到期、提醒和子任务关系，冲突返回 REQUEST_CONFLICT 和可核查的编号，错误时间和提醒等给出字段。正式任务读回带自身 object_ref。各模式沿用 Room 观察和 DeviceJournal 通知，无新表或迁移。
 
 本地 JVM 49 项和使用 Android、Room、系统服务替身的工具与协议检查 25 项通过。IntentTaskLifecycleTest 覆盖 43 条记录跨页、五态、触发时刻、去重、批次部分过期、四次并发转任务、提交前后中断与撤销。VaultIntentToolLifecycleTest 核对列表和批次回执，拒绝夹带正文、错序、错误游标与回显标题。IntentTaskRoomTest 通过工具目录验证读回、审批、重试和私密隔离。Android 构建、真实 Room 和 vivo 设备仍待验。
+
+## 12 月 22 日晚追加 · 长按管理上下文编排预设
+
+MEM-011、DADDY-036。上下文编排页短按切换预设，长按打开重命名、导出 Markdown、删除菜单。基础「当前配置」保留。按稳定 preset_id 定位，长按不改变选中项。重命名和删除只提交目标预设，其他插槽的未保存修改留在草稿。确认删除当前预设后回到基础配置，历史可恢复。保存时配置版本不符会拒绝操作。
+
+导出在选择位置前固定所按预设的内容。系统文件选择器创建 UTF-8 的 .md 文件，包含预设名称、编号、插槽顺序、开关、预算、单项上限、作用范围和插槽编号。处理 Markdown 表格转义和特殊文件名。保留失效插槽的引用，不写入共享提示词正文、聊天、记忆、运行时内容或历史。取消选择不写文件，写入失败显示提示。
+
+Aire 在目录 search、describe、execute 调用 infoset_context_workbench，先 list 取编号和 version。rename_preset 和 delete_preset 复用 SettingsStore、ContextConfiguration 版本与历史，需 CONTEXT_TUNE、SETTINGS_WRITE，删除另需确认。export_preset_md 需调节权限和确认，返回同一份 Markdown 与建议文件名。另存时使用当前预览中的开关、顺序、预算与作用范围。各模式共用设置观察和下一轮编排，无新增数据表或迁移。
+
+本地 ContextSlotsTest 13 项及工具目录联测 3 项通过，后者以设置存储和权限替身验证写后读回、旧版本拒绝、权限、导出和另存。ContextPresetGestureTest 已接入模拟器回归，覆盖同名、短按、长按、空白名称、取消与确认删除。Android 系统选址、手势和 vivo 设备待验。

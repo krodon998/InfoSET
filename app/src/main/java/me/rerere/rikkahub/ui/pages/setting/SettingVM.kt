@@ -27,6 +27,9 @@ class SettingVM(
                 ?: Settings(init = true, providers = emptyList()),
         )
 
+    // Survive rotations while the system document picker owns the screen, without saving a large bundle.
+    internal var pendingPresetExport: me.rerere.rikkahub.data.ai.PresetDocument? = null
+
     val launchCount: StateFlow<Int> = settingsStore.launchCountFlow
         .stateIn(viewModelScope, SharingStarted.Lazily, 0)
 

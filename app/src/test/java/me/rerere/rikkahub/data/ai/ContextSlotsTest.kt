@@ -157,4 +157,90 @@ class ContextSlotsTest {
         assertTrue(current.locked)
         assertFalse(current.editable)
     }
+
+    @Test fun renameIsByIdPreservesControlsAndDoesNotCommitAnOpenDraft() {
+        val slot = ContextSlot(id = "prompt", content = "keep", order = 30)
+        val state = ContextPresetSlotState("prompt", enabled = true, order = 20, tokenBudget = 600)
+        val first = ContextPreset("p1", "同名", listOf(state))
+        val second = first.copy(id = "p2")
+        val live = ContextConfiguration(listOf(slot), listOf(first, second), activePresetId = "p1")
+        val draft = live.copy(minimalMode = true, activePresetId = "p2")
+            .applySlotEdits(listOf(slot.copy(order = 1, tokenBudget = 40)))
+        val saved = live.editPreset("p2", live.version, "user", "  读书时  ")
+        assertEquals("p1", saved.activePresetId)
+        assertEquals(first, saved.presets.first())
+        assertEquals("读书时", saved.presets.last().name)
+        assertEquals(second.slots, saved.presets.last().slots)
+        assertEquals("p2", saved.history.single().preset)
+        assertEquals("keep", saved.slots.single().content)
+        val merged = draft.afterPresetEdit(saved)
+        assertEquals(40, merged.previewSlots().single().tokenBudget)
+        assertTrue(merged.minimalMode)
+        assertFalse(saved.minimalMode)
+        assertEquals(saved.version, merged.version)
+        assertEquals("读书时", merged.presets.last().name)
+        assertEquals(live.presets, saved.rollbackLast().presets)
+    }
+
+    @Test fun presetDeletionOnlyRemovesTheSelectedOverridesAndCanBeReversed() {
+        val slot = ContextSlot(id = "prompt", content = "keep", enabled = true)
+        val one = ContextPreset("one", "一", listOf(ContextPresetSlotState("prompt", false, 10)))
+        val two = one.copy(id = "two", name = "二")
+        val config = ContextConfiguration(listOf(slot), listOf(one, two), activePresetId = one.id)
+        assertFalse(config.previewSlots().single().enabled)
+        val inactive = config.editPreset(two.id, 1, "user", null)
+        assertEquals("one", inactive.activePresetId)
+        assertFalse(inactive.previewSlots().single().enabled)
+        val deleted = config.editPreset(one.id, 1, "user", null)
+        assertEquals(null, deleted.activePresetId)
+        assertEquals(listOf(two), deleted.presets)
+        assertEquals(listOf(slot), deleted.previewSlots())
+        assertEquals(deleted, config.afterPresetEdit(deleted))
+        val restored = deleted.rollbackLast()
+        assertEquals(one.id, restored.activePresetId)
+        assertEquals(config.presets, restored.presets)
+        assertFalse(restored.previewSlots().single().enabled)
+    }
+
+    @Test fun presetVersionGuardRejectsStaleOrInvalidActions() {
+        val one = ContextPreset("one", "晚间", emptyList())
+        val config = ContextConfiguration(presets = listOf(one), version = 10)
+        for (bad in listOf("   ", "x".repeat(81), "x\ny")) {
+            assertTrue(runCatching { config.editPreset("one", 10, "user", bad) }.isFailure)
+        }
+        assertTrue(runCatching { config.editPreset("one", 9, "user", null) }.isFailure)
+        assertTrue(runCatching { config.editPreset("one", 9, "user", "new") }.isFailure)
+        assertTrue(runCatching { config.presetDocument("other", 10) }.isFailure)
+        assertTrue(runCatching { config.presetDocument("one", 9) }.isFailure)
+        assertEquals(config, config.editPreset("one", 10, "user", "晚间"))
+        assertTrue(config.presetDocument("one", 10).markdown.contains("尚未保存插槽"))
+    }
+
+    @Test fun exportRendersOnlyThePressedPresetInOrderWithoutPromptOrChatBodies() {
+        val second = ContextPreset("two", "晚间 / 阅读", listOf(
+            ContextPresetSlotState("b", true, 42, maxTokens = 200),
+            ContextPresetSlotState("a", false, 9, tokenBudget = 800, scopeOverride = ContextSlotScope(modeId = "read")),
+            ContextPresetSlotState("old", true, 90),
+        ))
+        val config = ContextConfiguration(
+            slots = listOf(
+                ContextSlot("a", "角色|偏好\n新行", content = "never-export"),
+                ContextSlot("b", "<动态>", content = "secret-chat", sourceType = ContextSlotSourceType.RECENT_RAW),
+            ),
+            presets = listOf(ContextPreset("one", "另一个", emptyList()), second),
+            activePresetId = "one",
+        )
+        val md = config.presetDocument("two", 1)
+        assertEquals("晚间 _ 阅读.md", md.fileName)
+        assertTrue(md.markdown.startsWith("# 晚间 / 阅读"))
+        assertTrue(md.markdown.contains("角色\\|偏好 新行 | 关闭 | 800"))
+        assertTrue(md.markdown.contains("模式 read"))
+        assertTrue(md.markdown.contains("&lt;动态&gt;"))
+        assertTrue(md.markdown.contains("已失效"))
+        assertTrue(md.markdown.indexOf("| 9 |") < md.markdown.indexOf("| 42 |"))
+        assertFalse(md.markdown.contains("另一个"))
+        assertFalse(md.markdown.contains("never-export"))
+        assertFalse(md.markdown.contains("secret-chat"))
+        assertEquals("one", config.activePresetId)
+    }
 }
