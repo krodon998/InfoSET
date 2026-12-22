@@ -61,7 +61,7 @@ jobs:
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
             --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
             --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
-            --tests '*ProjectionLeaseTest' --tests '*IdleMemorySliceTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
+            --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
             --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \
             --tests '*ToolDirectoryFlowCostTest' --tests '*GitHubSnapshotDiscoveryTest' --tests '*SourcePreflightTest' \
             --tests '*SourceMigrationToolDirectoryTest' --tests '*SourceMigrationCoreTest' --tests '*ChatMessageDetailSnapshotTest' \
@@ -98,19 +98,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1217 preview. Normal pushes still run the migration suite.
+  # Single approved 1218 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1217 APK · Build and sign ARM64 release
+    name: 1218 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'a1fd5e368d3f7ea0e4313ea5deb7a264d0c4bf03'
+      github.event.before == 'd5ed7aaca55eb13c82ccb172219b5278e3f43fe1'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1217-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1218-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,7 +119,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            a1fd5e368d3f7ea0e4313ea5deb7a264d0c4bf03) ;;
+            d5ed7aaca55eb13c82ccb172219b5278e3f43fe1) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -195,8 +195,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1216-rc.1
-          baseline_sha=f3f0f41a23b8d226ebf215735f579087f2eb103df7887e7dd2b2d32a33fce38b
+          old=v0.1.0-preview.1217-rc.1
+          baseline_sha=dfbf67f5c32ad3cbbf7af99b7512a918eb24369a510bee10a407639301549d7e
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -237,7 +237,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1217 APK · Publish GitHub Release
+    name: 1218 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
