@@ -36,6 +36,24 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         if (waiting) file.createNewFile() else file.delete()
     }
 
+    // The encrypted page stays authoritative. Reopen repairs a crash between the two commits.
+    private suspend fun syncRequest(page: DiaryPageView) {
+        if (page.owner != DiaryOwner.AIRE || page.visibility != DiaryVisibility.PRIVATE) return
+        val last = page.events.lastOrNull() ?: return
+        val ref = "infoset.diary/segment/" + page.id
+        if (page.access.pending) {
+            val requested = page.events.lastOrNull { it.action == DiaryAction.REQUEST } ?: return
+            dao.queueRequest(me.rerere.rikkahub.data.db.entity.AireInboxEventEntity(
+                eventId = "request:" + page.id + ":" + requested.at, sourceApp = "diary",
+                type = "diary.access.requested", actorRef = INFOSET_USER_ACTOR_ID, recipientRef = actor.toString(),
+                objectRef = ref, occurredAt = requested.at, revision = page.version,
+            ))
+        } else {
+            val status = if (last.action == DiaryAction.WITHDRAW) "RETRACTED" else "ACTED"
+            dao.resolveDiaryEvent(actor.toString(), ref, status, "diary:" + page.version, last.at)
+        }
+    }
+
     private suspend fun project(page: DiaryPageView, editing: Boolean = false) {
         if (page.visibility != DiaryVisibility.SHARED) return
         val row = DiarySegment(page.id.toString(), if (page.owner == DiaryOwner.YIN) human else aire,
@@ -100,7 +118,9 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         val journal = prepare(rows)
         val pages = journal.pages(viewer, hidePrivate = hidePrivate)
         val pending = rows.associateBy { UUID.fromString(it.id) }.toMutableMap()
+        val unresolved = dao.openDiaryRequests(actor.toString()).toHashSet()
         for (page in pages) {
+            if (page.access.pending || "infoset.diary/segment/" + page.id in unresolved) syncRequest(page)
             if (page.visibility != DiaryVisibility.SHARED) continue
             val previous = pending.remove(page.id)
             if (previous == null || previous.body != page.content?.body || previous.edited != page.edited) project(page)
@@ -170,6 +190,8 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
             try {
                 if (record == null) {
                     if (writer == DiaryOwner.AIRE) {
+                        dao.resolveDiaryEvent(actor.toString(), "infoset.diary/segment/$id", "RETRACTED",
+                            "removed:$version", System.currentTimeMillis())
                         signal(journal.pages(writer, hidePrivate = true).any { it.owner == writer && it.access.pending })
                     }
                 } else if (record.trashed) {
@@ -188,6 +210,7 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         serial.withLock {
             val journal = prepare()
             val page = journal.share(id, version, viewer, action)
+            syncRequest(page)
             DeviceJournal.changed()
             if (page.owner == DiaryOwner.AIRE) {
                 signal(page.access.pending || journal.pages(DiaryOwner.YIN, hidePrivate = true).any { it.owner == DiaryOwner.AIRE && it.access.pending })

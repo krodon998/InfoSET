@@ -50,6 +50,12 @@ interface DaddyHomeDAO {
         now: Long,
     ): ActorCapabilityGrantEntity?
 
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM actor_capability_grant WHERE actor_id = :actorId " +
+            "AND capability = :capability AND scope_type = 'MEMORY_DREAM' AND scope_value = :library)"
+    )
+    suspend fun hasDreamChoice(actorId: String, capability: String, library: String): Boolean
+
     @Upsert
     suspend fun upsertGrant(grant: ActorCapabilityGrantEntity)
 

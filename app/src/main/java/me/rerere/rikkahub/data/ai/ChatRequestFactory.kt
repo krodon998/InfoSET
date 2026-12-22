@@ -1164,16 +1164,22 @@ class ChatRequestFactory(
                     query = currentQuery,
                 ))
             }
-            if (turn.toolRegistry.diaryPending) appendLine("隐申请查看日记，使用 infoset_diary 的 inbox 查看并自主决定。")
+
             timeReminder?.let(::appendLine)
             append("</runtime_state>")
         }
+        val eventBudget = listOfNotNull(
+            coreBondSlot?.contentLimitTokens(),
+            activeSlot("runtime_state")?.contentLimitTokens()?.let { it - 8 },
+            (totalBudget / 8).coerceIn(256, 1600),
+        ).minOrNull() ?: 1600
+        val events = state.fitting(eventBudget) { ContextComposer.estimateTextTokens(it) }
         val runtimeState = ContextLayer(
             kind = ContextLayerKind.RUNTIME_STATE,
             source = "request_runtime",
             selectionReason = "ephemeral request state; excluded from durable memory",
             items = listOfNotNull(
-                pendingStateItem(coreBondSlot, state),
+                pendingStateItem(coreBondSlot, events),
                 liveSharedStateItem(coreBondSlot, state.selfContext, turn.contextSegmentId),
                 ContextComposer.item(
                     id = "runtime:${turn.contextSegmentId}:${turn.model.id}",
@@ -1259,9 +1265,9 @@ class ChatRequestFactory(
             contextBlocks = compiled.toSnapshots(projection.mappings),
         )
         // A muted, budget-dropped or transformed-away event remains pending.
-        state.delivery?.let { batch ->
+        events.delivery?.let { batch ->
             if (compiled.selectedItems.any { it.id == "aire-state:" + batch.batchId } &&
-                requestMessages.any { message -> message.parts.any { it is UIMessagePart.Text && batch.batchId in it.text } }
+                requestMessages.any { message -> message.parts.any { it is UIMessagePart.Text && events.context in it.text } }
             ) onSelected(batch)
         }
         retain?.invoke(projection.messages, params)
@@ -1362,7 +1368,7 @@ internal fun pendingStateItem(slot: ContextSlot?, state: PartnerState): ContextI
         layer = ContextLayerKind.RUNTIME_STATE,
         contentKind = ContextContentKind.RAW,
         source = "aire_pending_events",
-        selectionReason = "unacknowledged partner status change",
+        selectionReason = "pending events for the bound partner",
         provenance = ContextProvenance("aire_pending_events", batch.batchId),
         slotId = "runtime_state",
         insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER,

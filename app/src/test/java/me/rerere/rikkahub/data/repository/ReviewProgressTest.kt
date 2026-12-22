@@ -8,6 +8,39 @@ class ReviewProgressTest {
     private fun atom(id: String, text: String = "一起看月亮的约定") =
         MemoryAtom(id, "shared", text, createdAt = 0, updatedAt = 1)
 
+    @Test fun ledgerReadsOnlySuggestedOrdinalsAndItsOwnResumePoint() {
+        val response = """{"changes":[],"ledger":[1,1,9,"2",-1,0,3,4,2]}"""
+        assertEquals(listOf(1, 0, 3, 4), reviewLedgerOrdinals(response, 5))
+        assertTrue(reviewLedgerOrdinals("""{"changes":[]}""", 5).isEmpty())
+        val ids = List(20) { "a$it" }
+        var p = ReviewProgress("run", "galaxy", 1, ids, 0, Int.MAX_VALUE, completed = 2, ledgerIds = ids)
+        assertTrue(p.bindingLedger)
+        assertFalse(p.done)
+        assertEquals(ids.take(16), p.ledgerBatch)
+        p = p.advanceLedger(0, 1)
+        assertTrue(runCatching { p.advanceLedger(0, 1) }.isFailure)
+        assertEquals(ids.drop(16), p.ledgerBatch)
+        p = p.advanceLedger(16, 2)
+        assertTrue(p.done)
+        assertEquals(3, p.ledgerWrites)
+    }
+
+    @Test fun oldAndNewReceiptsUndoExactlyOnce() {
+        val merge = ReviewChange("a", "已合并", "one")
+        val edit = ReviewChange("b", "已改写", "two", operation = "memory_atom_batch")
+        val retire = ReviewChange("c", "已移除", "three", operation = "memory_atom_batch")
+        val changes = listOf(merge, edit, retire)
+        var p = ReviewProgress("run", "galaxy", 1, listOf("a", "b", "c"), 0, 80,
+            completed = 1, merged = 1, rewritten = 1, retired = 1, changes = changes)
+        assertEquals("memory_atom_merge", merge.undoAction)
+        for (item in changes) {
+            p = p.withUndo(item, "undo-" + item.receipt)
+            assertTrue(runCatching { p.withUndo(item, "again") }.isFailure)
+        }
+        assertEquals(0, p.merged + p.rewritten + p.retired)
+        assertTrue(p.changes.none { it.canUndo })
+    }
+
     @Test fun reopeningAfterThirteenBatchesKeepsReceiptsAndNeverReplaysACompletedBatch() {
         val ids = List(928) { "a$it" }
         var p = ReviewProgress("run", "galaxy", 1, ids, 0, Int.MAX_VALUE)

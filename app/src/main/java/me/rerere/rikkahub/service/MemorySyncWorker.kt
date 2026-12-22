@@ -20,6 +20,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.data.repository.*
@@ -38,6 +40,22 @@ internal suspend fun observeMemorySyncSchedule(context: Context, store: Settings
                     PeriodicWorkRequestBuilder<MemorySyncWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build())
             } else manager.cancelUniqueWork(name)
         }
+}
+
+// A dream and the periodic job can finish together. Serialize their read/compare/write
+// cycles and recheck the active library, time window, binding and categories at run time.
+private val syncRun = Mutex()
+private const val SYNC_LIBRARY = "dream_library"
+
+internal fun enqueueDreamSync(context: Context, library: String) {
+    val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()
+        .setInitialDelay(30, TimeUnit.SECONDS)
+        .setInputData(workDataOf(SYNC_LIBRARY to library))
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .build()
+    WorkManager.getInstance(context).enqueueUniqueWork(
+        "infoset-dream-sync/$library", ExistingWorkPolicy.KEEP, request,
+    )
 }
 
 internal fun gitBlobId(content: String): String {
@@ -109,8 +127,13 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private val checkpoints = context.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        syncRun.withLock { synchronize(inputData.getString(SYNC_LIBRARY)) }
+    }
+
+    private suspend fun synchronize(requested: String?): Result {
         var failed = false
         for ((library, policy) in store.awaitLoaded().memorySync) {
+            if (requested != null && requested != library) continue
             if (!policy.permits(LocalDateTime.now().hour) || policy.categories.isEmpty()) continue
             try {
                 val binding = policy.bindingId?.let { requireNotNull(home.getRepositoryBinding(it)) { "同步仓库已解绑" } }
@@ -292,7 +315,7 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 failed = true
             }
         }
-        if (failed) Result.retry() else Result.success()
+        return if (failed) Result.retry() else Result.success()
     }
 
     private suspend fun galaxyV2Entries(library: String): Map<String, String> {

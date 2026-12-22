@@ -68,7 +68,6 @@ data class ChatToolRegistry(
     val tools: List<Tool> = emptyList(),
     val alwaysAvailable: Set<String> = emptySet(),
     val wake: WakeSession? = null,
-    val diaryPending: Boolean = false,
 )
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
@@ -141,6 +140,8 @@ class ChatToolFactory internal constructor(
         projectId: String? = null,
         wakeNotice: UIMessagePart.Notice? = null,
     ): ChatToolRegistry {
+        val selectedPartner = settingsStore.awaitLoaded().assistantId
+        HomeToolAccess.initialize(context, selectedPartner.toString())
         val wake = wakeNotice?.let { WakeSession(context, assistant, daddyHome, settingsStore, it) }
         wake?.checkLive()
         if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry(wake = wake)
@@ -226,8 +227,8 @@ class ChatToolFactory internal constructor(
                 )
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
                 val cleaner = me.rerere.rikkahub.data.repository.DreamMaintenance(database,
-                    atomicMemoryRepository, daddyHome, conversationRepository, atomMerges, memoryGalaxyService, settingsStore)
-                if (cleaner.allowed(assistant.memoryId)) add(cleaner.wakeTool(assistant.memoryId, assistant.id))
+                    atomicMemoryRepository, daddyHome, conversationRepository, atomMerges, memoryGalaxyService, settingsStore, context.applicationContext)
+                if (cleaner.allowed(assistant.memoryId, assistant.id)) add(cleaner.wakeTool(assistant.memoryId, assistant.id))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
                 add(ledgerTool(assistant, github, daddyHome, memoryRepository,
                     me.rerere.rikkahub.data.repository.AireLedger(database, memoryRepository, memoryGalaxyService)))
@@ -367,6 +368,10 @@ class ChatToolFactory internal constructor(
             addAll(questionnaireTools)
             addAll(joinTools)
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository, home = daddyHome))
+            add(eventInboxTool(assistant.id.toString(), database.sharedStateDao(), daddyHome) {
+                val current = settingsStore.awaitLoaded()
+                current.assistantId == assistant.id && current.assistants.any { it.id == assistant.id }
+            })
             addAll(buildNowTools(
                 assistant = assistant,
                 repository = dynamicPostRepository,
@@ -578,7 +583,12 @@ class ChatToolFactory internal constructor(
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
         val authorizedTools = tools.filter { wake == null || wake.accepts(it.name) }.map { original ->
-            val secured = ToolGrants.protect(context, assistant, projectId, conversationId.toString(), original)
+            val scoped = ToolGrants.protect(context, assistant, projectId, conversationId.toString(), original)
+            val secured = HomeToolAccess.bind(original, scoped) {
+                val current = settingsStore.settingsFlow.value
+                current.assistantId == assistant.id && current.assistants.any { it.id == assistant.id } &&
+                    HomeToolAccess.enabled(context, assistant.id.toString())
+            }
             when {
                 wake != null -> wake.wrap(secured)
                 canReadToolOutputs -> withOutputTruncation(secured)
@@ -611,8 +621,6 @@ class ChatToolFactory internal constructor(
         val directory = toolDirectoryTool(hiddenTools, model, schemas)
         return ChatToolRegistry(
             wake = wake,
-            diaryPending = authorizedTools.any { it.name == "infoset_diary" } &&
-                DiaryStore.hasNotice(context, assistant.id),
             tools = listOf(directory) + directTools,
             alwaysAvailable = directNames + directory.name,
         )

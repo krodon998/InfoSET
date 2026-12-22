@@ -4,7 +4,8 @@ import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionEntity
 import me.rerere.rikkahub.data.db.entity.DynamicPostInteractionTypes
 import java.io.File
 import java.util.UUID
-import kotlinx.serialization.Serializable
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,7 +14,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.InputSchema
@@ -24,20 +24,12 @@ import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.DaddyCapability
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.db.entity.DynamicPostSnapshotState
-import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 
 object NowToolNames {
     const val POST = "infoset_now_post"
     const val INTERACT = "infoset_now_interact"
 }
-
-@Serializable
-internal data class NowBatchChange(
-    val actor: String,
-    val action: String,
-    val before: List<DynamicPostSnapshotState>,
-    val after: List<DynamicPostSnapshotState>? = null,
-)
 
 /**
  * 「此刻」动态的模型工具。
@@ -58,14 +50,13 @@ fun buildNowTools(
             Actions: publish, draft, schedule, update_pending, cancel_schedule, publish_pending,
             edit_body, archive, restore, delete. Scheduled posts keep the planned time, while published_at
             records the actual publication time. Published media/object attachments are frozen;
-            this text tool only creates/edits post body.
+            this text tool only creates/edits post body. To schedule a draft pass post_id and scheduled_at_epoch_ms.
+            Reuse request_id on retries. Pass expected_revision on edits. restore recovers archives and recorded deletes.
         """.trimIndent().replace("\n", " "),
-        needsApproval = {
-            (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "delete"
-        },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
+                    nowWriteParameters()
                     put("action", enumSchema(
                         "publish", "draft", "schedule", "update_pending", "cancel_schedule",
                         "publish_pending", "edit_body", "archive", "restore", "delete"
@@ -78,100 +69,60 @@ fun buildNowTools(
                 required = listOf("action"),
             )
         },
-        execute = { args ->
+        execute = { args -> nowOutput {
             home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            val obj = args.jsonObject
+            val obj = normalizeNowRequest(args.jsonObject)
             val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            val post = when (action) {
-                "publish" -> repository.publishNow(
-                    authorId = actorId,
-                    authorLabel = actorLabel,
-                    body = obj.optionalString("body"),
-                )
-                "draft" -> repository.createDraft(
-                    authorId = actorId,
-                    authorLabel = actorLabel,
-                    body = obj.optionalString("body"),
-                )
-                "schedule" -> repository.schedule(
-                    authorId = actorId,
-                    authorLabel = actorLabel,
-                    body = obj.optionalString("body"),
-                    scheduledAt = obj.long("scheduled_at_epoch_ms"),
-                    originalTimeZoneId = obj.optionalString("time_zone_id")
-                        ?: java.time.ZoneId.systemDefault().id,
-                )
-                "update_pending" -> {
-                    val postId = obj.string("post_id")
-                    val current = requireNotNull(repository.getPost(postId)) { "post not found" }
-                    repository.updatePending(
-                        postId = postId,
-                        actorId = actorId,
-                        body = if ("body" in obj) obj.optionalString("body") else current.body,
-                        objects = null,
-                        scheduledAt = if ("scheduled_at_epoch_ms" in obj) {
-                            obj.optionalLong("scheduled_at_epoch_ms")
-                        } else {
-                            current.scheduledAt
-                        },
-                        timeZoneId = obj.optionalString("time_zone_id"),
-                    )
+            val postId = obj.optionalString("post_id")
+            val create = action in setOf("publish", "draft", "schedule") && postId == null
+            if (!create) requireNotNull(postId) { "post_id is required" }
+            val operations = NowMutations(actorId, revisionDirectory, repository)
+            operations.write(obj, listOfNotNull(postId)) { now, before ->
+                val current = before.singleOrNull()?.post
+                if (current != null) {
+                    val allowed = nowAllowedActions(current.status)
+                    require(action in allowed) { "Invalid $action for ${current.status}. allowedActions=$allowed" }
                 }
-                "cancel_schedule" -> {
-                    val postId = obj.string("post_id")
-                    val current = requireNotNull(repository.getPost(postId)) { "post not found" }
-                    repository.updatePending(
-                        postId = postId,
-                        actorId = actorId,
-                        body = current.body,
-                        objects = null,
-                        scheduledAt = null,
-                    )
+                val body = obj.optionalString("body")
+                val post = when (action) {
+                    "publish" -> publishNow(actorId, actorLabel, body, now = now)
+                    "draft" -> createDraft(actorId, actorLabel, body, now = now)
+                    "schedule", "update_pending", "cancel_schedule" -> {
+                        val scheduledAt = when {
+                            action == "cancel_schedule" -> null
+                            action == "schedule" || "scheduled_at_epoch_ms" in obj -> obj.long("scheduled_at_epoch_ms")
+                            else -> current?.scheduledAt
+                        }
+                        val zone = obj.optionalString("time_zone_id")?.let { java.time.ZoneId.of(it).id }
+                        if (current == null) schedule(
+                            actorId, actorLabel, requireNotNull(scheduledAt), body,
+                            originalTimeZoneId = zone ?: java.time.ZoneId.systemDefault().id, now = now,
+                        ) else updatePending(
+                            current.id, actorId,
+                            if (action != "cancel_schedule" && "body" in obj) body else current.body,
+                            scheduledAt = scheduledAt, timeZoneId = zone, now = now,
+                        )
+                    }
+                    "publish_pending" -> publishPending(checkNotNull(postId), actorId, now)
+                    "edit_body" -> editPublishedBody(checkNotNull(postId), actorId, body, now)
+                    "archive" -> archive(checkNotNull(postId), actorId, now)
+                    "restore" -> {
+                        operations.restore(this, before.single(), now)
+                        checkNotNull(getPost(checkNotNull(postId)))
+                    }
+                    "delete" -> deletePost(checkNotNull(postId), actorId, now)
+                    else -> error("Unsupported now post action")
                 }
-                "publish_pending" -> repository.publishPending(
-                    postId = obj.string("post_id"),
-                    actorId = actorId,
-                )
-                "edit_body" -> repository.editPublishedBody(
-                    postId = obj.string("post_id"),
-                    actorId = actorId,
-                    body = obj.optionalString("body"),
-                )
-                "archive" -> repository.archive(
-                    postId = obj.string("post_id"),
-                    actorId = actorId,
-                )
-                "restore" -> repository.restoreArchive(
-                    postId = obj.string("post_id"),
-                    actorId = actorId,
-                )
-                "delete" -> repository.deletePost(
-                    postId = obj.string("post_id"),
-                    actorId = actorId,
-                )
-                else -> error("Unsupported now post action")
+                buildJsonObject {
+                    put("status", post.status.lowercase())
+                    put("post_id", post.id)
+                    post.scheduledAt?.let { put("scheduled_at", it) }
+                    post.publishedAt?.let { put("published_at", it) }
+                }
             }
-            home?.recordAudit(
-                action = "NOW_POST_" + action.uppercase(),
-                capability = DaddyCapability.TOOL_EXECUTE,
-                sourceRef = actorId,
-                targetRef = post.id,
-                result = "SUCCEEDED",
-                executionSource = "CHAT_TOOL",
-            )
-            listOf(
-                UIMessagePart.Text(
-                    buildJsonObject {
-                        put("status", post.status.lowercase())
-                        put("post_id", post.id)
-                        post.scheduledAt?.let { put("scheduled_at", it) }
-                        post.publishedAt?.let { put("published_at", it) }
-                    }.toString()
-                )
-            )
-        },
+        } },
     ),
     Tool(
         name = NowToolNames.INTERACT,
@@ -180,13 +131,12 @@ fun buildNowTools(
             reaction sets your single current reaction; omit reaction to remove it.
             favorite toggles your own favorite. comment/reply bodies are immutable after posting;
             delete_comment removes your own comment text while preserving its stable thread identity.
+            Reuse request_id on retries. Use infoset_now_manage.rollback with the returned receipt to undo.
         """.trimIndent().replace("\n", " "),
-        needsApproval = {
-            (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "delete_comment"
-        },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
+                    nowWriteParameters()
                     put("action", enumSchema("reaction", "favorite", "comment", "reply", "delete_comment"))
                     put("post_id", stringSchema("Target post id."))
                     put("interaction_id", stringSchema("Parent reply id or comment/reply id to delete."))
@@ -197,90 +147,71 @@ fun buildNowTools(
                 required = listOf("action"),
             )
         },
-        execute = { args ->
+        execute = { args -> nowOutput {
             home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            val obj = args.jsonObject
+            val obj = normalizeNowRequest(args.jsonObject)
             val action = obj.string("action")
             val actorId = assistant.id.toString()
             val actorLabel = assistant.name.ifBlank { "Aire" }
-            val output = when (action) {
-                "reaction" -> {
-                    val postId = obj.string("post_id")
-                    repository.setReaction(
-                        postId = postId,
-                        actorId = actorId,
-                        actorLabel = actorLabel,
-                        reaction = obj.optionalString("reaction"),
-                    )
-                    simpleResult("reaction", postId)
+            val postId = obj.string("post_id")
+            NowMutations(actorId, revisionDirectory, repository).write(obj, listOf(postId), true) { now, before ->
+                val id = when (action) {
+                    "reaction" -> {
+                        setReaction(postId, actorId, actorLabel, obj.optionalString("reaction"), now = now)
+                        nowState(postId, actorId, true).interactions.firstOrNull {
+                            it.actorId == actorId && it.type == DynamicPostInteractionTypes.REACTION
+                        }?.id
+                    }
+                    "favorite" -> {
+                        setFavorite(postId, actorId, actorLabel, obj.boolean("enabled") ?: error("enabled is required"), now = now)
+                        null
+                    }
+                    "comment" -> addComment(postId, actorId, actorLabel, obj.string("body"), now = now).id
+                    "reply" -> reply(postId, obj.string("interaction_id"), actorId, actorLabel, obj.string("body"), now = now).id
+                    "delete_comment" -> obj.string("interaction_id").also { id ->
+                        require(before.single().interactions.any { it.id == id && it.actorId == actorId }) {
+                            "Comment does not belong to this post and actor"
+                        }
+                        deleteComment(id, actorId, now)
+                    }
+                    else -> error("Unsupported now interaction action")
                 }
-                "favorite" -> {
-                    val postId = obj.string("post_id")
-                    repository.setFavorite(
-                        postId = postId,
-                        actorId = actorId,
-                        actorLabel = actorLabel,
-                        enabled = obj.boolean("enabled") ?: error("enabled is required"),
-                    )
-                    simpleResult("favorite", postId)
+                buildJsonObject {
+                    put("status", when (action) {
+                        "comment" -> "commented"
+                        "reply" -> "replied"
+                        "delete_comment" -> "deleted"
+                        else -> action
+                    })
+                    put("post_id", postId)
+                    if (id != null) {
+                        put("interaction_id", id)
+                        put("in_user_notifications", notificationPage(INFOSET_USER_ACTOR_ID, id, false, null, "", 1).isNotEmpty())
+                    }
                 }
-                "comment" -> {
-                    val postId = obj.string("post_id")
-                    val interaction = repository.addComment(
-                        postId = postId,
-                        actorId = actorId,
-                        actorLabel = actorLabel,
-                        body = obj.string("body"),
-                    )
-                    interactionResult("commented", postId, interaction.id)
-                }
-                "reply" -> {
-                    val postId = obj.string("post_id")
-                    val interaction = repository.reply(
-                        postId = postId,
-                        parentInteractionId = obj.string("interaction_id"),
-                        actorId = actorId,
-                        actorLabel = actorLabel,
-                        body = obj.string("body"),
-                    )
-                    interactionResult("replied", postId, interaction.id)
-                }
-                "delete_comment" -> {
-                    val postId = obj.string("post_id")
-                    val interactionId = obj.string("interaction_id")
-                    repository.deleteComment(
-                        interactionId = interactionId,
-                        actorId = actorId,
-                    )
-                    interactionResult("deleted", postId, interactionId)
-                }
-                else -> error("Unsupported now interaction action")
             }
-            home?.recordAudit(
-                action = "NOW_INTERACT_" + action.uppercase(),
-                capability = DaddyCapability.TOOL_EXECUTE,
-                sourceRef = actorId,
-                targetRef = obj.optionalString("post_id"),
-                result = "SUCCEEDED",
-                executionSource = "CHAT_TOOL",
-            )
-            output
-        },
+        } },
     ),
     Tool(
         name = "infoset_now_manage",
-        description = "Read, search and batch-maintain your own InfoSET Now posts. read/list include discussion previews. thread returns comments and replies of one owned post. interactions pages across your posts or one post. Pass next_cursor unchanged as cursor, keeping kind and post_id fixed. Time is epoch milliseconds. Read actions do not mark as read. bulk_archive, bulk_restore and bulk_delete apply atomically to 1..100 stable post ids, save an encrypted before/after receipt, and rollback restores the entire post/object/comment state only when no later changes exist. bulk_delete is destructive and requires approval.",
-        needsApproval = {
-            (it.jsonObject["action"] as? JsonPrimitive)?.contentOrNull == "bulk_delete"
-        },
+        description = """
+            List your posts (previews by default), read by post_id, thread and interactions. Keep filters fixed and
+            pass next_cursor to cursor. notifications lists your alerts; mark_read requires notification_id.
+            bulk_archive, bulk_restore, bulk_delete accept 1..100 post_ids. verify_receipt or rollback with any
+            write receipt. Rollback rejects changed posts or discussions. All times are epoch milliseconds.
+        """.trimIndent().replace("\n", " "),
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("read", "list", "thread", "interactions", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
-                    put("post_id", stringSchema("Owned post id. Required by read and thread."))
-                    put("cursor", stringSchema("Opaque continuation for thread or interactions."))
+                    nowWriteParameters()
+                    put("action", enumSchema("read", "list", "thread", "interactions", "bulk_archive", "bulk_restore", "bulk_delete", "rollback", "verify_receipt", "notifications", "mark_read"))
+                    put("post_id", stringSchema("Required by read and thread. Your posts or a visible partner post."))
+                    put("cursor", stringSchema("Pass next_cursor unchanged for list, thread, interactions or notifications."))
+                    put("notification_id", stringSchema("Read or mark a single alert."))
+                    put("unread_only", booleanSchema("Only unread alerts."))
+                    put("include_body", booleanSchema("Include complete post text in list."))
                     put("kind", enumSchema("all", "comments", "reactions"))
-                    put("receipt", stringSchema("Rollback receipt from a bulk lifecycle mutation."))
+                    put("receipt", stringSchema("Receipt from a post, interaction or bulk write."))
                     put("post_ids", buildJsonObject {
                         put("type", "array")
                         put("items", buildJsonObject { put("type", "string") })
@@ -293,123 +224,92 @@ fun buildNowTools(
                 required = listOf("action"),
             )
         },
-        execute = { args ->
+        execute = { args -> nowOutput {
             home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            val obj = args.jsonObject
+            val obj = normalizeNowRequest(args.jsonObject)
             val action = obj.string("action")
             val actorId = assistant.id.toString()
             val result = when (action) {
                 "read" -> {
-                    val post = requireNotNull(repository.getPost(obj.string("post_id"))) { "post not found" }
-                    require(post.authorId == actorId) { "post belongs to another actor" }
-                    val snapshot = repository.snapshotOwned(listOf(post.id), actorId).single()
-                    postDetails(snapshot, 20)
+                    val snapshot = repository.readableNowPost(obj.string("post_id"), actorId)
+                    val post = snapshot.post
+                    postDetails(
+                        snapshot, 20, recoverable = post.deletedAt == null || repository.deletionReceipt(post) != null,
+                        viewer = actorId,
+                    )
                 }
                 "thread", "interactions" -> {
                     val postId = if (action == "thread") obj.string("post_id") else obj.optionalString("post_id")
                     val kind = if (action == "thread") "comments" else obj.optionalString("kind") ?: "all"
-                    val limit = (obj["limit"]?.jsonPrimitive?.intOrNull ?: 50).also { require(it in 1..100) }
-                    val cursor = obj.optionalString("cursor")
-                    val stamp = cursor?.substringBefore(':')?.toLongOrNull()
-                    val after = cursor?.substringAfter(':', "").orEmpty()
-                    require(cursor == null || (stamp != null && after.isNotBlank())) { "Invalid cursor" }
-                    if (postId != null) {
-                        val post = repository.getPost(postId)
-                        require(post != null && post.authorId == actorId && post.deletedAt == null) { "Post unavailable" }
-                    }
-                    val rows = repository.ownedInteractionPage(actorId, postId, kind, stamp, after, limit + 1)
+                    val limit = obj.nowLimit()
+                    val (stamp, after) = obj.nowCursor()
+                    val single = postId?.let { repository.readableNowPost(it, actorId) }
+                    val owner = single?.post?.authorId ?: actorId
+                    require(single?.post?.deletedAt == null) { "Post unavailable" }
+                    val rows = repository.ownedInteractionPage(owner, postId, kind, stamp, after, limit + 1)
                     val page = rows.take(limit)
-                    val threads = page.filter { it.parentInteractionId != null }.map { it.postId }.distinct()
-                        .associateWith { id -> repository.snapshotOwned(listOf(id), actorId).single().interactions.associateBy { it.id } }
+                    val threads = (page.map { it.postId } + listOfNotNull(postId)).distinct()
+                        .associateWith { id -> (single ?: repository.readableNowPost(id, actorId)).interactions.associateBy { it.id } }
                     buildJsonObject {
-                        put("items", JsonArray(page.map { interactionDetails(it, actorId, threads[it.postId].orEmpty()) }))
+                        fun favorite(id: String) = threads[id]?.values?.any {
+                            it.actorId == actorId && it.type == DynamicPostInteractionTypes.FAVORITE && it.deletedAt == null
+                        } == true
+                        if (postId != null) put("favorite", favorite(postId))
+                        put("has_more", rows.size > limit)
+                        put("items", JsonArray(page.map {
+                            JsonObject(interactionDetails(it, owner, threads[it.postId].orEmpty()) +
+                                ("favorite" to JsonPrimitive(favorite(it.postId))))
+                        }))
                         put("count", page.size)
                         if (rows.size > limit) put("next_cursor", page.last().let { "${it.createdAt}:${it.id}" })
                     }
                 }
+                "notifications", "mark_read" -> repository.nowNotifications(actorId, obj, action)
                 "list" -> {
-                    val limit = (obj["limit"] as? JsonPrimitive)?.intOrNull ?: 50
-                    val rows = repository.listOwned(
-                        authorId = actorId,
-                        status = obj.optionalString("status")?.uppercase(),
-                        query = obj.optionalString("query"),
-                        includeDeleted = obj.boolean("include_deleted") ?: false,
-                        limit = limit,
+                    val limit = obj.nowLimit()
+                    val (stamp, after) = obj.nowCursor()
+                    val (total, rows) = repository.ownedPage(
+                        actorId, obj.optionalString("status")?.uppercase(), obj.optionalString("query"),
+                        obj.boolean("include_deleted") ?: false, stamp, after, limit,
                     )
+                    val page = rows.take(limit)
                     buildJsonObject {
-                        put("count", rows.size)
-                        put("posts", JsonArray(rows.map { row ->
-                            postDetails(repository.snapshotOwned(listOf(row.id), actorId).single(), 3)
+                        put("count", page.size)
+                        put("total", total)
+                        put("has_more", rows.size > limit)
+                        if (rows.size > limit) put("next_cursor", page.last().let { "${it.updatedAt}:${it.id}" })
+                        put("posts", JsonArray(page.map { row ->
+                            postDetails(
+                                repository.snapshotOwned(listOf(row.id), actorId).single(), 3,
+                                full = obj.boolean("include_body") == true,
+                                recoverable = row.deletedAt == null || repository.deletionReceipt(row) != null,
+                            )
                         }))
                     }
                 }
                 "bulk_archive", "bulk_restore", "bulk_delete" -> {
-                    val ids = obj["post_ids"]?.jsonArray?.map { it.jsonPrimitive.content }?.distinct().orEmpty()
-                    require(ids.isNotEmpty() && ids.size <= 100) { "post_ids must contain 1..100 unique ids" }
-                    val store = EncryptedSnapshotStore(
-                        requireNotNull(revisionDirectory) { "Now rollback storage unavailable" },
-                        NowBatchChange.serializer(),
-                    )
-                    val receipt = UUID.randomUUID()
-                    val before = repository.snapshotOwned(ids, actorId)
-                    store.write(receipt, NowBatchChange(actorId, action, before))
-                    try {
-                        val changed = when (action) {
-                            "bulk_archive" -> repository.archiveBatch(ids, actorId)
-                            "bulk_restore" -> repository.restoreArchiveBatch(ids, actorId)
-                            else -> repository.deletePostBatch(ids, actorId)
+                    val ids = obj["post_ids"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty()
+                    require(ids.size in 1..100 && ids.distinct().size == ids.size) { "post_ids must contain 1..100 unique ids" }
+                    val operations = NowMutations(actorId, revisionDirectory, repository)
+                    operations.write(obj, ids) { now, before ->
+                        when (action) {
+                            "bulk_archive" -> archiveBatch(ids, actorId, now)
+                            "bulk_restore" -> before.forEach { operations.restore(this, it, now) }
+                            else -> deletePostBatch(ids, actorId, now)
                         }
-                        val after = repository.snapshotOwned(ids, actorId)
-                        store.write(receipt, NowBatchChange(actorId, action, before, after))
-                        home?.recordAudit(
-                            action = "NOW_" + action.uppercase(),
-                            capability = DaddyCapability.TOOL_EXECUTE,
-                            sourceRef = actorId,
-                            targetRef = receipt.toString(),
-                            result = "SUCCEEDED",
-                            detail = "changed=" + changed,
-                            executionSource = "CHAT_TOOL",
-                        )
                         buildJsonObject {
                             put("status", action.removePrefix("bulk_"))
-                            put("changed", changed)
-                            put("receipt", receipt.toString())
+                            put("changed", ids.size)
                             put("post_ids", JsonArray(ids.map(::JsonPrimitive)))
                         }
-                    } catch (failure: Throwable) {
-                        runCatching { store.discard(receipt) }
-                        throw failure
                     }
                 }
-                "rollback" -> {
-                    val store = EncryptedSnapshotStore(
-                        requireNotNull(revisionDirectory) { "Now rollback storage unavailable" },
-                        NowBatchChange.serializer(),
-                    )
-                    val receipt = UUID.fromString(obj.string("receipt"))
-                    val change = store.read(receipt)
-                    require(change.actor == actorId) { "Now receipt belongs to another actor" }
-                    val after = requireNotNull(change.after) { "Now batch did not complete" }
-                    repository.restoreSnapshots(actorId, after, change.before)
-                    home?.recordAudit(
-                        action = "NOW_BATCH_ROLLBACK",
-                        capability = DaddyCapability.TOOL_EXECUTE,
-                        sourceRef = actorId,
-                        targetRef = receipt.toString(),
-                        result = "SUCCEEDED",
-                        detail = change.action,
-                        executionSource = "CHAT_TOOL",
-                    )
-                    buildJsonObject {
-                        put("status", "restored")
-                        put("receipt", receipt.toString())
-                        put("post_ids", JsonArray(change.before.map { JsonPrimitive(it.post.id) }))
-                    }
-                }
+                "rollback", "verify_receipt" -> NowMutations(actorId, revisionDirectory, repository)
+                    .receipt(UUID.fromString(obj.string("receipt")), action == "rollback")
                 else -> error("Unsupported now manage action")
             }
-            listOf(UIMessagePart.Text(result.toString()))
-        },
+            result
+        } },
     )
 
 )
@@ -440,7 +340,10 @@ internal fun interactionDetails(
     put("root_id", current.id)
 }
 
-private fun postDetails(snapshot: DynamicPostSnapshotState, preview: Int) = buildJsonObject {
+internal fun postDetails(
+    snapshot: DynamicPostSnapshotState, preview: Int, full: Boolean = true, recoverable: Boolean = true,
+    viewer: String = snapshot.post.authorId,
+) = buildJsonObject {
     val post = snapshot.post
     val rows = snapshot.interactions.filter { it.type in setOf(
         DynamicPostInteractionTypes.COMMENT, DynamicPostInteractionTypes.REPLY, DynamicPostInteractionTypes.REACTION,
@@ -450,37 +353,60 @@ private fun postDetails(snapshot: DynamicPostSnapshotState, preview: Int) = buil
     put("comments", active.count { it.type == DynamicPostInteractionTypes.COMMENT })
     put("replies", active.count { it.type == DynamicPostInteractionTypes.REPLY })
     put("reactions", active.count { it.type == DynamicPostInteractionTypes.REACTION })
-    put("interactions", JsonArray(rows.takeLast(preview).map { interactionDetails(it, post.authorId, index) }))
+    put("interactions", JsonArray(rows.takeLast(preview).map { row ->
+        val detail = interactionDetails(row, post.authorId, index)
+        if (full || row.value == null || row.deletedAt != null) detail
+        else JsonObject(detail + ("value" to JsonPrimitive(row.value.nowPreview(100))))
+    }))
+    put("favorite", snapshot.hasNowFavorite(viewer))
+    put("revision", post.updatedAt)
+    val actions = if (viewer == post.authorId) nowAllowedActions(post.status, recoverable)
+        else listOf("reaction", "favorite", "comment", "reply")
+    put("allowedActions", JsonArray(actions.map(::JsonPrimitive)))
     put("has_more", rows.size > preview)
-    put("is_author", true)
+    put("is_author", viewer == post.authorId)
     put("post_id", post.id)
     put("author_id", post.authorId)
     put("author", post.authorLabel)
     put("status", post.status)
-    post.body?.let { put("body", it) }
+    post.body?.let {
+        if (full) put("body", it) else {
+            put("preview", it.nowPreview())
+            put("body_length", it.length)
+        }
+    }
     post.scheduledAt?.let { put("scheduled_at", it) }
     post.publishedAt?.let { put("published_at", it) }
     post.archivedAt?.let { put("archived_at", it) }
     post.deletedAt?.let { put("deleted_at", it) }
     put("source_kind", post.sourceKind)
-    post.sourceRef?.let { put("source_ref", it) }
+    if (viewer == post.authorId) post.sourceRef?.let { put("source_ref", it) }
     post.originalCreatedAt?.let { put("original_created_at", it) }
     put("created_at", post.createdAt)
     put("updated_at", post.updatedAt)
 }
 
-private fun simpleResult(status: String, postId: String): List<UIMessagePart> =
-    listOf(UIMessagePart.Text(buildJsonObject {
-        put("status", status)
-        put("post_id", postId)
-    }.toString()))
+private fun JsonObjectBuilder.nowWriteParameters() {
+    put("request_id", stringSchema("Stable unique ID per write. Use identical arguments to retry."))
+    put("expected_revision", integerSchema("Read revision to compare before changing a post."))
+}
 
-private fun interactionResult(status: String, postId: String, interactionId: String): List<UIMessagePart> =
-    listOf(UIMessagePart.Text(buildJsonObject {
-        put("status", status)
-        put("post_id", postId)
-        put("interaction_id", interactionId)
-    }.toString()))
+private suspend fun nowOutput(block: suspend () -> JsonObject): List<UIMessagePart> {
+    val result = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        buildJsonObject {
+            put("status", "error")
+            put("reason", when (failure) {
+                is IllegalArgumentException, is IllegalStateException -> failure.message ?: "Invalid Now action or state"
+                else -> "Now storage unavailable. Retry with the same request_id."
+            })
+        }
+    }
+    return listOf(UIMessagePart.Text(result.toString()))
+}
 
 private fun JsonObject.string(key: String): String =
     optionalString(key) ?: error("$key is required")

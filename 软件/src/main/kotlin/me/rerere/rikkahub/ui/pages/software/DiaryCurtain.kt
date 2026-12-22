@@ -8,6 +8,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.gestures.scrollBy
@@ -109,7 +110,7 @@ private fun curtainBeat(still: Boolean): State<Float> {
 @Composable
 internal fun DiaryCurtain(
     pages: List<DiaryPageView>, today: String, overview: LazyListState, tilt: Boolean, still: Boolean,
-    side: Float, open: (DiaryOwner?, UUID?) -> Unit, write: () -> Unit
+    side: Float, open: (DiaryOwner?, UUID?) -> Unit, write: () -> Unit, seamState: MutableFloatState
 ) {
     val p = Infoset.palette
     val dates = remember(pages, today) { (pages.groupBy { it.day } + mapOf(today to pages.filter { it.day == today })).toSortedMap(reverseOrder()) }
@@ -118,7 +119,7 @@ internal fun DiaryCurtain(
     val phase = curtainBeat(still)
     val scope = rememberCoroutineScope()
     val stars = remember(still) { Random(2061).run { List(if (still) 200 else 660) { Triple(nextFloat(), nextFloat(), nextFloat()) } } }
-    var apex by remember { mutableFloatStateOf(.67f) }
+    var apex by seamState
     val seam by animateFloatAsState(apex, if (still) snap() else spring(.82f, 550f), label = "拉链")
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("diary.curtain")) {
         val widthPx = constraints.maxWidth
@@ -323,26 +324,38 @@ internal fun HangingDays(
             val mine = row.owner == DiaryOwner.YIN
             val accent = if (mine) p.accent else p.gold
             val secret = row.visibility == DiaryVisibility.PRIVATE
+            // One label per date, one independently keyed hanging leaf per entry.
             if (index == 0 || pages[index - 1].day != row.day) {
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(row.day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
                     HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = accent.copy(.32f))
                 }
             }
+            // Each panel hangs from the shared zipper: the right edge of
+            // Aire's panel and the left edge of Yin's.
+            val tiedRight = !mine
             val shape = RoundedCornerShape(
-                topStart = if (mine) 24.dp else 6.dp, topEnd = if (mine) 6.dp else 24.dp,
-                bottomStart = if (mine) 24.dp else 6.dp, bottomEnd = if (mine) 6.dp else 24.dp
+                topStart = if (tiedRight) 24.dp else 6.dp, topEnd = if (tiedRight) 6.dp else 24.dp,
+                bottomStart = if (tiedRight) 24.dp else 6.dp, bottomEnd = if (tiedRight) 6.dp else 24.dp
             )
+            val source = remember(row.id) { MutableInteractionSource() }
+            val held by source.collectIsPressedAsState()
+            val tension by animateFloatAsState(if (held) 1f else 0f,
+                if (still) snap() else spring(.72f, 530f), label = "日记横牌牵引")
             Row(Modifier.fillMaxWidth().padding(vertical = 7.dp)
                 .then(if (still) Modifier else Modifier.animateItem()),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (mine) Spacer(Modifier.width(28.dp)) else SideTie(accent, false)
-                Column(Modifier.weight(1f).heightIn(min = 106.dp).hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
+                if (tiedRight) Spacer(Modifier.width(34.dp)) else SideTie(accent, false, tension)
+                Column(Modifier.weight(1f).heightIn(min = 106.dp)
+                    .graphicsLayer {
+                        translationX = (if (tiedRight) -1f else 1f) * tension * 5.dp.toPx()
+                        rotationZ = (if (tiedRight) -1f else 1f) * tension * .65f
+                    }.hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
                     .clip(shape).background(Brush.horizontalGradient(
-                        if (mine) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
+                        if (tiedRight) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
                     .paperGrain(.028f, p.night)
                     .testTag("diary.leaf." + row.id)
-                    .clickable(remember { MutableInteractionSource() }, GlassPress(still, accent)) { read(row.id) }
+                    .clickable(source, GlassPress(still, accent), role = Role.Button) { read(row.id) }
                     .padding(horizontal = 16.dp, vertical = 15.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Seal(secret, accent, row.access.pending)
@@ -363,19 +376,22 @@ internal fun HangingDays(
                                 overflow = TextOverflow.Ellipsis, style = Infoset.type.bodyLong, color = p.ink)
                         }
                 }
-                if (mine) SideTie(accent, true) else Spacer(Modifier.width(28.dp))
+                if (tiedRight) SideTie(accent, true, tension) else Spacer(Modifier.width(34.dp))
             }
         }
     }
 }
 
 @Composable
-private fun SideTie(ink: Color, right: Boolean) {
+private fun SideTie(ink: Color, right: Boolean, tension: Float) {
     Canvas(Modifier.width(25.dp).height(76.dp)) {
         for (f in listOf(.2f, .8f)) {
             val y = size.height * f
-            drawLine(ink.copy(.57f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-            val at = Offset(if (right) 3.dp.toPx() else size.width - 3.dp.toPx(), y)
+            val shift = tension * 5.dp.toPx()
+            val end = if (right) -shift else size.width + shift
+            val start = if (right) size.width else 0f
+            val at = Offset(end + if (right) 5.dp.toPx() else -5.dp.toPx(), y)
+            drawLine(ink.copy(.62f), Offset(start, y), Offset(end, y), 1.dp.toPx())
             drawCircle(ink, 2.dp.toPx(), at)
             drawCircle(ink.copy(.48f), 4.dp.toPx(), at, style = Stroke(.65.dp.toPx()))
         }

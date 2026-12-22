@@ -84,6 +84,9 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        error("未配置星系账本整理")
+
     suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
         organizeSelection(memoryId, selected)
 
@@ -153,6 +156,22 @@ class MemoryConsolidationScheduler(
     internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
         if (selection.isEmpty()) return null
         return run(memoryId, manual = false, selection = selection, owner = owner)
+    }
+
+    internal suspend fun afterGalaxyReview(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
+        if (selection.isEmpty()) return null
+        return synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            updateStatus(memoryId) { it.copy(running = true) }
+            val hold = keepAlive.acquire()
+            try {
+                worker.organizeReviewed(memoryId, selection, owner)?.also { result ->
+                    updateStatus(memoryId) { it.copy(lastRun = result) }
+                }
+            } finally {
+                hold.close()
+                updateStatus(memoryId) { it.copy(running = false) }
+            }
+        }
     }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =

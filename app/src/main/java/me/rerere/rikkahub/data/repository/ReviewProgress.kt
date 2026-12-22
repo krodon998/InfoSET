@@ -20,7 +20,11 @@ internal data class ReviewNote(
 @Serializable
 internal data class ReviewChange(
     val atomId: String, val action: String, val receipt: String, val undo: String? = null,
-)
+    val operation: String? = null,
+) {
+    val undoAction: String? get() = operation ?: if (action == "已合并") "memory_atom_merge" else null
+    val canUndo: Boolean get() = undo == null && undoAction != null
+}
 
 /** Stable ordered IDs, not a moving index into the live list. No raw chat or atom payloads. */
 @Serializable
@@ -44,19 +48,46 @@ internal data class ReviewProgress(
     val versions: Map<String, Long> = emptyMap(),
     val nextIds: List<String> = emptyList(),
     val changes: List<ReviewChange> = emptyList(),
+    val rewritten: Int = 0,
+    val retired: Int = 0,
+    val ledgerIds: List<String> = emptyList(),
+    val ledgerCursor: Int = 0,
+    val ledgerWrites: Int = 0,
 ) {
     val total: Int get() = (ids.size + 15) / 16
-    val done: Boolean get() = completed >= total
+    val done: Boolean get() = completed >= total && ledgerCursor >= ledgerIds.size
+    val bindingLedger: Boolean get() = completed >= total && !done
+    val ledgerBatch: List<String> get() = ledgerIds.drop(ledgerCursor).take(16)
     val batch: List<String> get() = ids.drop(completed * 16).take(16)
-    val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged · 待确认 ${notes.size}" +
+    val summary: String get() = "合并 $merged · 归类 $placed · 补标签 $tagged" +
+        (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
+        " · 待确认 ${notes.size}" +
+        (if (ledgerIds.isNotEmpty()) " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val label: String get() = when {
         done -> "复核完成 · $total 批"
+        bindingLedger -> (if (paused) "已暂停 · " else "") + "整理账本 $ledgerCursor / " + ledgerIds.size
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"
     }
+    fun advanceLedger(cursor: Int, writes: Int): ReviewProgress {
+        check(bindingLedger && ledgerCursor == cursor && writes >= 0)
+        return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes)
+    }
+
+    fun withUndo(item: ReviewChange, receipt: String): ReviewProgress {
+        check((done || paused) && item in changes && item.canUndo && receipt.isNotBlank())
+        return copy(
+            merged = if (item.action == "已合并") (merged - 1).coerceAtLeast(0) else merged,
+            rewritten = if (item.action == "已改写") (rewritten - 1).coerceAtLeast(0) else rewritten,
+            retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
+            receipts = receipts + receipt,
+            changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
+        )
+    }
+
     fun advance(expected: Int, additions: List<ReviewNote>, missed: Int): ReviewProgress {
-        check(!paused && !done && completed == expected)
+        check(!paused && !done && !bindingLedger && completed == expected)
         val current = batch
         val touched = additions.flatMap { listOfNotNull(it.id, it.merge) }
         require(missed in 0..current.size && touched.all { it in current } && touched.distinct().size == touched.size)

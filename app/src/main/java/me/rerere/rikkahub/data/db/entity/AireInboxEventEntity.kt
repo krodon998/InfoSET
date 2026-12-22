@@ -24,6 +24,8 @@ data class AireInboxEventEntity(
     @ColumnInfo("acknowledged_at") val acknowledgedAt: Long? = null,
     @ColumnInfo("receipt_id") val receiptId: String? = null,
     @ColumnInfo("change_count") val changeCount: Int = 1,
+    @ColumnInfo("interaction_ref") val interactionRef: String? = null,
+    @ColumnInfo(name = "revision", defaultValue = "1") val revision: Long = 1L,
 ) {
     companion object {
         // Each published value already has its own immutable UUID. Retiming creates no new event.
@@ -39,3 +41,7 @@ data class AireInboxEventEntity(
         )
     }
 }
+
+/** One row per partner and app or exact event type. The empty owner is reserved for routing. */
+@Entity(tableName = "aire_event_rule", primaryKeys = ["recipient", "scope"])
+data class AireEventRule(val recipient: String, val scope: String, val mode: String)

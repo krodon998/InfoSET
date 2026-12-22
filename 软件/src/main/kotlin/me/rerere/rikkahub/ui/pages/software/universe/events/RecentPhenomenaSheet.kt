@@ -83,10 +83,6 @@ internal fun RecentPhenomenaSheet(
                 FadingColumn(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                 ) {
-                    item {
-                        val tip = "新记忆点亮星光，漂流星归入星系时划出弧线，沉睡的记忆被想起时拖出彗尾。"
-                        IText(tip, t.bodySmall, Modifier.padding(8.dp), color = p.ink2)
-                    }
                     items(items, key = { it.eventId }) { item ->
                         PhenomenaRow(item, zone, onOpen)
                     }
@@ -108,7 +104,7 @@ private fun PhenomenaRow(
         Modifier
             .fillMaxWidth()
             .clipToBounds()
-            .clickable(remember { MutableInteractionSource() },
+            .clickable(remember(item.eventId) { MutableInteractionSource() },
                 GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent, lift = false, edgeToEdge = true)) { onOpen(item) }
             .testTag("memory.phenomena.item.${item.eventId}")
             .ledgerEntry(p, filled = !item.seen),

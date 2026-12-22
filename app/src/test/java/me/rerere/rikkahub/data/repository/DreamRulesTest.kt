@@ -8,6 +8,19 @@ class DreamRulesTest {
     private fun row(text: String) = MemoryAtom("a", "pair", text, sourceKind = "CHAT", sourceRef = "c#m",
         createdAt = 1, updatedAt = 1)
 
+    @Test fun selectedReviewKeepsUncertainChangesOutOfAutomaticWrites() {
+        val quote = "我喜欢看星星"
+        val duplicate = row("我喜欢喜欢看星星")
+        assertEquals(DreamDecision(DreamEdit.COMPACT, quote), reviewDreamEdit(duplicate, quote, quote, false))
+        assertNull(reviewDreamEdit(duplicate, quote, "我不喜欢看星星", false))
+        assertNull(reviewDreamEdit(duplicate.copy(sourceKind = "MARKDOWN"), quote, quote, false))
+        val cue = row("继续")
+        assertEquals(DreamEdit.RETIRE, reviewDreamEdit(cue, "继续", null, true)?.edit)
+        assertNull(reviewDreamEdit(cue.copy(tags = listOf("约定")), "继续", null, true))
+        assertNull(reviewDreamEdit(cue, "继续写下这个故事", null, true))
+        assertNull(reviewDreamEdit(cue.copy(pinned = true), "继续", null, true))
+    }
+
     @Test fun onlyCorrectFromSourceAndNeverGuessWhichCopy() {
         val atom = row("窗外花开的很漂亮")
         val original = "窗外花开得很漂亮"

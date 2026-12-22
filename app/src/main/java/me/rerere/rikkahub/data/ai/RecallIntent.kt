@@ -46,6 +46,9 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
         val shared = keys.count { it in evidence }
         val overlap = shared.toDouble() / keys.size
         val same = concepts(parts).intersect(topics)
+        // Shared verbs (添加/报错/喜欢) alone cannot stand in for the object being asked about.
+        val distinctive = keys.any { it in evidence && !genericKey.matches(it) }
+        if (!distinctive && same.isNotEmpty() && same.all { it in genericTopics }) return 0.0
         val conceptScore = if (topics.isEmpty()) 0.0 else same.size.toDouble() / topics.size
         val phrase = phrases.any { p -> p.length >= 3 && parts.any { it.contains(p) } }
         if (topics.isNotEmpty() && same.isEmpty() && !phrase) return 0.0
@@ -72,6 +75,7 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
             (if (fragile.containsMatchIn(s)) 2 else 0)
         private val filler = Regex("""这个|那个|这些|那些|这么|那么|现在|什么|怎么|为什么|如何|就是|还是|可以|是不是|真的|已经|一个|一下|一点|一些|有没有|我们|你们|他们|今天|昨天|觉得|知道|需要|想要|很差|好差|糟糕|东西|事情|有点|问题|老公|老婆|宝宝|亲爱|测试|哈哈+|呜+|嗯+|啊+|[的了吧呀吗呢嘛哦唔我你他她它还很又就也在和把是都]|(?:\b(?:the|and|this|that|test|you|your|what|have|with|about|please|from|are|our|was|how|for)\b)""")
         private val word = Regex("""[\u3400-\u9fff]{2,}|[a-z0-9_]{2,}""")
+        private val genericKey = Regex("创建|新建|新增|添加|失败|报错|错误|异常|喜欢|偏好|爱好|喜爱|讨厌|合并|重复|去重|更新|修改|create|error|exception|merge")
         private val subjects = listOf(
             Regex("待办|待处理|任务清单|todo|tasks?\\b"), Regex("日程|日历|提醒|闹钟|agenda|calendar"),
             Regex("日记|日志本|diary|journal"), Regex("信箱|邮箱|信件|寄信|mailbox"),
@@ -82,6 +86,9 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
             Regex("创建|新建|新增|添加|create"), Regex("错误|报错|失败|异常|崩溃|error|exception"),
             Regex("生日|出生日期"), Regex("爱好|偏好|喜欢|喜爱"), Regex("价格|费用|计费|花费|成本|省钱"),
         )
+        private val genericTopics = subjects.indices.filterTo(hashSetOf()) {
+            subjects[it].containsMatchIn("合并 新增 报错 喜欢")
+        }
         private fun tokens(text: String) = word.findAll(filler.replace(lookup.replace(text, " "), " ")).map { it.value }.toList()
         private fun grams(parts: List<String>) = parts.flatMap { part ->
             if (part.first().code < 128) listOf(part) else part.windowed(2)
@@ -121,4 +128,21 @@ internal fun sameRecallEvidence(a: String, b: String): Boolean {
     val left = x.windowed(2).toSet()
     val right = y.windowed(2).toSet()
     return (left intersect right).size * 100 >= (left union right).size * 82
+}
+
+/** Bound cold-cache embedding work. Send no duplicate or private payloads to an embedding provider. */
+internal fun vectorCandidates(query: String, rows: List<MemoryAtom>): List<MemoryAtom> {
+    val focus = RecallIntent(query)
+    if (focus.quiet || !focus.visible(query)) return emptyList()
+    val candidates = rows.asSequence().filter {
+        it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
+            it.statement.isNotBlank() && focus.accepts(it) && !focus.personal(it)
+    }.map { it to focus.relevance(it.statement) }
+        .sortedWith(compareByDescending<Pair<MemoryAtom, Double>> { it.second }
+            .thenByDescending { it.first.authorityScore() }
+            .thenByDescending { it.first.occurredAt ?: it.first.updatedAt }
+            .thenBy { it.first.id })
+        .map { it.first }
+        .distinctBy { it.statement.trim() }
+    return candidates.take(48).toList()
 }

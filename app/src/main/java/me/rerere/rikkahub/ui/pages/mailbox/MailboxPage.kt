@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -206,6 +207,18 @@ fun MailboxPage(
         null
     }
 
+    // Keep arrival updates off the layout. Opening an envelope, switching
+    // sections or refreshing the clock must not announce a smaller count.
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    var announced by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    LaunchedEffect(internalReadyNotice, ready, section, sending) {
+        if (internalReadyNotice != null && !sending && section == MailboxSection.Ready) {
+            val previous = announced.toHashSet()
+            if (ready.any { it.id !in previous }) toaster.show(internalReadyNotice)
+            announced = ready.mapTo(arrayListOf()) { it.id }
+        }
+    }
+
     val nextArrival = upcoming.firstOrNull()?.unlockAt
     LaunchedEffect(nextArrival, now) {
         val remaining = nextArrival?.let { (it - System.currentTimeMillis()).coerceAtLeast(1L) }
@@ -236,14 +249,19 @@ fun MailboxPage(
             gesturesEnabled = drawer.isOpen,
             drawerContent = {
                 val palette = Infoset.palette
+                // The sheet itself extends behind the system bars. Only its controls
+                // consume insets. An opaque base under the lens prevents letter bleed.
+                val sheet = RoundedCornerShape(bottomEnd = 16.dp)
+                val paper = palette.base.copy(alpha = 1f)
                 ModalDrawerSheet(
-                    modifier = Modifier.width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
-                    drawerContainerColor = palette.base.copy(alpha = 1f),
+                    modifier = Modifier.fillMaxHeight().width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
+                    drawerContainerColor = paper,
+                    drawerTonalElevation = 0.dp,
                     windowInsets = WindowInsets(0, 0, 0, 0),
-                    drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    drawerShape = sheet,
                 ) {
                     Column(
-                        Modifier.fillMaxSize().mailGlass(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        Modifier.fillMaxSize().background(paper).mailGlass(sheet)
                             .systemBarsPadding()
                             .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {

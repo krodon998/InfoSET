@@ -152,19 +152,11 @@ fun MailboxScreen(
                         tab == MailboxTab.Archive -> "已拆信件"
                         else -> strings.title
                     }
-                    PlateTitle(pageTitle, if (sending) "Outbox" else "Letters", Modifier.fillMaxWidth(), compact = true)
+                    val notice = internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }
+                    PlateTitle(pageTitle, if (sending) "Outbox" else "Letters",
+                        Modifier.fillMaxWidth().semantics { if (notice != null) stateDescription = notice }, compact = true)
                 }
                 onSearch?.let { MailIconButton(Glyph.Search, "搜索", it) }
-            }
-            internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }?.let {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Ornament(Modifier.size(7.dp)) { drawCircle(p.gold) }
-                    IText(it, t.bodySmall.copy(color = p.ink))
-                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (sending && sentPane != null) {

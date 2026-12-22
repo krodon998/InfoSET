@@ -101,9 +101,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
         FilterChip(archived, { archived = true }, { Text("归档") })
         FilledTonalButton({ start(null, "新建") }, enabled = !busy) { Text("＋ 新建") }
     }
-    Text("轻点查看星星，长按管理星系或交给 Aire 复核。你可以直接调整自己创建的星系，锁定选项控制助手的操作。",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.primary)
+    MemoryNotice(note) { note = "" }
     val shown = if (archived) rows.filter { it.status == "ARCHIVED" } else active
     if (shown.isEmpty()) Text(if (archived) "还没有归档星系" else "从新建一个星系开始")
     val app = LocalContext.current.applicationContext
@@ -173,7 +171,6 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, atoms: L
                     else -> Text("恢复「${g?.name}」到星系列表。")
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (note.isNotEmpty()) Text(note, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
@@ -308,7 +305,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
         }
     }
     if (running || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
+    MemoryNotice(note) { note = "" }
     if (rows.isEmpty()) Text(if (duplicates) "当前范围没有相同原文" else "当前范围没有可整理的原子")
     rows.take(count).forEach { atom ->
         val memberships = galaxies.filter { atom.id in it.atomIds }.map { it.name }
@@ -358,7 +355,6 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                 group.take(4).forEach { Text(it.statement, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall) }
                 if (group.size > 4) Text("另有 " + (group.size - 4) + " 条")
-                if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
@@ -432,13 +428,16 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     val session = remember(assistant.id, library, source.id) { GalaxyReviews(app, assistant.id, library, source.id) }
     val rev by GalaxyReviews.revision.collectAsState()
     var loaded by remember(session) { mutableStateOf(false) }
+    var readFailed by remember(session) { mutableStateOf(false) }
     var status by remember(session) { mutableStateOf("") }
+    MemoryNotice(status) { status = "" }
     val state by produceState<ReviewProgress?>(null, session, rev) {
         try {
             value = withContext(Dispatchers.IO) { session.read() }
+            readFailed = false
             loaded = true
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { status = "读取进度失败，原进度已保留" }
+        catch (_: Exception) { readFailed = true; loaded = false; status = "读取进度失败，原进度已保留" }
     }
     val work by remember(session) { WorkManager.getInstance(app).getWorkInfosByTagFlow(session.name) }
         .collectAsState(initial = emptyList())
@@ -446,7 +445,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
     var history by remember(session) { mutableStateOf(false) }
     val active = work.any { !it.state.isFinished }
     var offset by remember(session) { mutableIntStateOf(0) }
-    var portion by remember(session) { mutableIntStateOf(80) }
+    var portion by remember(session) { mutableIntStateOf(Int.MAX_VALUE) }
     var remainder by remember(session) { mutableStateOf<List<String>?>(null) }
     val byId = remember(atoms) { atoms.associateBy { it.id } }
     val byGalaxy = remember(rows) { rows.associateBy { it.id } }
@@ -484,18 +483,17 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
             text = {
                 Column(Modifier.heightIn(max = 460.dp)) {
                     Text(p.summary)
-                    if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
                     LazyColumn(Modifier.weight(1f, fill = false)) {
                         items(p.changes.size, key = { p.changes[it].receipt }) { index ->
                             val item = p.changes[index]
                             val current = byId[item.atomId]
                             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(if (item.undo != null) "已撤回合并" else item.action, color = MaterialTheme.colorScheme.primary)
+                                    Text(if (item.undo != null) "已撤回 · " + item.action else item.action, color = MaterialTheme.colorScheme.primary)
                                     Text(current?.statement.orEmpty(), maxLines = 3, overflow = TextOverflow.Ellipsis)
                                     Text("回执 " + item.receipt.take(8), style = MaterialTheme.typography.labelSmall)
                                 }
-                                if (item.action == "已合并" && item.undo == null && stable && current != null) {
+                                if (item.canUndo && stable) {
                                     TextButton(enabled = !busy, onClick = {
                                         launchChange {
                                             withContext(Dispatchers.IO) {
@@ -503,14 +501,11 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                                                     check(session.read() == p)
                                                     val actor = requireNotNull(store.awaitLoaded().getAssistantById(assistant.id))
                                                     check(actor.enableMemory && actor.memoryId == library)
-                                                    val undo = merge.undo(library, item.receipt, "memory_atom_merge")
-                                                    session.save(p.copy(merged = (p.merged - 1).coerceAtLeast(0),
-                                                        receipts = p.receipts + undo, changes = p.changes.map {
-                                                            if (it == item) item.copy(undo = undo) else it
-                                                        }))
+                                                    val undo = merge.undo(library, item.receipt, requireNotNull(item.undoAction))
+                                                    session.save(p.withUndo(item, undo))
                                                 }
                                             }
-                                            status = "已恢复两条记忆和原来的归属"
+                                            status = "已恢复原有记忆和归属"
                                         }
                                     }) { Text("撤回") }
                                 }
@@ -522,13 +517,12 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
             confirmButton = { TextButton({ close() }, enabled = !busy) { Text("返回") } })
         return
     }
-    SoftwareAlertDialog(onDismissRequest = { close() },
+    SoftwareAlertDialog(onDismissRequest = { if (state == null || state?.done == true) close() },
         title = { Text("复核「" + source.name + "」") },
         text = {
             Column(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!enabled) Text("需要开启记忆和模型处理，并选取可整理的星系。")
                 if (p == null && loaded) {
-                    Text("点开始仅允许 Aire 整理本轮所选记忆。每批最多 16 颗，自动合并重复项、调整归属、补标签。改写和删除等你确认。收起后继续。")
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically) {
                         TextButton(enabled = offset > 0, onClick = { offset = (offset - portion).coerceAtLeast(0) }) { Text("上一组") }
@@ -573,8 +567,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                         }
                     }) { Text(if (p.done && p.nextIds.isNotEmpty()) "略过剩余建议，下一组" else "结束本轮并清除待确认项") }
                 }
-                if (busy || !loaded && status.isEmpty()) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+                if (busy || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (stable && changes.isNotEmpty()) {
                     Row {
                         if (bulk.isNotEmpty()) TextButton(onClick = { chosen = if (chosen.containsAll(bulk)) emptySet() else bulk },
@@ -610,7 +603,7 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 }
             }
         },
-        dismissButton = { TextButton({ close() }, enabled = !busy) { Text("收起") } },
+        dismissButton = { TextButton({ close() }, enabled = !busy) { Text(if (pause) "后台继续" else "收起") } },
         confirmButton = {
             val applying = stable && picked.isNotEmpty()
             val count = picked.count { it.retireReason != null }
@@ -685,4 +678,14 @@ private fun GalaxyReviewDialog(source: MemoryGalaxy, rows: List<MemoryGalaxy>, a
                 else -> "继续整理"
             }) }
         })
+}
+
+@Composable
+internal fun MemoryNotice(message: String, consumed: () -> Unit) {
+    if (message.isBlank()) return
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    LaunchedEffect(message) {
+        toaster.show(message)
+        consumed()
+    }
 }

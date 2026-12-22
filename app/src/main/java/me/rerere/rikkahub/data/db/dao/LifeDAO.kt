@@ -6,6 +6,18 @@ import me.rerere.rikkahub.data.db.entity.*
 
 @Dao
 interface LifeDAO {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun queueRequest(event: AireInboxEventEntity): Long
+
+    @Query("""SELECT DISTINCT object_ref FROM aire_event_inbox WHERE recipient_ref=:actor
+              AND source_app='diary' AND status IN ('PENDING','DELIVERED','ACKNOWLEDGED')""")
+    suspend fun openDiaryRequests(actor: String): List<String>
+
+    @Query("""UPDATE aire_event_inbox SET status=:status, receipt_id=:receipt, acknowledged_at=:now
+        WHERE recipient_ref=:actor AND source_app='diary' AND object_ref=:ref
+        AND status NOT IN ('ACTED','RETRACTED')""")
+    suspend fun resolveDiaryEvent(actor: String, ref: String, status: String, receipt: String, now: Long): Int
+
     @Query("SELECT * FROM calendar_event WHERE (completedOn IS NULL OR repeatDays > 0) AND (noticeAt IS NOT NULL OR remindMinutes IS NOT NULL)")
     suspend fun alerts(): List<CalendarEvent>
 

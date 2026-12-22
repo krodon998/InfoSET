@@ -8,6 +8,8 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.http.HttpHeaders
 import io.pebbletemplates.pebble.PebbleEngine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.VaultToolRequest
 import me.rerere.ai.provider.ProviderManager
@@ -74,7 +76,18 @@ val dataSourceModule = module {
 
     single {
         val context: Context = get()
-        AppDatabaseFactory.create(context)
+        val settings = get<SettingsStore>()
+        val db = AppDatabaseFactory.create(context)
+        get<AppScope>().launch {
+            settings.awaitLoaded()
+            settings.settingsFlow.map { current ->
+                current.assistants.firstOrNull { it.id == current.assistantId }?.id?.toString().orEmpty()
+            }.distinctUntilChanged().collect { actor ->
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.initialize(context, actor)
+                db.sharedStateDao().setEventRule(me.rerere.rikkahub.data.db.entity.AireEventRule("", "bound", actor))
+            }
+        }
+        db
     }
 
     single {
@@ -216,11 +229,13 @@ val dataSourceModule = module {
     }
 
     single {
-        me.rerere.rikkahub.data.repository.DreamMaintenance(get(), get(), get(), get(), get(), get(), get())
+        me.rerere.rikkahub.data.repository.DreamMaintenance(get(), get(), get(), get(), get(), get(), get(), get<Context>().applicationContext)
     }
 
     single {
+        val syncContext = get<Context>().applicationContext
         MemoryConsolidator(
+            onMemoryChanged = { id -> me.rerere.rikkahub.service.enqueueDreamSync(syncContext, id) },
             maintenance = get(),
             runtimeModelExecutor = get(),
             memoryRepository = get(),

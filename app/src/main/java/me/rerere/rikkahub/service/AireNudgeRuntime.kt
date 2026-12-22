@@ -180,20 +180,27 @@ internal fun heartbeatAgenda(
 ): String {
     val ideas = buildList {
         if (AutonomousActivityKind.CREATE in allowed) {
-            add("在叙说主动说句话，或更新此刻状态、发动态")
-            add("用 infoset_diary 写日记，私密内容走专用入口；也可以写信")
-            add("用 infoset_reading 续写小说或新开一本")
+            add("在叙说主动给隐留句话")
+            add("查看伴侣当前心情，给自己挂一个此刻状态")
+            add("打开此刻，读动态、互动或发布近况")
+            add("用 infoset_diary 写日记，私密内容走专用入口")
+            add("写一封信，先查信箱避免重复投递")
+            add("用 infoset_reading 按书名找系列，读上章后续写或开新书")
         }
         if (AutonomousActivityKind.ORGANIZE in allowed) {
-            add("查 memory_atom_receipt，授权后用 memory_dream_sweep 做一组整理，或用 memory_galaxy_assign 归类")
-            add("整理栖所收藏室（${facts.roomObjectCount} 件）或信箱")
+            add("查 memory_atom_receipt，用 memory_dream_sweep 做一组可撤回整理")
+            add("核对星系和记忆来源，查重、合并或按主题归类")
+            add("整理栖所收藏室（${facts.roomObjectCount} 件）")
+            add("看信箱，查一封到期的来信")
         }
         if (AutonomousActivityKind.PLAY in allowed) {
-            add("玩游戏，或用 infoset_reading 读一章")
+            add("用 infoset_reading 读一章，留下批注或更新进度")
+            add("用已连接的游戏 MCP 查存档，再继续一次游戏")
             add("用 infoset_add_prize 丰富抽奖池")
         }
         if (AutonomousActivityKind.MAINTAIN in allowed) {
             add("用 infoset_agenda 看日历，infoset_tasks 处理待办（${facts.openTaskCount} 件未完成）")
+            add("查看私密待办，核对触发条件和任务进度，不公开正文")
             add("查看 GitHub 项目进展，按授权维护文件或使用已连接的 MCP")
         }
     }
@@ -457,7 +464,7 @@ class AireNudgeRuntime(
                 !ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 val pending = AutonomousActivityKind.CREATE in policy.allowedKinds &&
                     me.rerere.rikkahub.data.repository.DiaryStore.hasNotice(context, assistant.id)
-                val options = heartbeatAgenda(policy.allowedKinds, facts, pending, completedToday + localTime.hour)
+                val options = heartbeatAgenda(policy.allowedKinds, facts, pending, java.time.LocalDate.now().toEpochDay().toInt() + completedToday)
                 val id = UUID.randomUUID().toString()
                 chat.value.sendStructuredNotice(main, UIMessagePart.Notice(
                     metadata = buildJsonObject {
@@ -468,7 +475,7 @@ class AireNudgeRuntime(
                     },
                     title = "街机轻轻拍醒",
                     text = "<infoset_heartbeat>这是应用定时事件，隐没有发送消息。Aire 可以休息，或从获准范围里自主选择一件事：$options。" +
-                        "有合适事项就直接调用已授权工具处理，优先第一项，无法执行时换一项或休息。不要只写计划。最多四次业务调用，按回执判断结果，遵守确认流程。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
+                        "有合适事项就直接调用已授权工具处理，优先第一项，无法执行时换一项或休息。不要只写计划。最多四次业务调用，写入后查回执，处理完收件箱事件再标 acted。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
                 ))
                 recordAction(assistantId, ActivityCategory.SYSTEM, "${id.take(6)} · 已将轻拍交给主时间线", modelUsed = false)
                 mark(assistantId, AireNudgeRuntimeState.SCHEDULED, "已送到叙说，实际行动见对应回执")

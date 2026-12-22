@@ -125,7 +125,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
     var showNewSlot by remember { mutableStateOf(false) }
     var showPreset by remember { mutableStateOf(false) }
     var presetName by remember { mutableStateOf("") }
-    var savedNotice by remember { mutableStateOf<String?>(null) }
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     LaunchedEffect(settings.init, settings.contextConfiguration.version, settings.modeInjections, settings.lorebooks) {
@@ -140,7 +140,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         if (uri != null && file != null) {
             val resolver = context.applicationContext.contentResolver
             scope.launch {
-                savedNotice = try {
+                val outcome = try {
                     withContext(Dispatchers.IO) {
                         checkNotNull(resolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use {
                             it.write(file.markdown)
@@ -152,9 +152,10 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 } catch (_: Exception) {
                     "文件写入失败，请重新选择保存位置"
                 }
+                toaster.show(outcome)
             }
         } else if (uri != null) {
-            savedNotice = "导出已中断，请重新选择预设"
+            toaster.show("导出已中断，请重新选择预设")
         }
     }
 
@@ -165,7 +166,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             documentPicker.launch(file.fileName)
         } catch (_: Exception) {
             vm.pendingPresetExport = null
-            savedNotice = "未能打开文件保存窗口"
+            toaster.show("未能打开文件保存窗口")
         }
     }
 
@@ -176,16 +177,16 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         if (!canSave) return
         val version = draft.version
         saving = true
-        savedNotice = null
         vm.updateConfirmed({ live ->
             live.copy(contextConfiguration = live.contextConfiguration.editPreset(id, version, "user", name))
         }) { ok ->
             saving = false
-            savedNotice = when {
+            val outcome = when {
                 !ok -> "预设未保存，请核对最新配置"
                 name == null -> "已删除预设，可恢复上一版"
                 else -> "预设已重命名"
             }
+            toaster.show(outcome)
         }
     }
 
@@ -193,7 +194,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         if (!canSave) return
         val snapshot = draft
         saving = true
-        savedNotice = null
         vm.updateConfirmed({ live ->
             val current = live.contextConfiguration
             check(current.version == snapshot.version) { "上下文配置已变动" }
@@ -203,12 +203,13 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             live.copy(contextConfiguration = next)
         }) { ok ->
             saving = false
-            savedNotice = when {
+            val outcome = when {
                 !ok -> "未确认写入，请核对当前配置后重试"
                 undo -> "已恢复上一版"
                 source == "context_preset" -> "预设已保存并启用"
                 else -> "已保存，下一轮生效"
             }
+            toaster.show(outcome)
         }
     }
 
@@ -237,7 +238,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             Surface(color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .96f)) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    savedNotice?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                     Row(verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TextButton(
@@ -267,10 +267,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("下一轮上下文", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "按发送顺序排列。当前消息和供应商约束保持锁定。",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -297,10 +293,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("上下文预设", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            if (draft.presets.isNotEmpty()) Text(
-                                "长按管理", style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
@@ -369,15 +361,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 )
             }
 
-            item("actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "修改历史保留最近 20 版，并随整屋备份恢复。关闭某层预计可少用该层在消息详情中显示的 token 数。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+
         }
     }
 
@@ -389,7 +373,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 saved = {
                     selectedSlotId = null
                     refresh++
-                    savedNotice = "项目已保存，下次 CHAT 生效"
+                    toaster.show("项目已保存，下次 CHAT 生效")
                 })
         } else if (slot?.sourceType == ContextSlotSourceType.CURRENT_USER_MESSAGE) {
             SoftwareAlertDialog(

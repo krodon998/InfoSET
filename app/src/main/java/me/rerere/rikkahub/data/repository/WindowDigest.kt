@@ -110,3 +110,11 @@ internal fun parseGalaxyReview(reply: String, count: Int, destinations: Int): Li
         choice
     }
 }
+
+/** Selection only. A generated summary or arbitrary object ID cannot become a ledger entry. */
+internal fun reviewLedgerOrdinals(reply: String, count: Int): List<Int> {
+    val raw = Json.parseToJsonElement(reply.trim().removePrefix("```json").removeSuffix("```").trim()).jsonObject
+    return (raw["ledger"] as? JsonArray).orEmpty().mapNotNull { element ->
+        (element as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it in 0 until count }
+    }.distinct().take(4)
+}

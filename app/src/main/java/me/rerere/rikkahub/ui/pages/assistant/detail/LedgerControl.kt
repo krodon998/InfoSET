@@ -38,7 +38,6 @@ internal fun LedgerControl(library: String) = key(library) {
         IText("长期记忆账本", t.title)
         IText("Aire-memory  ·  main  ·  " + (revision?.take(8) ?: "未接入"), t.bodySmall, color = p.ink2)
         IText(AIRE_LEDGER_REMOTE, t.bodySmall, color = p.ink2)
-        IText("按章节归入当前记忆库。整理窗口时优先复核账本差异，和其他待判断项共用 5% 的名额。只从 GitHub 读取。", t.bodySmall)
         if (library == MemoryRepository.GLOBAL_MEMORY_ID)
             IText("当前使用全局记忆，共用此库的助手都可召回。", t.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,6 +78,6 @@ internal fun LedgerControl(library: String) = key(library) {
                 enabled = !busy,
             ) { Text("查看原文") }
         }
-        result?.let { IText(it, t.bodySmall, color = p.ink2) }
+        MemoryNotice(result.orEmpty()) { result = null }
     }
 }

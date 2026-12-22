@@ -93,8 +93,20 @@ fun AutonomousActivitySettingsPage(
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item("event-inbox") { EventInboxCard(target.id.toString()) }
             item("runtime") {
+                val access = me.rerere.rikkahub.data.ai.tools.HomeToolAccess
+                var connected by remember(target.id) { mutableStateOf(access.enabled(context, target.id.toString())) }
                 CardGroup(title = { Text("运行状态") }) {
+                    switchItem(
+                        checked = connected,
+                        onCheckedChange = { value ->
+                            access.set(context, target.id.toString(), value)
+                            connected = value
+                        },
+                        headlineContent = { Text("已连接工具直接执行") },
+                        supportingContent = { Text("当前伴侣可直接使用已连接的工具，包括写入、删除和外部服务。关闭后恢复逐项授权。") },
+                    )
                     switchItem(
                         checked = policy.enabled,
                         onCheckedChange = { value -> update { it.copy(enabled = value) } },

@@ -132,6 +132,10 @@ class SourceMigrationVM internal constructor(
     private val _state = MutableStateFlow(SourceMigrationUiState())
     val state: StateFlow<SourceMigrationUiState> = _state.asStateFlow()
 
+    fun consumeNotice(shown: String) {
+        _state.update { if (it.message == shown) it.copy(message = null) else it }
+    }
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             try { reading.recoverSeries() }
@@ -448,6 +452,16 @@ fun SourceMigrationPage(
     vm: SourceMigrationVM = koinViewModel(),
 ) {
     val state by vm.state.collectAsState()
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    // Keep the progress bar and individual retry records. Deliver the result
+    // once across all tabs, without a toast for every file in a batch.
+    val notice = state.message?.takeIf { !state.busy || it == "当前文件完成后暂停" }
+    androidx.compose.runtime.LaunchedEffect(notice) {
+        if (!notice.isNullOrBlank()) {
+            toaster.show(notice)
+            vm.consumeNotice(notice)
+        }
+    }
     var privateMove by remember { mutableStateOf(false) }
     if (privateMove) me.rerere.rikkahub.data.vault.VaultMovePanel { privateMove = false }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -522,10 +536,6 @@ fun SourceMigrationPage(
                 navigationIcon = { androidx.compose.material3.IconButton(onClick = close) {
                     androidx.compose.material3.Icon(HugeIcons.ArrowLeft01, "返回搬家中心")
                 } })
-            state.message?.let { msg ->
-                Text(msg, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            }
             }
         }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
@@ -616,10 +626,6 @@ fun SourceMigrationPage(
                             Text(count.toString(), color = ink, style = MaterialTheme.typography.titleSmall)
                         }
                     }
-                }
-                state.message?.let { message ->
-                    Text(message, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 if (state.operationId != null && state.total > 0 && browsing) {
                     androidx.compose.material3.LinearProgressIndicator(

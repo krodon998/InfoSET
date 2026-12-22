@@ -83,7 +83,8 @@ internal suspend fun executeVaultAppend(
             if (ownJournal) approvalId = home.journalGrant(who.actor)
             if (android == null) {
                 VaultActorSession.writing.value?.binding == who
-            } else if (approvalId != null) {
+            } else if (approvalId != null || (currentCoroutineContext()[me.rerere.ai.core.ExecutionApproval]?.approved == true &&
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.enabled(android, who.actor.toString()))) {
                 true
             } else {
                 when (VaultWriteConsent.ask(WritePrompt(who.actor, who.chat, kind, ownJournal))) {

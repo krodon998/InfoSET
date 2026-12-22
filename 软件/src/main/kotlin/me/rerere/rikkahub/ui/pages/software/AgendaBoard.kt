@@ -21,6 +21,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -37,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Notification01
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.CalendarEvent
 import me.rerere.rikkahub.data.db.entity.TaskEntity
@@ -76,7 +79,8 @@ internal fun AgendaPreview(row: AgendaRow, visit: () -> Unit) {
 internal fun AgendaBoard(
     events: List<CalendarEvent>, tasks: List<TaskEntity>, day: LocalDate, today: LocalDate, query: String,
     filter: TaskList, byDate: Boolean, still: Boolean, db: AppDatabase, repo: TaskRepository,
-    scheduler: RecoverySchedulerRepository, defaultOwner: String, reset: () -> Unit
+    scheduler: RecoverySchedulerRepository, defaultOwner: String,
+    focusKey: String? = null, reset: () -> Unit
 ) {
     val p = Infoset.palette
     val scope = rememberCoroutineScope()
@@ -87,16 +91,23 @@ internal fun AgendaBoard(
     var reveal by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var noticeStatus by remember { mutableStateOf("") }
+    val toaster = LocalToaster.current
+    val progress = remember(tasks) { taskProgressById(tasks) }
+    val spotlight = remember { Animatable(0f) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        noticeStatus = if (granted) "" else "提醒已保存，开启通知权限后才能收到"
-        if (granted) scope.launch { runCatching { scheduler.reconcile(RecoveryReconcileReason.APP_START) } }
+        if (!granted) toaster.show("提醒已保存，开启通知权限后才能收到")
+        else scope.launch {
+            try { scheduler.reconcile(RecoveryReconcileReason.APP_START) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { toaster.show("内容已保存，提醒需要重新排程") }
+        }
     }
     val rows = remember(events, tasks, day, query, filter, today, byDate) {
         scheduleCards(events, tasks, day, query, filter, Instant.now(), byDate)
     }
     val children = remember(tasks) { tasks.groupBy { it.parentTaskId } }
+    val parentsInView = remember(rows) { rows.mapNotNullTo(hashSetOf()) { it.task?.parentTaskId } }
     val tree = remember(rows, collapsed, query) {
         val parents = rows.mapNotNull { it.task?.id }.toSet()
         val groups = rows.filter { it.task != null }.groupBy { it.task?.parentTaskId }
@@ -112,7 +123,19 @@ internal fun AgendaBoard(
             }
         }
     }
-    LaunchedEffect(day, query, filter, byDate) { reveal = null; list.scrollToItem(0) }
+    // Keep navigation from a preview attached to its source table + id.
+    // Completing or editing the row must not send the viewport back to it.
+    LaunchedEffect(day, query, filter, byDate, focusKey) {
+        reveal = null
+        val index = tree.indexOfFirst { it.first.key == focusKey }
+        spotlight.snapTo(0f)
+        list.scrollToItem(index.coerceAtLeast(0))
+        if (index >= 0) {
+            spotlight.snapTo(1f)
+            kotlinx.coroutines.delay(500)
+            spotlight.animateTo(0f, tween(if (still) 0 else 650))
+        }
+    }
     BackHandler(enabled = reveal != null) { reveal = null }
     fun show(row: AgendaRow?, operation: AgendaAction) {
         if (busy) return
@@ -137,9 +160,11 @@ internal fun AgendaBoard(
                 try {
                     scheduler.reconcile(RecoveryReconcileReason.APP_START)
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { noticeStatus = "内容已保存，提醒需要重新排程" }
+                catch (_: Exception) { toaster.show("内容已保存，提醒需要重新排程") }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
+            catch (_: Exception) {
+                if (action == null) toaster.show("保存失败，请再试一次") else failed = true
+            }
             finally { busy = false }
         }
     }
@@ -212,14 +237,22 @@ internal fun AgendaBoard(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(state = list, contentPadding = PaddingValues(top = 12.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            if (failed && action == null) item { Text("保存失败，请再试一次", color = p.accent) }
-            if (noticeStatus.isNotBlank()) item { Text(noticeStatus, style = Infoset.type.bodySmall, color = p.accent) }
             if (tree.isEmpty()) item {
                 Text(if (query.isNotEmpty()) "没有匹配的安排" else "这里还没有安排", Modifier.padding(16.dp), style = Infoset.type.body)
             }
             items(tree, key = { it.first.key }) { (row, depth) ->
-                Box((if (still) Modifier else Modifier.animateItem()).padding(start = (depth.coerceAtMost(4) * 12).dp)) {
+                val light = if (row.owner == INFOSET_USER_ACTOR_ID) p.accent else p.gold
+                Box((if (still) Modifier else Modifier.animateItem())
+                    .padding(start = (depth.coerceAtMost(4) * 12).dp)
+                    .then(if (row.key == focusKey) Modifier.drawWithContent {
+                        drawContent()
+                        val alpha = spotlight.value
+                        if (alpha > 0f) drawRoundRect(light.copy(.84f * alpha),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(22.dp.toPx()),
+                            style = Stroke(2.dp.toPx()))
+                    } else Modifier)) {
                     val hasChildren = row.task != null && !children[row.id].isNullOrEmpty()
+                    val canFold = hasChildren && query.isBlank() && row.id in parentsInView
                     SwipePlan(row, still, busy, reveal == row.key, { reveal = if (it) row.key else null },
                         toggle = {
                             submit {
@@ -227,7 +260,8 @@ internal fun AgendaBoard(
                                     if (row.done) repo.reopen(row.owner, row.id) else repo.complete(row.owner, row.id)
                                 } else db.updateAgenda(false, row.owner, row.id, occurrence = row.day, done = !row.done)
                             }
-                        }, choose = { show(row, it) }, folded = if (hasChildren) row.id in collapsed else null,
+                        }, choose = { show(row, it) }, folded = if (canFold) row.id in collapsed else null,
+                        progress = row.task?.let { progress[it.id] },
                         fold = { collapsed = if (row.id in collapsed) collapsed - row.id else collapsed + row.id })
                 }
             }
@@ -249,7 +283,7 @@ internal fun AgendaBoard(
 @Composable
 private fun SwipePlan(
     row: AgendaRow, still: Boolean, busy: Boolean, revealed: Boolean, reveal: (Boolean) -> Unit,
-    toggle: () -> Unit, choose: (AgendaAction) -> Unit, folded: Boolean?, fold: () -> Unit
+    toggle: () -> Unit, choose: (AgendaAction) -> Unit, folded: Boolean?, progress: TaskProgress?, fold: () -> Unit
 ) {
     val p = Infoset.palette
     val haptic = LocalHapticFeedback.current
@@ -260,6 +294,9 @@ private fun SwipePlan(
     val mine = row.owner == INFOSET_USER_ACTOR_ID
     val accent = if (mine) p.accent else p.gold
     val overdue = row.task?.isOverdue(Instant.now()) == true
+    val steps = progress?.takeIf { it.hasChildren && it.total > 0 }
+    val ratio by animateFloatAsState(steps?.let { it.done.toFloat() / it.total } ?: 0f,
+        if (still) snap() else tween(320), label = "子项进度")
     val time = row.due?.let {
         when {
             row.event != null -> it.format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -268,7 +305,16 @@ private fun SwipePlan(
         }
     }
     val meta = listOfNotNull(
-        if (mine) "隐" else "Aire", row.day?.toString(), if (row.event?.allDay == true) "全天" else time,
+        if (mine) "隐" else "Aire",
+        steps?.let {
+            val status = when (it.state) {
+                TaskExecutionState.PENDING -> "待完成"
+                TaskExecutionState.IN_PROGRESS -> "进行中"
+                TaskExecutionState.DONE -> "已完成"
+            }
+            "$status ${it.done}/${it.total}"
+        },
+        row.day?.toString(), if (row.event?.allDay == true) "全天" else time,
         if (overdue) "已逾期" else null,
         row.repeat.takeIf { it > 0 }?.let { "每 " + it + " 天" },
         row.notice?.let {
@@ -338,12 +384,49 @@ private fun SwipePlan(
                 }
             }
             Column(Modifier.weight(1f).padding(end = 10.dp, top = 3.dp, bottom = 3.dp)) {
-                Text(row.title, style = Infoset.type.title, color = if (row.done) p.ink2 else p.ink,
-                    textDecoration = if (row.done) TextDecoration.LineThrough else null)
+                var layout by remember(row.title) { mutableStateOf<TextLayoutResult?>(null) }
+                Text(row.title, modifier = Modifier.drawWithContent {
+                    drawContent()
+                    val lines = layout
+                    if (lines != null && done > 0f) {
+                        for (i in 0 until lines.lineCount) {
+                            val length = (done * lines.lineCount - i).coerceIn(0f, 1f)
+                            val y = (lines.getLineTop(i) + lines.getLineBottom(i)) * .5f
+                            val left = lines.getLineLeft(i)
+                            val width = lines.getLineRight(i) - left
+                            if (length > 0f) drawLine(accent.copy(.9f), Offset(left, y), Offset(left + length * width, y),
+                                1.35.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                }, style = Infoset.type.title, color = if (row.done) p.ink2 else p.ink, onTextLayout = { layout = it })
                 if (row.details.isNotBlank()) Text(row.details, style = Infoset.type.bodySmall, maxLines = 3)
                 Text(meta, style = Infoset.type.label, color = if (overdue) p.gold else p.ink2)
+                if (steps != null) {
+                    Canvas(Modifier.padding(top = 7.dp).fillMaxWidth().height(4.dp)) {
+                        val left = size.height / 2
+                        val right = (size.width - left).coerceAtLeast(left)
+                        val head = left + (right - left) * ratio
+                        drawLine(accent.copy(.14f), Offset(left, center.y), Offset(right, center.y), size.height, StrokeCap.Round)
+                        if (ratio > 0f) {
+                            drawLine(accent, Offset(left, center.y), Offset(head, center.y), size.height, StrokeCap.Round)
+                            drawCircle(p.paper, size.height * .34f, Offset(head, center.y))
+                        }
+                    }
+                }
             }
-            if (folded != null) TextButton(onClick = fold) { Text(if (folded) "展开" else "收起") }
+            if (folded != null) {
+                val turn by animateFloatAsState(if (folded) 0f else 90f, if (still) snap() else tween(200), label = "展开子项")
+                LifePress({
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    fold()
+                }) {
+                    Canvas(Modifier.size(18.dp).graphicsLayer { rotationZ = turn }
+                        .semantics { contentDescription = if (folded) "展开子项" else "收起子项" }) {
+                        for (sign in listOf(-1f, 1f)) drawLine(p.ink2, center + Offset(-size.width * .15f, size.height * .29f * sign),
+                            center + Offset(size.width * .15f, 0f), 1.7.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+            }
         }
     }
 }

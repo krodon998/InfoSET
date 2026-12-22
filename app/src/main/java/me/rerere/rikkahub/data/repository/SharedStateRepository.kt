@@ -163,7 +163,12 @@ class SharedStateRepository(
         require(assistant.isNotBlank() && assistant != INFOSET_USER_ACTOR_ID)
         val partner = INFOSET_USER_ACTOR_ID.takeIf { boundAssistant() == assistant }
         val rows = dao.currentFor(assistant, partner, now)
-        return PartnerState(assistant, rows)
+        if (partner == null) return PartnerState(assistant, rows)
+        val rules = dao.eventRules(assistant)
+        val notices = dao.waitingEvents(assistant).map { row ->
+            dao.liveNotice(row, rules.modeFor(row) == "SUMMARY")
+        }
+        return PartnerState(assistant, rows, notices, rules)
     }
 
     internal suspend fun delivered(batch: StateDelivery, now: Long = Clock.System.now().toEpochMilliseconds()) {
@@ -178,6 +183,7 @@ class SharedStateRepository(
         now: Long = Clock.System.now().toEpochMilliseconds(),
     ) {
         require(receipt.isNotBlank())
+        if (boundAssistant() != batch.recipient) return
         dao.acknowledge(batch.recipient, batch.batchId, receipt, now)
     }
 }

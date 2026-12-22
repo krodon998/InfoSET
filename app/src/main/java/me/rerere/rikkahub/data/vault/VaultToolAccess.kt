@@ -54,7 +54,8 @@ internal object VaultToolAccess {
             val foreground = withContext(Dispatchers.Main.immediate) {
                 ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
             }
-            if (!foreground) return@withLock false
+            if (!foreground && !(capability == DaddyCapability.PRIVATE_VAULT_APPEND &&
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.enabled(context, binding.actor.toString()))) return@withLock false
             try {
                 // Bind only the scope the owner approves; a human reader's grant is independent.
                 when (capability) {

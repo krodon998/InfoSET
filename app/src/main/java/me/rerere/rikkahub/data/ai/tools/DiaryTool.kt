@@ -21,7 +21,7 @@ internal fun diaryTool(actor: Uuid, book: DiaryStore, home: DaddyHomeRepository,
         在私密模型里写进同一本日记，禁止向此工具传私密正文。私密 read 也只在私密模型内阅读。
         对隐的私密页可 request、withdraw。对自己的私密页可 deny、allow_hour 或 allow_always，亦可主动开放或 revoke。
         delete 仅将自己写的共享页逐篇移到回收站。trash 按 day、segmentId、offset 查自己的回执，按 next_offset 续查，不返回正文。
-        restore 需同一次删除回执里的 segmentId、version、receipt，恢复后双方重新可读。delete 和 restore 均逐次确认，私密删除沿用私密授权通道。
+        restore 需同一次删除回执里的 segmentId、version、receipt，恢复后双方重新可读。私密删除沿用私密授权通道。
         删除、修改和权限变更必须带刚读到的 segmentId、version。分享由你自己决定。权限变更后用 access 核对最新版本、access_state 和双方权限，until 为毫秒时间戳。
     """.trimIndent().replace("\n", " "),
     needsApproval = { raw -> raw.jsonObject["action"]?.jsonPrimitive?.content in setOf("append", "edit", "read", "delete", "restore") },

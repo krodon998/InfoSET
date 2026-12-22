@@ -45,6 +45,25 @@ class RecallIntentTest {
         assertFalse(sameRecallEvidence("本周的待办提醒时间改成晚上9点钟", "本周的待办提醒时间改成晚上8点钟"))
     }
 
+    @Test fun genericVerbsCannotStandInForRequestedSubjects() {
+        assertEquals(0.0, RecallIntent("创建订单").relevance("创建账号"), 0.0)
+        assertEquals(0.0, RecallIntent("喜欢画画").relevance("喜欢运动"), 0.0)
+        assertTrue(RecallIntent("喜欢画画").relevance("喜欢画画和旅行") > 0.0)
+    }
+
+    @Test fun explicitVectorsRankLocallyAndBoundColdCacheWork() {
+        val rows = List(500) { atom("id$it", "第$it 颗星星") } + listOf(
+            atom("match", "待办提醒时间"), atom("copy", "待办提醒时间"),
+            atom("sensitive", "待办提醒时间 私密日记"), atom("private", "待办提醒时间 伤心"),
+        )
+        val result = vectorCandidates("之前的待办提醒时间", rows)
+        assertEquals(48, result.size)
+        assertEquals(1, result.count { it.statement == "待办提醒时间" })
+        assertEquals("待办提醒时间", result.first().statement)
+        assertFalse(result.any { it.id in listOf("sensitive", "private") })
+        assertTrue(vectorCandidates("呜呜呜", rows).isEmpty())
+    }
+
     @Test fun negativeFeedbackSuppressesPassiveRepeatsAndSurvivesRoundTrip() {
         val item = atom("bad", "星系记忆合并").copy(negativeFeedbackCount = 1)
         assertEquals("", recall("记忆合并", listOf(item)).content)

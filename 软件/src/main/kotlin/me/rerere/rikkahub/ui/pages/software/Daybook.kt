@@ -5,7 +5,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import me.rerere.hugeicons.stroke.Notification01
 import me.rerere.hugeicons.stroke.Share03
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -146,6 +149,22 @@ internal fun DiaryPage(db: AppDatabase = koinInject()) = SoftwareVisualHost {
 
 private class Writing(val previous: DiaryPageView? = null)
 
+// Positive travel reveals Aire from the left. A single drag can only move
+// one panel, so a fast return to the zipper never opens the opposite side.
+internal fun diaryDestination(side: DiaryOwner?, position: Float, velocity: Float): DiaryOwner? {
+    if (!position.isFinite()) return side
+    val projected = position + velocity.coerceIn(-2.5f, 2.5f) * .10f
+    return when (side) {
+        DiaryOwner.AIRE -> side.takeIf { projected > .83f }
+        DiaryOwner.YIN -> side.takeIf { projected < -.83f }
+        null -> when {
+            projected > .17f -> DiaryOwner.AIRE
+            projected < -.17f -> DiaryOwner.YIN
+            else -> null
+        }
+    }
+}
+
 @Composable
 private fun DiaryTimeline(book: DiaryStore) {
     val p = Infoset.palette
@@ -182,6 +201,7 @@ private fun DiaryTimeline(book: DiaryStore) {
     val yinList = rememberLazyListState()
     val searchList = rememberLazyListState()
     val overview = rememberLazyListState()
+    val seamState = remember { mutableFloatStateOf(.67f) }
     val haptics = LocalHapticFeedback.current
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -193,6 +213,7 @@ private fun DiaryTimeline(book: DiaryStore) {
     }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val today = diaryDay(now)
+    val toaster = LocalToaster.current
     val currentRevision = revision
     val currentReload = reload
     LaunchedEffect(currentRevision, currentReload) {
@@ -210,6 +231,7 @@ private fun DiaryTimeline(book: DiaryStore) {
             throw e
         } catch (_: Exception) {
             pages = emptyList()
+            loaded = false
             error = "读取失败，原件已保留。点这里重试"
         }
     }
@@ -261,12 +283,14 @@ private fun DiaryTimeline(book: DiaryStore) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                error = "这一页有了变化，点这里重新读取"
+                toaster.show("这一页有了变化，正在刷新")
+                reload++
             } finally { busy = false }
         }
     }
 
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val freezeSearch = Infoset.env.reducedMotion || Infoset.env.thermalSevere
     val nav = LocalNavController.current
     fun restore(record: DiaryReceipt) {
         if (busy) return
@@ -375,20 +399,17 @@ private fun DiaryTimeline(book: DiaryStore) {
     val light = if (side == DiaryOwner.AIRE) p.gold else p.accent
     val glass = Brush.horizontalGradient(listOf(light.copy(.10f), p.base, light.copy(.065f)))
     val turn = if (!shelf) Modifier else Modifier.pointerInput(author, still) {
+        val tracker = VelocityTracker()
         detectHorizontalDragGestures(
-            onDragStart = { finger = progress },
+            onDragStart = { tracker.resetTracking(); finger = progress },
             onDragCancel = { finger = Float.NaN },
             onDragEnd = {
-                val next = when {
-                    rest == 0f && finger > .14f -> DiaryOwner.AIRE
-                    rest == 0f && finger < -.14f -> DiaryOwner.YIN
-                    rest != 0f && kotlin.math.abs(finger) < .85f -> null
-                    else -> author
-                }
+                val next = diaryDestination(author, finger, tracker.calculateVelocity().x / size.width.coerceAtLeast(1))
                 if (author != next) openOwner(next)
                 finger = Float.NaN
             }
         ) { change, amount ->
+            tracker.addPosition(change.uptimeMillis, change.position)
             change.consume()
             finger = (finger + amount / size.width.coerceAtLeast(1)).coerceIn(
                 if (rest > 0f) 0f else -1f, if (rest < 0f) 0f else 1f
@@ -398,17 +419,28 @@ private fun DiaryTimeline(book: DiaryStore) {
     Box(Modifier.fillMaxSize().background(p.base).background(glass).clipToBounds()
         .padding(bottom = LocalSoftwareDockInset.current).then(turn)) {
         if (shelf) {
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (fraction >= 1f) 0f else 1f }
-                .then(if (fraction >= 1f) Modifier.clearAndSetSemantics {} else Modifier)) {
-                DiaryCurtain(visible, today, overview, tilt && !still && fraction < 1f,
-                    still || fraction >= 1f, progress * .48f, ::openOwner) { edit = Writing() }
+            if (fraction < 1f) {
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    alpha = 1f - .32f * fraction
+                    translationX = size.width * .09f * progress
+                }.then(if (author != null) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    DiaryCurtain(visible, today, overview, tilt && !still, still, progress * .48f,
+                        ::openOwner, { edit = Writing() }, seamState)
+                }
             }
             if (side != null) {
                 val pagesForSide = remember(visible, side) { visible.filter { it.owner == side } }
                 Box(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = size.width * (1f - fraction) * (if (side == DiaryOwner.AIRE) -1f else 1f)
-                }.background(p.base).background(glass).safeDrawingPadding().padding(top = 62.dp)
-                    .clickable(remember { MutableInteractionSource() }, null) {}) {
+                    val fromLeft = side == DiaryOwner.AIRE
+                    val sign = if (fromLeft) -1f else 1f
+                    translationX = size.width * (1f - fraction) * sign
+                    transformOrigin = TransformOrigin(if (fromLeft) 1f else 0f, .5f)
+                    if (!still) {
+                        rotationY = sign * (1f - fraction) * 9f
+                        cameraDistance = 24f * density
+                    }
+                }.background(p.base.copy(alpha = 1f)).background(glass)
+                    .safeDrawingPadding().padding(top = 62.dp)) {
                     HangingDays(pagesForSide, side, if (side == DiaryOwner.AIRE) aireList else yinList,
                         jumpTo, still, { jumpTo = null }) {
                         jumpTo = it
@@ -419,11 +451,12 @@ private fun DiaryTimeline(book: DiaryStore) {
             }
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            SearchHeader(searching, still) { active ->
+            val request = visible.firstOrNull { it.owner == DiaryOwner.YIN && it.access.pending }
+            SearchHeader(searching, freezeSearch) { active ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (active) {
-                        SearchCapsule(query, { query = it }, "日期、文字、标签或附件", { back() }, active = searching)
+                        SearchCapsule(query, { query = it }, "日期、文字、标签或附件", { back() }, active = searching, clearLabel = "清空搜索")
                     } else if (surface == "reader" && selected != null) {
                         LifeBack { back() }
                         Text(selected.day, Modifier.weight(1f).padding(start = 12.dp), style = Infoset.type.title, color = p.ink)
@@ -432,7 +465,7 @@ private fun DiaryTimeline(book: DiaryStore) {
                                 scope.launch {
                                     try { edit = Writing(book.page(selected.id, DiaryOwner.YIN)) }
                                     catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { error = "读取失败，点这里重试" }
+                                    catch (_: Exception) { toaster.show("读取失败，请再试一次") }
                                 }
                             }, remove = {
                                 if (!busy) {
@@ -444,7 +477,7 @@ private fun DiaryTimeline(book: DiaryStore) {
                                             expanded = null
                                             jumpTo = null
                                         } catch (e: CancellationException) { throw e }
-                                        catch (_: Exception) { error = "删除未完成，点这里核对这一页" }
+                                        catch (_: Exception) { toaster.show("删除未完成，正在刷新"); reload++ }
                                         finally { busy = false }
                                     }
                                 }
@@ -455,17 +488,23 @@ private fun DiaryTimeline(book: DiaryStore) {
                         Spacer(Modifier.weight(1f))
                         Row(Modifier.hairlineGlass(CircleShape, p, tint = .71f, elevation = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
+                            if (cover && request != null) {
+                                LifePress({
+                                    author = DiaryOwner.YIN
+                                    jumpTo = request.id
+                                    expanded = request.id
+                                }) {
+                                    Box {
+                                        Icon(HugeIcons.Notification01, "Aire 想读你 ${request.day} 的一页",
+                                            Modifier.size(21.dp), tint = p.ink)
+                                        Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(p.gold, CircleShape))
+                                    }
+                                }
+                            }
                             LifeAction(HugeIcons.Search01, "搜索日记") { expanded = null; searching = true }
                             LifeAction(HugeIcons.Settings03, "日记设置") { menu = true }
                         }
                     }
-                }
-            }
-            if (shelf) recent?.let { record ->
-                Row(Modifier.align(Alignment.CenterHorizontally).background(p.sheet, CircleShape).padding(start = 16.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("已移入回收站", color = p.ink, style = Infoset.type.bodySmall)
-                    TextButton(enabled = !busy, onClick = { restore(record) }) { Text("撤销") }
                 }
             }
             if (searching && dates.isNotEmpty()) {
@@ -480,19 +519,6 @@ private fun DiaryTimeline(book: DiaryStore) {
                     TextButton(onClick = { cursor = (cursor + hits.size - 1) % hits.size }) { Text("上一处") }
                     Text("${cursor + 1} / ${hits.size}", style = Infoset.type.label)
                     TextButton(onClick = { cursor = (cursor + 1) % hits.size }) { Text("下一处") }
-                }
-            }
-            if (error.isNotEmpty()) {
-                Text(error, Modifier.align(Alignment.CenterHorizontally).background(p.sheet, CircleShape)
-                    .clickable { reload++ }.padding(12.dp), color = p.accent)
-            }
-            val request = visible.firstOrNull { it.owner == DiaryOwner.YIN && it.access.pending }
-            if (cover && request != null) {
-                TextButton(onClick = {
-                    author = DiaryOwner.YIN
-                    expanded = request.id
-                }, modifier = Modifier.align(Alignment.CenterHorizontally).background(p.sheet, CircleShape)) {
-                    Text("Aire 想读你 ${request.day} 的一页")
                 }
             }
             if (selected != null && (surface == "reader" || searching)) {
@@ -511,6 +537,19 @@ private fun DiaryTimeline(book: DiaryStore) {
                     expanded = it
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
+            }
+        }
+        if (error.isNotBlank()) {
+            Text(error, Modifier.align(Alignment.Center).background(p.sheet, CircleShape)
+                .clip(CircleShape).clickable { reload++ }.padding(12.dp), color = p.accent)
+        }
+        if (shelf) recent?.let { record ->
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp)
+                .background(p.base.copy(alpha = 1f), CircleShape)
+                .hairlineGlass(CircleShape, p, tint = .82f, elevation = 5.dp).padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("已移入回收站", color = p.ink, style = Infoset.type.bodySmall)
+                TextButton(enabled = !busy, onClick = { restore(record) }) { Text("撤销") }
             }
         }
     }

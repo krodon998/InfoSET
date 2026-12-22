@@ -12,6 +12,13 @@ import me.rerere.rikkahub.ui.pages.software.visual.SearchHeader
 import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -73,6 +80,7 @@ internal fun AgendaPage(
     var search by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filters by remember { mutableStateOf(false) }
+    var focusKey by remember { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf(TaskList.ALL) }
     var byDate by rememberSaveable { mutableStateOf(true) }
     val events by remember(actor) { db.lifeDao().events(listOf(user, actor)) }.collectAsState(initial = emptyList())
@@ -82,6 +90,7 @@ internal fun AgendaPage(
     val owned = remember(events, actor) { events.filter { it.owner == user || it.owner == actor } }
     val planning = remember(owned, rows) { CalendarProjection(owned, rows) }
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
+    val freezeSearch = Infoset.env.reducedMotion || Infoset.env.thermalSevere
     val glass = rememberHazeState()
     val list = rememberLazyListState()
     val haptic = LocalHapticFeedback.current
@@ -93,7 +102,8 @@ internal fun AgendaPage(
         }
     }
     BackHandler(enabled = filters || search) { back() }
-    fun select(date: LocalDate, nextMode: Int = mode) {
+    fun select(date: LocalDate, nextMode: Int = mode, focus: String? = null) {
+        focusKey = focus
         dayKey = date.toString()
         mode = nextMode
         filters = false
@@ -116,10 +126,11 @@ internal fun AgendaPage(
             .background(Brush.linearGradient(listOf(p.accent.copy(.17f), p.base, p.base, p.gold.copy(.06f)))))
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)
             .padding(bottom = LocalSoftwareDockInset.current)) {
-            SearchHeader(search, still) { active ->
+            SearchHeader(search, freezeSearch) { active ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (active) {
-                        SearchCapsule(query, { query = it }, "搜索安排或日期", { back() }, active = search)
+                        SearchCapsule(query, { query = it }, "搜索安排或日期", { back() }, active = search,
+                            clearLabel = "清空搜索")
                     } else {
                         LifeBack { back() }
                         Column(Modifier.weight(1f).clickable(remember { MutableInteractionSource() }, null,
@@ -134,8 +145,16 @@ internal fun AgendaPage(
                         Spacer(Modifier.width(8.dp))
                         Row(Modifier.hairlineGlass(CircleShape, p, tint = .65f, elevation = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            LifeAction(HugeIcons.Search01, "搜索日历") { filters = false; search = true }
-                            if (mode == 3) LifePress({ filters = !filters }) {
+                            LifeAction(HugeIcons.Search01, if (direct) "搜索待办" else "搜索日历") {
+                                focusKey = null
+                                filters = false
+                                search = true
+                            }
+                            if (mode == 3) LifePress({
+                                focusKey = null
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                filters = !filters
+                            }) {
                                 Canvas(Modifier.size(20.dp).semantics { contentDescription = "筛选和排序" }) {
                                     for (i in 0..2) {
                                         val y = size.height * (.22f + .28f*i)
@@ -151,6 +170,7 @@ internal fun AgendaPage(
             if (!direct && !search) {
                 LifeTabs(listOf("年", "月", "周", "日程"), mode, "calendar.tabs", if (still) null else glass, true) {
                     mode = it
+                    focusKey = null
                     filters = false
                 }
             }
@@ -158,29 +178,59 @@ internal fun AgendaPage(
                 transitionSpec = { pageTravel(!targetState, false, still, dockSwitch = true) }, label = "日程展开") { board ->
               Column(Modifier.fillMaxSize()) {
                if (board) {
-                androidx.compose.animation.AnimatedVisibility(filters) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = filters,
+                    enter = expandVertically(tween(if (still) 0 else 230), expandFrom = Alignment.Top) +
+                        fadeIn(tween(if (still) 0 else 170)),
+                    exit = shrinkVertically(tween(if (still) 0 else 190), shrinkTowards = Alignment.Top) +
+                        fadeOut(tween(if (still) 0 else 130)),
+                ) {
                     Column {
                         LifeTabs(TaskList.entries.map { it.label }, filter.ordinal, "tasks.tabs", compact = true) {
                             filter = TaskList.entries[it]
                         }
-                        TextButton(onClick = { byDate = !byDate }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                            Text(if (byDate) "按日期排列" else "按创建时间排列")
+                        Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp).widthIn(max = 288.dp)) {
+                            LifeTabs(listOf("按日期", "按创建时间"), if (byDate) 0 else 1,
+                                "tasks.sort", compact = true) { byDate = it == 0 }
                         }
                     }
                 }
                 key(actor) {
                     AgendaBoard(owned, rows, day, today, query.trim(), filter, byDate, still, db, tasks, scheduler,
-                        if (initialTasks) actor else user) { filter = TaskList.ALL; query = ""; search = false }
+                        if (initialTasks) actor else user, focusKey) {
+                        focusKey = null
+                        filter = TaskList.ALL
+                        query = ""
+                        search = false
+                    }
                 }
             } else {
                 val calendarMode = mode.coerceIn(0, 2)
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list, contentPadding = PaddingValues(bottom = 20.dp)) {
                     if (!search) item {
-                        val drag = Modifier.pointerInput(mode, day) {
-                            var dx = 0f
-                            detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = {
-                                if (kotlin.math.abs(dx) > 48.dp.toPx()) move(if (dx < 0) 1L else -1L)
-                            }) { change, x -> change.consume(); dx += x }
+                        var pull by remember(calendarMode, day) { mutableFloatStateOf(Float.NaN) }
+                        val travel by animateFloatAsState(
+                            if (pull.isFinite() && !still) pull else 0f,
+                            if (still || pull.isFinite()) snap() else spring(.77f, 490f), label = "翻动日历"
+                        )
+                        val drag = Modifier.pointerInput(calendarMode, day) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { pull = 0f },
+                                onDragCancel = { pull = Float.NaN },
+                                onDragEnd = {
+                                    val dx = pull
+                                    pull = Float.NaN
+                                    if (kotlin.math.abs(dx) > 48.dp.toPx()) move(if (dx < 0) 1L else -1L)
+                                }
+                            ) { change, x ->
+                                change.consume()
+                                pull = (pull + x).coerceIn(-size.width.toFloat(), size.width.toFloat())
+                            }
+                        }.graphicsLayer {
+                            val ratio = travel / size.width.coerceAtLeast(1f)
+                            translationX = travel * .12f
+                            rotationY = 6f * ratio
+                            cameraDistance = 24f * density
                         }
                         Column(drag.fillMaxWidth().padding(top = 8.dp)
                             .hairlineGlass(RoundedCornerShape(26.dp), p, tint = .48f, elevation = 4.dp)
@@ -235,7 +285,7 @@ internal fun AgendaPage(
                             items(plan.cards(date), key = { date.toString() + it.key }) { row ->
                                 Box(if (still) Modifier else Modifier.animateItem()) {
                                 AgendaPreview(row) {
-                                    search = false; query = ""; filter = TaskList.ALL; select(date, 3)
+                                    search = false; query = ""; filter = TaskList.ALL; select(date, 3, row.key)
                                 }
                                 }
                             }

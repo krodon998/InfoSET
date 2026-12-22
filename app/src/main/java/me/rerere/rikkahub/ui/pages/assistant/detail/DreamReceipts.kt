@@ -27,7 +27,7 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
     var open by remember(library) { mutableStateOf(false) }
     var busy by remember(library) { mutableStateOf(false) }
     var status by remember(library) { mutableStateOf("") }
-    LaunchedEffect(library) { allowed = withContext(Dispatchers.IO) { service.allowed(library) } }
+    LaunchedEffect(library, actor.id) { allowed = withContext(Dispatchers.IO) { service.allowed(library, actor.id) } }
     fun runWrite(change: suspend () -> Unit, after: () -> Unit) {
         busy = true
         scope.launch {
@@ -42,14 +42,12 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text("做梦时主动整理")
-            Text("仅限这个记忆库。核对聊天原话，校正错字、精简重复句、调整归属、移除空白占位。原聊天保留。",
-                style = MaterialTheme.typography.bodySmall)
         }
         SetGlassSwitch(allowed == true, { enabled ->
             runWrite({ service.setEnabled(library, enabled) }, { allowed = enabled; status = "" })
         }, enabled = allowed != null && !busy)
     }
-    if (status.isNotBlank() && !open) Text(status, style = MaterialTheme.typography.bodySmall)
+    MemoryNotice(status) { status = "" }
     TextButton(onClick = { open = true; status = "" }) { Text("整理记录与撤回 · " + entries.size) }
     if (!open) return
     val source = remember(atoms) { atoms.associateBy { it.id } }
@@ -57,7 +55,6 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
         title = { Text("最近的整理") },
         text = {
             Column(Modifier.heightIn(max = 420.dp)) {
-                if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary)
                 if (entries.isEmpty()) Text("有实际改动时，回执会留在这里。")
                 LazyColumn {
                     items(entries, key = { it.id }) { event ->

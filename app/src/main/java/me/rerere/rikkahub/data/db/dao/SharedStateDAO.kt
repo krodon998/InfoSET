@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.db.dao
 
 import androidx.room.Dao
+import me.rerere.rikkahub.data.db.entity.AireEventRule
 import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Transaction
@@ -11,6 +12,86 @@ import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 
 @Dao
 interface SharedStateDAO {
+    @androidx.room.Upsert
+    suspend fun setEventRule(rule: AireEventRule)
+
+    @Query("SELECT * FROM aire_event_rule WHERE recipient=:recipient")
+    fun observeEventRules(recipient: String): Flow<List<AireEventRule>>
+
+    @Query("SELECT * FROM aire_event_rule WHERE recipient=:recipient")
+    suspend fun eventRules(recipient: String): List<AireEventRule>
+
+    @Query("SELECT * FROM aire_event_inbox WHERE recipient_ref=:recipient ORDER BY occurred_at DESC,event_id DESC LIMIT :limit")
+    fun observeEvents(recipient: String, limit: Int): Flow<List<AireInboxEventEntity>>
+
+    @Query("""
+        SELECT e.* FROM aire_event_inbox e
+        WHERE recipient_ref=:recipient AND actor_ref='user:self'
+          AND status IN ('PENDING','DELIVERED') AND type NOT LIKE 'now.state.%'
+          AND NOT EXISTS (SELECT 1 FROM aire_event_rule r WHERE r.recipient=e.recipient_ref
+              AND r.scope IN (e.source_app,e.type) AND r.mode IN ('OFF','MUTE'))
+        ORDER BY CASE WHEN source_app IN ('diary','mailbox','calendar') OR type IN
+           ('now.comment.created','now.reply.created','now.mention.created','reading.comment.created') THEN 0 ELSE 1 END,
+           occurred_at,event_id LIMIT 100
+    """)
+    suspend fun waitingEvents(recipient: String): List<AireInboxEventEntity>
+
+    @Query("""
+        SELECT * FROM aire_event_inbox WHERE recipient_ref=:recipient AND actor_ref='user:self'
+          AND (occurred_at < :at OR (occurred_at = :at AND event_id < :after))
+          AND (:source IS NULL OR source_app=:source) AND (:state IS NULL OR status=:state)
+          AND (:batch IS NULL OR batch_id=:batch) AND (:kind IS NULL OR type=:kind)
+          AND NOT EXISTS (SELECT 1 FROM aire_event_rule r WHERE r.recipient=aire_event_inbox.recipient_ref
+              AND r.scope IN (aire_event_inbox.source_app,aire_event_inbox.type) AND r.mode='OFF')
+        ORDER BY occurred_at DESC,event_id DESC LIMIT :limit
+    """)
+    suspend fun eventPage(recipient: String, at: Long, after: String, source: String?, state: String?,
+                          batch: String?, kind: String?, limit: Int): List<AireInboxEventEntity>
+
+    @Query("UPDATE aire_event_inbox SET status=:next, receipt_id=:receipt, acknowledged_at=:now WHERE recipient_ref=:recipient AND event_id=:id AND batch_id=:batch AND status IN ('DELIVERED','ACKNOWLEDGED') AND status!=:next")
+    suspend fun markEvent(recipient: String, id: String, batch: String, next: String, receipt: String, now: Long): Int
+
+    @Query("""SELECT substr(coalesce(p.body,''),1,160) FROM dynamic_post p
+        WHERE p.id=:id AND p.author_id='user:self' AND p.status='PUBLISHED' AND p.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
+              AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
+    suspend fun eventPost(id: String): String?
+
+    @Query("""SELECT substr(i.value,1,160) FROM dynamic_post_interaction i JOIN dynamic_post p ON p.id=i.post_id
+        WHERE i.id=:id AND p.id=:post AND i.actor_id='user:self' AND i.deleted_at IS NULL
+          AND i.type IN ('COMMENT','REPLY','REACTION') AND p.status='PUBLISHED' AND p.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM object_source_state m WHERE m.source_object_id=p.id
+              AND m.source_app_id='infoset.now' AND m.source_object_type='post')""")
+    suspend fun eventComment(id: String, post: String): String?
+
+    @Query("SELECT substr(title,1,100) FROM calendar_event WHERE id=:id AND owner='user:self'")
+    suspend fun eventCalendar(id: String): String?
+
+    @Query("SELECT * FROM calendar_event WHERE id=:id AND owner='user:self'")
+    suspend fun eventCalendarRecord(id: String): me.rerere.rikkahub.data.db.entity.CalendarEvent?
+
+    @Query("""SELECT v.bytes FROM life_random_draw d JOIN source_document_version v
+        ON d.source_object_id=v.object_id AND d.document_version=v.document_version
+        WHERE d.draw_id=:id AND d.document_version=:version AND d.source_object_id=:source""")
+    suspend fun eventDraw(id: String, source: String, version: Long): ByteArray?
+
+    @Query("""SELECT substr(title,1,160) FROM mailbox_letters WHERE id=:id AND opened_at=:openedAt
+        AND source NOT IN ('user_sent','mailbox_draft')""")
+    suspend fun eventLetterTitle(id: String, openedAt: Long): String?
+
+    @Query("""SELECT substr(coalesce(nullif(a.note,''),a.quote),1,120) FROM reading_annotation a
+        WHERE a.annotation_id=:id AND a.actor_id='user:self' AND a.reading_item_id=:item
+          AND a.document_version=:version AND NOT EXISTS (
+              SELECT 1 FROM reading_group_membership g WHERE g.reading_item_id=a.reading_item_id
+              AND g.group_id='infoset:reading:removed:user:self')""")
+    suspend fun eventNote(id: String, item: String, version: Long): String?
+
+    @Query("""SELECT substr(c.body,1,120) FROM reading_comment c JOIN reading_annotation a ON a.annotation_id=c.annotation_id
+        WHERE c.comment_id=:id AND c.actor_id='user:self' AND c.annotation_id=:note AND a.reading_item_id=:item
+          AND NOT EXISTS (SELECT 1 FROM reading_group_membership g WHERE g.reading_item_id=a.reading_item_id
+              AND g.group_id='infoset:reading:removed:user:self')""")
+    suspend fun eventBookComment(id: String, note: String, item: String): String?
+
     @Insert
     suspend fun insert(event: SharedStateEventEntity)
 
@@ -45,9 +126,9 @@ interface SharedStateDAO {
     @Query(
         "UPDATE aire_event_inbox SET status = 'DELIVERED', batch_id = :batch, delivered_at = :now " +
             "WHERE recipient_ref = :recipient AND event_id IN (:ids) AND status IN ('PENDING','DELIVERED') " +
-            "AND EXISTS (SELECT 1 FROM shared_state_event s WHERE s.id = aire_event_inbox.event_id " +
+            "AND (type NOT LIKE 'now.state.%' OR EXISTS (SELECT 1 FROM shared_state_event s WHERE s.id = aire_event_inbox.event_id " +
             "AND s.actor_id = aire_event_inbox.actor_ref AND s.started_at <= :now AND s.ended_at IS NULL " +
-            "AND s.expected_end_at > :now AND s.visible_to_partner = 1 AND s.affects_context = 1)"
+            "AND s.expected_end_at > :now AND s.visible_to_partner = 1 AND s.affects_context = 1))"
     )
     suspend fun delivered(recipient: String, ids: List<String>, batch: String, now: Long): Int
 

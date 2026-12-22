@@ -65,3 +65,33 @@ internal fun worthLocalCheck(a: MemoryAtom): Boolean {
     val parts = s.split(boundary)
     return parts.zipWithNext().any { (x, y) -> x == y && x.length >= 5 }
 }
+
+/** Require the complete original quote for automatic review. Ambiguous edits remain suggestions. */
+internal fun reviewDreamEdit(
+    atom: MemoryAtom, source: String, replacement: String?, retire: Boolean,
+): DreamDecision? {
+    if (!dreamEligible(atom) || !extractableMemory(source) || source.isBlank()) return null
+    val prior = atom.statement.trim()
+    if (retire) {
+        if (replacement != null) return null
+        decideDreamEdit(atom, source)?.takeIf { it.edit == DreamEdit.RETIRE }?.let { return it }
+        val transient = Regex("""^(?:戳+|继续|好的?|收到|嗯+|噢+|哦+|测试(?:一下)?|再试一次|看一下|可以了)[呀啊啦哦吧了！?？。…～~\s]*$""")
+        if (prior == source.trim() && transient.matches(prior) &&
+            atom.tags.all { it == "聊天上下文" || it == "日常" } && atom.relations.isEmpty() &&
+            atom.recallCount == 0 && atom.people.isEmpty() && atom.place == null && atom.event == null &&
+            atom.topic !in setOf("计划", "偏好", "约定", "共同经历", "个人资料")) {
+            return DreamDecision(DreamEdit.RETIRE)
+        }
+        return null
+    }
+    val quote = replacement?.trim()?.takeIf { it.length in 4..800 && it in source && it != prior } ?: return null
+    decideDreamEdit(atom, source, quote)?.takeIf { it.text == quote }?.let { return it }
+    // Remove an accidental duplicated span only when the corrected text exactly matches the full source.
+    if (quote != source.trim() || prior.length <= quote.length || prior.length > quote.length * 2) return null
+    val width = prior.length - quote.length
+    if (width < 2) return null
+    val end = prior.commonPrefixWith(quote).length
+    if (end < width || end + width > prior.length) return null
+    if (prior.substring(end - width, end) != prior.substring(end, end + width)) return null
+    return if (prior.removeRange(end, end + width) == quote) DreamDecision(DreamEdit.COMPACT, quote) else null
+}

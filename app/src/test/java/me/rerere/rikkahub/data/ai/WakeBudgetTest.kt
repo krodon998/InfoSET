@@ -23,6 +23,23 @@ class WakeBudgetTest {
         assertTrue(wakeAllows(play, "mcp__garden__read"))
     }
 
+    @Test fun allAwakeKindsCanAcknowledgeTheInboxWithoutChangingItsPolicy() {
+        for (kind in listOf("CREATE", "PLAY", "ORGANIZE", "MAINTAIN")) {
+            for (action in listOf("list", "read", "ack", "acted")) {
+                assertTrue(wakeAllows(setOf(kind), "infoset_event_inbox", action))
+            }
+            assertFalse(wakeAllows(setOf(kind), "infoset_event_inbox", "mute"))
+        }
+        assertFalse(wakeAllows(emptySet(), "infoset_event_inbox", "list"))
+        assertTrue(wakeAllows(setOf("PLAY"), "infoset_reading", "read_original"))
+        assertTrue(wakeAllows(setOf("PLAY"), "infoset_reading", "set_progress"))
+        assertTrue(wakeAllows(setOf("CREATE"), "mailbox_query"))
+        assertTrue(wakeAllows(setOf("MAINTAIN"), "infoset_vault_intent", "list"))
+        assertTrue(wakeAllows(setOf("ORGANIZE"), "memory_atom_write", "update"))
+        assertFalse(wakeAllows(setOf("ORGANIZE"), "memory_atom_write", "purge"))
+        assertFalse(wakeAllows(setOf("ORGANIZE"), "memory_galaxy_manage", "unlock"))
+    }
+
     @Test fun stableKeysAreScopedAndPercentagesNeverInventData() {
         val actor = Uuid.random()
         val key = memoryCacheSession(actor, "a", "b", "c", "m")

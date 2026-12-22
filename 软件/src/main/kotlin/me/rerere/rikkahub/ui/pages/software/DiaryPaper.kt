@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.repository.DiaryStore
 import me.rerere.rikkahub.data.vault.*
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.paperGrain
@@ -111,10 +112,10 @@ internal fun DiaryAttachments(book: DiaryStore, row: DiaryPageView, expanded: Bo
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var selected by remember(row.id, row.version) { mutableIntStateOf(-1) }
-    var status by remember(row.id) { mutableStateOf("") }
+    val toaster = LocalToaster.current
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { target ->
         if (target != null) scope.launch {
-            status = try {
+            val status = try {
                 withContext(Dispatchers.IO) {
                     // Recheck after the picker. Its round trip can outlive a temporary grant.
                     val latest = book.page(row.id, DiaryOwner.YIN)
@@ -129,6 +130,7 @@ internal fun DiaryAttachments(book: DiaryStore, row: DiaryPageView, expanded: Bo
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) { "未保存，请重新打开这一页" }
+            toaster.show(status)
         }
     }
     files.forEachIndexed { i, file ->
@@ -136,7 +138,6 @@ internal fun DiaryAttachments(book: DiaryStore, row: DiaryPageView, expanded: Bo
             Text("另存  ·  " + file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
-    if (status.isNotBlank()) Text(status, style = Infoset.type.label)
 }
 
 @Composable
@@ -149,7 +150,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
     val tags = old?.tags.orEmpty()
     var files by remember { mutableStateOf(old?.files.orEmpty()) }
     var privatePage by remember { mutableStateOf(previous?.visibility == DiaryVisibility.PRIVATE) }
-    var error by remember { mutableStateOf("") }
+    val toaster = LocalToaster.current
     var busy by remember { mutableStateOf(false) }
     val attach = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
@@ -159,11 +160,10 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                     val file = withContext(Dispatchers.IO) { readAttachment(context, uri) }
                     require(files.size < 6 && files.sumOf { it.encoded.length } + file.encoded.length <= 11_184_820)
                     files = files + file
-                    error = ""
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    error = "附件未加入。每个最多 4 MiB，每页最多 6 个、共 8 MiB。"
+                    toaster.show("附件未加入。每个最多 4 MiB，每页最多 6 个、共 8 MiB。")
                 } finally { busy = false }
             }
         }
@@ -178,6 +178,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                 LifeBack { if (!busy) close() }
                 Spacer(Modifier.width(10.dp))
                 Text(if (previous == null) "写今天" else "修改这一段", Modifier.weight(1f), style = Infoset.type.section, color = p.ink)
+                Box(Modifier.hairlineGlass(CircleShape, p, tint = .72f, elevation = 4.dp)) {
                 LifePress({ if (!busy && previous == null) privatePage = !privatePage }) {
                     val ink = if (privatePage) p.accent else p.ink2
                     Canvas(Modifier.size(24.dp).semantics {
@@ -191,9 +192,13 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                         drawCircle(ink, 1.5f*d, Offset(12*d, 16*d))
                     }
                 }
+                }
             }
             BasicTextField(
-                value = draft, onValueChange = { if (it.length <= 60_000) draft = it },
+                value = draft, onValueChange = {
+                    if (it.length <= 60_000 || it.length < draft.length) draft = it
+                    else toaster.show("这次输入会超过 60,000 字符，请分篇写入")
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 5.dp, vertical = 10.dp)
                     .semantics { contentDescription = "日记正文" },
                 enabled = !busy, textStyle = Infoset.type.bodyLong.copy(color = p.ink), cursorBrush = SolidColor(p.accent),
@@ -212,9 +217,14 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                 }
             }
             }
-            if (error.isNotEmpty()) Text(error, style = Infoset.type.bodySmall, color = MaterialTheme.colorScheme.error)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                LifePress({ if (!busy && files.size < 6) attach.launch(arrayOf("*/*")) }) {
+                LifePress({
+                    when {
+                        busy -> Unit
+                        files.size >= 6 -> toaster.show("每篇可添加 6 个附件")
+                        else -> attach.launch(arrayOf("*/*"))
+                    }
+                }) {
                     val ink = if (busy || files.size >= 6) p.ink3 else p.ink
                     Canvas(Modifier.size(28.dp).semantics { contentDescription = "添加附件" }) {
                         val r = size.minDimension * .46f
@@ -237,7 +247,7 @@ internal fun DiaryEditor(book: DiaryStore, previous: DiaryPageView?, close: () -
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            error = "没能写入，请检查日期或重新打开这一页。"
+                            toaster.show("没能写入，请检查日期或重新打开这一页。")
                         } finally { busy = false }
                     }
                 }) { Text("完成") }

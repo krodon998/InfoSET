@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.repository
 
 import androidx.room.withTransaction
+import android.content.Context
+import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
@@ -25,16 +27,28 @@ class DreamMaintenance internal constructor(
     private val merge: AtomMergeService,
     private val galaxies: MemoryGalaxyService,
     private val settings: SettingsStore,
+    private val context: Context? = null,
 ) {
     private val dao get() = db.daddyHomeDao()
     internal fun receipts(library: String) = dao.dreamReceipts(library, DADDY_ACTOR_ID)
-    internal suspend fun allowed(library: String) =
-        dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, "MEMORY_DREAM",
-            library, System.currentTimeMillis()) != null
+    internal suspend fun allowed(library: String, actor: Uuid): Boolean {
+        if (dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, "MEMORY_DREAM",
+                library, System.currentTimeMillis()) != null) return true
+        val app = context ?: return false
+        val current = settings.awaitLoaded()
+        val assistant = current.getAssistantById(actor) ?: return false
+        if (current.assistantId != actor || !assistant.enableMemory || assistant.memoryId != library ||
+            !HomeToolAccess.enabled(app, actor.toString())) return false
+        // A previous opt-out, including those made before the paired default, always wins.
+        if (app.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE).getBoolean(library, false)) return false
+        return !dao.hasDreamChoice(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, library)
+    }
 
     internal suspend fun setEnabled(library: String, value: Boolean) {
         if (value) home.grant(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
         else home.revoke(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
+        context?.getSharedPreferences("memory-dream-choices", Context.MODE_PRIVATE)?.edit()
+            ?.putBoolean(library, !value)?.apply()
     }
 
     private suspend fun live(library: String, actor: Uuid) {
@@ -90,13 +104,27 @@ class DreamMaintenance internal constructor(
         result
     }
 
+    internal suspend fun review(
+        library: String, actor: Uuid, expected: MemoryAtom, run: String, note: ReviewNote,
+    ): String? {
+        require(note.id == expected.id && note.version == expected.updatedAt)
+        return apply(library, actor, expected, op = if (note.retireReason != null) "retire" else "rewrite",
+            requested = note.rewrite, reviewRun = run)
+    }
+
     private suspend fun apply(
         library: String, actor: Uuid, expected: MemoryAtom, peer: MemoryAtom? = null,
         requested: String? = null, op: String = "local", from: String? = null, to: String? = null,
+        reviewRun: String? = null,
     ): String? = db.withTransaction {
         live(library, actor)
-        val granted = allowed(library)
-        check(granted || (op == "exact" && home.hasCapability(DaddyCapability.MEMORY_WRITE)))
+        if (reviewRun == null) {
+            check(allowed(library, actor))
+        } else {
+            check(op == "rewrite" || op == "retire")
+            check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
+                "GALAXY_REVIEW", reviewRun, System.currentTimeMillis()) != null)
+        }
         val a = checked(library, expected)
         val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
         val id: String
@@ -130,8 +158,15 @@ class DreamMaintenance internal constructor(
                 edit = DreamEdit.MOVE
             }
             else -> {
-                val action = if (op == "local") localDreamEdit(a, source) else decideDreamEdit(a, source, requested)
-                if (action == null || (op != "local" && !action.edit.name.equals(op, true))) return@withTransaction null
+                val action = when {
+                    reviewRun != null -> reviewDreamEdit(a, source, requested, op == "retire")
+                    op == "local" -> localDreamEdit(a, source)
+                    op == "retire" -> reviewDreamEdit(a, source, requested, true)
+                    op in setOf("compact", "correct") && requested != null ->
+                        reviewDreamEdit(a, source, requested, false)
+                    else -> decideDreamEdit(a, source, requested)
+                } ?: return@withTransaction null
+                if (reviewRun == null && op != "local" && !action.edit.name.equals(op, true)) return@withTransaction null
                 check(atoms.sourcesOf(library, a.id).size == 1)
                 edit = action.edit
                 if (edit == DreamEdit.RETIRE) guardRemoval(library, a)
@@ -142,7 +177,7 @@ class DreamMaintenance internal constructor(
                 }
             }
         }
-        record(library, id, edit, a.id)
+        if (reviewRun == null) record(library, id, edit, a.id)
         id
     }
 
@@ -154,8 +189,7 @@ class DreamMaintenance internal constructor(
 
     internal suspend fun sweep(library: String, actor: Uuid, rows: List<MemoryAtom>): Set<String> {
         require(rows.size <= 16)
-        val enabled = allowed(library)
-        if (!enabled && !home.hasCapability(DaddyCapability.MEMORY_WRITE)) return emptySet()
+        if (!allowed(library, actor)) return emptySet()
         val accepted = linkedSetOf<String>()
         val editable = rows.filter(::dreamEligible)
         for (pair in exactPairs(editable)) {
@@ -163,7 +197,7 @@ class DreamMaintenance internal constructor(
             val b = editable.first { it.id == pair.merge }
             if (attempt { apply(library, actor, a, b, op = "exact") } != null) accepted += listOf(a.id, b.id)
         }
-        if (enabled) {
+        run {
             val byWindow = editable.filter { it.id !in accepted && worthLocalCheck(it) }
                 .groupBy { it.sourceRef.orEmpty().substringBefore('#') }
             for ((window, group) in byWindow) {
@@ -188,7 +222,7 @@ class DreamMaintenance internal constructor(
         parameters = { InputSchema.Obj(buildJsonObject {}, emptyList()) },
         execute = {
             home.requireCapability(DaddyCapability.TOOL_EXECUTE)
-            check(allowed(library)) { "本记忆库尚未开启做梦时主动整理" }
+            check(allowed(library, actor)) { "本记忆库尚未开启做梦时主动整理" }
             live(library, actor)
             val scoped = atoms.recallScopes(library)
             val rows = atoms.getAtoms(library).filter { it.id !in scoped && dreamEligible(it) }

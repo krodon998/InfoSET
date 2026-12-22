@@ -61,7 +61,8 @@ fun HabitatPage(
     val scope = rememberCoroutineScope()
     var collecting by remember { mutableStateOf(false) }
     var naming by remember { mutableStateOf("") }
-    var notice by remember { mutableStateOf<String?>(null) }
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    val roomContext = LocalContext.current
     var removing by remember { mutableStateOf(false) }
     val taskRepo: me.rerere.rikkahub.data.repository.TaskRepository = koinInject()
     val tasks by remember(settings.assistantId) { taskRepo.observeOwned(settings.assistantId.toString()) }.collectAsState(initial=emptyList())
@@ -299,17 +300,23 @@ fun HabitatPage(
                 scope.launch {
                     runCatching { room.addObject(label,"OBJECT",containerKey="WORKBENCH") }
                         .onSuccess { naming=""; selectedObjectId=it.id; removing=false }
-                        .onFailure { notice="工作台暂时放不下，请先收起一件物品。" }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            toaster.show("工作台暂时放不下，请先收起一件物品。")
+                        }
                 }
             }) {Text("放好")} },
             dismissButton={TextButton(onClick={ collecting=false }) { Text("取消") }}
         )
-        if(notice!=null) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
-            title={Text(notice.orEmpty())},onDismissRequest={notice=null},confirmButton={ TextButton(onClick={notice=null}) { Text("好") } })
         selectedObject?.let { item ->
             fun changeRoom(action:suspend ()->Unit) {
                 scope.launch {
-                    runCatching { action() }.onFailure { notice="调整未完成，请检查空位后重试。" }
+                    runCatching { action() }.onFailure {
+                        if (it is CancellationException) throw it
+                        // The room editor is a separate dialog window above the host toaster.
+                        android.widget.Toast.makeText(roomContext, "调整未完成，请检查空位后重试。",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             var noteDraft by remember(item.id, item.aireNote) { mutableStateOf(item.aireNote.orEmpty()) }

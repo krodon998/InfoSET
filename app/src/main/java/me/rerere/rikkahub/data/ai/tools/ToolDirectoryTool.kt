@@ -28,7 +28,7 @@ internal fun toolDirectoryCategory(name: String): String = when {
     name.startsWith("mailbox_") -> "mailbox"
     name == "infoset_tasks" || name == "infoset_agenda" -> "tasks"
     name == "infoset_diary" -> "diary"
-    name.startsWith("infoset_now_") || name == "infoset_shared_state" || name == "activity_journal" ->
+    name.startsWith("infoset_now_") || name == "infoset_shared_state" || name == "infoset_event_inbox" || name == "activity_journal" ->
         "life_state"
     name == "infoset_reading" -> "reading"
     name.startsWith("infoset_habitat_") || name == "infoset_favorites" ||

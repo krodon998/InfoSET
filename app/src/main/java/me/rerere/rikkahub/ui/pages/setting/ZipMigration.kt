@@ -54,6 +54,10 @@ internal class ZipMigration(
     var owner by mutableStateOf("")
         private set
 
+    fun consumeNotice(shown: String) {
+        if (message == shown) message = ""
+    }
+
     private fun saved(actor: String) = receipts.getString(actor, null)?.split(',').orEmpty()
 
     private fun runJob(block: suspend () -> Unit) {
@@ -214,6 +218,14 @@ private fun suggestedZipPath(path: String): Boolean {
 
 @Composable
 internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    val notice = zip.message.takeUnless { zip.busy }
+    LaunchedEffect(notice) {
+        if (!notice.isNullOrBlank()) {
+            toaster.show(notice)
+            zip.consumeNotice(notice)
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(zip::open)
     }
@@ -253,11 +265,10 @@ internal fun LifeZipDialog(zip: ZipMigration, close: () -> Unit) {
                     }
                     TextButton(enabled = !zip.busy, onClick = close) { Text("关闭") }
                 }
-                Text(zip.message.ifBlank {
-                    if (receipts) "最近 32 批 · 撤销前会检查后续使用"
-                    else if (index == null) "选择 GitHub 导出的 ZIP，或自行打包的文件。仅在本机识别，标题和正文都不会交给模型。"
-                    else "${index.sizes.size} 个候选 · 略过 ${index.skipped} 项 · ${index.revision.take(8)}"
-                }, style = MaterialTheme.typography.bodySmall)
+                if (!receipts && index != null) {
+                    Text("${index.sizes.size} 个候选 · 略过 ${index.skipped} 项 · ${index.revision.take(8)}",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (zip.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (receipts) {
                     LazyColumn(Modifier.weight(1f)) {

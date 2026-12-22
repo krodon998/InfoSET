@@ -55,6 +55,7 @@ internal object AppDatabaseFactory {
                 me.rerere.rikkahub.data.db.migrations.Migration_57_58,
                 me.rerere.rikkahub.data.db.migrations.Migration_58_59,
                 me.rerere.rikkahub.data.db.migrations.Migration_59_60,
+                me.rerere.rikkahub.data.db.migrations.Migration_60_61,
             )
             .addCallback(object : RoomDatabase.Callback() {
                 override fun onOpen(db: SupportSQLiteDatabase) {
@@ -62,6 +63,7 @@ internal object AppDatabaseFactory {
                     File(context.filesDir, "simple_dict").takeIf { it.exists() }?.deleteRecursively()
                     createMessageFtsTables(db)
                     installMemoryRecallPrivacy(db)
+                    installAireEvents(db)
                 }
             })
             .openHelperFactory(SQLiteConfiguration.openHelperFactory(context))

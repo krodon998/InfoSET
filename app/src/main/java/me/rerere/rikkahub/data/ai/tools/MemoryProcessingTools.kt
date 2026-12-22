@@ -10,7 +10,7 @@ import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.ai.vectorCandidates
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.datastore.withOrderedPool
@@ -97,10 +97,11 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
 internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, private val runtime: RuntimeModelExecutor) {
     private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
     private val vectors = android.util.LruCache<Key, List<Float>>(1024)
+    private val queries = android.util.LruCache<Key, List<Float>>(32)
 
     fun tool(assistant: Assistant, scopeKeys: suspend () -> Set<String>) = Tool(
         name = "memory_vector_recall",
-        description = "Find semantically related memory atoms in the current library with the authorized embedding model. Returns matching atom IDs and sources.",
+        description = "Rerank up to 48 locally matched memories with the selected embedding model. Returns up to eight matches, stable IDs and sources.",
         parameters = { InputSchema.Obj(properties = buildJsonObject {
             put("query", buildJsonObject { put("type", "string") })
         }, required = listOf("query")) },
@@ -110,9 +111,9 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
             val library = assistant.memoryId
             val scopes = atoms.recallScopes(library)
             val active = scopeKeys()
-            val records = atoms.observeAtoms(library).first().filter {
-                it.state != MemoryAtomState.TOMBSTONED && scopes[it.id]?.let { scope -> scope !in active } != true
-            }
+            val records = vectorCandidates(query, atoms.observeAtoms(library).first().filter {
+                scopes[it.id]?.let { scope -> scope !in active } != true
+            })
             val task = "memory-vector:${Uuid.random()}"
             val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
@@ -124,8 +125,9 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                         require(values.size == texts.size && values.all { row -> row.isNotEmpty() && row.all(Float::isFinite) })
                         return values
                     }
-                    val cue = embed(listOf(query)).single()
-                    val providerKey = "${provider.id}/${provider::class.simpleName}"
+                    val providerKey = provider.id.toString() + "/" + provider::class.simpleName + "/" + step.model.id
+                    val queryKey = Key(library, providerKey, step.model.modelId, "", query)
+                    val cue = queries.get(queryKey) ?: embed(listOf(query)).single().also { queries.put(queryKey, it) }
                     records.chunked(24).flatMap { batch ->
                         val keys = batch.map { Key(library, providerKey, step.model.modelId, it.id, it.statement.take(4096)) }
                         val missing = keys.filter { vectors.get(it) == null }
@@ -135,7 +137,7 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                         batch.zip(keys).mapNotNull { (atom, key) ->
                             vectors.get(key)?.let { vec -> atom to cosine(cue, vec) }
                         }
-                    }.sortedByDescending { it.second }.take(8)
+                    }.filter { it.second >= .40 }.sortedByDescending { it.second }.take(8)
                 },
             )
             listOf(UIMessagePart.Text(buildJsonArray {
@@ -143,7 +145,9 @@ internal class MemoryVectorRecall(private val atoms: AtomicMemoryRepository, pri
                 val latestKeys = scopeKeys()
                 result.forEach { (atom, score) ->
                     if (atoms.getAtom(library, atom.id) == atom && latestScopes[atom.id]?.let { it !in latestKeys } != true) add(buildJsonObject {
-                        put("id", atom.id); put("statement", atom.statement); put("score", score); put("source", atom.sourceRef)
+                        val excerpt = atom.statement.take(360).dropLastWhile { it.isHighSurrogate() }
+                        put("id", atom.id); put("statement", excerpt); put("score", score); put("source", atom.sourceRef)
+                        if (excerpt.length < atom.statement.length) put("truncated", true)
                     })
                 }
             }.toString()))

@@ -102,7 +102,6 @@ internal fun AtomQueueSettings(
     }
     if (section.isEmpty()) Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("按窗口整理", style = MaterialTheme.typography.titleMedium)
-        Text("打开一个窗口，手动开始。每批默认 300 条，带着前情继续读。原文可追溯，批次可撤销。", style = MaterialTheme.typography.bodySmall)
         if (!actor.enableMemory) Text("请先开启记忆")
         else Row(verticalAlignment = Alignment.CenterVertically) {
             Text("用当前助手的模型读取所选窗口", Modifier.weight(1f))
@@ -158,7 +157,7 @@ internal fun AtomQueueSettings(
             val reviewing = selected != null && !history
             Column(Modifier.fillMaxWidth().weight(1f).then(if (reviewing) Modifier else Modifier.verticalScroll(scroll)),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
+                MemoryNotice(note) { note = "" }
                 if (tab == "工具授权与记录") {
                     val ledger = remember(context) { ToolGrants.ledger(context) }
                     val changes by ledger.revision.collectAsState()
@@ -339,7 +338,7 @@ internal fun AtomQueueSettings(
                                 verticalAlignment = Alignment.CenterVertically) {
                             TextButton({
                                 change { it.copy(windowLimit = when (it.windowLimit) { 300 -> 50; 50 -> 100; else -> 300 }) }
-                            }, enabled = !busy && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
+                            }, enabled = !busy && "atomize/$id" !in queued) { Text("${cursor.windowLimit} 条") }
                                 val active = "atomize/$id" in queued && (!cursor.paused || "atomize/$id" in running)
                                 FilledTonalIconButton({
                                     runAction {
@@ -376,11 +375,7 @@ internal fun AtomQueueSettings(
                                         if (!on) WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
                                     })
                                 }
-                                Text("开启后，新对话结束两分钟从上次断点继续，包含未处理的历史。每轮归类和复核一小组星，再整理记忆文件。会使用模型额度。", style = MaterialTheme.typography.bodySmall)
                             }
-                            Text((if (actor.atomizationModelEnabled) "优先使用叙说模型，沿用记忆模型授权范围" else "仅本机提取") +
-                                " · 开始后自动保存高置信新记忆，账本差异优先复核。每窗复核最多占新增和复核总数的 5%，超出时只保留聊天原文。",
-                                style = MaterialTheme.typography.bodySmall)
                             if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取", style = MaterialTheme.typography.labelSmall)
                             if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
                                 if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
