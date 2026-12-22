@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
@@ -37,4 +40,47 @@ internal fun UIMessage.projectToolResults(): UIMessage {
             part.copy(output = listOf(raw.copy(text = reference.toString())))
         }
     return if (changed) local.copy(parts = reduced) else local
+}
+
+private val readOnlyHistoryTools = setOf(
+    "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
+)
+
+private fun UIMessagePart.Tool.isRepeatedReadCandidate(): Boolean {
+    if (toolName in readOnlyHistoryTools) return true
+    if (toolName != "infoset_tool_directory" || input.length > 16384) return false
+    val request = runCatching { Json.parseToJsonElement(input) as? JsonObject }.getOrNull() ?: return false
+    val target = (request["tool_name"] as? JsonPrimitive)?.content ?: return false
+    return when ((request["action"] as? JsonPrimitive)?.content) {
+        "execute" -> target in readOnlyHistoryTools
+        "describe" -> !target.startsWith("infoset_vault_") && !target.startsWith("mcp__")
+        else -> false
+    }
+}
+
+/** Run on the final selected projection only: every reference has a surviving anchor. */
+internal fun List<UIMessage>.projectRepeatedResults(): List<UIMessage> {
+    val seen = HashMap<ResponseKey, String>()
+    return map { message ->
+        if (message.role != MessageRole.ASSISTANT) return@map message
+        var changed = false
+        val parts = message.parts.map part@{ part ->
+            if (part !is UIMessagePart.Tool || part.isProtectedVaultInvocation() ||
+                !part.isRepeatedReadCandidate() || part.toolCallId.isBlank() ||
+                part.toolCallId.length > 128 || part.metadata != null) return@part part
+            val raw = part.output.singleOrNull() as? UIMessagePart.Text ?: return@part part
+            if (raw.text.length < 512 || raw.metadata != null) return@part part
+            val key = ResponseKey(part.toolName, part.input, raw.text)
+            val anchor = seen[key]
+            if (anchor == null) {
+                if (seen.size < 256) seen[key] = part.toolCallId
+                return@part part
+            }
+            if (anchor == part.toolCallId) return@part part
+            changed = true
+            val ref = buildJsonObject { put("identical_result_to_call", anchor) }
+            part.copy(output = listOf(raw.copy(text = ref.toString())))
+        }
+        if (changed) message.copy(parts = parts) else message
+    }
 }

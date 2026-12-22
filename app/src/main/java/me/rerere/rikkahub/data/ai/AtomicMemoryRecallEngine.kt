@@ -20,27 +20,33 @@ object AtomicMemoryRecallEngine {
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
         now: Long = System.currentTimeMillis(),
+        intent: RecallIntent? = null,
     ): RecallSelection {
         require(topK >= 0 && threshold.isFinite() && threshold >= 0.0)
         val queryTerms = termsOf(query)
-        val base = atoms.map { atom ->
-            val atomTerms = termsOf(atom.searchableText())
+        val base = atoms.mapNotNull { atom ->
+            if (intent != null && (!intent.accepts(atom) || atom.state == MemoryAtomState.TOMBSTONED)) return@mapNotNull null
+            val atomTerms = if (intent == null) termsOf(atom.searchableText()) else emptySet()
             val overlap = queryTerms.intersect(atomTerms).size
-            val lexical = if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
+            val lexical = intent?.relevance(atom.statement) ?: if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
                 0.0
             } else {
                 (overlap.toDouble() / queryTerms.size * 0.65 + overlap.toDouble() / atomTerms.size * 0.35)
                     .coerceIn(0.0, 1.0)
             }
+            if (intent != null && lexical <= 0) return@mapNotNull null
             val activation = atom.activation.coerceIn(0.0, 1.0)
             val importance = atom.importance?.coerceIn(0.0, 1.0) ?: 0.5
             val stability = atom.stability?.coerceIn(0.0, 1.0) ?: 0.5
             val confidence = atom.confidence?.coerceIn(0.0, 1.0) ?: 0.5
             val feedbackTotal = atom.positiveFeedbackCount + atom.negativeFeedbackCount
             val feedback = if (feedbackTotal == 0) 0.5 else atom.positiveFeedbackCount.toDouble() / feedbackTotal
-            val total = lexical * weights.lexical + activation * weights.activation + importance * weights.importance +
+            val original = lexical * weights.lexical + activation * weights.activation + importance * weights.importance +
                 stability * weights.stability + confidence * weights.confidence + feedback * weights.feedback +
                 weights.dateScore(atom.occurredAt, now) + (if (atom.pinned) weights.pinned else 0.0)
+            val total = if (intent == null) original else
+                .54 * lexical + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt ?: atom.createdAt, now) +
+                    .14 * original.coerceIn(0.0, 1.0) + .06 * feedback
             Scored(atom, total, lexical, activation, importance, relation = 0.0)
         }
         val anchorIds = base.asSequence()
@@ -55,12 +61,16 @@ object AtomicMemoryRecallEngine {
             .toSet()
         val ranked = base.map { scored ->
             val related = scored.atom.id in anchorRelations || scored.atom.relations.any { it in anchorIds }
-            val relation = if (related) weights.relation else 0.0
+            val relation = if (related) minOf(weights.relation, if (intent == null) 1.0 else .03) else 0.0
             scored.copy(total = scored.total + relation, relation = relation)
         }.sortedWith(compareByDescending<Scored> { it.total }.thenBy { it.atom.id })
 
         val wrapperTokens = ContextComposer.estimateTextTokens("<atomic_memory>\n</atomic_memory>")
-        var remaining = (tokenBudget - wrapperTokens).coerceAtLeast(0)
+        val maxItems = minOf(topK, intent?.limit ?: Int.MAX_VALUE)
+        val sources = mutableMapOf<String, Int>()
+        val kept = mutableListOf<MemoryAtom>()
+        var sensitive = false
+        var remaining = (minOf(tokenBudget, intent?.budget ?: Int.MAX_VALUE) - wrapperTokens).coerceAtLeast(0)
         var selectedCount = 0
         val topics = mutableMapOf<String, Int>()
         val facts = mutableSetOf<List<Any?>>()
@@ -71,7 +81,10 @@ object AtomicMemoryRecallEngine {
                 listOf(memoryId, statement.trim().replace(endings, ""), people, place, event, change, reflection, occurredAt)
             }
             val line = scored.atom.injectionLine()
-            val tokens = ContextComposer.estimateTextTokens(line)
+            val tokens = ContextComposer.estimateTextTokens(line) + if (intent == null) 0 else 12
+            val source = scored.atom.recallSource()
+            val personal = intent?.personal(scored.atom) == true
+
             val reason = when {
                 scored.atom.state == MemoryAtomState.TOMBSTONED ->
                     MemoryRecallFilterReason.SOURCE_DELETED
@@ -80,16 +93,24 @@ object AtomicMemoryRecallEngine {
                 scored.atom.state == MemoryAtomState.DORMANT && !scored.atom.pinned &&
                     !allowNonLexicalMatch && scored.lexical < DORMANT_WAKE_THRESHOLD ->
                     MemoryRecallFilterReason.DORMANT_WEAK_CUE
+                selectedCount >= maxItems -> MemoryRecallFilterReason.TOP_K_LIMIT
+                intent != null && (sources.getOrDefault(source, 0) >= intent.sourceLimit ||
+                    (personal && sensitive) || kept.any {
+                        it.occurredAt == scored.atom.occurredAt && it.people == scored.atom.people &&
+                            sameRecallEvidence(it.statement, scored.atom.statement)
+                    }) -> MemoryRecallFilterReason.DIVERSITY_LIMIT
                 fact in facts -> MemoryRecallFilterReason.DIVERSITY_LIMIT
                 topic.isNotEmpty() && topics.getOrDefault(topic, 0) >= MAX_PER_TOPIC ->
                     MemoryRecallFilterReason.DIVERSITY_LIMIT
                 scored.total < threshold -> MemoryRecallFilterReason.BELOW_THRESHOLD
-                selectedCount >= topK -> MemoryRecallFilterReason.TOP_K_LIMIT
                 tokens > remaining -> MemoryRecallFilterReason.BUDGET_EXCEEDED
                 else -> null
             }
             val injected = reason == null
             if (injected) {
+                kept.add(scored.atom)
+                sensitive = sensitive || personal
+                sources[source] = sources.getOrDefault(source, 0) + 1
                 facts.add(fact)
                 selectedCount++
                 remaining -= tokens

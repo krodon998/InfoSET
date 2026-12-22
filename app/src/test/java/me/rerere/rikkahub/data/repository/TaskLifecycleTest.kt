@@ -1,4 +1,5 @@
 package me.rerere.rikkahub.data.repository
+import kotlinx.serialization.json.jsonObject
 
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -9,6 +10,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskLifecycleTest {
+
+    @Test fun createFromToolAcceptsMinimalAndScheduledInputAndReadsBackByOwner() = runBlocking {
+        val db = Rows()
+        val repo = TaskRepository(db)
+        suspend fun create(input: String) = me.rerere.rikkahub.data.ai.tools.createTaskFromTool(
+            "Aire", kotlinx.serialization.json.Json.parseToJsonElement(input).jsonObject, repo)
+        val first = create("""{"action":"create","title":"  整理召回  "}""")
+        assertTrue(first.id.isNotBlank())
+        assertEquals("整理召回", first.title)
+        assertEquals(first, repo.readOwned("Aire", first.id))
+        assertNull(repo.readOwned("other", first.id))
+        val detail = """{"action":"create","scope":"self","taskId":"recall-v2","title":"复核召回","details":"检查旁支","parentId":"","scheduledFor":"2026-12-25","dueLocal":"2026-12-25T18:30","zone":"Asia/Shanghai","repeatDays":7,"remindMinutes":30,"createdAt":1200}"""
+        val second = create(detail)
+        assertEquals(second, create(detail))
+        assertEquals(2, repo.snapshotAll("Aire").size)
+        assertEquals("检查旁支", second.details)
+        assertEquals("2026-12-25", second.scheduledFor)
+        assertEquals(1200L, second.createdAt)
+        assertEquals(30, second.remindMinutes)
+        assertEquals(7, second.repeatDays)
+        assertEquals(java.time.Instant.parse("2026-12-25T10:30:00Z").toEpochMilli(), second.dueAt)
+        assertTrue(runCatching { create("""{"title":" "}""") }.isFailure)
+        assertTrue(runCatching { create("""{"title":"x","remindMinutes":30}""") }.isFailure)
+        assertEquals(2, repo.snapshotAll("Aire").size)
+    }
     private class Rows : TaskDAO() {
         val tasks = linkedMapOf<String, TaskEntity>()
         val history = mutableListOf<TaskTransition>()

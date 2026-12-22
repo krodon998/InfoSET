@@ -411,6 +411,7 @@ fun AssistantMemoryPage(
                             if (assistant.enableMemory) {
                                 Text("做梦会检查整库和待整理对话，可更新长期摘要。", style = MaterialTheme.typography.bodySmall)
                                 MemoryConsolidationSection(status = consolidation, onOrganize = vm::organizeMemory)
+                                DreamReceipts(vm.memoryId, assistant, visibleMemoryAtoms)
                             } else Text("在「基础与共享」开启记忆后即可整理。")
                         }
                         if (group == "sync") SoftwareVisualHost {

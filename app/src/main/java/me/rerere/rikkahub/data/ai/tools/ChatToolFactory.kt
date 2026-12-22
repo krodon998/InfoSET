@@ -67,6 +67,8 @@ class InvalidMcpServerNamesException(val names: List<String>) :
 data class ChatToolRegistry(
     val tools: List<Tool> = emptyList(),
     val alwaysAvailable: Set<String> = emptySet(),
+    val wake: WakeSession? = null,
+    val diaryPending: Boolean = false,
 )
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
@@ -137,8 +139,11 @@ class ChatToolFactory internal constructor(
         workspaceCwd: String? = null,
         runtimeTaskId: String? = null,
         projectId: String? = null,
+        wakeNotice: UIMessagePart.Notice? = null,
     ): ChatToolRegistry {
-        if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry()
+        val wake = wakeNotice?.let { WakeSession(context, assistant, daddyHome, settingsStore, it) }
+        wake?.checkLive()
+        if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry(wake = wake)
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
         val enabledLocalTools = localTools.getTools(assistant.localTools, mailboxRecipientId = assistant.id.toString())
@@ -220,6 +225,9 @@ class ChatToolFactory internal constructor(
                     )
                 )
                 add(atomMergeTool(assistant.memoryId, atomMerges, daddyHome))
+                val cleaner = me.rerere.rikkahub.data.repository.DreamMaintenance(database,
+                    atomicMemoryRepository, daddyHome, conversationRepository, atomMerges, memoryGalaxyService, settingsStore)
+                if (cleaner.allowed(assistant.memoryId)) add(cleaner.wakeTool(assistant.memoryId, assistant.id))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
                 add(ledgerTool(assistant, github, daddyHome, memoryRepository,
                     me.rerere.rikkahub.data.repository.AireLedger(database, memoryRepository, memoryGalaxyService)))
@@ -566,9 +574,13 @@ class ChatToolFactory internal constructor(
         // 文件放在本机, 只有本地 Rootfs 挂载了 /tool_outputs, 远程工作区同样读不到
         val canReadToolOutputs = workspaceTools.isNotEmpty() &&
             assistant.workspaceId?.let { workspaceRepository.getById(it.toString()) }?.capabilities()?.rootfs == true
-        val authorizedTools = tools.map { original ->
+        val authorizedTools = tools.filter { wake == null || wake.accepts(it.name) }.map { original ->
             val secured = ToolGrants.protect(context, assistant, projectId, conversationId.toString(), original)
-            if (canReadToolOutputs) withOutputTruncation(secured) else secured
+            when {
+                wake != null -> wake.wrap(secured)
+                canReadToolOutputs -> withOutputTruncation(secured)
+                else -> secured
+            }
         }
         // Keep only tiny, immediate interaction capabilities directly visible to the Provider.
         // The complete authorized registry remains local and is searched/described/executed through Tool Directory.
@@ -578,6 +590,10 @@ class ChatToolFactory internal constructor(
             ).mapTo(linkedSetOf()) { it.name }
         // Only directly exposed tools contribute their systemPrompt to the existing Tool Contract.
         if (authorizedTools.any { it.name == "use_skill" }) directNames.add("use_skill")
+        if (wake != null) {
+            directNames.clear()
+            if (wake.target.isNotBlank() && authorizedTools.any { it.name == wake.target }) directNames += wake.target
+        }
         val directTools = authorizedTools.filter { it.name in directNames }.sortedBy { it.name }
         val hiddenTools = authorizedTools.filterNot { it.name in directNames }.sortedBy { it.name }
         val schemas = DirectorySchemas.session(
@@ -589,12 +605,11 @@ class ChatToolFactory internal constructor(
             model = model.id.toString(),
             names = hiddenTools.mapTo(hashSetOf()) { it.name },
         )
-        val baseDirectory = toolDirectoryTool(hiddenTools, model, schemas)
-        val directory = if (DiaryStore.hasNotice(context, assistant.id)) {
-            baseDirectory.copy(description = baseDirectory.description +
-                " 隐申请读你的私密日记。用 infoset_diary 的 inbox 查看，由你决定是否开放。")
-        } else baseDirectory
+        val directory = toolDirectoryTool(hiddenTools, model, schemas)
         return ChatToolRegistry(
+            wake = wake,
+            diaryPending = authorizedTools.any { it.name == "infoset_diary" } &&
+                DiaryStore.hasNotice(context, assistant.id),
             tools = listOf(directory) + directTools,
             alwaysAvailable = directNames + directory.name,
         )

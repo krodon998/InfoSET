@@ -238,53 +238,53 @@ fun MailboxPage(
                 val palette = Infoset.palette
                 ModalDrawerSheet(
                     modifier = Modifier.width(minOf(240.dp, LocalConfiguration.current.screenWidthDp.dp * .62f)),
-                    drawerContainerColor = Color.Transparent,
+                    drawerContainerColor = palette.base.copy(alpha = 1f),
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     drawerShape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
                 ) {
-                    if (drawer.currentValue == DrawerValue.Open || drawer.targetValue == DrawerValue.Open) {
-                        Column(
-                            Modifier.fillMaxSize().mailGlass(RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp))
-                                .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            IText(
-                                strings.title,
-                                Infoset.type.section,
-                                Modifier.padding(start = 8.dp, top = 8.dp, bottom = 14.dp)
-                            )
-                            HorizontalDivider(color = palette.line)
-                            Spacer(Modifier.height(8.dp))
-                            MailboxDrawerItem("收信", Glyph.Envelope, !sending && section == MailboxSection.Ready) {
-                                openSection(MailboxSection.Ready)
-                            }
-                            MailboxDrawerItem("未到的信件", Glyph.Seal, !sending && section == MailboxSection.Upcoming) {
-                                openSection(MailboxSection.Upcoming)
-                            }
-                            MailboxDrawerItem("已拆信件", Glyph.Book, !sending && section == MailboxSection.Archive) {
-                                openSection(MailboxSection.Archive)
-                            }
-                            if (outgoingRecipientId != null) {
-                                MailboxDrawerItem(
-                                    "已寄出",
-                                    Glyph.Pen,
-                                    sending && outgoingPane == OutgoingMailboxPane.Sent,
-                                ) { openOutgoing(OutgoingMailboxPane.Sent) }
-                                MailboxDrawerItem(
-                                    "待寄出",
-                                    Glyph.Seal,
-                                    sending && outgoingPane == OutgoingMailboxPane.Drafts,
-                                ) { openOutgoing(OutgoingMailboxPane.Drafts) }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            HorizontalDivider(color = palette.line)
-                            Spacer(Modifier.height(8.dp))
-                            MailboxDrawerItem("设置", Glyph.Settings) {
-                                scope.launch {
-                                    drawer.close()
-                                    nav.navigate(Screen.MailboxSettings())
-                                }
-                            }
-                            MailboxDrawerItem("返回", Glyph.Back) { nav.popBackStack() }
+                    Column(
+                        Modifier.fillMaxSize().mailGlass(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                            .systemBarsPadding()
+                            .verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        IText(
+                            strings.title,
+                            Infoset.type.section,
+                            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 14.dp)
+                        )
+                        HorizontalDivider(color = palette.line)
+                        Spacer(Modifier.height(8.dp))
+                        MailboxDrawerItem("收信", Glyph.Envelope, !sending && section == MailboxSection.Ready) {
+                            openSection(MailboxSection.Ready)
                         }
+                        MailboxDrawerItem("未到的信件", Glyph.Seal, !sending && section == MailboxSection.Upcoming) {
+                            openSection(MailboxSection.Upcoming)
+                        }
+                        MailboxDrawerItem("已拆信件", Glyph.Book, !sending && section == MailboxSection.Archive) {
+                            openSection(MailboxSection.Archive)
+                        }
+                        if (outgoingRecipientId != null) {
+                            MailboxDrawerItem(
+                                "已寄出",
+                                Glyph.Pen,
+                                sending && outgoingPane == OutgoingMailboxPane.Sent,
+                            ) { openOutgoing(OutgoingMailboxPane.Sent) }
+                            MailboxDrawerItem(
+                                "待寄出",
+                                Glyph.Seal,
+                                sending && outgoingPane == OutgoingMailboxPane.Drafts,
+                            ) { openOutgoing(OutgoingMailboxPane.Drafts) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = palette.line)
+                        Spacer(Modifier.height(8.dp))
+                        MailboxDrawerItem("设置", Glyph.Settings) {
+                            scope.launch {
+                                drawer.close()
+                                nav.navigate(Screen.MailboxSettings())
+                            }
+                        }
+                        MailboxDrawerItem("返回", Glyph.Back) { nav.popBackStack() }
                     }
                 }
             },

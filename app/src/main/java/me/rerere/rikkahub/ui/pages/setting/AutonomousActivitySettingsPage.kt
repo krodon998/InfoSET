@@ -61,6 +61,11 @@ fun AutonomousActivitySettingsPage(
     var wake by remember(target.id) { mutableStateOf(bridge.getBoolean(target.id.toString(), false)) }
     val runtimeStates by activityVm.runtimeState.collectAsStateWithLifecycle()
     val runtimeSnapshot = runtimeStates[target.id.toString()]
+    val usageDao = org.koin.compose.koinInject<me.rerere.rikkahub.data.db.dao.UsageRecordDAO>()
+    val usageFlow = remember(target.id) {
+        usageDao.observeCache(target.id.toString(), activityRange(ActivityPeriod.DAY).fromInclusive)
+    }
+    val usage by usageFlow.collectAsStateWithLifecycle(initialValue = null)
     val recentFlow = remember(target.id) { activityVm.recent(target.id.toString()) }
     val recent by recentFlow.collectAsStateWithLifecycle(initialValue = emptyList())
 
@@ -104,7 +109,7 @@ fun AutonomousActivitySettingsPage(
                             wake = value
                         },
                         headlineContent = { Text("轻拍时唤醒叙说") },
-                        supportingContent = { Text("仅此设备。当前助手可在主时间线发起一轮对话，使用已授权工具，可能产生消息、通知与模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
+                        supportingContent = { Text("仅此设备。当前助手可在主时间线发起一轮对话，按允许类型执行工具，在街机状态查看回执。每轮最多 6 步、4 次工具调用，可能产生消息和模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
                     )
                     switchItem(
                         checked = policy.paused,
@@ -144,6 +149,18 @@ fun AutonomousActivitySettingsPage(
                 }
             }
 
+            item("usage") {
+                CardGroup(title = { Text("今天的模型用量 · 当前助手") }) {
+                    val u = usage
+                    if (u != null) item(
+                        headlineContent = { Text("${u.requests} 次 · 输入 ${u.inputTokens} tokens") },
+                        supportingContent = {
+                            val ratio = me.rerere.rikkahub.data.ai.cachePercentage(u.inputTokens, u.hits)
+                            Text("缓存读取 ${u.hits}（$ratio） · 写入 ${u.writes} tokens。仅统计服务商回传的用量。")
+                        },
+                    )
+                }
+            }
             item("rhythm") {
                 CardGroup(title = { Text("节奏与预算") }) {
                     formItem(
@@ -279,7 +296,8 @@ class AutonomousActivityVM(
     fun recent(assistantId: String): Flow<List<ActivityJournalEntity>> =
         home.observeAssistantActivities(assistantId, activityRange(ActivityPeriod.DAY))
             .map { rows ->
-                rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE }.take(12)
+                rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE ||
+                    it.executionSource == me.rerere.rikkahub.data.ai.tools.WAKE_ACTION }.take(12)
             }
 }
 

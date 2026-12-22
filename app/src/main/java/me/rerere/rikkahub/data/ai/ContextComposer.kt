@@ -136,6 +136,9 @@ object ContextComposer {
         layers.sortedBy(ContextLayer::insertionOrder).forEach { layer ->
             layer.items.sortedBy(ContextItem::insertionOrder).forEach { item ->
                 when {
+                    item.layer == ContextLayerKind.RETRIEVED_EVIDENCE &&
+                        (item.source == "branch_join" || item.sourceType == "branch_join") ->
+                        dropped += DroppedContextItem(item, "archived_branch")
                     !layer.enabled -> dropped += DroppedContextItem(item, "layer_disabled")
                     !item.enabled -> dropped += DroppedContextItem(item, "item_disabled")
                     item.estimatedTokens <= 0 && item.messages.none { it.hasContextContent() } ->

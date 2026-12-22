@@ -11,6 +11,11 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>
+
+
     @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
         AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")
     suspend fun committedLifeImport(actor: String, id: String): ActorAuditEventEntity?

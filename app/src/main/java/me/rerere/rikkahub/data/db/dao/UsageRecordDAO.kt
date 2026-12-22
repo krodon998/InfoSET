@@ -7,6 +7,13 @@ import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 
 @Dao
 interface UsageRecordDAO {
+    @Query(
+        "SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens), 0) AS inputTokens, " +
+            "COALESCE(SUM(cached_tokens), 0) AS hits, COALESCE(SUM(cache_write_tokens), 0) AS writes " +
+            "FROM usage_record WHERE assistant_id = :assistant AND created_at >= :since"
+    )
+    fun observeCache(assistant: String, since: Long): kotlinx.coroutines.flow.Flow<CacheUsage>
+
     @Insert
     suspend fun insert(record: UsageRecordEntity): Long
 
@@ -130,3 +137,6 @@ data class RuntimeModelMetric(
     val averageEstimatedCostMicros: Double,
     val averageDurationMs: Double,
 )
+
+
+data class CacheUsage(val requests: Long, val inputTokens: Long, val hits: Long, val writes: Long)

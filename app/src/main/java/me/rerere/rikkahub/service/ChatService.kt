@@ -1685,13 +1685,19 @@ class ChatService(
             }
 
             val reason = checkNotNull(finishReason)
+            turn.toolRegistry.wake?.finish(
+                waiting = reason is AgentFinishReason.AwaitingApproval,
+                spoke = session.state.value.currentMessages.lastOrNull()?.let { reply ->
+                    reply.role == MessageRole.ASSISTANT && reply.parts.any { it is UIMessagePart.Text && it.text.isNotBlank() }
+                } == true,
+            )
             if (reason is AgentFinishReason.AwaitingApproval && control.phase == TurnPhase.AWAITING_APPROVAL)
                 session.approvalContext = turn
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 runtimeModelExecutor.completeTask(runtimeTaskId)
             }
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
-            if (reason !is AgentFinishReason.AwaitingApproval) {
+            if (reason !is AgentFinishReason.AwaitingApproval && turn.toolRegistry.wake == null) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
                 if (!turn.assistant.atomizationEnabled && turn.assistant.enableMemory) {

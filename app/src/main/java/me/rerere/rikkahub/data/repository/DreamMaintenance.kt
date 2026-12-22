@@ -1,0 +1,258 @@
+package me.rerere.rikkahub.data.repository
+
+import androidx.room.withTransaction
+import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.*
+import me.rerere.ai.core.InputSchema
+import me.rerere.ai.core.Tool
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity
+import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
+import me.rerere.rikkahub.data.memory.universe.UniverseActor
+import me.rerere.rikkahub.data.model.MemoryAtom
+
+/** All writes go through the same versioned operation store as manual maintenance. */
+class DreamMaintenance internal constructor(
+    private val db: AppDatabase,
+    private val atoms: AtomicMemoryRepository,
+    private val home: DaddyHomeRepository,
+    private val archive: ConversationRepository,
+    private val merge: AtomMergeService,
+    private val galaxies: MemoryGalaxyService,
+    private val settings: SettingsStore,
+) {
+    private val dao get() = db.daddyHomeDao()
+    internal fun receipts(library: String) = dao.dreamReceipts(library, DADDY_ACTOR_ID)
+    internal suspend fun allowed(library: String) =
+        dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name, "MEMORY_DREAM",
+            library, System.currentTimeMillis()) != null
+
+    internal suspend fun setEnabled(library: String, value: Boolean) {
+        if (value) home.grant(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
+        else home.revoke(DaddyCapability.MEMORY_WRITE, "MEMORY_DREAM", library)
+    }
+
+    private suspend fun live(library: String, actor: Uuid) {
+        val a = requireNotNull(settings.awaitLoaded().getAssistantById(actor))
+        check(a.enableMemory && a.memoryId == library)
+    }
+
+    private suspend fun original(library: String, ref: String): String? {
+        val window = runCatching { Uuid.parse(ref.substringBefore('#')) }.getOrNull() ?: return null
+        val chat = archive.getConversationById(window) ?: return null
+        val actor = settings.awaitLoaded().getAssistantById(chat.assistantId) ?: return null
+        if (!actor.enableMemory || actor.memoryId != library) return null
+        return AtomQueue.sourceText(chat, ref)
+    }
+
+    private suspend fun checked(library: String, expected: MemoryAtom): MemoryAtom {
+        val row = requireNotNull(atoms.getAtom(library, expected.id))
+        check(row == expected && row.memoryId == library && dreamEligible(row))
+        val revision = atoms.revision(library, row.id)
+        check(revision.scope == "library" && revision.sources.isNotEmpty() &&
+            revision.sources.all { it.first == AtomicMemoryRepository.CHAT_SOURCE })
+        val all = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
+        check(galaxies.memberships(library, row.id).all {
+            val galaxy = all[it.galaxyId]
+            it.role != "ANCHOR" && galaxy != null && galaxy.status == "ACTIVE" && galaxy.lockLevel != "FIXED"
+        })
+        return row
+    }
+
+    private suspend fun guardRemoval(library: String, a: MemoryAtom) {
+        check(!db.objectReferenceDao().referencesMemoryAtoms(listOf(a.id)))
+        check(atoms.getAtoms(library).none { it.state != MemoryAtomState.TOMBSTONED && a.id in it.relations })
+    }
+
+    private suspend fun record(library: String, operation: String, edit: DreamEdit, target: String) {
+        dao.upsertAuditEvent(ActorAuditEventEntity(
+            id = "dream/$operation", actorId = DADDY_ACTOR_ID, action = edit.name,
+            capability = DaddyCapability.MEMORY_WRITE.name, executionSource = "DREAM",
+            sourceRef = library, targetRef = target, result = "SUCCEEDED", detail = operation,
+            occurredAt = System.currentTimeMillis(),
+        ))
+    }
+
+    internal suspend fun undo(library: String, actor: Uuid, event: ActorAuditEventEntity): String = db.withTransaction {
+        live(library, actor)
+        check(event.sourceRef == library && event.actorId == DADDY_ACTOR_ID && event.executionSource == "DREAM")
+        val reference = requireNotNull(event.detail)
+        val action = if (event.action == DreamEdit.MERGE.name) "memory_atom_merge" else "memory_atom_batch"
+        val result = merge.undo(library, reference, action) { kind, ref ->
+            check(kind == AtomicMemoryRepository.CHAT_SOURCE && original(library, ref) != null)
+        }
+        dao.upsertAuditEvent(event.copy(result = "UNDONE"))
+        result
+    }
+
+    private suspend fun apply(
+        library: String, actor: Uuid, expected: MemoryAtom, peer: MemoryAtom? = null,
+        requested: String? = null, op: String = "local", from: String? = null, to: String? = null,
+    ): String? = db.withTransaction {
+        live(library, actor)
+        val granted = allowed(library)
+        check(granted || (op == "exact" && home.hasCapability(DaddyCapability.MEMORY_WRITE)))
+        val a = checked(library, expected)
+        val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
+        val id: String
+        val edit: DreamEdit
+        when (op) {
+            "exact", "merge" -> {
+                val b = checked(library, requireNotNull(peer))
+                if (a.occurredAt == null && a.sourceRef?.substringBefore('#') != b.sourceRef?.substringBefore('#'))
+                    return@withTransaction null
+                if (op == "exact" && !sameFact(a, b)) return@withTransaction null
+                val text = mergeText(a, b) ?: return@withTransaction null
+                if (original(library, requireNotNull(b.sourceRef)) == null) return@withTransaction null
+                guardRemoval(library, b)
+                id = merge.merge(library, a.id, listOf(b.id), text)
+                edit = DreamEdit.MERGE
+            }
+            "move" -> {
+                val rows = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
+                val before = rows.getValue(requireNotNull(from))
+                val after = rows.getValue(requireNotNull(to))
+                check(before.id != after.id && listOf(before, after).all {
+                    it.status == "ACTIVE" && it.lockLevel == "OPEN"
+                })
+                val old = galaxies.memberships(library, a.id).map { it.galaxyId }
+                check(before.id in old && after.id !in old)
+                val who = UniverseActor.Aire(DADDY_ACTOR_ID)
+                id = merge.editSelection(library, listOf(a.id)) {
+                    galaxies.assign(library, who, listOf(a.id), after.id, expectedRevision = after.revision, reason = "做梦整理归属")
+                    galaxies.unassign(library, who, listOf(a.id), before.id, before.revision, "做梦整理归属")
+                }
+                edit = DreamEdit.MOVE
+            }
+            else -> {
+                val action = if (op == "local") localDreamEdit(a, source) else decideDreamEdit(a, source, requested)
+                if (action == null || (op != "local" && !action.edit.name.equals(op, true))) return@withTransaction null
+                check(atoms.sourcesOf(library, a.id).size == 1)
+                edit = action.edit
+                if (edit == DreamEdit.RETIRE) guardRemoval(library, a)
+                id = merge.editSelection(library, listOf(a.id)) {
+                    if (edit == DreamEdit.RETIRE) check(atoms.delete(a.id))
+                    else atoms.upsert(a.copy(statement = action.text,
+                        updatedAt = maxOf(System.currentTimeMillis(), a.updatedAt + 1)))
+                }
+            }
+        }
+        record(library, id, edit, a.id)
+        id
+    }
+
+    private suspend fun attempt(block: suspend () -> String?): String? = try { block() }
+    catch (e: CancellationException) { throw e }
+    catch (_: IllegalArgumentException) { null }
+    catch (_: IllegalStateException) { null }
+    catch (_: NoSuchElementException) { null }
+
+    internal suspend fun sweep(library: String, actor: Uuid, rows: List<MemoryAtom>): Set<String> {
+        require(rows.size <= 16)
+        val enabled = allowed(library)
+        if (!enabled && !home.hasCapability(DaddyCapability.MEMORY_WRITE)) return emptySet()
+        val accepted = linkedSetOf<String>()
+        val editable = rows.filter(::dreamEligible)
+        for (pair in exactPairs(editable)) {
+            val a = editable.first { it.id == pair.id }
+            val b = editable.first { it.id == pair.merge }
+            if (attempt { apply(library, actor, a, b, op = "exact") } != null) accepted += listOf(a.id, b.id)
+        }
+        if (enabled) {
+            val byWindow = editable.filter { it.id !in accepted && worthLocalCheck(it) }
+                .groupBy { it.sourceRef.orEmpty().substringBefore('#') }
+            for ((window, group) in byWindow) {
+                val key = runCatching { Uuid.parse(window) }.getOrNull() ?: continue
+                val chat = archive.getConversationById(key) ?: continue
+                val owner = settings.awaitLoaded().getAssistantById(chat.assistantId) ?: continue
+                if (!owner.enableMemory || owner.memoryId != library) continue
+                for (a in group) {
+                    val line = AtomQueue.sourceText(chat, a.sourceRef.orEmpty()) ?: continue
+                    if (localDreamEdit(a, line) == null) continue
+                    // Recheck provenance and current content inside the write transaction.
+                    if (attempt { apply(library, actor, a) } != null) accepted += a.id
+                }
+            }
+        }
+        return accepted
+    }
+
+    internal fun wakeTool(library: String, actor: Uuid) = Tool(
+        name = "memory_dream_sweep",
+        description = "本地核对一组聊天记忆并执行可撤回整理。最多16条。只反馈检查数和涉及的记忆数。",
+        parameters = { InputSchema.Obj(buildJsonObject {}, emptyList()) },
+        execute = {
+            home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+            check(allowed(library)) { "本记忆库尚未开启做梦时主动整理" }
+            live(library, actor)
+            val scoped = atoms.recallScopes(library)
+            val rows = atoms.getAtoms(library).filter { it.id !in scoped && dreamEligible(it) }
+                .sortedWith(compareBy({ it.statement.trim() }, { it.id }))
+            val slice = if (rows.size <= 16) rows else {
+                val slot = (System.currentTimeMillis() / 900000L) % ((rows.size + 15) / 16)
+                rows.drop(slot.toInt() * 16).take(16)
+            }
+            val changed = sweep(library, actor, slice)
+            listOf(UIMessagePart.Text(buildJsonObject {
+                put("checked", slice.size)
+                put("affected", changed.size)
+            }.toString()))
+        },
+    )
+
+    /** Selection is captured by this closure. Model input cannot choose the actor or a different library. */
+    internal fun tool(library: String, actor: Uuid, rows: List<MemoryAtom>, touched: MutableSet<String>): Tool {
+        require(rows.size <= 16)
+        val byId = rows.associateBy { it.id }
+        return Tool(
+            name = "memory_dream_tidy",
+            description = "Batch up to 16 reversible changes in supplied atoms. compact repeated sentences, correct one typo via exact original quote, retire empty chat artifacts, merge same event into id, move between open galaxies. Check receipts. Leave ambiguous cases intact.",
+            parameters = { InputSchema.Obj(buildJsonObject {
+                put("edits", buildJsonObject {
+                    put("type", "array")
+                    put("maxItems", 16)
+                    put("items", buildJsonObject {
+                        put("type", "object")
+                        put("properties", buildJsonObject {
+                            for (key in listOf("id", "op", "quote", "peer", "from", "to"))
+                                put(key, buildJsonObject {
+                                    put("type", "string")
+                                    if (key == "op") put("enum", JsonArray(listOf("compact", "correct", "retire", "merge", "move").map(::JsonPrimitive)))
+                                })
+                        })
+                        put("required", JsonArray(listOf(JsonPrimitive("id"), JsonPrimitive("op"))))
+                    })
+                })
+            }, listOf("edits")) },
+            execute = { args ->
+                val edits = args.jsonObject.getValue("edits").jsonArray
+                require(edits.size in 1..16)
+                val results = mutableListOf<JsonObject>()
+                for (row in edits) {
+                    val obj = row as? JsonObject ?: continue
+                    fun text(key: String) = (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                    val a = text("id")?.let { byId[it] }
+                    val op = text("op")
+                    val peer = if (op == "merge") text("peer")?.let { byId[it] } else null
+                    val receipt = if (a != null && op != null && op in setOf("compact", "correct", "retire", "merge", "move") &&
+                        a.id !in touched && (peer == null || peer.id !in touched)) attempt {
+                        apply(library, actor, a, peer, text("quote"), op, text("from"), text("to"))
+                    } else null
+                    if (receipt != null && a != null) {
+                        touched += a.id
+                        if (peer != null) touched += peer.id
+                    }
+                    results += buildJsonObject {
+                        put("id", a?.id)
+                        if (receipt == null) put("status", "skipped") else put("receipt", receipt)
+                    }
+                }
+                listOf(UIMessagePart.Text(JsonArray(results).toString()))
+            },
+        )
+    }
+}

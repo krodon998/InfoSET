@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import me.rerere.rikkahub.data.ai.RecallIntent
 import me.rerere.rikkahub.data.ai.AtomicMemoryRecallEngine
 import me.rerere.rikkahub.data.db.dao.MemoryAtomDAO
 import me.rerere.rikkahub.data.db.dao.ObjectReferenceDAO
@@ -465,6 +466,7 @@ class AtomicMemoryRepository(
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
         scopeKeys: Set<String> = emptySet(),
+        intent: RecallIntent? = null,
     ): MemoryRecallResult = access(
         memoryId = memoryId,
         query = query,
@@ -472,7 +474,7 @@ class AtomicMemoryRepository(
         conversationId = conversationId,
         destination = "PASSIVE_SURFACE",
         traceKey = traceKey,
-        mode = MemoryAccessMode.PASSIVE_SURFACE, scopeKeys = scopeKeys,
+        mode = MemoryAccessMode.PASSIVE_SURFACE, scopeKeys = scopeKeys, intent = intent,
         weights = weights,
         topK = topK, threshold = threshold,
     )
@@ -503,6 +505,15 @@ class AtomicMemoryRepository(
         threshold = threshold,
     )
 
+    private suspend fun excludedSources(memoryId: String, intent: RecallIntent?): Set<String> {
+        if (intent == null || intent.excludedWindows.isEmpty()) return emptySet()
+        return objectReferenceDao.getActorEdges(memoryId).asSequence().filter {
+            it.ownerAppId == MEMORY_APP_ID && it.ownerObjectType == MEMORY_ATOM_OBJECT_TYPE &&
+                it.sourceAppId == CHAT_APP_ID && it.sourceObjectType == CHAT_SOURCE_OBJECT_TYPE &&
+                it.sourceObjectId.substringBefore('#') in intent.excludedWindows
+        }.map { it.ownerObjectId }.toSet()
+    }
+
     suspend fun simulate(
         memoryId: String,
         query: String,
@@ -512,6 +523,7 @@ class AtomicMemoryRepository(
         threshold: Double = 0.0,
         weights: RecallWeights = RecallWeights(),
         scopeKeys: Set<String> = emptySet(),
+        intent: RecallIntent? = null,
     ): MemoryRecallResult {
         val now = clock()
         val scopes = recallScopes(memoryId)
@@ -522,8 +534,10 @@ class AtomicMemoryRepository(
             effectiveKeys = scopeKeys,
             filters = filters,
         )
+        val excluded = excludedSources(memoryId, intent)
         val selection = AtomicMemoryRecallEngine.recall(
-            atoms = atoms,
+            intent = intent,
+            atoms = if (excluded.isEmpty()) atoms else atoms.filterNot { it.id in excluded },
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = query.isBlank(),
@@ -578,6 +592,7 @@ class AtomicMemoryRepository(
         weights: RecallWeights = RecallWeights(),
         includeAtoms: Boolean = true,
         scopeKeys: Set<String> = emptySet(),
+        intent: RecallIntent? = null,
     ): MemoryRecallResult {
         val now = clock()
         if (includeAtoms) refreshDormancy(memoryId, now)
@@ -588,8 +603,12 @@ class AtomicMemoryRepository(
         } else {
             digest(Json.encodeToString(scopes) + effectiveKeys.sorted().joinToString())
         }
-        val traceId = traceKey?.let { stableTraceId(memoryId, mode, it + scopeStamp) } ?: Uuid.random().toString()
-        dao.getTrace(traceId)?.let { return it.toRecallResult() }
+        val traceId = traceKey?.let {
+            val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
+                "|" + intent.excludedWindows.sorted().joinToString())
+            stableTraceId(memoryId, mode, it + scopeStamp + policyStamp)
+        } ?: Uuid.random().toString()
+        if (intent == null) dao.getTrace(traceId)?.let { return it.toRecallResult() }
         val atoms = if (!includeAtoms) {
             emptyList()
         } else {
@@ -601,8 +620,10 @@ class AtomicMemoryRepository(
                 filters = filters,
             )
         }
+        val excluded = excludedSources(memoryId, intent)
         val selection = AtomicMemoryRecallEngine.recall(
-            atoms = atoms,
+            intent = intent,
+            atoms = if (excluded.isEmpty()) atoms else atoms.filterNot { it.id in excluded },
             query = query,
             tokenBudget = tokenBudget,
             allowNonLexicalMatch = mode == MemoryAccessMode.ACTIVE_RECALL && query.isBlank(),
@@ -611,6 +632,12 @@ class AtomicMemoryRepository(
             weights = weights,
             now = now,
         )
+        if (intent != null) dao.getTrace(traceId)?.let { prior ->
+            val priorIds = dao.getInjectedAtomIds(traceId).toSet()
+            val stable = selection.candidates.filter { it.injected && it.atom.id in priorIds }
+            return prior.toRecallResult().copy(candidates = stable, injectedContent = "",
+                injectedTokens = stable.sumOf { it.tokenCost })
+        }
         val (stored, retainedIds) = dao.recordAndReadAccess(
             trace = MemoryRecallTraceEntity(
                 id = traceId,
@@ -645,7 +672,9 @@ class AtomicMemoryRepository(
             injectedAtomIds = selection.candidates.filter { it.injected }.map { it.atom.id },
         )
         // A concurrent writer may have deleted a selected atom or committed this trace key first.
-        return stored.toRecallResult().copy(candidates = selection.candidates.filter { it.atom.id in retainedIds })
+        val retained = selection.candidates.filter { it.atom.id in retainedIds }
+        return stored.toRecallResult().copy(candidates = retained,
+            injectedContent = if (intent != null && retained.none { it.injected }) "" else stored.injectedContent)
     }
 
     private suspend fun filterRecallAtoms(
@@ -719,6 +748,9 @@ class AtomicMemoryRepository(
 
     suspend fun deleteTrace(memoryId: String, traceId: String): Boolean =
         dao.deleteTrace(memoryId, traceId) == 1
+
+    internal suspend fun markOffTopic(trace: String, atom: String, vote: String) =
+        dao.markOffTopic(trace, atom, vote)
 
     suspend fun recordFeedback(traceId: String, feedback: MemoryRecallFeedback) {
         dao.recordFeedback(traceId, feedback.name)

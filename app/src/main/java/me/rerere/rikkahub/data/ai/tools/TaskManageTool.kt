@@ -33,7 +33,7 @@ internal fun taskManageTool(
     scheduler: RecoverySchedulerRepository? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
+    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId to generate one or reuse a stable taskId for retries. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Delete requires confirmation. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
@@ -66,6 +66,7 @@ internal fun taskManageTool(
         fun project(row: TaskEntity) = buildJsonObject {
             put("taskId", row.id)
             put("ownerId", row.ownerId)
+            put("createdAt", row.createdAt)
             if (row.deletedAt != null) put("status", "deleted")
             else if (row.archivedAt != null) put("status", "archived")
             else {
@@ -151,16 +152,9 @@ internal fun taskManageTool(
                 put("receipt", receipt.toString())
             }
         } else {
-            val id = requireNotNull(arg("taskId")).also { require(it.isNotBlank()) }
-            if (action == "create") {
-                val zone = arg("zone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
-                val scheduled = arg("scheduledFor")?.takeIf(String::isNotBlank)?.let(LocalDate::parse)
-                val due = arg("dueLocal")?.takeIf(String::isNotBlank)?.let(LocalDateTime::parse)
-                val createdAt = args["createdAt"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
-                repository.create(owner, id, requireNotNull(arg("title")), arg("parentId"), createdAt, scheduled, due, zone,
-                    arg("details").orEmpty(),arg("repeatDays")?.toInt() ?: 0,arg("remindMinutes")?.toInt()?.takeUnless { it == -1 })
-            }
-            else if (action == "edit") {
+            val created = if (action == "create") createTaskFromTool(owner, args, repository) else null
+            val id = created?.id ?: requireNotNull(arg("taskId")?.takeIf { it.isNotBlank() }) { "$action 需要 taskId" }
+            if (action == "edit") {
                 val old = requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
                 val zone = old.creationZone?.let(ZoneId::of) ?: arg("zone")?.let(ZoneId::of) ?: ZoneId.systemDefault()
                 val scheduled = if ("scheduledFor" in args) arg("scheduledFor")?.takeIf(String::isNotBlank)?.let(LocalDate::parse)
@@ -170,7 +164,7 @@ internal fun taskManageTool(
                 repository.edit(owner, id, arg("title") ?: old.title, scheduled, due, zone,
                     arg("details"),arg("repeatDays")?.toInt(),arg("remindMinutes")?.toInt()?.takeUnless { it == -1 },"remindMinutes" in args)
             } else when (action) {
-                "read" -> Unit
+                "read", "create" -> Unit
                 "complete" -> repository.complete(owner, id)
                 "reopen" -> repository.reopen(owner, id)
                 "archive" -> repository.retire(owner, id, false)
@@ -178,7 +172,7 @@ internal fun taskManageTool(
                 "delete" -> repository.retire(owner, id, true)
                 else -> error("Unknown task action")
             }
-            val persisted = requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
+            val persisted = created ?: requireNotNull(repository.readOwned(owner, id)) { "Task unavailable" }
             if (action != "read") home.recordAudit("TASK_" + action.uppercase(),
                 DaddyCapability.TOOL_EXECUTE, sourceRef = actor, targetRef = id,
                 result = "SUCCEEDED", executionSource = "CHAT_TOOL")

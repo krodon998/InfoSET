@@ -1,6 +1,13 @@
 package me.rerere.rikkahub.service
 
 import android.content.Context
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.ai.tools.WAKE_ID
+import me.rerere.rikkahub.data.ai.tools.WAKE_ACTOR
+import me.rerere.rikkahub.data.ai.tools.WAKE_ALLOWED
+import me.rerere.rikkahub.data.ai.tools.WAKE_TARGET
+import me.rerere.rikkahub.data.ai.tools.wakeTarget
 import android.os.PowerManager
 import android.util.Log
 import androidx.lifecycle.Lifecycle
@@ -178,7 +185,7 @@ internal fun heartbeatAgenda(
             add("用 infoset_reading 续写小说或新开一本")
         }
         if (AutonomousActivityKind.ORGANIZE in allowed) {
-            add("查 memory_atom_receipt、memory_atom_read 核对来源，整理重复记忆和星系归属")
+            add("查 memory_atom_receipt，授权后用 memory_dream_sweep 做一组整理，或用 memory_galaxy_assign 归类")
             add("整理栖所收藏室（${facts.roomObjectCount} 件）或信箱")
         }
         if (AutonomousActivityKind.PLAY in allowed) {
@@ -451,12 +458,19 @@ class AireNudgeRuntime(
                 val pending = AutonomousActivityKind.CREATE in policy.allowedKinds &&
                     me.rerere.rikkahub.data.repository.DiaryStore.hasNotice(context, assistant.id)
                 val options = heartbeatAgenda(policy.allowedKinds, facts, pending, completedToday + localTime.hour)
-                chat.value.postNotice(main, "infoset.autonomy.$assistantId", UIMessagePart.Notice(
+                val id = UUID.randomUUID().toString()
+                chat.value.sendStructuredNotice(main, UIMessagePart.Notice(
+                    metadata = buildJsonObject {
+                        put(WAKE_ID, id)
+                        put(WAKE_ACTOR, assistantId)
+                        put(WAKE_ALLOWED, policy.allowedKinds.map { it.name }.sorted().joinToString(","))
+                        put(WAKE_TARGET, wakeTarget(options))
+                    },
                     title = "街机轻轻拍醒",
                     text = "<infoset_heartbeat>这是应用定时事件，隐没有发送消息。Aire 可以休息，或从获准范围里自主选择一件事：$options。" +
-                        "先看近期回执，按需查工具目录。遵守授权及确认流程，只按真实回执判断完成。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
+                        "有合适事项就直接调用已授权工具处理，优先第一项，无法执行时换一项或休息。不要只写计划。最多四次业务调用，按回执判断结果，遵守确认流程。不要重复已经做过的事，不要安排下一次唤醒。</infoset_heartbeat>"
                 ))
-                recordAction(assistantId, ActivityCategory.SYSTEM, "已将轻拍交给主时间线", modelUsed = false)
+                recordAction(assistantId, ActivityCategory.SYSTEM, "${id.take(6)} · 已将轻拍交给主时间线", modelUsed = false)
                 mark(assistantId, AireNudgeRuntimeState.SCHEDULED, "已送到叙说，实际行动见对应回执")
                 return
             }
