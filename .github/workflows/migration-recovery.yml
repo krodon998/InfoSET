@@ -43,7 +43,7 @@ jobs:
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
             :ai:testDebugUnitTest \
             --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
-            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' \
+            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
@@ -60,7 +60,7 @@ jobs:
             --tests '*MemoryConsolidationSchedulerTest' --tests '*MemoryConsolidationRetryTest' --tests '*SettingCatalogTest' \
             --tests '*ContextTransportTest' --tests '*ContextProviderAdapterTest' --tests '*ContextSlotsTest' \
             --tests '*ContextComposerV2Test' --tests '*ContextSnapshotsTest' --tests '*CompressionSummaryTest' --tests '*SetAxisTest' --tests '*GlassLabTest' --tests '*GlassMotionTest' --tests '*ReasoningScaleTest' \
-            --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*BookLiftTest' --tests '*SkyMotionTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' --tests '*ChatExportContentTest' \
             --tests '*RecallIntentTest' --tests '*AtomicMemoryRecallEngineTest' --tests '*AtomicMemoryRecallObservationTest' --tests '*ContextComposerTest' --tests '*DreamRulesTest' --tests '*WakeBudgetTest' \
             --tests '*ProjectionLeaseTest' --tests '*AireNudgeRuntimeTest' --tests '*ReviewProgressTest' --tests '*WebLanTest' --tests '*IdleMemorySliceTest' --tests '*WebApprovalTest' --tests '*ChatRecoveryTest' --tests '*ChatNotificationEventTest' --tests '*ToolPresentationTest' --tests '*ChatInputStateTest' \
             --tests '*ScopedGrantTest' --tests '*ToolDirectoryCacheTest' --tests '*ToolDirectoryToolTest' --tests '*ToolArgumentValidationTest' \

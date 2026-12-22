@@ -32,6 +32,20 @@ class ChatExportContentTest {
     }
 
     @Test
+    fun previouslyHiddenPackedTailIsNotReintroducedByCopyOrSave() {
+        val visible = (1..11).joinToString("\n\n") { "第 $it 段" }
+        val tail = "隐藏说明\n\n~~~json\n{}\n~~~\n\n隐藏结尾"
+        val source = "$visible\n\n$tail"
+        val message = reply(text(source))
+        val options = ExportOptions(breakMode = AssistantMessageBreakMode.FRONTEND_AUTO)
+        val key = "${message.id}/0/${visible.length + 2}/${source.lastIndex}/${tail.hashCode()}"
+        val filtered = message.copy(hiddenSegments = setOf(key)).export(options)
+        assertEquals(visible, filtered.clipboardMarkdown())
+        assertEquals(visible, filtered.single().exportMarkdownBody())
+        assertEquals(source, message.export(options).clipboardMarkdown())
+    }
+
+    @Test
     fun removesAuthoredDividersAndHiddenBubblesWithoutLosingLiteralCode() {
         val mode = AssistantMessageBreakMode.MODEL_AUTHORED
         val fence = "~~~xml\n<message_break/>\n~~~"

@@ -10,7 +10,7 @@ import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.vault.forOrdinaryExport
-import me.rerere.rikkahub.ui.components.message.visibilityKey
+import me.rerere.rikkahub.ui.components.message.hiddenBubbleKeys
 import me.rerere.rikkahub.utils.JsonInstantPretty
 import kotlin.uuid.Uuid
 
@@ -52,8 +52,9 @@ internal fun List<UIMessage>.forChatExport(options: ExportOptions): List<UIMessa
         options.breakMode == AssistantMessageBreakMode.MODEL_AUTHORED
     ) {
         safe.derivedMessageSegments(options.breakMode, maxSegments = options.maxSegments)
-            .groupBy { it.sourcePartIndex }
-    } else emptyMap()
+    } else emptyList()
+    val hidden = safe.hiddenBubbleKeys(segments)
+    val byPart = segments.groupBy { it.sourcePartIndex }
 
     val visible = safe.parts.mapIndexedNotNull { index, part ->
         if (!options.includeToolCalls && source.parts[index].isToolPart()) return@mapIndexedNotNull null
@@ -61,8 +62,8 @@ internal fun List<UIMessage>.forChatExport(options: ExportOptions): List<UIMessa
             is UIMessagePart.Notice -> null
             is UIMessagePart.Reasoning -> part.takeIf { options.includeReasoning && it.reasoning.isNotBlank() }
             is UIMessagePart.Text -> {
-                val all = segments[index].orEmpty()
-                val shown = all.filterNot { it.visibilityKey(safe) in safe.hiddenSegments }
+                val all = byPart[index].orEmpty()
+                val shown = all.filterNot { it.index in hidden }
                 // Auto bubbles are a view. Preserve original whitespace, fences and paragraph separators.
                 val text = if (shown.size != all.size ||
                     (options.breakMode == AssistantMessageBreakMode.MODEL_AUTHORED &&

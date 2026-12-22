@@ -110,6 +110,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.ui.pages.chat.LocalRequestFocus
 import me.rerere.rikkahub.ui.pages.chat.RequestMarker
 import me.rerere.ai.ui.derivedMessageSegments
+import me.rerere.ai.ui.hasFramedMarkdown
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
@@ -641,6 +642,9 @@ private fun MessagePartsBlock(
         )
     }
 
+    val hiddenKeys = remember(messageSegments, message.hiddenSegments, parts) {
+        message.hiddenBubbleKeys(messageSegments)
+    }
     val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text }
     val byTextPart = reactions.groupBy { reaction ->
         parts.indices.firstOrNull { parts[it] is UIMessagePart.Text && message.partIdAt(it) == reaction.partId }
@@ -788,8 +792,8 @@ private fun MessagePartsBlock(
                         // 只有正在生成的最后一段文字可能停在没写完的语法上
                         val streamingText = loading && block.index == parts.lastIndex
                         // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
-                        val ownKey = own?.visibilityKey(message)
-                        if (ownKey != null && ownKey in message.hiddenSegments) {
+                        val ownKey = own?.let { hiddenKeys[it.index] }
+                        if (ownKey != null) {
                             androidx.compose.material3.TextButton({ restore(ownKey) }) { Text("已隐藏 · 点击恢复") }
                         } else if (role == MessageRole.USER) {
                             ReactionCorner(byTextPart[block.index].orEmpty(), role, onToggleReaction) {
@@ -830,9 +834,11 @@ private fun MessagePartsBlock(
                                     },
                                 ) {
                                     segments.fastForEach { segment ->
-                                        val keyId = segment.visibilityKey(message)
-                                        if (keyId in message.hiddenSegments) {
-                                            androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
+                                        val keyId = hiddenKeys[segment.index]
+                                        if (keyId != null) {
+                                            if (hiddenKeys[segment.index - 1] != keyId) {
+                                                androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
+                                            }
                                         } else key(segment.id) {
                                             val segmentTarget = MessageBubbleTarget(
                                                 partIndex = block.index,
@@ -1037,17 +1043,6 @@ private val plainChatLine = Regex("""[\p{L}\p{M}\p{N}\p{So} ，。！？、；�
 internal fun isPlainBubbleLine(content: String): Boolean =
     content.length in 1..128 && !content.first().isWhitespace() &&
         !content.last().isWhitespace() && !content.contains("  ") && plainChatLine.matches(content)
-
-private val markdownTableRule = Regex("""^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$""")
-
-internal fun hasFramedMarkdown(content: String): Boolean {
-    if ('|' !in content && "```" !in content && "~~~" !in content) return false
-    return content.lineSequence().any { line ->
-        val start = line.trimStart()
-        start.startsWith("```") || start.startsWith("~~~") ||
-            ('|' in line && markdownTableRule.matches(line))
-    }
-}
 
 internal fun canDrawNativeBubble(content: String, streaming: Boolean): Boolean =
     isPlainBubbleLine(if (streaming && content.length <= 129) content.removeSuffix(" ") else content)
