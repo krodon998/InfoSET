@@ -81,7 +81,6 @@ import me.rerere.rikkahub.data.model.joinCandidates
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
-import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.PartnerState
 import me.rerere.rikkahub.data.repository.SharedStateRepository
@@ -92,7 +91,6 @@ import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
 import me.rerere.rikkahub.data.runtime.TaskRequestProfile
 import me.rerere.rikkahub.data.runtime.affordableOutput
-import me.rerere.rikkahub.data.skills.SkillManager
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -137,12 +135,10 @@ class ChatRequestFactory(
     private val chatToolFactory: ChatToolFactory,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
-    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val conversationRepository: ConversationRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val runtimeModelExecutor: RuntimeModelExecutor,
     private val settingsStore: SettingsStore,
-    private val skillManager: SkillManager,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
     dynamicPostRepository: DynamicPostRepository,
@@ -185,16 +181,7 @@ class ChatRequestFactory(
         val projectContext = conversation.config?.projectContext
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
-        val excluded = branchMetadata.mapNotNullTo(mutableSetOf()) { it.join?.archiveId?.toString() }
-        if (assistant.enableMemory && legacyMemories.any { isMemoryProjection(it.path) }) {
-            // A shared library can contain evidence from another assistant's archived branches.
-            for (other in settings.assistants) {
-                if (other.id != assistant.id && other.memoryId == memoryId) {
-                    conversationRepository.observeBranchMetadata(other.id).first()
-                        .mapNotNullTo(excluded) { it.join?.archiveId?.toString() }
-                }
-            }
-        }
+        val excluded = branchMetadata.mapNotNull { it.join?.archiveId?.toString() }.toSet()
         val cueText = recallQuery?.parts.orEmpty().filterIsInstance<UIMessagePart.Text>()
             .joinToString("\n") { it.text }
         val intent = RecallIntent(cueText, excluded)
@@ -211,57 +198,24 @@ class ChatRequestFactory(
         } else {
             emptyList()
         }
-        val available = recallPrefs.budget(assistant.contextRecallTokenBudget)
-        val atomicBudget = (minOf(intent.budget, available) -
-            ContextComposer.estimateTextTokens(ATOMIC_EVIDENCE_CONTRACT) - 4).coerceAtLeast(0)
-        val wantAtoms = assistant.enableMemory && recallPrefs.includeAtoms && atomicBudget > 0
-        val configuration = settings.contextConfiguration
-        val ledgerFiles = if (assistant.enableMemory && recallPrefs.includeGalaxyLedgers &&
-            atomicBudget > 0 && !configuration.minimalMode) {
-            val slot = configuration.previewSlots().firstOrNull { it.id == "retrieved_memory" }
-            if (slot?.enabled == false || slot?.contentLimitTokens() == 0) emptyList()
-            else legacyMemories.filter { it.path.startsWith(GALAXY_LEDGER_DIR) }
-        } else emptyList()
-        val galaxies = if (ledgerFiles.isEmpty()) emptyList() else memoryGalaxyRepository.observe(memoryId).first()
+        val wantAtoms = assistant.enableMemory && recallPrefs.includeAtoms && !intent.quiet
         var atoms = if (wantAtoms) atomicMemoryRepository.getAtoms(memoryId) else emptyList()
         if (wantAtoms && atoms.isEmpty() && legacyMemories.isNotEmpty()) {
             atomicMemoryRepository.importMarkdownFiles(memoryId, legacyMemories)
             atoms = atomicMemoryRepository.getAtoms(memoryId)
         }
-        // The standing decision belongs to the summary slot, independent of on-demand sources.
-        val decision = if (assistant.enableMemory && recallPrefs.includeSegments && available > 0 &&
-            !intent.declinesMemory && !configuration.minimalMode) {
-            liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
-                atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null)
-        } else ""
-        // Only reserve deduplication for a standing summary already active without a recall.
-        // buildStep resolves conditional slots again with the actual tools and model.
-        val standingDecision = if (decision.isEmpty() || galaxies.isEmpty()) "" else {
-            val environment = ContextSlotEnvironment(
-                assistantId = assistant.id.toString(),
-                conversationId = conversation.id.toString(),
-                projectId = projectContext?.projectId,
-                modeIds = assistant.modeInjectionIds.mapTo(linkedSetOf()) { it.toString() },
-                providerId = provider.id.toString(),
-                modelId = model.modelId,
-                activeToolNames = emptySet(),
-                memoryRecallHappened = false,
-            )
-            val summary = configuration.effectiveSlots(environment).firstOrNull { it.id == "memory_summary" }
-            if (summary != null && summary.contentLimitTokens() != 0) decision else ""
-        }
         val passiveSurface = recallQuery?.takeIf {
-            (wantAtoms && atoms.isNotEmpty()) || galaxies.isNotEmpty()
+            wantAtoms && atoms.isNotEmpty()
         }?.let { cue ->
+            val atomicBudget = (
+                minOf(intent.budget, recallPrefs.budget(assistant.contextRecallTokenBudget)) -
+                    ContextComposer.estimateTextTokens(ATOMIC_EVIDENCE_CONTRACT) - 4
+                ).coerceAtLeast(0)
             atomicMemoryRepository.passiveSurface(
                 memoryId = memoryId,
                 query = cueText,
                 intent = intent,
                 tokenBudget = atomicBudget,
-                includeAtoms = wantAtoms,
-                ledgerFiles = ledgerFiles,
-                galaxies = galaxies,
-                standingDecision = standingDecision,
                 conversationId = conversation.id.toString(),
                 traceKey = "${conversation.id}:${cue.id}:${conversation.config?.activeSegmentId}" +
                     if (assistant.recallPolicy.revision ==
@@ -291,7 +245,9 @@ class ChatRequestFactory(
             conversationId = conversation.id,
             conversationSystemPrompt = conversation.customSystemPrompt,
             workspaceCwd = conversation.workspaceCwd,
-            decision = decision,
+            decision = if (assistant.enableMemory && recallPrefs.includeSegments && recallPrefs.includeAtoms &&
+                recallPrefs.budget(assistant.contextRecallTokenBudget) > 0 && !intent.declinesMemory) liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
+                    atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null) else "",
             memories = legacyMemories.filter { file ->
                 if (isMemoryProjection(file.path)) return@filter false
                 if (intent.quiet || intent.short || intent.sensitive(file.path) || intent.sensitive(file.content)) return@filter false
@@ -725,12 +681,6 @@ class ChatRequestFactory(
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
         fun ContextLayer.configured(id: String) = withSlot(activeSlot(id))
-        val adultPermissionSlot = activeSlot(PERMISSION_SLOT)
-        val eroticSkill = if (adultPermissionSlot?.enabled == true && activeSlot("style_profile") != null) {
-            skillManager.readSkillBody(EROTIC_SKILL_NAME)
-        } else {
-            null
-        }
         val history = ContextComposer.historyLayers(
             messages = modelHistory,
             minimumRecentTurns = assistant.contextMinimumRecentTurns,
@@ -873,23 +823,6 @@ class ChatRequestFactory(
                     )
                 )
             }
-            eroticSkill?.let { body ->
-                add(
-                    ContextComposer.item(
-                        id = "style-skill:$EROTIC_SKILL_NAME",
-                        layer = ContextLayerKind.STYLE_PROFILE,
-                        contentKind = ContextContentKind.RULE,
-                        source = "effective_skill",
-                        selectionReason = "adult permission enabled; user skill overrides APK copy",
-                        provenance = ContextProvenance("skill", EROTIC_SKILL_NAME),
-                        messages = listOf(UIMessage.system(body).copy(isSynthetic = true)),
-                        insertionOrder = 3,
-                        mappedRole = ContextSlotRole.DEVELOPER,
-                        insertionPoint = ContextInsertionPoint.DEVELOPER_EQUIVALENT,
-                        required = true,
-                    )
-                )
-            }
         }
         val styleProfile = ContextLayer(
             kind = ContextLayerKind.STYLE_PROFILE,
@@ -899,6 +832,7 @@ class ChatRequestFactory(
         ).configured("style_profile")
 
         val activeProjectContext = turn.projectContext
+        var activeAdultMode = false
         val projectItems = buildList {
             if (assistant.allowConversationSystemPrompt && !turn.conversationSystemPrompt.isNullOrBlank()) {
                 add(
@@ -937,6 +871,8 @@ class ChatRequestFactory(
                 // A legacy source without a stored Slot keeps its existing behaviour until the user saves it.
                 val configuredEnabled = if (hasStoredSlot) storedSlot?.enabled == true else true
                 if (configuredEnabled && configuredContent.isNotBlank()) {
+                    if (injection is me.rerere.rikkahub.data.model.PromptInjection.ModeInjection &&
+                        isAdultFictionMode(injection.name, configuredContent)) activeAdultMode = true
                     add(
                         ContextComposer.item(
                             id = "project-injection:${injection.id}",
@@ -988,40 +924,18 @@ class ChatRequestFactory(
         ).configured("project_context")
 
         val customSlotItems = effectiveSlots
-            .filter { slot ->
-                slot.sourceType in setOf(
-                    ContextSlotSourceType.CUSTOM_PROMPT,
-                    ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
-                ) && (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR || slot.content.isNotBlank()) &&
-                    (slot.id != PERMISSION_ANCHOR_SLOT || adultPermissionSlot?.enabled == true)
-            }
+            .filter { it.sourceType == ContextSlotSourceType.CUSTOM_PROMPT && it.content.isNotBlank() }
             .map { slot ->
-                val content = if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
-                    PERMISSION_ANCHOR_TEXT
-                } else {
-                    slot.content
-                }
-                val originalTokens = ContextComposer.estimateTextTokens(content)
-                val limitedContent = content.limitContextSlot(slot.contentLimitTokens())
+                val originalTokens = ContextComposer.estimateTextTokens(slot.content)
+                val limitedContent = slot.content.limitContextSlot(slot.contentLimitTokens())
                 ContextComposer.item(
                     id = "context-slot:${slot.id}",
                     layer = ContextLayerKind.CUSTOM_PROMPT,
                     contentKind = ContextContentKind.RULE,
-                    source = if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
-                        "builtin.adult_permission_turn_anchor"
-                    } else {
-                        "context_slot"
-                    },
+                    source = "context_slot",
                     content = limitedContent,
                     selectionReason = "runtime Context Slot; scope and activation matched",
-                    provenance = ContextProvenance(
-                        if (slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR) {
-                            "adult_permission"
-                        } else {
-                            "context_slot"
-                        },
-                        slot.id,
-                    ),
+                    provenance = ContextProvenance("context_slot", slot.id),
                     messages = listOf(
                         UIMessage(
                             role = slot.role.toMessageRole(),
@@ -1031,7 +945,7 @@ class ChatRequestFactory(
                     ),
                     priority = slot.dropPriority,
                     insertionOrder = slot.order,
-                    required = slot.locked || slot.sourceType == ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
+                    required = slot.locked,
                     slotId = slot.id,
                     insertionPoint = slot.insertionPoint,
                     mappedRole = slot.role,
@@ -1063,9 +977,7 @@ class ChatRequestFactory(
                 turn.projectContext?.projectId, assistant.recallPolicy.current.includeSegments,
             )
         } else null
-        val decision = turn.decision.takeIf {
-            activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
-        }
+        val decision = turn.decision.takeIf { activeSlot("memory_summary") != null && it.isNotBlank() }
         val integrated = if (decision == null) overview else MemoryOverview(
             continuity = "<memory_decision>\n以下是长期背景资料，冲突时以当前原话为准。\n" +
                 decision + "\n</memory_decision>",
@@ -1075,16 +987,16 @@ class ChatRequestFactory(
             .configured("memory_summary")
 
         val retrievedItems = buildList {
-            val selected = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
-            val surfaced = selected.filterNot { it.galaxyLedger != null && it.atom.repeatsDecision(decision) }
-            val sources = selected.map { it.atom.sourceRef.orEmpty().substringBefore('#') }.toSet()
+            val surfaced = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
+            val sources = surfaced.map { it.atom.sourceRef.orEmpty().substringBefore('#') }.toSet()
             addAll(turn.archiveRecall.filter { raw ->
                 raw.provenance.conversationId !in sources &&
-                    selected.none { sameRecallEvidence(it.atom.statement, raw.content) }
+                    surfaced.none { sameRecallEvidence(it.atom.statement, raw.content) }
             }.distinctBy { it.content.trim().lowercase() }
                 .take((minOf(focus.limit, assistant.recallPolicy.current.topK ?: Int.MAX_VALUE) - surfaced.size).coerceAtLeast(0)))
-            if (assistant.enableMemory && (turn.atomicMemoryActive || surfaced.isNotEmpty())) {
-                if (selected.isEmpty()) {
+            if (assistant.enableMemory && turn.atomicMemoryActive) {
+                val injectedCandidates = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
+                if (injectedCandidates.isEmpty()) {
                     val cachedSurface = turn.passiveSurface?.injectedContent.orEmpty()
                     if (cachedSurface.isNotBlank()) {
                         add(
@@ -1106,7 +1018,7 @@ class ChatRequestFactory(
                             )
                         )
                     }
-                } else if (surfaced.isNotEmpty()) {
+                } else {
                     add(
                         ContextComposer.item(
                             id = "atomic-contract:${turn.passiveSurface?.traceId}",
@@ -1125,7 +1037,7 @@ class ChatRequestFactory(
                             insertionOrder = size,
                         )
                     )
-                    surfaced.forEach { candidate ->
+                    injectedCandidates.forEach { candidate ->
                         val atom = candidate.atom
                         val sourceRef = atom.sourceRef.orEmpty()
                         val chatConversationId = sourceRef.substringBefore('#').takeIf {
@@ -1142,9 +1054,8 @@ class ChatRequestFactory(
                                 sourceTimestamp = atom.updatedAt,
                                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
                                 contentKind = ContextContentKind.SUMMARY,
-                                source = if (candidate.galaxyLedger == null) "memory_atom_recall" else "galaxy_ledger_recall",
-                                selectionReason = (candidate.galaxyLedger?.let { "星系账本 · $it" } ?: "当前意图匹配") +
-                                    " · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore,
+                                source = "memory_atom_recall",
+                                selectionReason = "当前意图匹配 · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore,
                                 provenance = ContextProvenance(
                                     sourceType = "memory_atom",
                                     sourceId = atom.id,
@@ -1153,7 +1064,7 @@ class ChatRequestFactory(
                                     fileRef = fileRef,
                                 ),
                                 messages = listOf(
-                                    UIMessage.system(candidate.recallMessage())
+                                    UIMessage.system("<memory_atom id=\"${atom.id}\">${atom.statement}</memory_atom>")
                                         .copy(isSynthetic = true)
                                 ),
                                 priority = ContextLayerKind.RETRIEVED_EVIDENCE.retentionPriority - 40 +
@@ -1306,10 +1217,8 @@ class ChatRequestFactory(
                     coreBond,
                     userProfile,
                     styleProfile,
-                    permissionLayer(
-                        me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
-                        adultPermissionSlot,
-                    ),
+                    permissionLayer(me.rerere.rikkahub.data.runtime.TaskContextPolicy.CHAT,
+                        activeProjectContext, activeAdultMode, activeSlot(PERMISSION_SLOT), activeSlot("project_context") != null),
                     customPrompts,
                     projectContext,
                     longTermSummary,
