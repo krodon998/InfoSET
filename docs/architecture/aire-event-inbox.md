@@ -2,7 +2,17 @@
 
 [本轮源文件差异](https://github.com/krodon998/InfoSET/commit/7b92dcc16f70e5cf888ac08fc9f4272384b1aecd) · [从 1218 起的累计差异](https://github.com/krodon998/InfoSET/compare/e288c8759186d2a15075c20ebc20401b28c4476d...7b92dcc16f70e5cf888ac08fc9f4272384b1aecd) · [逐项试玩](../maintenance/software-88.md)
 
-## 一次生活动作怎样进入叙说
+## 软件 89 · 复核补丁
+
+[补丁文件和逐行差异](https://github.com/krodon998/InfoSET/compare/9c8b22ebfcbf112e619bfe588cddd2b5cc69b2eb...bca27315656ded762e6d291d432693f46c211d9a) · [试玩 305–314](../maintenance/software-89.md)
+
+- Room 仍为 61。打开时重装 27 个触发器并写入当前接收人。归档、移除、恢复与关联事件同步，助手写入的日程排除自身回声。批注按授权编号读回并检查回复对象。抽取详情可从历史版本还原，隐藏应用与日程标题会再核验权限。
+- ConnectedToolCall 将当前工具和绑定关系限在调用上下文内。独立设置和撤销继续生效。图 18 要求的所有入口零弹窗尚未逐端核验。
+- WakeSession 将日记和私库返回的失败消息计为失败。空闲整理在上批成功后移动进度，失败后从原批续跑。复核加载期间保留弹层，账本进度显示已完成的条数。
+- 短 text 和 JSON 随默认代码折叠设置。日记同日吊牌保留独立点击与左右滑动，搜索按日记、日历或待办使用各自图标位置。
+- 本轮独立环境通过 8 项折叠和压缩阈值测试、10 项收件箱测试、22 项记忆与唤醒测试、4 项日记手势和 2 项桌面 Compose 测试。Android 运行器、主题和玻璃层在桌面测试中使用替身。SQLite 以合成事件检查 27 个触发器。本轮与软件 88 的回归用例重叠，分别记录。设备、实库和线上模型仍待核验。
+
+## 软件 88 · 一次生活动作怎样进入叙说
 
 1. Room 61 以 59 到 60 的收件箱为基础，增加 interaction_ref、revision 和接收偏好。AppDatabaseFactory 打开库时安装 20 个 SQLite 触发器。发动态、评论、回复、提及、反应、拆信、共读、抽取及日程随原操作提交或回滚。状态沿用 SharedStateDAO 的事务。私密日记以加密页为准，DiaryStore 只投递申请编号与版本，重新打开时核对未解决申请。
 2. 事件保存来源、稳定编号、当时的接收人、版本及状态。SharedStateRepository 根据当前绑定、可见性和偏好筛选。状态到期、原物删除或撤回会限制再次读取。正文在来源对象中按需取回。给同一条评论发送回复可把事件标为已处理，撤销对应回复会恢复为已确认。
@@ -48,7 +58,7 @@ UiHistory 用会话、分支节点、消息、内容片段、界面 ID 和结构
 
 参考 [Serai_intelligentUI](https://github.com/KKarsyline/Serai_intelligentUI/tree/c1d4fc98ac9f008f72574c0b34fbbec467836800) 的流式收件、程序表示、历史与呈现分工。该快照未见覆盖全库的许可，仅研究设计，未移植其 SwiftUI 或第三方实现。[A2UI](https://github.com/a2ui-project/a2ui/tree/e5b34f59902b75d491eb3a9221aefa97351d8ab4) 采用 Apache-2.0，参考 v0.9 的组件目录、数据绑定与客户端事件。InfoSET 使用自身消息协议和原生渲染器，无需额外网关。
 
-## 验证记录
+## 软件 88 验证记录
 
 独立 JVM 与宿主替身共 72 项通过，其中书架 30、消息内交互和模拟流 11、收件箱与工具授权 6、此刻 4、日记手势 3、记忆与自主活动 18。71 个变更 Kotlin 文件通过语法解析。SQLite 以 29 条合成事件覆盖 20 个触发器及实际 DAO 查询，包含事务回滚、撤回、跨助手隔离、分页和过期回执。
 
