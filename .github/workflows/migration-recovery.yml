@@ -41,12 +41,15 @@ jobs:
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
-            :ai:testDebugUnitTest \
+            :ai:testDebugUnitTest --tests '*InlineUiStreamTest' \
             --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             :app:testGithubDebugUnitTest \
+            --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
+            --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
+            --tests '*ReadingShelfActionsTest' --tests '*ChapterProgressTest' --tests '*IntentTaskLifecycleTest' \
             --tests '*SkillValidatorTest' --tests '*SkillPathsTest' --tests '*SkillsToolsTest' \
             --tests '*BuiltinSkillsTest' --tests '*ConversationConfigTest' --tests '*MomentScrollAnchorTest' \
             --tests '*DiskProjectionTest' --tests '*LedgerIndexTest' --tests '*MarkdownMemoryImporterTest' --tests '*MemoryRepositoryTest' \
@@ -105,7 +108,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '32b62f05abbaf442da090f6407f4373234d67626'
+      github.event.before == 'a0018a3c653bac23f0345a56a1d9593337729f77'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
@@ -120,7 +123,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            32b62f05abbaf442da090f6407f4373234d67626) ;;
+            a0018a3c653bac23f0345a56a1d9593337729f77) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
