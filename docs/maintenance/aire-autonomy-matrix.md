@@ -7,6 +7,10 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| MEM-003/004/010/013/015/018/021/023 | 长按复核、星系进度、暂停续跑、整理记录与撤回。Aire 仍用 memory_atom_merge、memory_atom_receipt、memory_galaxy_assign 等工具 | 点击开始授权本轮稳定 ID，单轮 24 小时，继续时复核。WorkManager 按助手、库、星系排队。EncryptedSnapshotStore 只存进度、待确认和回执，原子由 AtomMergeService、MemoryGalaxyService、MemoryAtomEditService 写入。固定与作用域保护，过期暂停，原文修订和删除须选择。做梦查全局记忆写权限。现有工具可处理原子，尚无启动或暂停整轮的工具 | [软件 86 项 258–264](software-86.md) · ReviewProgressTest、WindowDigestTest、IdleMemorySliceTest。真实事务、失败重启和后台调度待验 |
+| WEB-001 | 首页密码与配对，热点地址和 USB。仅设备本人启动，Aire 沿用当前 App 权限 | WebApiModule 身份验证、ForegroundProjection 租约、当前前台，断开即清理。画面与操作共用本机状态，未增加远控工具 | [项 269](software-86.md) · WebLanTest、ProjectionLeaseTest。手机与电脑联机待验 |
+| DIARY-001/002/004/005/006/007/009/011/013 · CAL-005/016 · TODO-002/013 | 侧拉吊牌、附件、菜单、设置、日历和任务。infoset_diary、infoset_vault_append、infoset_agenda、infoset_tasks 共用原业务层 | DiaryStore 逐篇核对角色、开放期限、版本和来源，附件导出复查。CalendarProjection、TaskRepository 继续按原 ID 刷新。OS 和游戏无需复制记录或迁移表 | [项 266–268、270](software-86.md) · 同日多篇、授权和旧库待真机 |
+| DADDY-018/019/020/022/036 · CHAT-028/032 | 轻拍主线轮换已允许的活动，日记申请只传入提示，工具目录精确命中和大参数复用 | AireNudgeRuntime、DiaryStore、infoset_tool_directory。继续校验当前角色、授权、审批和真实回执。版本变化仍需重取参数 | [项 265](software-86.md) · AireNudgeRuntimeTest、ToolDirectoryCacheTest 已补用例，待 CI。无服务商缓存命中承诺 |
 | DIARY-001/002/004/005/006/007/009/011/013 | 天幕、同日纵拨、整页编辑、文字分享和逐篇删除。infoset_diary 新增 delete | 隐在系统分享面板选目标。Aire 共享篇删除须确认。DiaryStore 校验作者、ID、版本和来源，私密沿用原授权，迁入原件只读。列表随正本刷新，失败复查 | [软件 85 项 242–245、257](software-85.md) · LocalJournalTest、旧包和工具替身。OS 与游戏继续使用原 ID，待验视觉和真库 |
 | CAL-005/016、TODO-002/013 | 日历、今天列表和两个任务入口，infoset_tasks / infoset_agenda 沿用原动作 | TaskEntity 在原时区计算区间，CalendarProjection 去重，编辑仍校验 owner 与权限。没有逐日副本。重开与完成随原任务刷新 | [项 246–247](software-85.md) · LifeDatesTest。跨入口、提醒待真机 |
 | MEM-003/004/010/013/015/018/021/023 | 窗口与审阅手动或主线空闲触发。复核、归系、摘要沿用记忆和星系工具。最近天象限制显示范围 | AtomQueue 以窗口 ID 和锚点续读，核对来源与原句。MemoryConsolidationScheduler 按库串行，空闲只处理选中星，跳过受限与固定。保留已有结构提议、删除和合并边界，失败留状态 | [项 248–253](software-85.md) · IdleMemorySliceTest、MemoryOrganizationTest。合成 4000 颗轮换已测，真实模型用量、整理结果待验 |
