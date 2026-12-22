@@ -21,6 +21,15 @@ run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
 run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
 run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both
 run_case me.rerere.rikkahub.data.db.dao.SharedStateDAOTest both
+run_case 'me.rerere.rikkahub.ui.pages.software.DiaryLeavesTest' both
+run_case 'me.rerere.rikkahub.data.repository.HouseholdReopenTest' both
+run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowToolsRetryRestoreReadAndUndoOnRealRoom' both
+run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowPagingHandlesTimestampTiesAndLiteralSearch' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#knownSeriesAutoGroupAsPermanentOngoing' both
 run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
 run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
 run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both
