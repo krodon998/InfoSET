@@ -103,19 +103,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1220 preview. Normal pushes still run the migration suite.
+  # Single approved 1221 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1220 APK · Build and sign ARM64 release
+    name: 1221 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '592e8507edd1d84ac9629153138b104dd7a1365a'
+      github.event.before == '5400a308e4dd0b6692572853b4e50e237b6c0625'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1220-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1221-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,7 +124,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            592e8507edd1d84ac9629153138b104dd7a1365a) ;;
+            5400a308e4dd0b6692572853b4e50e237b6c0625) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -200,8 +200,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1219-rc.1
-          baseline_sha=5b5e3a588c0ad5af6f8a0abdf951278ad6de88016b2b4a652f9a34c8a88267bf
+          old=v0.1.0-preview.1220-rc.1
+          baseline_sha=461912b53d2117a2ee601eaf45edb5b7b8f651423e8319afc87396df9a138e09
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -242,7 +242,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1220 APK · Publish GitHub Release
+    name: 1221 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
