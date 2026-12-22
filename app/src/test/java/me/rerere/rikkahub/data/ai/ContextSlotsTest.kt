@@ -67,8 +67,6 @@ class ContextSlotsTest {
             setOf(
                 ContextSlotSourceType.CORE_IDENTITY,
                 ContextSlotSourceType.CORE_BOND,
-                ContextSlotSourceType.ADULT_PERMISSION,
-                ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
                 ContextSlotSourceType.RECENT_RAW,
                 ContextSlotSourceType.CURRENT_USER_MESSAGE,
             ),
