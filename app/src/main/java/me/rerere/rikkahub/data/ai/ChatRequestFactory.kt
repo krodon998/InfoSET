@@ -927,7 +927,7 @@ class ChatRequestFactory(
                             isSynthetic = true,
                         )
                     ),
-                    priority = if (kind == ContextLayerKind.RETRIEVED_EVIDENCE) item.priority else slot.dropPriority,
+                    priority = slot.dropPriority,
                     insertionOrder = slot.order,
                     required = slot.locked,
                     slotId = slot.id,
