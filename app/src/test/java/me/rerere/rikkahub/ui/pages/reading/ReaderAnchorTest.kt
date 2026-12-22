@@ -2,6 +2,11 @@ package me.rerere.rikkahub.ui.pages.reading
 
 import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 import me.rerere.rikkahub.data.db.entity.ReadingSeriesEntity
+import me.rerere.rikkahub.data.repository.ReadingSection
+import me.rerere.rikkahub.data.repository.matchReadingMetadata
+import me.rerere.rikkahub.data.repository.matchReadingText
+import me.rerere.rikkahub.data.repository.readingShelfCards
+import me.rerere.rikkahub.data.repository.selectedReadingItems
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -11,6 +16,80 @@ class ReaderAnchorTest {
         documentVersion = 1, title = "章节 $id", author = "Aire", sourceKind = "markdown",
         sourcePath = "$id.md", seriesId = series, createdAt = 1L, updatedAt = 1L,
     )
+
+    @Test
+    fun cardsCollapseTheSameSeriesOnShelfAndDuringSearch() {
+        val names = mapOf(
+            "novel:acceptance" to "书架章节衔接验收",
+            "aire-memory:bad-student-good-teacher" to "坏学生和好老师（师生篇）",
+            "aire-memory:rebellion" to "反叛篇",
+        )
+        val rows = names.keys.flatMap { id ->
+            listOf(
+                chapter("$id-b", id).copy(title = "第二章", seriesOrder = 1),
+                chapter("$id-a", id).copy(title = "第一章", seriesOrder = 0, favorite = true),
+            )
+        }
+        assertEquals(names.values.toList(), readingShelfCards(rows, names).map { it.title })
+        for ((key, title) in names) {
+            val matches = rows.filter { it.matchReadingMetadata(title, names[it.seriesId]) != null }
+            assertEquals(2, matches.size)
+            val cover = readingShelfCards(matches, names).single()
+            assertEquals(title, cover.title)
+            assertEquals("$key-a", cover.readingItemId)
+            assertTrue(cover.favorite)
+            val latest = matches.first().copy(lastOpenedAt = 99, author = null, documentVersion = 2)
+            val updated = readingShelfCards(listOf(matches.last(), latest), names).single()
+            assertEquals("$key-b", updated.readingItemId)
+            assertEquals("Aire", updated.author)
+            assertEquals(2, updated.documentVersion)
+            assertEquals("第一章", matches.last().title)
+        }
+    }
+
+    @Test
+    fun blankIdsAndNamespaceCollisionsLeaveSinglesSeparate() {
+        val loose = listOf(chapter("one", ""), chapter("two", "  "), chapter("novel:acceptance", null))
+        val rows = loose + chapter("a") + chapter("b")
+        val cards = readingShelfCards(rows, mapOf("novel:acceptance" to "连载"))
+        assertEquals(4, cards.size)
+        assertEquals(loose, cards.take(3))
+        assertEquals(listOf("one"), selectedReadingItems(listOf("one"), cards, rows, emptySet()))
+        assertEquals(listOf("novel:acceptance"), selectedReadingItems(listOf("novel:acceptance"), cards, rows, emptySet()))
+        assertEquals(listOf("a", "b"), selectedReadingItems(listOf("a"), cards, rows, emptySet()))
+        assertEquals(listOf("a"), selectedReadingItems(listOf("a"), cards, rows, setOf("b")))
+    }
+
+    @Test
+    fun matchingOneChapterKeepsItsIdAndNeverCopiesTheBookTitleIntoTheChapter() {
+        val book = "novel:acceptance"
+        val rows = listOf(chapter("a").copy(lastOpenedAt = 99), chapter("b").copy(title = "潮水来信"))
+        val names = mapOf(book to "潮汐")
+        val matches = rows.mapNotNull { it.matchReadingMetadata("来信", names[book]) }
+        val card = readingShelfCards(matches.map { it.item }, names).single()
+        assertEquals("b", card.readingItemId)
+        assertEquals("潮汐", card.title)
+        assertEquals("潮水来信", matches.single().item.title)
+        assertEquals("潮汐", matches.single().seriesTitle)
+        assertNull(rows.last().matchReadingMetadata("潮汐", "改名后"))
+        assertNotNull(rows.last().matchReadingMetadata("改名后", "改名后"))
+        assertNull(rows.first().matchReadingMetadata(" ", names[book]))
+    }
+
+    @Test
+    fun textHitKeepsUtf16OffsetAndWholeEmojiAcrossExcerptBoundaries() {
+        val row = chapter("a").copy(documentVersion = 2)
+        val prefix = "İ🌙" + "海".repeat(47)
+        val text = prefix + "MiXeD" + "风".repeat(79) + "🌙末尾"
+        val section = ReadingSection("s7", "第二节", text, 7)
+        val hit = requireNotNull(section.matchReadingText(row, "mixed", "潮汐"))
+        assertEquals("s7", hit.sectionId)
+        assertEquals(prefix.length, hit.anchorOffset)
+        assertEquals(2, hit.item.documentVersion)
+        assertEquals(text.substring(1, text.length - 2), hit.excerpt)
+        assertEquals(0, section.matchReadingText(row, "第二节", "潮汐")?.anchorOffset)
+        assertNull(section.matchReadingText(row, "已替换的旧文", "潮汐"))
+    }
 
     @Test
     fun chapterEdgesFollowTheCurrentOrderAndNeverWrap() {

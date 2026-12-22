@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
 import me.rerere.rikkahub.data.db.entity.ReadingGroupMembershipEntity
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 
 // Reserved memberships are per-actor visibility metadata. They never own the document or its notes.
 internal const val REMOVED_READING_PREFIX = "infoset:reading:removed:"
@@ -35,4 +36,40 @@ internal fun addedReadingMemberships(
             }
         }
     }
+}
+
+/** UI identity only. Keep series and item namespaces separate even for colliding imported IDs. */
+internal val ReadingItemEntity.shelfKey: String
+    get() = if (seriesId.isNullOrBlank()) "item:$readingItemId" else "series:$seriesId"
+
+/** Pick a real matching chapter for opening, leaving every stored chapter unchanged. */
+internal fun readingShelfCards(
+    rows: List<ReadingItemEntity>,
+    titles: Map<String, String>,
+): List<ReadingItemEntity> = rows.groupBy { it.shelfKey }.values.map { chapters ->
+    val series = chapters.first().seriesId
+    if (series.isNullOrBlank()) return@map chapters.first()
+    val target = chapters.minWith(
+        compareByDescending<ReadingItemEntity> { it.lastOpenedAt }
+            .thenBy { it.seriesOrder ?: Int.MAX_VALUE }
+            .thenBy { it.sourcePath }
+            .thenBy { it.readingItemId }
+    )
+    target.copy(
+        title = titles[series]?.takeIf { it.isNotBlank() } ?: target.title,
+        author = target.author?.takeIf { it.isNotBlank() }
+            ?: chapters.firstNotNullOfOrNull { it.author?.takeIf(String::isNotBlank) },
+    )
+}
+
+internal fun selectedReadingItems(
+    selected: List<String>,
+    cards: List<ReadingItemEntity>,
+    all: List<ReadingItemEntity>,
+    removed: Set<String>,
+): List<String> {
+    if (selected.isEmpty()) return emptyList()
+    val ids = selected.toSet()
+    val keys = cards.filter { it.readingItemId in ids }.mapTo(hashSetOf()) { it.shelfKey }
+    return all.filter { it.readingItemId !in removed && it.shelfKey in keys }.map { it.readingItemId }
 }

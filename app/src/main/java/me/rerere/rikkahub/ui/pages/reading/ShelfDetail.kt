@@ -123,11 +123,14 @@ internal fun ShelfDetail(
     grip: Modifier,
     enabled: Boolean,
     notice: SnackbarHostState,
+    activityLabel: String? = null,
+    matches: Map<String, ReadingSearchHit> = emptyMap(),
 ) {
     val p = Infoset.palette
     val blue = if (p.night) duskBinding else dayBinding
     val id = book.readingItemId
     val version = book.documentVersion
+    val target = matches[id]?.takeIf { it.item.documentVersion == version }
     val chapters by remember(repository, book.seriesId) {
         repository.observeBookChapters(book.seriesId)
     }.collectAsState(emptyList())
@@ -155,7 +158,7 @@ internal fun ShelfDetail(
         }
     }
     val excerpt =
-        remember(doc, own) {
+        target?.excerpt ?: remember(doc, own) {
             val sections = doc?.sections.orEmpty()
             val section =
                 sections.firstOrNull { it.id == own?.sectionId }
@@ -238,6 +241,7 @@ internal fun ShelfDetail(
                         Text(
                             listOfNotNull(
                                     book.author?.takeIf { it.isNotBlank() },
+                                    activityLabel,
                                     own?.let {
                                         "读到 ${(it.progress.coerceIn(0f,1f)*100).roundToInt()}%"
                                     } ?: "未读",
@@ -271,7 +275,7 @@ internal fun ShelfDetail(
                 }
             }
             Button(
-                onClick = { onOpenBook(id, version, null, null) },
+                onClick = { onOpenBook(id, version, target?.sectionId, target?.anchorOffset) },
                 enabled = enabled,
                 modifier =
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reading.open.$id"),
@@ -285,7 +289,11 @@ internal fun ShelfDetail(
                     ),
             ) {
                 Text(
-                    if (own == null) "开始阅读" else "继续阅读",
+                    when {
+                        target?.sectionId != null -> "读到匹配处"
+                        own == null -> "开始阅读"
+                        else -> "继续阅读"
+                    },
                     fontWeight = FontWeight.Medium,
                     fontSize = 16.sp,
                 )
@@ -329,11 +337,19 @@ internal fun ShelfDetail(
             else if (doc == null)
                 item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = blue) }
             if (chapters.isNotEmpty()) itemsIndexed(chapters, key = { _, chapter -> chapter.readingItemId }) { i, chapter ->
+                val hit = matches[chapter.readingItemId]?.takeIf { it.item.documentVersion == chapter.documentVersion }
                 Row(Modifier.fillMaxWidth().clickable(enabled) {
-                    onOpenBook(chapter.readingItemId, chapter.documentVersion, null, null)
+                    onOpenBook(chapter.readingItemId, chapter.documentVersion, hit?.sectionId, hit?.anchorOffset)
                 }.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("第 ${i + 1} 章", color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
-                    Text(chapter.title, Modifier.weight(1f), color = if (chapter.readingItemId == id) blue else p.ink)
+                    Column(Modifier.weight(1f)) {
+                        Text(chapter.title, color = if (chapter.readingItemId == id || hit != null) blue else p.ink)
+                        hit?.excerpt?.let { text ->
+                            Text(text.trim(), color = p.ink2, fontSize = 13.sp, lineHeight = 18.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (hit != null) LeafIcon(LeafGlyph.Search, blue, 16.dp)
                     if (chapter.documentVersion > 1) {
                         Text("v${chapter.documentVersion}", Modifier.padding(horizontal = 8.dp), color = p.ink2, fontSize = 12.sp)
                     }
@@ -343,7 +359,9 @@ internal fun ShelfDetail(
             } else if (book.seriesId.isNullOrBlank()) itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled) { onOpenBook(id, version, chapter.id, 0) }
+                        .clickable(enabled) {
+                            onOpenBook(id, version, chapter.id, target?.takeIf { it.sectionId == chapter.id }?.anchorOffset ?: 0)
+                        }
                         .padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.Flow
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.REMOVED_READING_PREFIX
 
+/** Visible chapters only. A favorite or a reorder must not change the date of the text. */
+data class ReadingSeriesActivity(val seriesId: String, val chapterCount: Int, val latestAt: Long)
+
 @Dao
 interface ReadingDAO {
     @Query("""SELECT EXISTS(SELECT 1 FROM reading_annotation WHERE reading_item_id=:item AND actor_id!=:actor)
@@ -67,6 +70,20 @@ interface ReadingDAO {
     @Upsert suspend fun upsertItem(item: ReadingItemEntity)
     @Query("UPDATE reading_item SET favorite = :favorite, updated_at = :updatedAt WHERE reading_item_id = :id") suspend fun setFavorite(id: String, favorite: Boolean, updatedAt: Long): Int
     @Query("UPDATE reading_item SET last_opened_at = :openedAt WHERE reading_item_id = :id") suspend fun markOpened(id: String, openedAt: Long): Int
+
+    @Query("""
+        SELECT i.series_id AS seriesId, COUNT(*) AS chapterCount,
+               MAX(COALESCE(v.created_at, i.created_at)) AS latestAt
+        FROM reading_item i
+        LEFT JOIN source_document_version v
+            ON v.object_id = i.source_object_id AND v.document_version = i.document_version
+        WHERE i.series_id IS NOT NULL AND TRIM(i.series_id) != '' AND NOT EXISTS (
+            SELECT 1 FROM reading_group_membership g
+            WHERE g.group_id = :trash AND g.reading_item_id = i.reading_item_id
+        )
+        GROUP BY i.series_id
+    """)
+    fun observeSeriesActivity(trash: String): Flow<List<ReadingSeriesActivity>>
 
     @Query("SELECT * FROM reading_series")
     suspend fun importSeriesSnapshot(): List<ReadingSeriesEntity>

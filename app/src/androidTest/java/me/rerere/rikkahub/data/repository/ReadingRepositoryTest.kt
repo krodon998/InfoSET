@@ -35,6 +35,38 @@ class ReadingRepositoryTest {
     @After
     fun tearDown() { db.close() }
 
+    @Test fun newBookAndEditsAreSearchableWithoutOpeningOrSyncing() = runBlocking {
+        val title = "书架章节衔接验收"
+        val a = reading.writeChapter("writer", "search1", null, title, "引子", "潮起", "Aire")
+        val series = requireNotNull(a.seriesId)
+        assertEquals(a.readingItemId, reading.search(title).single().item.readingItemId)
+        val b = reading.writeChapter("writer", "search2", series, null, "初稿标题", "待替换原文", "Aire")
+        assertEquals(2, reading.search(title).size)
+        val metadata = reading.observeSeriesActivity().first().single()
+        assertEquals(2, metadata.chapterCount)
+        reading.setFavorite(a.readingItemId, true, now = metadata.latestAt + 60_000)
+        assertEquals(metadata, reading.observeSeriesActivity().first().single())
+        val text = "# 潮声\n\n窗前🌙沉入夜色"
+        reading.reviseChapter("writer", series, b.readingItemId, 1, "修订章名", text)
+        assertTrue(reading.search("待替换原文").isEmpty())
+        assertTrue(reading.search("初稿标题").isEmpty())
+        assertEquals(b.readingItemId, reading.search("修订章名").single().item.readingItemId)
+        val match = reading.search("沉入夜色").single()
+        assertEquals(title, match.seriesTitle)
+        assertEquals(2, match.item.documentVersion)
+        assertEquals(b.readingItemId, match.item.readingItemId)
+        assertEquals(text.indexOf("沉入夜色"), match.anchorOffset)
+        assertNotNull(match.sectionId)
+        reading.createSeries("writer", "改名后的书", series)
+        assertTrue(reading.search(title).isEmpty())
+        assertEquals(2, reading.search("改名后的书").size)
+        assertTrue(reading.allItems().all { it.lastOpenedAt == null })
+        reading.shelveWriting("writer", series, b.readingItemId, true)
+        assertEquals(1, reading.observeSeriesActivity().first().single().chapterCount)
+        reading.shelveWriting("writer", series, b.readingItemId, false)
+        assertEquals(2, reading.observeSeriesActivity().first().single().chapterCount)
+    }
+
     @Test fun readingAnOpenSeriesSeesEveryCommittedChapterChange() = runBlocking {
         val a = reading.writeChapter("writer", "live1", null, "书架章节衔接验收", "第一章", "起", "Aire")
         val series = requireNotNull(a.seriesId)

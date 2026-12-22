@@ -35,6 +35,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlin.math.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.flowOf
@@ -87,6 +90,14 @@ internal fun ShelfScene(
     var showGroups by rememberSaveable { mutableStateOf(false) }
     val groups by remember(repository) { repository.observeGroups() }.collectAsState(emptyList())
     val series by remember(repository) { repository.observeSeries() }.collectAsState(emptyList())
+    val titles = remember(series) { series.associate { it.seriesId to it.title } }
+    val activity by remember(repository) { repository.observeSeriesActivity() }.collectAsState(emptyList())
+    val labels = remember(activity) {
+        val format = DateTimeFormatter.ofPattern("M/d").withZone(ZoneId.systemDefault())
+        activity.associate { row ->
+            row.seriesId to "${row.chapterCount}章 · ${format.format(Instant.ofEpochMilli(row.latestAt))} 更新"
+        }
+    }
     val marks by
         remember(repository, actor) { repository.shelfMarks(actor) }.collectAsState(emptyList())
     val byBook = remember(marks) { marks.groupBy { it.readingItemId } }
@@ -110,66 +121,67 @@ internal fun ShelfScene(
                 group?.let { repository.observeGroupItemIds(it.groupId) } ?: flowOf(emptySet())
             }
             .collectAsState(emptySet())
-    var hits by remember { mutableStateOf<List<ReadingSearchHit>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    LaunchedEffect(repository, query, all) {
-        hits = emptyList()
-        searching = query.isNotBlank()
-        if (searching) {
-            delay(260)
-            try {
-                hits = repository.search(query)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                notice.showSnackbar("搜索失败 · " + e.message)
-            }
+    val needle = query.trim()
+    var hits by remember(needle, all, titles) { mutableStateOf<List<ReadingSearchHit>>(emptyList()) }
+    var searching by remember(needle, all, titles) { mutableStateOf(needle.isNotEmpty()) }
+    LaunchedEffect(repository, needle, all, titles) {
+        if (needle.isEmpty()) return@LaunchedEffect
+        delay(260)
+        try {
+            hits = repository.search(needle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            notice.showSnackbar("搜索失败 · " + (e.message ?: "请重试"))
+        } finally {
             searching = false
         }
     }
-    val found = remember(hits) { hits.associateBy { it.item.readingItemId } }
-    val books =
-        remember(all, tab, sort, group, grouped, inside, removed, query, found, byBook, series) {
-            val data =
-                all.filter { b ->
-                    val id = b.readingItemId
-                    ((id in removed) == (tab == "removed")) &&
-                        (query.isBlank() ||
-                            id in found ||
-                            b.title.contains(query, true) || series.any { it.seriesId == b.seriesId && it.title.contains(query, true) } ||
-                            b.author?.contains(query, true) == true) &&
-                        when (tab) {
-                            "loose" -> id !in grouped
-                            "star" -> b.favorite
-                            "recent" ->
-                                b.lastOpenedAt != null ||
-                                    byBook[id]?.any { it.actorId == owner } == true
-                            "all",
-                            "removed" -> true
-                            else -> if (group != null) id in inside else b.seriesId == tab
-                        }
+    // Metadata is available immediately, even during the delayed full-text scan.
+    val found = remember(all, titles, needle, hits) {
+        buildMap<String, ReadingSearchHit> {
+            if (needle.isNotEmpty()) {
+                for (item in all) {
+                    val title = item.seriesId?.let(titles::get)
+                    item.matchReadingMetadata(needle, title)?.let { put(item.readingItemId, it) }
                 }
-            val sorted = when {
-                series.any { it.seriesId == tab } -> data.sortedBy { it.seriesOrder }
-                tab == "recent" ->
-                    data.sortedByDescending { b ->
-                        max(
-                            b.lastOpenedAt ?: 0L,
-                            byBook[b.readingItemId]?.find { it.actorId == owner }?.updatedAt ?: 0L,
-                        )
+                for (hit in hits) put(hit.item.readingItemId, hit)
+            }
+        }
+    }
+    val localHits = remember(found, needle) {
+        found.filterValues { hit -> hit.seriesTitle?.contains(needle, true) != true }
+    }
+    val tray = tab == "removed"
+    val shelfReady = itemsSnapshot != null && trashSnapshot != null
+    val books =
+        remember(all, tab, sort, group, grouped, inside, removed, needle, found, byBook, titles, shelfReady) {
+            val data = all.filter { b ->
+                val id = b.readingItemId
+                shelfReady && ((id in removed) == tray) &&
+                    (needle.isEmpty() || id in found) &&
+                    when (tab) {
+                        "loose" -> id !in grouped
+                        "star" -> b.favorite
+                        "recent" -> b.lastOpenedAt != null || byBook[id]?.any { it.actorId == owner } == true
+                        "all", "removed" -> true
+                        else -> if (group != null) id in inside else b.seriesId == tab
                     }
-                sort == 1 -> data.sortedBy { it.title }
+            }
+            val sorted = when {
+                tab in titles -> data.sortedBy { it.seriesOrder }
+                tab == "recent" -> data.sortedByDescending { b ->
+                    max(
+                        b.lastOpenedAt ?: 0L,
+                        byBook[b.readingItemId]?.find { it.actorId == owner }?.updatedAt ?: 0L,
+                    )
+                }
                 sort == 2 -> data.sortedByDescending { it.createdAt }
                 else -> data
             }
-            if (tab == "removed" || query.isNotBlank()) sorted else {
-                val volumes = series.associateBy { it.seriesId }
-                sorted.groupBy { it.seriesId ?: it.readingItemId }.map { (key, chapters) ->
-                    val first = chapters.filter { it.lastOpenedAt != null }.maxByOrNull { it.lastOpenedAt ?: 0L }
-                        ?: chapters.minBy { it.seriesOrder ?: Int.MAX_VALUE }
-                    volumes[key]?.let { first.copy(title = it.title) } ?: first
-                }
-            }
+            // The trash still restores individual items. In every shelf view a series is one book.
+            val cards = if (tray) sorted else readingShelfCards(sorted, titles)
+            if (sort == 1 && tab != "recent" && tab !in titles) cards.sortedBy { it.title } else cards
         }
     val ids = remember(books) { books.mapTo(hashSetOf()) { it.readingItemId } }
     fun finish() {
@@ -227,18 +239,12 @@ internal fun ShelfScene(
             } },
         )
     }
-    val shelfReady = itemsSnapshot != null && trashSnapshot != null
     val current = if (!shelfReady) null else lift.id?.let { id ->
         resolveShelfDetail(id, lift.seriesId, books, all, removed, series)
     }
-    val tray = tab == "removed"
     val choices = remember(chosen, ids) { chosen.filter { it in ids } }
-    val expandedChoices = remember(choices, books, all, tray, query, removed) {
-        if (tray || query.isNotBlank()) choices else {
-            val volumes = books.filter { it.readingItemId in choices }.mapNotNull { it.seriesId }.toSet()
-            all.filter { it.readingItemId !in removed && (it.readingItemId in choices || it.seriesId in volumes) }
-                .map { it.readingItemId }
-        }
+    val expandedChoices = remember(choices, books, all, tray, removed) {
+        if (tray) choices else selectedReadingItems(choices, books, all, removed)
     }
     LaunchedEffect(lift.id, shelfReady, current?.readingItemId) {
         if (lift.id != null && shelfReady) {
@@ -431,7 +437,7 @@ internal fun ShelfScene(
                         if (tray) choice("removed", "已移除")
                         else {
                             val total = remember(all, removed) {
-                                all.filterNot { it.readingItemId in removed }.distinctBy { it.seriesId ?: it.readingItemId }.size
+                                all.filterNot { it.readingItemId in removed }.distinctBy { it.shelfKey }.size
                             }
                             choice("all", "全部 · $total", Modifier.weight(1.22f))
                             choice("star", "收藏", Modifier.weight(.82f))
@@ -469,6 +475,8 @@ internal fun ShelfScene(
                                     dropping -> "删除「" + group?.name + "」，保留书籍"
                                     purge -> "彻底删除所选书籍、进度和笔记？"
                                     tray -> "恢复所选 " + choices.size + " 本书"
+                                    expandedChoices.size > choices.size ->
+                                        "移除所选 ${choices.size} 本的全部内容（${expandedChoices.size} 项），原文与笔记保留"
                                     else -> "移除 " + choices.size + " 本，原文与笔记保留"
                                 }
                             Row(
@@ -581,6 +589,7 @@ internal fun ShelfScene(
                             ) {
                                 Text(
                                     when {
+                                        !shelfReady -> "正在打开书架…"
                                         searching -> "正在查找…"
                                         query.isNotBlank() -> "没有找到相关书籍"
                                         tray -> "这里还没有移除的书"
@@ -589,12 +598,12 @@ internal fun ShelfScene(
                                     },
                                     color = p.ink2,
                                 )
-                                if (tab == "all" && query.isBlank())
+                                if (shelfReady && tab == "all" && query.isBlank())
                                     ShelfAction("导入第一本书") { pickFile() }
                                 Spacer(Modifier.height(80.dp))
                             }
                         } else
-                            ShelfRows(books, byBook, view, position, edit, chosen, rail, lift, hold = { id ->
+                            ShelfRows(books, byBook, if (tray) emptyMap() else labels, tray, view, position, edit, chosen, rail, lift, hold = { id ->
                                 if (!edit) { edit = true; chosen = arrayListOf(id) }
                             }) {
                                 b,
@@ -643,6 +652,8 @@ internal fun ShelfScene(
                     repository,
                     actor,
                     byBook[current.readingItemId].orEmpty(),
+                    current.seriesId?.let(labels::get),
+                    localHits,
                     onOpenBook,
                     notice,
                 )
@@ -733,6 +744,8 @@ internal fun shelfColumns(view: BindingView, width: Float, scale: Float): Int {
 private fun ShelfRows(
     books: List<ReadingItemEntity>,
     marks: Map<String, List<ReadingProgressEntity>>,
+    labels: Map<String, String>,
+    tray: Boolean,
     view: BindingView,
     position: LazyListState,
     editing: Boolean,
@@ -744,7 +757,7 @@ private fun ShelfRows(
 ) {
     val p = Infoset.palette
     if (view == BindingView.Spine) {
-        SpineShelf(books, marks, editing, selected, rail, lift, hold, tap)
+        SpineShelf(books, marks, editing, selected, rail, lift, hold, tap, labels, tray)
         return
     }
     val list = view == BindingView.List
@@ -766,13 +779,13 @@ private fun ShelfRows(
             contentPadding = PaddingValues(top = 13.dp, bottom = 105.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            items(stacks, key = { it.first().readingItemId }) { row ->
+            items(stacks, key = { if (tray) it.first().readingItemId else it.first().shelfKey }) { row ->
                 Box(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.padding(horizontal = 21.dp).fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(gap),
                     ) {
-                        for (b in row) key(b.readingItemId) {
+                        for (b in row) key(if (tray) b.readingItemId else b.shelfKey) {
                             val id = b.readingItemId
                             val entries =
                                 marks[id].orEmpty().filter {
@@ -899,6 +912,16 @@ private fun ShelfRows(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(top = 2.dp),
                                     )
+                                    b.seriesId?.let(labels::get)?.let { label ->
+                                        Text(
+                                            label,
+                                            color = p.ink2,
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.padding(top = 4.dp),
@@ -971,6 +994,8 @@ private fun BookFlight(
     repository: ReadingRepository,
     actor: String,
     marks: List<ReadingProgressEntity>,
+    activityLabel: String?,
+    matches: Map<String, ReadingSearchHit>,
     open: (String, Int, String?, Int?) -> Unit,
     notice: SnackbarHostState,
 ) {
@@ -1015,6 +1040,8 @@ private fun BookFlight(
                 handle,
                 lift.progress >= .91f,
                 notice,
+                activityLabel,
+                matches,
             )
         }
         if (slot.width > 0f && viewport.width > 0f) {

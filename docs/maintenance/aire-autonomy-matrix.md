@@ -105,3 +105,11 @@ READ-001、READ-016、READ-017、READ-024、READ-043。书架打开详情后，�
 Aire 仍从目录查找并描述 `infoset_reading`，通过原作者权限执行 new_book、write_chapter、edit_chapter、reorder_chapters、remove_chapter、restore_chapter、remove_book、restore_book。ReadingRepository 的版本、作者和写后核验保持原样。ReadingDAO 在同一条查询内按系列取章节，优先使用成员顺序，兼容旧序号，排除共享已移除。书籍详情和正文订阅同一查询。正文按稳定 ID 订阅版本，原始快照与批注按版本读取。打开失败可返回。其他模式继续读同一仓库，无新增数据库、工具权限或迁移。
 
 ReaderAnchorTest 覆盖换章、换封面和两组迁入系列，BookLiftTest 覆盖恢复后再次返回。ReadingRepositoryTest 在内存库中边读边写、改版、换序、移除、恢复。局部 JVM 13 项及临时 SQLite 39 项断言通过。Android 构建、Room 设备测试、vivo 分页和滚读返回手势待验。另行处理书卡信息、书名检索和工具端共享已移除清单。
+
+## 12 月 22 日晚 · 共读书卡和检索
+
+READ-001、READ-013、READ-037、READ-038、READ-043、READ-044。书架和搜索结果按非空系列 ID 合并。单篇与系列使用独立的显示标识，章节原 ID、标题和收藏不改。详情保留完整目录，匹配正文的行可按当前版本的段落和 UTF-16 偏移打开。平铺、列表、书脊及详情显示全书可见章节数和最新正文版本日期，按单个命中筛选也保留全书统计。多选移除按书卡展开并提示范围，已移除视图仍按单项还原。
+
+ReadingRepository.search 使用现有 reading_series、reading_item 和源版本。新建、改名和改稿无需重建索引，搜索不写阅读进度。Aire 从工具目录查找、描述并执行 infoset_reading.search，应用原有工具权限，排除本人和共享已移除项。回执保留逐章 item_id，并附系列 ID、书名、版本、顺序和命中位置，供 list_sections 与 read_section 继续读。其他模式共用仓库，无新表或备份格式。
+
+ReaderAnchorTest 覆盖两本旧系列、临时书、独立条目、同名 ID、改名和 Unicode 定位。局部 JVM 17 项及新统计查询的临时 SQLite 34 项断言通过。ReadingRepositoryTest 新增边写边搜和日期、章数验证，Android、Room 和 vivo 待验。

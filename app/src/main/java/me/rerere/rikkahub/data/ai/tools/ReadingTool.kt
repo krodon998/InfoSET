@@ -13,7 +13,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、全文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，删除进共享已移除。create_series 用同一 series_id 和 series_title 改书名。",
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，删除进共享已移除。create_series 用同一 series_id 和 series_title 改书名。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -110,14 +110,22 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "read_section"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);val s=d.sections.firstOrNull{it.id==req("section_id")}?:error("Reading section not found");buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("section_id",s.id);s.title?.let{put("title",it)};put("text",s.text)}}
             "search" -> {
                 val removed = repository.observeRemovedIds(actorId).first()
-                val hits = repository.search(req("query")).filterNot { it.item.readingItemId in removed }
+                val shared = repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()
+                val hits = repository.search(req("query")).filterNot {
+                    it.item.readingItemId in removed || it.item.readingItemId in shared
+                }
                 buildJsonObject {
                     put("hits", buildJsonArray {
                         hits.forEach { hit ->
                             add(buildJsonObject {
                                 put("item_id", hit.item.readingItemId)
                                 put("title", hit.item.title)
+                                put("document_version", hit.item.documentVersion)
+                                hit.item.seriesId?.takeIf { it.isNotBlank() }?.let { put("series_id", it) }
+                                hit.seriesTitle?.let { put("series_title", it) }
+                                hit.item.seriesOrder?.let { put("order_index", it) }
                                 hit.sectionId?.let { put("section_id", it) }
+                                hit.anchorOffset?.let { put("anchor_offset", it) }
                                 hit.excerpt?.let { put("excerpt", it) }
                             })
                         }

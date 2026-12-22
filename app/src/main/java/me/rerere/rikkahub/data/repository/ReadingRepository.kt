@@ -32,9 +32,7 @@ internal fun authoredSource(actor: String, request: String, target: String, text
 }
 
 
-data class ReadingSection(val id: String, val title: String?, val text: String, val index: Int)
 data class ReadingDocument(val item: ReadingItemEntity, val documentVersion: Int, val sections: List<ReadingSection>)
-data class ReadingSearchHit(val item: ReadingItemEntity, val sectionId: String?, val excerpt: String?)
 data class ReadingSyncResult(val imported: Int, val updated: Int, val skipped: Int)
 data class ReadingMigrationResult(
     val discovered: Int,
@@ -99,6 +97,8 @@ class ReadingRepository(
 
     fun observeItems(): Flow<List<ReadingItemEntity>> = dao.observeItems()
     fun observeSeries(): Flow<List<ReadingSeriesEntity>> = dao.observeSeries()
+    internal fun observeSeriesActivity() =
+        dao.observeSeriesActivity(removedReadingGroupId(INFOSET_USER_ACTOR_ID)).distinctUntilChanged()
     fun observeGroups(): Flow<List<ReadingGroupEntity>> = dao.observeGroups()
     fun observeGroupedIds() = dao.observeGroupedItems().map { it.toSet() }
     fun observeRemovedIds(actorId: String): Flow<Set<String>> =
@@ -238,7 +238,8 @@ class ReadingRepository(
             val existing = dao.getSeries(seriesId)
             dao.upsertSeries(ReadingSeriesEntity(
                 seriesId = seriesId,
-                title = rule?.title ?: seriesTitleOverride ?: existing?.title ?: metadata.seriesTitle ?: inferred?.series ?: seriesId,
+                title = existing?.title?.takeIf { rule != null && it.isNotBlank() }
+                    ?: rule?.title ?: seriesTitleOverride ?: existing?.title ?: metadata.seriesTitle ?: inferred?.series ?: seriesId,
                 ownerActorId = existing?.ownerActorId ?: INFOSET_USER_ACTOR_ID,
                 status = ReadingSeriesStates.ONGOING,
                 createdAt = existing?.createdAt ?: now,
@@ -679,15 +680,30 @@ class ReadingRepository(
         dao.upsertPreference(n); return n
     }
 
-    suspend fun search(query:String):List<ReadingSearchHit> = withContext(Dispatchers.IO) {
-        val q=query.trim(); if(q.isEmpty()) return@withContext emptyList(); val needle=q.lowercase()
+    suspend fun search(query: String): List<ReadingSearchHit> = withContext(Dispatchers.IO) {
+        val needle = query.trim()
+        if (needle.isEmpty()) return@withContext emptyList()
+        val titles = dao.importSeriesSnapshot().associate { it.seriesId to it.title }
         buildList {
-            for(item in dao.allItems()) {
-                if(item.title.lowercase().contains(needle)||item.author?.lowercase()?.contains(needle)==true||item.sourcePath.lowercase().contains(needle)) { add(ReadingSearchHit(item,null,null)); continue }
-                val doc=runCatching{openDocument(item.readingItemId,markOpened=false)}.getOrNull()?:continue
-                val sec=doc.sections.firstOrNull{it.text.lowercase().contains(needle)}?:continue
-                val at=sec.text.lowercase().indexOf(needle); val start=(at-48).coerceAtLeast(0); val end=(at+needle.length+80).coerceAtMost(sec.text.length)
-                add(ReadingSearchHit(item,sec.id,sec.text.substring(start,end)))
+            for (item in dao.allItems()) {
+                currentCoroutineContext().ensureActive()
+                val title = item.seriesId?.takeIf { it.isNotBlank() }?.let(titles::get)
+                val metadata = item.matchReadingMetadata(needle, title)
+                if (metadata != null) {
+                    add(metadata)
+                    continue
+                }
+                val document = try {
+                    openDocument(item.readingItemId, markOpened = false)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A missing local source must not prevent matches in other books.
+                    continue
+                }
+                document.sections.firstNotNullOfOrNull { section ->
+                    section.matchReadingText(document.item, needle, title)
+                }?.let { add(it) }
             }
         }
     }
