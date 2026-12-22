@@ -9,10 +9,19 @@ internal fun canAutoCompress(
     alreadyCompressed: Boolean = false,
 ): Boolean = !paused && !hasQueuedMessages && !awaitingApproval && !continuingTools && !alreadyCompressed
 
-internal fun shouldCompressHistory(hot: Int, actual: Int?, window: Int?, budget: Int?): Boolean {
+internal fun shouldCompressHistory(
+    hot: Int,
+    actual: Int?,
+    window: Int?,
+    budget: Int?,
+    manualLimit: Int? = null,
+): Boolean {
     if (hot <= 0) return false
-    if (budget != null && hot >= budget) return true
-    // The provider also bills the stable prefix, schemas and retrieved evidence.
-    // Rewriting a tiny dialogue cannot bring that prefix under the threshold.
-    return window != null && (actual ?: hot) >= window && hot >= window / 4
+    // The economy trigger and model percentage are defaults for automatic sizing only.
+    // A raw tool transcript can be much larger than the request that was actually sent.
+    if (manualLimit == null && budget != null && hot >= budget) return true
+    val threshold = manualLimit ?: window ?: return false
+    val used = actual?.takeIf { it > 0 } ?: hot
+    // Rewriting a tiny dialogue cannot reduce a large stable prefix, schemas or retrieved evidence.
+    return used >= threshold && hot >= threshold / 4
 }

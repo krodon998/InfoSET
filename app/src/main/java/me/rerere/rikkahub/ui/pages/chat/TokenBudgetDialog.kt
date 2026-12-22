@@ -34,6 +34,10 @@ internal fun TokenBudgetDialog(
                     HorizontalDivider()
                     Text("忆脉流动")
                 }
+                Text(
+                    "自动压缩优先使用手动长度。若模型扣除回复预留后空间更小，按可用上限压缩。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 TextButton(
                     onClick = { apply(null, false) }
                 ) { Text(inherited?.let { "跟随助手 · ${it.budgetText()}" } ?: "自动") }

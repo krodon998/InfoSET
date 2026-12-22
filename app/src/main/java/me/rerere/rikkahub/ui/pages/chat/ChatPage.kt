@@ -113,6 +113,7 @@ import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
@@ -125,7 +126,10 @@ import me.rerere.rikkahub.data.model.blocksCompression
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.branchSwitches
 import me.rerere.rikkahub.data.model.joinCandidates
+import me.rerere.rikkahub.data.model.ConversationContextMode
+import me.rerere.rikkahub.data.model.availableContextTokens
 import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
+import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
@@ -889,16 +893,17 @@ private fun ChatPageContent(
     val lastTokens = remember(conversation.messageNodes, canCompress) {
         if (canCompress) conversation.lastContextTokens() else null
     }
-    val tokenLimit = remember(conversation.messageNodes, conversation.config, assistant, setting.providers) {
-        val owner = conversation.currentMessages.lastOrNull {
+    val usageModel = remember(conversation.messageNodes, setting.providers, currentChatModel, lastTokens) {
+        val owner = if (lastTokens == null) null else conversation.currentMessages.lastOrNull {
             it.role == me.rerere.ai.core.MessageRole.ASSISTANT
         }?.modelId
-        conversation.config?.windowTokenBudget?.takeIf { it > 0 }
-            ?: owner?.let { id -> setting.providers.firstNotNullOfOrNull { provider ->
-                provider.models.firstOrNull { it.id == id }?.contextLength?.takeIf { it > 0 }
-            } }
-            ?: assistant.effectiveContextTokenBudget().coerceAtLeast(1)
+        setting.findModelById(owner) ?: currentChatModel
     }
+    val manualBudget = if (conversation.config?.contextMode == ConversationContextMode.UNLIMITED) null
+        else manualContextBudget(conversation.config?.windowTokenBudget, assistant.contextTokenBudgetOverride)
+    val tokenLimit = manualBudget?.let {
+        availableContextTokens(it, usageModel?.contextLength ?: 0, assistant.maxTokens ?: usageModel?.maxOutputTokens)
+    } ?: usageModel?.contextLength?.takeIf { it > 0 } ?: assistant.effectiveContextTokenBudget().coerceAtLeast(1)
     val used = lastTokens?.toFloat()?.div(tokenLimit)
     fun setCompression(open: Boolean) {
         leaveComposer()
@@ -1328,8 +1333,13 @@ private fun ChatPageContent(
                     reduceMotion = systemReducedMotion(),
                     composerWidth = composerWidth.value,
                     usage = used,
-                    tokenLabel = lastTokens?.let { "${tokenAmount(it)} / ${tokenAmount(tokenLimit)}" }
-                        ?: "上限 ${tokenAmount(tokenLimit)}",
+                    tokenLabel = buildString {
+                        if (lastTokens != null) append(tokenAmount(lastTokens)).append(" / ") else append("上限 ")
+                        append(tokenAmount(tokenLimit))
+                        if (manualBudget != null && manualBudget > tokenLimit) {
+                            append("（设定 ").append(tokenAmount(manualBudget)).append("）")
+                        }
+                    },
                     estimatedLoad = if (used == null && (compressionOpen || compressingNow)) {
                         estimateCompressionLoad(conversation, tokenLimit)
                     } else null,

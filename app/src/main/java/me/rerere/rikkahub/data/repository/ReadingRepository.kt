@@ -808,7 +808,7 @@ private fun String.isReadingAuthor() = startsWith("infoset:author:") && endsWith
 private data class ReadingImportMetadata(val title:String?,val author:String?,val seriesId:String?,val seriesTitle:String?,val seriesOrder:Int?)
 private fun decodeUtf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE).decode(ByteBuffer.wrap(bytes)).toString().removePrefix("\uFEFF")
 private fun textMetadata(bytes:ByteArray,path:String):ReadingImportMetadata{
-    val text=decodeUtf8(bytes);val fm=frontmatterMap(text);val body=stripFrontmatter(text);val h=body.lineSequence().map(String::trim).firstOrNull{it.startsWith("# ")}?.removePrefix("# ")?.trim()
+    val text=decodeUtf8(bytes);val fm=frontmatterMap(text);val body=readingMarkdownBody(text);val h=body.lineSequence().map(String::trim).firstOrNull{it.startsWith("# ")}?.removePrefix("# ")?.trim()
     return ReadingImportMetadata(fm["title"]?:h?:path.substringAfterLast('/').substringBeforeLast('.'),fm["author"],fm["seriesId"]?:fm["series_id"],fm["series"]?:fm["seriesTitle"],(fm["seriesOrder"]?:fm["chapterOrder"]?:fm["order"])?.toIntOrNull())
 }
 private fun frontmatterMap(text:String):Map<String,String>{

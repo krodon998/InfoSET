@@ -73,7 +73,8 @@ import me.rerere.rikkahub.data.model.ProjectContext
 import me.rerere.rikkahub.data.model.ResolvedStyleProfile
 import me.rerere.rikkahub.data.model.StyleProfileResolver
 import me.rerere.rikkahub.data.model.asContextText
-import me.rerere.rikkahub.data.model.contextBudgetFor
+import me.rerere.rikkahub.data.model.availableContextTokens
+import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.joinCandidates
@@ -622,20 +623,13 @@ class ChatRequestFactory(
         val assistant = turn.assistant
         val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
             ?: assistant.maxTokens ?: turn.model.maxOutputTokens
-        val hardBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED && turn.model.contextLength > 0) {
-            val reserve = replyLimit?.takeIf { it > 0 } ?: minOf(4096, turn.model.contextLength / 8)
-            (turn.model.contextLength - reserve).coerceAtLeast(1)
+        val requestedBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
+            turn.model.contextLength.takeIf { it > 0 } ?: (Int.MAX_VALUE / 16)
         } else {
-            assistant.copy(
-                maxTokens = replyLimit,
-                contextTokenBudgetOverride = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
-                    // Unknown provider limit: no local assistant cap.
-                    Int.MAX_VALUE / 16
-                } else {
-                    turn.windowTokenBudget ?: assistant.contextTokenBudgetOverride
-                },
-            ).contextBudgetFor(turn.model)
+            manualContextBudget(turn.windowTokenBudget, assistant.contextTokenBudgetOverride)
+                ?: assistant.contextTokenBudget
         }
+        val hardBudget = availableContextTokens(requestedBudget, turn.model.contextLength, replyLimit)
         val totalBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
             hardBudget
         } else {

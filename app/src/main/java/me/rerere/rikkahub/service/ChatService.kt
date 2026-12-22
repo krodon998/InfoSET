@@ -39,7 +39,6 @@ import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.provider.BuiltInTools
-import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
@@ -76,6 +75,7 @@ import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -103,7 +103,8 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.model.dismissPastApproval
-import me.rerere.rikkahub.data.model.lastContextTokens
+import me.rerere.rikkahub.data.model.availableContextTokens
+import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
@@ -1559,8 +1560,8 @@ class ChatService(
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
                             if (!reachesAutoCompressThreshold(
-                                    model = turn.model,
-                                    contextTokens = message.contextTokens(),
+                                    conversation = session.state.value,
+                                    reply = message,
                                     cache = session.historyPressure,
                                     rawMessages = target.history.filterNot { it.id == message.id } + message,
                                 )) {
@@ -1965,7 +1966,7 @@ class ChatService(
     }
 
     /**
-     * 回复结束后上下文占用达到设置的比例时开一个任务自动压缩，返回这个任务；不需要压缩时返回 null。
+     * 工具间隙和回复结束时共用当前窗口的压缩条件。需要压缩时返回任务，否则返回 null。
      * 上一轮失败或被停止时队列是暂停的，这时不压缩，等用户恢复队列、下一轮结束后再看。
      */
     private fun launchAutoCompressIfNeeded(session: ConversationSession): Job? {
@@ -1984,11 +1985,9 @@ class ChatService(
                 )) return null
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (reply.id == session.autoCompressedReplyId) return null
-            // 已经压缩过的话检查点在回复之后，这里取到的是 null
-            val model = settings.getChatModelOf(conversation) ?: return null
             if (!reachesAutoCompressThreshold(
-                    model = model,
-                    contextTokens = conversation.lastContextTokens(),
+                    conversation = conversation,
+                    reply = reply,
                     cache = session.historyPressure,
                     rawMessages = conversation.currentMessages,
                 )) {
@@ -2063,23 +2062,31 @@ class ChatService(
     }
 
     private fun reachesAutoCompressThreshold(
-        model: Model,
-        contextTokens: Int?,
+        conversation: Conversation,
+        reply: UIMessage,
         rawMessages: List<UIMessage>,
         cache: HistoryPressureCache,
     ): Boolean {
         val settings = settingsStore.settingsFlow.value
-        if (!settings.enableAutoCompress) return false
-        val windowThreshold = model.contextLength
-            .takeIf { it > 0 }
-            ?.let { (it * settings.autoCompressThreshold).toInt() }
-        val economicThreshold = settings.autoCompressTokenThreshold.takeIf { it > 0 }
+        if (!settings.enableAutoCompress || conversation.config?.contextMode == ConversationContextMode.UNLIMITED) {
+            return false
+        }
         val cursor = rawMessages.indexOfLast { it.isContextCheckpoint } + 1
-        val fresh = rawMessages.subList(cursor, rawMessages.size)
-            .withoutPermanentlyDeleted()
-        if (fresh.isEmpty()) return false
-        val hot = cache.estimate(fresh)
-        return shouldCompressHistory(hot, contextTokens, windowThreshold, economicThreshold)
+        val fresh = rawMessages.subList(cursor, rawMessages.size).withoutPermanentlyDeleted()
+        // A receipt from before the latest checkpoint no longer describes this window.
+        if (fresh.none { it.id == reply.id }) return false
+        val model = settings.findModelById(reply.modelId) ?: settings.getChatModelOf(conversation) ?: return false
+        val assistant = settings.getAssistantOf(conversation)
+        val manualLimit = manualContextBudget(
+            conversation.config?.windowTokenBudget, assistant.contextTokenBudgetOverride,
+        )?.let { availableContextTokens(it, model.contextLength, assistant.maxTokens ?: model.maxOutputTokens) }
+        return shouldCompressHistory(
+            hot = cache.estimate(fresh),
+            actual = reply.contextTokens(),
+            window = model.contextLength.takeIf { it > 0 }?.let { (it * settings.autoCompressThreshold).toInt() },
+            budget = settings.autoCompressTokenThreshold.takeIf { it > 0 },
+            manualLimit = manualLimit,
+        )
     }
 
     /**

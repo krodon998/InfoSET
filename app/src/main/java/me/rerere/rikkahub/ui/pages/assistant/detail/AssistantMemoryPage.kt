@@ -651,13 +651,13 @@ private fun MemorySettingsTab(
                 onCheckedChange = {
                     onUpdateSettings(settings.copy(enableAutoCompress = it))
                 },
-                supportingContent = { Text("长聊达到预算阈值时生成派生检查点，Archive 原文保持不动") },
+                supportingContent = { Text("手动长度优先使用当前窗口的设置，其次使用助手设置。两者均为自动时，使用下方两个阈值。压缩保留原文。") },
                 headlineContent = { Text(stringResource(R.string.memory_setting_compression)) },
             )
             if (settings.enableAutoCompress) {
                 formItem(
                     headlineContent = { Text(stringResource(R.string.memory_setting_context_threshold)) },
-                    supportingContent = { Text("达到模型上下文窗口的此比例时建立检查点") },
+                    supportingContent = { Text("自动长度下，达到模型窗口的此比例时压缩") },
                     trailingContent = {
                         CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%")
                     },
@@ -675,7 +675,7 @@ private fun MemorySettingsTab(
                 }
                 formItem(
                     headlineContent = { Text(stringResource(R.string.memory_setting_token_threshold)) },
-                    supportingContent = { Text("超大上下文模型也会在热历史到达此 token 数时建立检查点") },
+                    supportingContent = { Text("自动长度下，上次压缩后新增的对话达到此估算量也会压缩") },
                     trailingContent = {
                         CardGroupValue("${settings.autoCompressTokenThreshold / 1_000}K")
                     },

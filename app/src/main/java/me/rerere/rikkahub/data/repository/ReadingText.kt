@@ -72,7 +72,7 @@ private fun String.afterLine(at: Int): Int = when {
     else -> at + 1
 }
 
-internal fun stripFrontmatter(text: String): String {
+internal fun readingMarkdownBody(text: String): String {
     val end = headerEnd(text)
     return if (end == 0) text.removePrefix("\uFEFF") else text.substring(end).legacyLines()
 }
@@ -84,7 +84,7 @@ internal fun markdownSections(text: String, authored: Boolean = false): List<Rea
     val out = mutableListOf<ReadingSection>()
     val counts = mutableMapOf<String, Int>()
     val prefix = if (authored) headerEnd(text) else 0
-    val body = if (authored) text.substring(prefix) else stripFrontmatter(text)
+    val body = if (authored) text.substring(prefix) else readingMarkdownBody(text)
     if (prefix > 0) {
         if (body.isBlank()) return listOf(ReadingSection("md:section:0", null, text, 0))
         // Old readers hid these lines. A separate ID keeps following IDs and offsets stable.
