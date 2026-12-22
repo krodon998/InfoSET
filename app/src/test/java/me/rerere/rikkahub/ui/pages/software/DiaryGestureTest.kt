@@ -1,12 +1,32 @@
 package me.rerere.rikkahub.ui.pages.software
 
+import java.util.UUID
+import me.rerere.rikkahub.data.vault.DiaryEntry
 import me.rerere.rikkahub.data.vault.DiaryOwner.AIRE
 import me.rerere.rikkahub.data.vault.DiaryOwner.YIN
+import me.rerere.rikkahub.data.vault.DiaryVisibility
+import me.rerere.rikkahub.data.vault.newDiary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DiaryGestureTest {
+    @Test
+    fun diaryChronologyUsesStoredDatesThenCreationAndStableIdsEvenForLockedPages() {
+        fun page(id: Long, day: String, created: Long, edited: Long = created) = DiaryEntry(
+            newDiary(AIRE, DiaryVisibility.PRIVATE, "private", emptyList(), emptyList(), id = UUID(0, id),
+                day = day, created = created, edited = edited)
+        ).view(YIN, 999L)
+        val oldDay = page(4, "2026-12-21", 90)
+        val early = page(3, "2026-12-22", 10, 99)
+        val late = page(1, "2026-12-22", 20)
+        val tie = page(2, "2026-12-22", 20)
+        val rows = listOf(tie, oldDay, late, early)
+        assertEquals(listOf(oldDay, early, late, tie), rows.sortedWith(diaryChronology))
+        assertEquals(tie, rows.maxWithOrNull(diaryChronology))
+        rows.forEach { assertNull(it.content) }
+    }
+
     @Test fun bothDiaryPanelsStayTiedToTheSameZipperThroughoutThePull() {
         assertEquals(diaryDrape(0f), diaryDrape(Float.NaN))
         assertEquals(.5f, diaryDrape(0f).seamX, .0001f)

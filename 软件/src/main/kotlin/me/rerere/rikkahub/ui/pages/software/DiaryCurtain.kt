@@ -258,7 +258,7 @@ internal fun DiaryCurtain(
                                 val alignment = if (mine) Alignment.Start else Alignment.End
                                 Column(Modifier.weight(1f).padding(horizontal = 19.dp).clip(RoundedCornerShape(18.dp))
                                     .clickable(remember { MutableInteractionSource() }, GlassPress(still, ink),
-                                        onClickLabel = "进入" + owner.signature + "的日记") { open(owner, set.firstOrNull()?.id) }
+                                        onClickLabel = "进入" + owner.signature + "的日记") { open(owner, set.maxWithOrNull(diaryChronology)?.id) }
                                     .padding(horizontal = 5.dp, vertical = 6.dp), horizontalAlignment = alignment) {
                                     if (mine) {
                                         Text(if (day == today) "今天" else "周" + "一二三四五六日"[date.dayOfWeek.value - 1],
@@ -337,14 +337,23 @@ internal fun diaryLeafStep(dx: Float, dy: Float, slop: Float, previous: Boolean,
         else -> 0
     }
 
+// Dates follow the zipper. Creation time (not edit time) orders pages on the same day.
+internal val diaryChronology = compareBy<DiaryPageView> { it.day }.thenBy { it.created }.thenBy { it.id }
+
 private class LeafTurn(val from: UUID, val to: UUID, val direction: Int)
 
 @Composable
 internal fun HangingDays(
     pages: List<DiaryPageView>, side: DiaryOwner?, list: LazyListState, jumpTo: UUID?, still: Boolean,
-    onJump: () -> Unit, read: (UUID) -> Unit
+    onJump: () -> Unit, latestAtBottom: Boolean = true, reserveUndo: Boolean = false, read: (UUID) -> Unit
 ) {
     val p = Infoset.palette
+    // Like the cover, anchor item zero at the bottom, including short and late-loaded lists.
+    // Search keeps its own result order and scroll direction.
+    val leaves = remember(pages, latestAtBottom) {
+        if (latestAtBottom) pages.sortedWith(diaryChronology.reversed()) else pages
+    }
+    val above = if (latestAtBottom) 1 else -1
     var turn by remember(list) { mutableStateOf<LeafTurn?>(null) }
     val travel = remember(list) { Animatable(1f) }
     LaunchedEffect(turn, still) {
@@ -353,8 +362,8 @@ internal fun HangingDays(
             travel.animateTo(1f, tween(460, easing = LinearEasing))
         }
     }
-    val target = remember(jumpTo, pages) { pages.indexOfFirst { it.id == jumpTo } }
-    LaunchedEffect(target, jumpTo) {
+    val target = remember(jumpTo, leaves) { jumpTo?.let { id -> leaves.indexOfFirst { it.id == id } } ?: -1 }
+    LaunchedEffect(list, target, jumpTo) {
         if (target >= 0) { turn = null; list.scrollToItem(target); onJump() }
     }
     LazyColumn(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -362,16 +371,17 @@ internal fun HangingDays(
             drawContent()
             drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 21.dp.toPx()),
                 blendMode = BlendMode.DstIn)
-        }, state = list, contentPadding = PaddingValues(top = 22.dp, bottom = 78.dp)) {
-        if (pages.isEmpty()) item {
+        }, state = list, reverseLayout = latestAtBottom && leaves.isNotEmpty(),
+        contentPadding = PaddingValues(top = 22.dp, bottom = if (latestAtBottom && !reserveUndo) 18.dp else 78.dp)) {
+        if (leaves.isEmpty()) item {
             Text((side?.signature ?: "") + "还没写下第一篇", Modifier.padding(24.dp), style = Infoset.type.bodySmall)
         }
-        itemsIndexed(pages, key = { _, page -> page.id.toString() }) { index, row ->
+        itemsIndexed(leaves, key = { _, page -> page.id.toString() }) { index, row ->
             val mine = row.owner == DiaryOwner.YIN
             val accent = if (mine) p.accent else p.gold
             val secret = row.visibility == DiaryVisibility.PRIVATE
-            val previous = pages.getOrNull(index - 1)?.takeIf { it.day == row.day }?.id
-            val next = pages.getOrNull(index + 1)?.takeIf { it.day == row.day }?.id
+            val previous = leaves.getOrNull(index + above)?.takeIf { it.day == row.day }?.id
+            val next = leaves.getOrNull(index - above)?.takeIf { it.day == row.day }?.id
             val movement = turn
             val focused = movement?.to == row.id
             val leaving = movement?.from == row.id
@@ -392,49 +402,49 @@ internal fun HangingDays(
                     }
                 }
             }
-            // One label per date, one independently keyed hanging leaf per entry.
-            if (index == 0 || pages[index - 1].day != row.day) {
-                Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(row.day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
-                    HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = accent.copy(.32f))
+            // Group the header with the earliest card so reverseLayout never flips them.
+            Column(if (still) Modifier else Modifier.animateItem()) {
+                if (previous == null) {
+                    Row(Modifier.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(row.day.replace("-", " · "), style = Infoset.type.title, color = p.ink)
+                        HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = accent.copy(.32f))
+                    }
                 }
-            }
-            // Each panel hangs from the shared zipper: the right edge of
-            // Aire's panel and the left edge of Yin's.
-            val tiedRight = !mine
-            val shape = RoundedCornerShape(
-                topStart = if (tiedRight) 24.dp else 6.dp, topEnd = if (tiedRight) 6.dp else 24.dp,
-                bottomStart = if (tiedRight) 24.dp else 6.dp, bottomEnd = if (tiedRight) 6.dp else 24.dp
-            )
-            val source = remember(row.id) { MutableInteractionSource() }
-            val held by source.collectIsPressedAsState()
-            val tension by animateFloatAsState(if (held) 1f else 0f,
-                if (still) snap() else spring(.72f, 530f), label = "日记横牌牵引")
-            Row(Modifier.fillMaxWidth().then(pull).padding(vertical = 7.dp)
-                .then(if (still) Modifier else Modifier.animateItem()),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (tiedRight) Spacer(Modifier.width(34.dp)) else SideTie(accent, false, tension)
-                Column(Modifier.weight(1f).heightIn(min = 106.dp)
-                    .graphicsLayer {
-                        translationX = (if (tiedRight) -1f else 1f) * tension * 5.dp.toPx()
-                        val hinge = if (tiedRight) -1f else 1f
-                        transformOrigin = TransformOrigin(if (tiedRight) 1f else 0f, .5f)
-                        val wave = if (!still && movement != null && (focused || leaving)) {
-                            val phase = travel.value
-                            val t = if (focused) ((phase - .16f) / .84f).coerceAtLeast(0f) else phase
-                            -movement.direction * sin(t * 2f * PI.toFloat()) * (1f - t)
-                        } else 0f
-                        translationY = wave * 2.dp.toPx()
-                        rotationZ = hinge * (tension * .65f + wave * .9f)
-                    }.hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
-                    .clip(shape).background(Brush.horizontalGradient(
-                        if (tiedRight) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
-                    .paperGrain(.028f, p.night)
-                    .then(if (focused) Modifier.border(1.dp, accent.copy(.42f), shape) else Modifier)
-                    .testTag("diary.leaf." + row.id)
-                    .semantics { if (previous != null || next != null) selected = focused }
-                    .clickable(source, GlassPress(still, accent), role = Role.Button) { read(row.id) }
-                    .padding(horizontal = 16.dp, vertical = 15.dp)) {
+                // Each panel hangs from the shared zipper: the right edge of
+                // Aire's panel and the left edge of Yin's.
+                val tiedRight = !mine
+                val shape = RoundedCornerShape(
+                    topStart = if (tiedRight) 24.dp else 6.dp, topEnd = if (tiedRight) 6.dp else 24.dp,
+                    bottomStart = if (tiedRight) 24.dp else 6.dp, bottomEnd = if (tiedRight) 6.dp else 24.dp
+                )
+                val source = remember(row.id) { MutableInteractionSource() }
+                val held by source.collectIsPressedAsState()
+                val tension by animateFloatAsState(if (held) 1f else 0f,
+                    if (still) snap() else spring(.72f, 530f), label = "日记横牌牵引")
+                Row(Modifier.fillMaxWidth().then(pull).padding(vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (tiedRight) Spacer(Modifier.width(34.dp)) else SideTie(accent, false, tension)
+                    Column(Modifier.weight(1f).heightIn(min = 106.dp)
+                        .graphicsLayer {
+                            translationX = (if (tiedRight) -1f else 1f) * tension * 5.dp.toPx()
+                            val hinge = if (tiedRight) -1f else 1f
+                            transformOrigin = TransformOrigin(if (tiedRight) 1f else 0f, .5f)
+                            val wave = if (!still && movement != null && (focused || leaving)) {
+                                val phase = travel.value
+                                val t = if (focused) ((phase - .16f) / .84f).coerceAtLeast(0f) else phase
+                                -movement.direction * sin(t * 2f * PI.toFloat()) * (1f - t)
+                            } else 0f
+                            translationY = wave * 2.dp.toPx()
+                            rotationZ = hinge * (tension * .65f + wave * .9f)
+                        }.hairlineGlass(shape, p, tint = .65f, elevation = 4.dp)
+                        .clip(shape).background(Brush.horizontalGradient(
+                            if (tiedRight) listOf(p.paper.copy(.70f), accent.copy(.13f)) else listOf(accent.copy(.13f), p.paper.copy(.70f))))
+                        .paperGrain(.028f, p.night)
+                        .then(if (focused) Modifier.border(1.dp, accent.copy(.42f), shape) else Modifier)
+                        .testTag("diary.leaf." + row.id)
+                        .semantics { if (previous != null || next != null) selected = focused }
+                        .clickable(source, GlassPress(still, accent), role = Role.Button) { read(row.id) }
+                        .padding(horizontal = 16.dp, vertical = 15.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Seal(secret, accent, row.access.pending)
                             Text(row.owner.signature + "   " + row.created.clockLabel(), Modifier.weight(1f).padding(start = 6.dp),
@@ -453,8 +463,9 @@ internal fun HangingDays(
                             Text(content.title.ifBlank { content.body }, Modifier.padding(top = 10.dp), maxLines = 2,
                                 overflow = TextOverflow.Ellipsis, style = Infoset.type.bodyLong, color = p.ink)
                         }
+                    }
+                    if (tiedRight) SideTie(accent, true, tension) else Spacer(Modifier.width(34.dp))
                 }
-                if (tiedRight) SideTie(accent, true, tension) else Spacer(Modifier.width(34.dp))
             }
         }
     }

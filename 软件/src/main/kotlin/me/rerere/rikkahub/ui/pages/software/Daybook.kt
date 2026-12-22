@@ -407,6 +407,14 @@ private fun DiaryTimeline(book: DiaryStore) {
     }
     val fraction = kotlin.math.abs(progress).coerceIn(0f, 1f)
     val cover = shelf && author == null
+    // Reset only once the curtain has closed. Returning from a page, settings or
+    // search must keep the current spot, and closing must not jump mid-gesture.
+    if (shelf && side == null) {
+        LaunchedEffect(Unit) {
+            aireList.requestScrollToItem(0)
+            yinList.requestScrollToItem(0)
+        }
+    }
     val light = if (side == DiaryOwner.AIRE) p.gold else p.accent
     val glass = Brush.horizontalGradient(listOf(light.copy(.10f), p.base, light.copy(.065f)))
     val turn = if (!shelf) Modifier else Modifier.pointerInput(author, still) {
@@ -450,7 +458,7 @@ private fun DiaryTimeline(book: DiaryStore) {
                             if (left) WindowInsetsSides.Start else WindowInsetsSides.End
                         ))) {
                         HangingDays(pagesForSide, side, if (left) aireList else yinList,
-                            jumpTo, still, { jumpTo = null }) { id ->
+                            jumpTo, still, { jumpTo = null }, reserveUndo = recent != null) { id ->
                             if (author == side) {
                                 jumpTo = id
                                 expanded = id
@@ -540,7 +548,7 @@ private fun DiaryTimeline(book: DiaryStore) {
                 }
             } else if (searching) {
                 if (shown.isEmpty() && loaded) Text("没有找到这一页", Modifier.padding(18.dp), style = Infoset.type.bodySmall)
-                else HangingDays(shown, author, searchList, null, still, {}) {
+                else HangingDays(shown, author, searchList, null, still, {}, latestAtBottom = false) {
                     query = ""
                     searching = false
                     author = visible.firstOrNull { row -> row.id == it }?.owner

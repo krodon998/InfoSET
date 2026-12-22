@@ -39,11 +39,13 @@ import me.rerere.rikkahub.ui.components.message.TranslationButton
 import me.rerere.rikkahub.ui.components.richtext.FoldableMessageText
 import me.rerere.rikkahub.ui.components.richtext.LocalFullText
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.pages.favorite.NodeFavoriteListItem
 import me.rerere.rikkahub.ui.pages.favorite.SwipeableFavoriteCard
 import me.rerere.rikkahub.ui.pages.search.SearchCard
 import me.rerere.rikkahub.ui.pages.search.SearchSelection
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
+import me.rerere.ui.toast.rememberToasterState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -159,6 +161,7 @@ class MessageInteractionTest {
         compose.setContent {
             CompositionLocalProvider(
                 LocalSettings provides settings,
+                LocalToaster provides rememberToasterState(),
                 LocalSoftwareSurface provides true,
                 LocalLayoutDirection provides LayoutDirection.Ltr,
             ) {
