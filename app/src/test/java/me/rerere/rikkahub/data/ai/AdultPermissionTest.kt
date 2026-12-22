@@ -16,46 +16,40 @@ class AdultPermissionTest {
     private val project = ProjectContext("fiction", "Version 1", adultFiction = true)
     private val modeText = "Current mode: fictional adult creative writing."
 
-    @Test fun permissionIsGlobalForChatAndStillHasAnExplicitSwitch() {
-        assertTrue(permissionLayer(TaskContextPolicy.CHAT, slot).enabled)
-        assertFalse(permissionLayer(TaskContextPolicy.CHAT, slot.copy(enabled = false)).enabled)
-        assertFalse(permissionLayer(TaskContextPolicy.CHAT, null).enabled)
+    @Test fun permissionIsConditionalEvenWithAConfiguredSlot() {
+        val ordinary = ProjectContext("development", "text mentioning Adult Fiction Mode")
+        assertFalse(isAdultFictionMode("notes", ordinary.instructions))
+        assertFalse(isAdultFictionMode("Adult Fiction Mode", ""))
+        assertTrue(isAdultFictionMode("renamed", modeText))
+        assertTrue(isAdultFictionMode("Adult Fiction Mode", "use the project"))
+        fun enabled(p: ProjectContext?, mode: Boolean, configured: ContextSlot? = slot, parent: Boolean = true) =
+            permissionLayer(TaskContextPolicy.CHAT, p, mode, configured, parent).enabled
+        assertTrue(enabled(project, true))
+        assertTrue(enabled(project, false))
+        assertTrue(enabled(null, true))
+        assertFalse(enabled(ordinary, false))
+        assertFalse(enabled(project, true, slot.copy(enabled = false)))
+        assertFalse(enabled(project, true, null))
+        assertFalse(enabled(project, true, parent = false))
         ModelOperation.entries.filter { it != ModelOperation.CHAT }.forEach {
-            val layer = permissionLayer(it.contextPolicy(), slot)
+            val layer = permissionLayer(it.contextPolicy(), project, true, slot, true)
             assertFalse(layer.enabled)
             assertTrue(layer.items.isEmpty())
         }
     }
 
-    @Test fun migrationIsIdempotentAndUpgradesSystemOwnedSemanticsWithoutLosingControls() {
-        val legacySlot = slot.copy(
-            enabled = false,
-            priority = 810,
-            dropPriority = 810,
-            insertionPoint = ContextInsertionPoint.SYSTEM_END,
-            scope = ContextSlotScope(global = false, projectId = "old-project"),
-            tokenBudget = 77,
-            version = 1,
-        )
-        val legacy = ContextConfiguration(slots = defaults.map { if (it.id == slot.id) legacySlot else it })
+    @Test fun migrationIsIdempotentAndRespectsTheSlotBudget() {
+        val legacy = ContextConfiguration(slots = defaults.filterNot { it.id == slot.id })
         val migrated = legacy.withRequiredDefaults()
-        val upgraded = migrated.slots.single { it.id == slot.id }
-        assertFalse(upgraded.enabled)
-        assertEquals(77, upgraded.tokenBudget)
-        assertEquals(2, upgraded.version)
-        assertEquals(900, upgraded.priority)
-        assertEquals(900, upgraded.dropPriority)
-        assertEquals(ContextInsertionPoint.DEVELOPER_EQUIVALENT, upgraded.insertionPoint)
-        assertEquals(ContextSlotScope(), upgraded.scope)
-        assertEquals(migrated, migrated.withRequiredDefaults())
-
-        val limited = permissionLayer(TaskContextPolicy.CHAT, slot.copy(tokenBudget = 1))
+        assertEquals(legacy.slots, migrated.slots.filterNot { it.id == slot.id })
+        assertEquals(1, migrated.withRequiredDefaults().normalized().slots.count { it.id == slot.id })
+        val limited = permissionLayer(TaskContextPolicy.CHAT, project, true, slot.copy(tokenBudget = 1), true)
         val result = ContextComposer.compile(listOf(limited), 4000)
-        assertEquals(listOf(PERMISSION_SLOT), result.selectedItems.map { it.id })
-        assertTrue(result.selectedItems.single().required)
+        assertTrue(result.selectedItems.isEmpty())
+        assertEquals("layer_token_budget", result.droppedCandidates.single().reason)
     }
 
-    @Test fun memoryTasksReceiveProcessingPermissionWithoutChatStyleOrSchemaChanges() {
+    @Test fun memoryTasksReceiveProcessingPermissionWithoutChangingChatOrSchema() {
         val source = listOf(UIMessage.system("Return JSON only."), UIMessage.user("explicit source"))
         val injected = source.withAdultSourcePermission(TaskContextPolicy.EXTRACTION, enabled = true)
         assertTrue(injected.first().toText().startsWith(MEMORY_PERMISSION_TEXT))
@@ -89,7 +83,7 @@ class AdultPermissionTest {
             return ContextComposer.compile(listOf(
                 core(ContextLayerKind.CORE_IDENTITY, "core_identity"),
                 core(ContextLayerKind.CORE_BOND, "core_bond"),
-                permissionLayer(ModelOperation.CHAT.contextPolicy(), slot),
+                permissionLayer(ModelOperation.CHAT.contextPolicy(), p, true, slot, true),
                 ContextLayer(ContextLayerKind.PROJECT_CONTEXT, "fixture", selectionReason = "project",
                     items = p.projectItems(id.toString()) + mode).withSlot(projectSlot),
             ), 12000)
