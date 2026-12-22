@@ -104,7 +104,6 @@ class ContextPresetMarkdownTest {
             ContextSlotSourceType.CORE_IDENTITY, ContextSlotSourceType.CORE_BOND,
             ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
             ContextSlotSourceType.CUSTOM_PROMPT, ContextSlotSourceType.ADULT_PERMISSION,
-            ContextSlotSourceType.ADULT_PERMISSION_ANCHOR,
         ) }
         val slots = dynamic.map {
             ContextSlot(it.name, it.name, sourceType = it, content = "private-runtime-$it")
@@ -115,12 +114,10 @@ class ContextPresetMarkdownTest {
         assertFalse(md.contains("```text"))
     }
 
-    @Test fun adultPermissionBuiltinsExportTheirAuditableStaticBodies() {
+    @Test fun adultPermissionCoreExportsItsAuditableStaticBody() {
         val core = defaultContextSlots().single { it.id == PERMISSION_SLOT }
-        val anchor = defaultContextSlots().single { it.id == PERMISSION_ANCHOR_SLOT }
-        val md = config(core, anchor).presetDocument("selected", 1).markdown
+        val md = config(core).presetDocument("selected", 1).markdown
         assertTrue(md.contains(PERMISSION_TEXT))
-        assertTrue(md.contains(PERMISSION_ANCHOR_TEXT))
     }
 
     @Test fun staticSourcesPreserveSpecialCharactersAndWhitespace() {
