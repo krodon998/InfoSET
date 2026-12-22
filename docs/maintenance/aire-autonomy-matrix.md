@@ -267,3 +267,9 @@ MEM-011。设置里的「上下文编排」和「所有窗口」共用长按拖�
 Aire 通过工具目录查找并查看 infoset_context_workbench。已有 list、update（slot_id 与 order）调整基础配置，保留 CONTEXT_TUNE、SETTINGS_WRITE、锁定检查、操作者与来源记录。update 不改当前预设覆盖，也不操作界面草稿。预设导出、删除和导入沿用原审批。OS、软件和游戏继续共享已保存配置，下一轮读取。
 
 [试玩 403–408](software-1230.md)。ContextSlotOrderTest 核对落点、预设隔离及回滚，ContextSlotDragTest 核对点击、撤销和边缘滚动。预设覆盖的单独工具编辑与跨模式设备验收仍待核对。
+
+## 12 月 23 日 · 叙说译文切换图标
+
+CHAT-047。气泡旁的翻译图标和回转箭头只切换本机已有译文的显示。保留消息 ID、可用状态、等待时的禁用行为和读屏动作名。切换不请求模型、不修改原文或历史、不触发工具。语言选择和翻译请求仍由原入口处理，OS、软件与游戏沿用共享控件及各自布局。
+
+[试玩 409–412](software-1231.md)。MessageInteractionTest 检查无文字按钮、原位返回、双侧窄屏及大字号等待状态，ReaderOrbitTest 检查译文续传和消息版本。普通与减弱动效下各 4 项桌面测试通过，Android 与真机另验。

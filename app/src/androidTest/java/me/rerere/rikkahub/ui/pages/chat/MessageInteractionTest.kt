@@ -1,15 +1,24 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,9 +28,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.uuid.Uuid
+import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.ui.components.message.ChatMessageLayout
 import me.rerere.rikkahub.ui.components.message.TranslationButton
 import me.rerere.rikkahub.ui.components.richtext.FoldableMessageText
 import me.rerere.rikkahub.ui.components.richtext.LocalFullText
@@ -123,10 +136,70 @@ class MessageInteractionTest {
         }
         val original = compose.onNodeWithContentDescription("查看译文")
         val bounds = original.fetchSemanticsNode().boundsInRoot
-        original.performClick()
+        val translate = compose.onNodeWithTag("chat.translation.translate", useUnmergedTree = true)
+        val back = compose.onNodeWithTag("chat.translation.original", useUnmergedTree = true)
+        original.assertWidthIsEqualTo(36.dp).assertHeightIsEqualTo(36.dp)
+        translate.assertIsDisplayed()
+        back.assertDoesNotExist()
+        compose.onNodeWithText("译文", useUnmergedTree = true).assertDoesNotExist()
+        original.performTouchInput { click() }
         val alternate = compose.onNodeWithContentDescription("查看原文")
         assertEquals(bounds, alternate.fetchSemanticsNode().boundsInRoot)
+        back.assertIsDisplayed()
+        translate.assertDoesNotExist()
+        compose.onNodeWithText("原文", useUnmergedTree = true).assertDoesNotExist()
         alternate.performClick()
         original.assertIsDisplayed()
+        translate.assertIsDisplayed()
+    }
+
+    @Test fun translationStaysOutsideEitherBubbleOnNarrowScreens() {
+        var message by mutableStateOf(UIMessage.assistant("first"))
+        val settings = Settings()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalSettings provides settings,
+                LocalSoftwareSurface provides true,
+                LocalLayoutDirection provides LayoutDirection.Ltr,
+            ) {
+                ChatMessageLayout(
+                    message = message, assistant = null, model = null, loading = false,
+                    modifier = Modifier.width(200.dp), onTapAssistant = null,
+                    translationButton = { TranslationButton(false, null) {} },
+                ) {
+                    Text("body", Modifier.fillMaxWidth().testTag("bubble"))
+                }
+            }
+        }
+        fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds("chat.translation.switch").right <= bounds("bubble").left)
+        compose.runOnIdle { message = UIMessage.user("second") }
+        assertTrue(bounds("chat.translation.switch").left >= bounds("bubble").right)
+    }
+
+    @Test fun translationWaitsInTheSameSpaceWithLargeFontsAndDarkColors() {
+        var pending by mutableStateOf<String?>("等待翻译")
+        var taps = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    TranslationButton(false, pending) { taps++ }
+                }
+            }
+        }
+        val waiting = compose.onNodeWithContentDescription("等待翻译")
+        val bounds = waiting.fetchSemanticsNode().boundsInRoot
+        waiting.assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithTag("chat.translation.translate", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, taps)
+            pending = null
+        }
+        val ready = compose.onNodeWithContentDescription("查看译文")
+        assertEquals(bounds, ready.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithTag("chat.translation.translate", useUnmergedTree = true)
+            .assertWidthIsEqualTo(20.dp).assertHeightIsEqualTo(20.dp)
+        ready.performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, taps) }
     }
 }

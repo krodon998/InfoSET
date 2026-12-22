@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,9 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.sp
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
 import androidx.compose.foundation.clickable
@@ -43,12 +44,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.LanguageCircle
+import me.rerere.hugeicons.stroke.Translate
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.TranslationLanguages
 import me.rerere.rikkahub.ui.components.ai.translationLanguageName
@@ -152,11 +154,15 @@ internal fun rememberTranslationView(id: String, translation: String?, pending: 
 
 @Composable
 internal fun TranslationButton(translated: Boolean, pending: String?, onClick: () -> Unit) {
-    val label = if (translated) "原文" else "译文"
+    val action = pending ?: if (translated) "查看原文" else "查看译文"
     val colors = MaterialTheme.colorScheme
     val still = systemReducedMotion()
     val target = if (translated) colors.primary else colors.primaryContainer
-    val fill by animateColorAsState(target, label = "translation button")
+    val fill by animateColorAsState(
+        targetValue = target,
+        animationSpec = if (still) snap() else tween(140),
+        label = "translation button",
+    )
     val ink = if (translated) colors.onPrimary else colors.onPrimaryContainer
     Box(
         Modifier.size(36.dp).testTag("chat.translation.switch")
@@ -164,7 +170,7 @@ internal fun TranslationButton(translated: Boolean, pending: String?, onClick: (
             .background(fill.copy(alpha = .95f))
             .border(.75.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .44f),
                 ink.copy(alpha = .16f))), CircleShape)
-            .semantics { contentDescription = pending ?: "查看" + label }
+            .semantics { contentDescription = action }
             .clickable(interactionSource = remember { MutableInteractionSource() },
                 indication = GlassPress(still, ink), enabled = pending == null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -172,9 +178,19 @@ internal fun TranslationButton(translated: Boolean, pending: String?, onClick: (
         if (pending != null) {
             CircularProgressIndicator(Modifier.size(15.dp), color = ink, strokeWidth = 1.5.dp)
         } else {
-            Text(label, color = ink, style = MaterialTheme.typography.labelMedium,
-                fontSize = with(LocalDensity.current) { 15.dp.toSp().value.coerceAtMost(13f).sp },
-                fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Crossfade(
+                targetState = translated,
+                animationSpec = if (still) snap() else tween(140),
+                label = "translation action",
+            ) { showOriginal ->
+                Icon(
+                    imageVector = if (showOriginal) HugeIcons.ArrowTurnBackward else HugeIcons.Translate,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                        .testTag(if (showOriginal) "chat.translation.original" else "chat.translation.translate"),
+                    tint = if (showOriginal) colors.onPrimary else colors.onPrimaryContainer,
+                )
+            }
         }
     }
 }
