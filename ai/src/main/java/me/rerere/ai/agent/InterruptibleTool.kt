@@ -11,7 +11,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 
 // A synchronous SDK may ignore cancellation. The turn owns the await, never the blocking thread.
 // Cancel the worker on every exit. Only the awaiting turn is allowed to publish the result.
-internal suspend fun <T> awaitToolResult(
+internal suspend fun <T> awaitTurnOperation(
     approval: CoroutineContext.Element? = null,
     block: suspend () -> T,
 ): T {

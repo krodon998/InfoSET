@@ -13,6 +13,7 @@ import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.asPermanentDeleteTombstone
 import me.rerere.ai.ui.finishPendingTools
+import me.rerere.ai.ui.finishReasoning
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.withDirectCorrection
@@ -341,8 +342,11 @@ internal fun Conversation.cancelInterruptedTools(status: String? = null, message
     if (status != null && updated.role == me.rerere.ai.core.MessageRole.ASSISTANT) {
         return upsertMessage(node.id, updated.copy(
             interruption = status,
-            parts = updated.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) },
-        ).withToolLifecycle(id, TurnPhase.CANCELLED))
+            // Keep operation receipts. A stopped text request with no output is
+            // cleaned up by removeEmptyRuntimeReply, never sent back as an answer.
+            parts = if (updated.runtimeTaskId != null) updated.parts
+                else updated.parts.ifEmpty { listOf(UIMessagePart.Text("已中断")) },
+        ).finishReasoning().withToolLifecycle(id, TurnPhase.CANCELLED))
     }
     return if (updated === original) null else upsertMessage(node.id, updated.withToolLifecycle(id, TurnPhase.INTERRUPTED))
 }

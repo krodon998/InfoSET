@@ -85,6 +85,7 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.ChatMessageBranchSelector
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
@@ -343,6 +344,8 @@ private fun ChatListNormal(
         else -> ChatSpeakerGap
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val hideThinking = settings.displaySetting.hideThinkingProcess
+    val streamingNodeId = conversation.messageNodes.lastOrNull()?.id.takeIf { loading && !compressing }
     val activeCalls = remember(conversation.id, conversation.messageNodes.lastOrNull()?.currentMessage) {
         conversation.pendingToolCalls.map { it.toolCallId }
     }
@@ -558,10 +561,21 @@ private fun ChatListNormal(
                                 archivedNode
                             }
                             val current = node.currentMessage
-                            val previousMessage = if (index == 0) {
-                                null
-                            } else {
-                                runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage
+                            // The active reply can already be in Room before its first text delta.
+                            val streaming = currentSource && node.id == streamingNodeId
+                            when (node.chatReplyRow(hideThinking, streaming, currentSource)) {
+                                ChatReplyRow.OMIT -> return@let
+                                ChatReplyRow.VERSIONS -> {
+                                    ChatMessageBranchSelector(node, onUpdate = onUpdateMessage)
+                                    return@let
+                                }
+                                ChatReplyRow.MESSAGE -> Unit
+                            }
+                            val snapshot = archive.itemSnapshotList
+                            val previousMessage = (index - 1 downTo snapshot.placeholdersBefore).firstNotNullOfOrNull { prior ->
+                                snapshot.getOrNull(prior)?.takeIf {
+                                    it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                                }?.currentMessage
                             }
                             if (previousMessage != null) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
@@ -603,7 +617,7 @@ private fun ChatListNormal(
                                         node = node,
                                         model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                         assistant = assistant,
-                                        loading = false,
+                                        loading = streaming,
                                         lastMessage =
                                         currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
                                         readOnly = sourceWindow == null,
@@ -667,12 +681,22 @@ private fun ChatListNormal(
 
                         val showMessage = !deleted && (!hidden || focused)
                         if (showMessage) {
+                            val streaming = node.id == streamingNodeId
+                            if (!hidden) when (node.chatReplyRow(hideThinking, streaming)) {
+                                ChatReplyRow.OMIT -> return@itemsIndexed
+                                ChatReplyRow.VERSIONS -> {
+                                    ChatMessageBranchSelector(node, onUpdate = onUpdateMessage)
+                                    return@itemsIndexed
+                                }
+                                ChatReplyRow.MESSAGE -> Unit
+                            }
                             val previousMessage = conversation.messageNodes
                                 .subList(0, index)
                                 .asReversed()
                                 .firstOrNull {
                                     !it.currentMessage.isHiddenFromTimeline &&
-                                        !it.currentMessage.isPermanentlyDeleted
+                                        !it.currentMessage.isPermanentlyDeleted &&
+                                        it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }
                                 ?.currentMessage
                             if (previousMessage != null) {
@@ -773,7 +797,7 @@ private fun ChatListNormal(
                                             highlighted = focused,
                                             model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                             assistant = assistant,
-                                            loading = loading && !compressing && index == lastMessageIndex,
+                                            loading = streaming,
                                             onRegenerate = { onRegenerate(current) },
                                             onEdit = { onEdit(current.forOrdinaryChat()) },
                                             onCorrectText = onCorrectText,
@@ -811,7 +835,20 @@ private fun ChatListNormal(
                     ) { index ->
                         val live = liveUnifiedTail[index]
                         val current = live.currentMessage
-                        val previous = liveUnifiedTail.getOrNull(index - 1) ?: loadedArchiveNodes.lastOrNull()
+                        val streaming = live.id == streamingNodeId
+                        when (live.chatReplyRow(hideThinking, streaming)) {
+                            ChatReplyRow.OMIT -> return@items
+                            ChatReplyRow.VERSIONS -> {
+                                ChatMessageBranchSelector(live, onUpdate = onUpdateMessage)
+                                return@items
+                            }
+                            ChatReplyRow.MESSAGE -> Unit
+                        }
+                        val previous = liveUnifiedTail.subList(0, index).lastOrNull {
+                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                        } ?: loadedArchiveNodes.lastOrNull {
+                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                        }
                         if (previous != null) {
                             Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
                         }
@@ -841,8 +878,7 @@ private fun ChatListNormal(
                                         (focusPartId == null || current.partIndexOf(focusPartId) != null),
                                     model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                     assistant = assistant,
-                                    loading =
-                                    loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
+                                    loading = streaming,
                                     lastMessage = live.id == conversation.messageNodes.lastOrNull()?.id,
                                     onRegenerate = { onRegenerate(current) },
                                     onEdit = { onEdit(current.forOrdinaryChat()) },

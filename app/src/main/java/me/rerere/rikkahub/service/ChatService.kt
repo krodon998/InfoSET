@@ -1126,7 +1126,7 @@ class ChatService(
                     session.submittingMessage = null
                     if (!queued.parts.isEmptyInputMessage() &&
                         session.state.value.getMessageNodeByMessageId(queued.id) == null
-                    ) session.inbox.restore(listOf(queued))
+                    ) session.inbox.restore(listOf(queued), afterInterrupt = cause is UserStoppedGeneration)
                 }
             }
         }

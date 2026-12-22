@@ -260,12 +260,16 @@ internal class AgentLoop(
                 request.control?.requireOpen()
                 val wait = currentCoroutineContext()[ToolTiming]?.start(ToolTiming.Stage.MODEL_WAIT)
                 try {
-                    provider.streamText(providerSetting, messages, params).collect { chunk ->
+                    val read: suspend () -> kotlinx.coroutines.flow.Flow<StreamChunk> = {
+                        request.control?.requireOpen()
+                        provider.streamText(providerSetting, messages, params)
+                    }
+                    val consume: suspend (StreamChunk) -> Unit = chunk@{ chunk ->
                         if (firstChunk == null) wait?.end()
                         try {
                             currentCoroutineContext().ensureActive()
                             request.control?.requireOpen()
-                            if (!assembly.accept(chunk)) return@collect
+                            if (!assembly.accept(chunk)) return@chunk
                             if (chunk is StreamChunk.Finish) finish = chunk
                             val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                             attempt = handler.handle(listOf(attempt), chunk).single()
@@ -282,6 +286,8 @@ internal class AgentLoop(
                             throw StreamChunkHandlingException(e)
                         }
                     }
+                    if (request.control == null) read().collect(consume)
+                    else collectProviderStream(read, consume)
                 } finally {
                     wait?.end()
                 }
@@ -323,7 +329,12 @@ internal class AgentLoop(
             withRetry(request.retry, onRetry = { events.emit(AgentEvent.Retrying(it)) }) {
                 requestMark = TimeSource.Monotonic.markNow()
                 timedToolStage(ToolTiming.Stage.MODEL_WAIT) {
-                    provider.generateText(providerSetting, messages, params)
+                    val control = request.control
+                    if (control == null) provider.generateText(providerSetting, messages, params)
+                    else awaitTurnOperation {
+                        control.requireOpen()
+                        provider.generateText(providerSetting, messages, params)
+                    }
                 }
             }
         } catch (e: CancellationException) {
@@ -403,7 +414,7 @@ internal class AgentLoop(
                 updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             }
             val output = try {
-                awaitToolResult(ExecutionApproval(tool.approvalState == ToolApprovalState.Approved)) {
+                awaitTurnOperation(ExecutionApproval(tool.approvalState == ToolApprovalState.Approved)) {
                     currentCoroutineContext().ensureActive()
                     if (runs) request.control?.enter(TurnPhase.TOOL_IN_FLIGHT)
                     currentCoroutineContext().ensureActive()

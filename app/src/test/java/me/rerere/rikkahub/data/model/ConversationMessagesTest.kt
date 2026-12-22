@@ -430,6 +430,73 @@ class ConversationMessagesTest {
         assertEquals(1, result.messageNodes.single().reactions.single().segmentIndex)
     }
 
+    @Test
+    fun stoppedBeforeTextLeavesNoAssistantRowOrSyntheticTurn() {
+        val user = UIMessage.user("问一句")
+        for (parts in listOf(emptyList(), listOf(UIMessagePart.Text("  \n")),
+            listOf(UIMessagePart.Reasoning(""), UIMessagePart.Text(" ")))) {
+            val seed = UIMessage(role = MessageRole.ASSISTANT, parts = parts, runtimeTaskId = "old")
+            val chat = conversationOf(user.toMessageNode(), seed.toMessageNode())
+            val stopped = chat.cancelInterruptedTools("interrupted", seed.id)!!
+            assertEquals(listOf(user), stopped.removeEmptyRuntimeReply("old").currentMessages)
+            assertEquals(listOf(user), stopped.removeStaleEmptyRuntimeReplies().currentMessages)
+            assertEquals(chat, chat.removeEmptyRuntimeReply("new"))
+        }
+    }
+
+    @Test
+    fun unfinishedToolFragmentDoesNotLeaveTextForTheNextTurn() {
+        val partial = UIMessage(role = MessageRole.ASSISTANT, runtimeTaskId = "old",
+            parts = listOf(UIMessagePart.Tool(toolCallId = "unfinished", toolName = "search", input = "{")))
+        val chat = conversationOf(partial.toMessageNode())
+        val stopped = chat.cancelInterruptedTools("interrupted_before_dispatch", partial.id)!!
+        assertTrue(stopped.currentMessages.single().parts.isEmpty())
+        assertTrue(stopped.removeEmptyRuntimeReply("old").currentMessages.isEmpty())
+    }
+
+    @Test
+    fun interruptedReasoningStaysInArchiveButIsNotAReplyToTheNextRequest() {
+        val reply = UIMessage(role = MessageRole.ASSISTANT, runtimeTaskId = "old",
+            parts = listOf(UIMessagePart.Reasoning("未完成的思考"), UIMessagePart.Text(" ")))
+        val stopped = conversationOf(reply.toMessageNode()).cancelInterruptedTools("interrupted", reply.id)!!
+            .removeEmptyRuntimeReply("old").currentMessages.single()
+        assertEquals(reply.parts, stopped.parts)
+        assertNull(stopped.forGeneration(false, null, null))
+        val partial = stopped.copy(parts = stopped.parts + UIMessagePart.Text("已回复的一段"))
+        assertEquals(partial, partial.forGeneration(false, null, null))
+    }
+
+    @Test
+    fun reopeningSkipsConsecutiveEmptyRetriesAndStopsAtTheFirstRealVersion() {
+        val original = UIMessage.assistant("原来的回复")
+        val blank = UIMessage.assistant("   ").copy(runtimeTaskId = "a")
+        val latest = UIMessage.assistant("").copy(runtimeTaskId = "b")
+        val versions = listOf(original, blank, latest)
+        val chat = conversationOf(MessageNode(messages = versions, selectIndex = 2))
+        val cleaned = chat.removeStaleEmptyRuntimeReplies()
+        assertEquals(listOf(original), cleaned.messageNodes.single().messages)
+        assertEquals(cleaned, cleaned.removeStaleEmptyRuntimeReplies())
+        assertEquals(listOf(original, blank), chat.removeEmptyRuntimeReply("b").messageNodes.single().messages)
+        val untouched = conversationOf(MessageNode(messages = versions, selectIndex = 0))
+        assertEquals(untouched, untouched.removeStaleEmptyRuntimeReplies())
+    }
+
+    @Test
+    fun blankRegenerationOnlyRemovesTheNewVersionAndKeepsToolReceipts() {
+        val original = UIMessage.assistant("原来的回复")
+        val blank = UIMessage.assistant("   ").copy(runtimeTaskId = "old")
+        val node = MessageNode(messages = listOf(original, blank), selectIndex = 1)
+        val operation = toolReply(ToolApprovalState.Approved).copy(runtimeTaskId = "old")
+        val chat = conversationOf(node, operation.toMessageNode())
+        val stopped = chat.cancelInterruptedTools("interrupted_before_dispatch", operation.id)!!
+        val cleaned = stopped.removeEmptyRuntimeReply("old")
+        assertEquals(listOf(original), cleaned.messageNodes.first().messages)
+        assertEquals(node.id, cleaned.messageNodes.first().id)
+        assertEquals(0, cleaned.messageNodes.first().selectIndex)
+        assertTrue(cleaned.currentMessages.last().getTools().single().isExecuted)
+        assertEquals(cleaned, cleaned.removeStaleEmptyRuntimeReplies())
+    }
+
     private fun conversationOf(vararg nodes: MessageNode) =
         Conversation.ofId(Uuid.random()).copy(messageNodes = nodes.toList())
 

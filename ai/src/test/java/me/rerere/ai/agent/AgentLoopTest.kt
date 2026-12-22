@@ -431,6 +431,49 @@ class AgentLoopTest {
         assertFalse(events.toString().contains("受保护的私密操作"))
     }
 
+    @Test fun interruptedPostToolReadCannotBlockOrPublishIntoTheNextTurn() = kotlinx.coroutines.runBlocking {
+        val blocking = CompletableDeferred<Unit>()
+        val released = java.util.concurrent.CountDownLatch(1)
+        val returned = CompletableDeferred<Unit>()
+        val control = TurnControl("interrupted-post-tool")
+        val events = mutableListOf<AgentEvent>()
+        var calls = 0
+        val search = tool("search") { calls++; ok() }
+        provider.stream { toolCall("a", "search"); finish() }
+        provider.stream {
+            blocking.complete(Unit)
+            try {
+                released.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                text("late text")
+                toolCall("b", "search")
+                finish()
+            } finally {
+                returned.complete(Unit)
+            }
+        }
+        provider.stream { text("new reply"); finish() }
+        val old = launch { runAgent(request(tools = listOf(search)).copy(control = control), hooks).toList(events) }
+        try {
+            kotlinx.coroutines.withTimeout(4000) {
+                blocking.await()
+                control.interrupt()
+                old.cancelAndJoin()
+                val next = runToEnd(request(messages = listOf(UIMessage.user("new"))).copy(control = TurnControl("new")))
+                assertEquals("new reply", next.finished().message.toText())
+                assertFalse(returned.isCompleted)
+            }
+        } finally {
+            released.countDown()
+        }
+        kotlinx.coroutines.withTimeout(3000) { returned.await() }
+        assertEquals(1, calls)
+        assertEquals(3, provider.requests.size)
+        assertFalse(events.toString().contains("late text"))
+        assertTrue(events.filterIsInstance<AgentEvent.MessageUpdated>().any { e ->
+            e.message.getTools().any { it.toolCallId == "a" && it.isExecuted }
+        })
+    }
+
     @Test fun interruptedTextKeepsOnlyPublishedPrefix() = runTest {
         val control = TurnControl("text")
         val seen = mutableListOf<String>()
