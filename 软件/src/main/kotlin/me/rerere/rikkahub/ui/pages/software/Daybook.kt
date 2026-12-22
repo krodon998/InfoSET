@@ -153,6 +153,15 @@ private fun DiaryTimeline(book: DiaryStore) {
     val prefs = remember { context.getSharedPreferences("ordinary-diary", android.content.Context.MODE_PRIVATE) }
     var dense by remember { mutableStateOf(prefs.getBoolean("dense", false)) }
     var menu by remember { mutableStateOf(false) }
+    var bin by remember { mutableStateOf(false) }
+    var recent by remember { mutableStateOf<DiaryReceipt?>(null) }
+    var restoreError by remember { mutableStateOf(false) }
+    LaunchedEffect(recent) {
+        if (recent != null) {
+            delay(8_000L)
+            recent = null
+        }
+    }
     var tilt by remember { mutableStateOf(prefs.getBoolean("tilt", true)) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -259,11 +268,42 @@ private fun DiaryTimeline(book: DiaryStore) {
 
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val nav = LocalNavController.current
+    fun restore(record: DiaryReceipt) {
+        if (busy) return
+        busy = true
+        restoreError = false
+        scope.launch {
+            try {
+                book.restoreShared(record.id, record.version, DiaryOwner.YIN, record.receipt)
+                recent = null
+                bin = false
+                menu = false
+                query = ""
+                searching = false
+                author = DiaryOwner.YIN
+                jumpTo = record.id
+                expanded = record.id
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                restoreError = true
+                reload++
+            } finally { busy = false }
+        }
+    }
+    if (restoreError) SoftwareAlertDialog(
+        onDismissRequest = { restoreError = false },
+        title = { Text("恢复未完成") },
+        text = { Text("已重新读取日记，请核对回收站和原日期下的记录。") },
+        confirmButton = { TextButton(onClick = { restoreError = false }) { Text("知道了") } },
+    )
     val selected = visible.firstOrNull { it.id == expanded }
     val reading = selected != null
     val scroll = rememberScrollState()
     fun back() {
         when {
+            bin -> if (!busy) bin = false
             menu -> menu = false
             searching -> { query = ""; searching = false; expanded = null }
             expanded != null -> expanded = null
@@ -271,7 +311,7 @@ private fun DiaryTimeline(book: DiaryStore) {
             else -> nav.popBackStack()
         }
     }
-    BackHandler(enabled = menu || reading || searching || author != null) { back() }
+    BackHandler(enabled = bin || menu || reading || searching || author != null) { back() }
     fun openOwner(side: DiaryOwner?, first: UUID? = null) {
         expanded = null
         jumpTo = first
@@ -289,12 +329,14 @@ private fun DiaryTimeline(book: DiaryStore) {
     // Keeping the header mounted lets SearchHeader finish its aperture in either direction.
     val scene = when {
         edit != null -> "paper"
+        bin -> "trash"
         menu -> "preferences"
         reading && !searching -> "reader"
         else -> "book"
     }
     AnimatedContent(scene, modifier = Modifier.fillMaxSize().background(p.base), transitionSpec = {
-        pageTravel(targetState == "book" || initialState == "paper" || initialState == "preferences",
+        pageTravel(targetState == "book" || initialState == "paper" || initialState == "trash" ||
+            (initialState == "preferences" && targetState != "trash"),
             false, still, dockSwitch = true)
     }, label = "日记悦动") { surface ->
     val writing = remember(surface) { edit }
@@ -309,9 +351,13 @@ private fun DiaryTimeline(book: DiaryStore) {
         }
         return@AnimatedContent
     }
+    if (surface == "trash") {
+        DiaryRecycleBin(book, revision, reload, busy, close = { if (!busy) bin = false }, restore = ::restore)
+        return@AnimatedContent
+    }
     if (surface == "preferences") {
         DaybookPreferences(dense, tilt, { dense = it; prefs.edit().putBoolean("dense", it).apply() },
-            { tilt = it; prefs.edit().putBoolean("tilt", it).apply() }) { menu = false }
+            { tilt = it; prefs.edit().putBoolean("tilt", it).apply() }, openBin = { bin = true }) { menu = false }
         return@AnimatedContent
     }
     val shelf = surface == "book" && !searching
@@ -393,7 +439,8 @@ private fun DiaryTimeline(book: DiaryStore) {
                                     busy = true
                                     scope.launch {
                                         try {
-                                            book.delete(selected.id, selected.version, DiaryOwner.YIN)
+                                            recent = book.delete(selected.id, selected.version, DiaryOwner.YIN)
+                                            pages = pages.filterNot { it.id == selected.id }
                                             expanded = null
                                             jumpTo = null
                                         } catch (e: CancellationException) { throw e }
@@ -412,6 +459,13 @@ private fun DiaryTimeline(book: DiaryStore) {
                             LifeAction(HugeIcons.Settings03, "日记设置") { menu = true }
                         }
                     }
+                }
+            }
+            if (shelf) recent?.let { record ->
+                Row(Modifier.align(Alignment.CenterHorizontally).background(p.sheet, CircleShape).padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("已移入回收站", color = p.ink, style = Infoset.type.bodySmall)
+                    TextButton(enabled = !busy, onClick = { restore(record) }) { Text("撤销") }
                 }
             }
             if (searching && dates.isNotEmpty()) {
@@ -469,9 +523,16 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
     val p = Infoset.palette
     var open by remember(row.id) { mutableStateOf(false) }
     var confirm by remember(row.id, row.version) { mutableStateOf(false) }
-    if (confirm) SoftwareAlertDialog(onDismissRequest = { confirm = false }, title = { Text("删除这一篇？") },
-        text = { Text("将从这台设备移除 " + row.day + " 的这一篇和其中的附件。") },
-        confirmButton = { TextButton(enabled = !busy, onClick = { confirm = false; remove() }) { Text("删除") } },
+    val shared = row.visibility == DiaryVisibility.SHARED
+    if (confirm) SoftwareAlertDialog(onDismissRequest = { confirm = false },
+        title = { Text(if (shared) "移到回收站？" else "永久删除这一篇？") },
+        text = {
+            Text(if (shared) "${row.day} 的这一篇将从双方的日记中隐藏。你可以在日记设置的回收站里恢复正文和附件。"
+                else "将从这台设备移除 ${row.day} 的这一篇和其中的附件。私密日记不进回收站。")
+        },
+        confirmButton = { TextButton(enabled = !busy, onClick = { confirm = false; remove() }) {
+            Text(if (shared) "移到回收站" else "永久删除")
+        } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
     Box {
         LifePress({ open = true }) {
@@ -521,7 +582,7 @@ internal fun LifeBack(click: () -> Unit) {
 
 @Composable
 private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean) -> Unit,
-    motion: (Boolean) -> Unit, close: () -> Unit) {
+    motion: (Boolean) -> Unit, openBin: () -> Unit, close: () -> Unit) {
     var transfer by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf(false) }
     if (transfer) VaultMovePanel(diaryOnly = true) { transfer = false }
@@ -558,6 +619,9 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
             }
             item {
                 CardGroup {
+                    item(onClick = openBin, headlineContent = { Text("回收站") },
+                        supportingContent = { Text("恢复你删除的共享日记") },
+                        trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
                     item(onClick = { transfer = true }, headlineContent = { Text("数据管理") },
                         supportingContent = { Text("加密备份、导入与恢复") },
                         trailingContent = { Icon(HugeIcons.ArrowRight01, null) })

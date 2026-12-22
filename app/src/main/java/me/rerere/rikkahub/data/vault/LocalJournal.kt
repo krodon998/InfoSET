@@ -23,9 +23,9 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
         val rows = incoming.map { it.withDiaryDefaults() }
         rows.filter { it.field("kind") == "JRN" }.forEach {
             val entry = DiaryEntry(it)
-            entry.view(entry.owner, System.currentTimeMillis())
+            entry.validateStoredContent()
         }
-        val existing = ids(Int.MAX_VALUE).associateBy { load(it).field("source_tag") }
+        val existing = storedIds(Int.MAX_VALUE).associateBy { load(it).field("source_tag") }
         for (row in rows) {
             val id = UUID.fromString(row.field("id"))
             check(existing[row.field("source_tag")]?.let { it == id } != false)
@@ -89,7 +89,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun legacyIdentities(): Map<String, String> = synchronized(lock) {
-        ids(Int.MAX_VALUE).associate { id -> load(id).field("source_tag") to id.toString() }
+        storedIds(Int.MAX_VALUE).associate { id -> load(id).field("source_tag") to id.toString() }
     }
 
     private val indexFile get() = File(root, "legacy.index")
@@ -106,9 +106,10 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
                 }.getOrNull()
             }
         }.orEmpty()
-        ids(Int.MAX_VALUE).map { id ->
+        storedIds(Int.MAX_VALUE).mapNotNull { id ->
             val row = load(id)
             val hidden = row.field("kind") == "JRN"
+            if (hidden && "diaryRecycle" in row && DiaryEntry(row).trashed) return@mapNotNull null
             JournalStamp(
                 id,
                 row.field("kind"),
@@ -250,7 +251,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             val other = LocalJournal(staging, key)
             val count = receive(other)
             synchronized(lock) {
-                val incoming = other.ids(Int.MAX_VALUE)
+                val incoming = other.storedIds(Int.MAX_VALUE)
                 check(incoming.size == count)
                 val known = legacyIdentities().toMutableMap()
                 val enrich = hashSetOf<UUID>()
@@ -277,7 +278,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun exportRows(diaryOnly: Boolean, begin: (Int) -> Unit, emit: (JsonObject) -> Unit): Int = synchronized(lock) {
-        val selected = ids(Int.MAX_VALUE).filter { !diaryOnly || load(it).field("kind") == "JRN" }
+        val selected = storedIds(Int.MAX_VALUE).filter { !diaryOnly || load(it).field("kind") == "JRN" }
         begin(selected.size)
         selected.forEach { emit(load(it)) }
         selected.size
@@ -287,10 +288,11 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     fun pages(
         viewer: DiaryOwner, now: Long = System.currentTimeMillis(), hidePrivate: Boolean = false,
     ): List<DiaryPageView> = synchronized(lock) {
-        ids(Int.MAX_VALUE).mapNotNull { id ->
+        storedIds(Int.MAX_VALUE).mapNotNull { id ->
             val row = load(id)
             if (row.field("kind") != "JRN") return@mapNotNull null
             val entry = DiaryEntry(row)
+            if (entry.trashed) return@mapNotNull null
             if (hidePrivate && entry.privatePage) entry.header() else entry.view(viewer, now, metadataOnly = true)
         }.sortedWith(compareByDescending<DiaryPageView> { it.day }.thenBy { it.created }.thenBy { it.id })
     }
@@ -302,10 +304,10 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun importShared(row: JsonObject) = synchronized(lock) {
         val incoming = DiaryEntry(row)
-        check(!incoming.privatePage)
+        check(!incoming.privatePage && !incoming.trashed)
         if (!target(incoming.id).exists()) accept(row)
         val current = DiaryEntry(load(incoming.id))
-        check(!current.privatePage && current.owner == incoming.owner && current.created == incoming.created)
+        check(!current.trashed && !current.privatePage && current.owner == incoming.owner && current.created == incoming.created)
         check(current.edited > incoming.edited || current.row.field("body") == row.field("body"))
     }
 
@@ -335,10 +337,39 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
             DiaryEntry(stored).view(actor, now)
         }
 
-    fun deletePage(id: UUID, version: Long, actor: DiaryOwner) = synchronized(lock) {
+    fun deletePage(id: UUID, version: Long, actor: DiaryOwner): DiaryReceipt? = synchronized(lock) {
         val entry = DiaryEntry(load(id))
+        if (!entry.privatePage) return@synchronized recyclePage(id, version, actor)
         check(entry.owner == actor && entry.version == version && !entry.imported)
         check(target(id).delete())
+        null
+    }
+
+    fun recyclePage(
+        id: UUID, version: Long, actor: DiaryOwner, restoring: UUID? = null, now: Long = System.currentTimeMillis(),
+    ): DiaryReceipt = synchronized(lock) {
+        val entry = DiaryEntry(load(id))
+        val record = entry.recycleChange(actor, version, restoring, now)
+        if (record != entry.recycle) {
+            val next = entry.withReceipt(record)
+            check(DiaryEntry(next).recycle == record)
+            save(id, next)
+            check(load(id) == next)
+        }
+        record
+    }
+
+    fun trash(actor: DiaryOwner): List<DiaryTrashItem> = synchronized(lock) {
+        storedIds(Int.MAX_VALUE).mapNotNull { id ->
+            val row = load(id)
+            if ("diaryRecycle" !in row || row.field("kind") != "JRN") return@mapNotNull null
+            val record = DiaryEntry(row).recycle ?: return@mapNotNull null
+            if (!record.trashed || record.owner != actor) return@mapNotNull null
+            DiaryTrashItem(
+                record, if (actor == DiaryOwner.YIN) row.field("body").trim().take(80) else "",
+                row.getValue("attachments").jsonArray.size,
+            )
+        }.sortedWith(compareByDescending<DiaryTrashItem> { it.record.deletedAt }.thenBy { it.record.id })
     }
 
     private fun intentRow(actor: String, id: UUID): JsonObject {
@@ -358,7 +389,7 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
 
     fun intents(actor: String, withBodyKey: Boolean): List<IntentRecord> = synchronized(lock) {
         check(root.name == actor)
-        ids(Int.MAX_VALUE).mapNotNull { id ->
+        storedIds(Int.MAX_VALUE).mapNotNull { id ->
             val row = load(id)
             if (row.field("kind") != "INT") return@mapNotNull null
             checkedIntent(row).asIntent(actor, withBodyKey)
@@ -409,6 +440,14 @@ internal class LocalJournal(private val root: File, private val key: SecretKey) 
     }
 
     fun ids(limit: Int): List<UUID> = synchronized(lock) {
+        storedIds(Int.MAX_VALUE).asSequence().filterNot {
+            val row = load(it)
+            "diaryRecycle" in row && row.field("kind") == "JRN" && DiaryEntry(row).trashed
+        }.take(limit).toList()
+    }
+
+    // Backups, migration and identity checks must include pages in the bin.
+    fun storedIds(limit: Int): List<UUID> = synchronized(lock) {
         if (!root.exists()) return@synchronized emptyList()
         checkNotNull(root.listFiles()).filter { it.extension == "a1" }
             .sortedByDescending { it.lastModified() }.take(limit).map { UUID.fromString(it.nameWithoutExtension) }

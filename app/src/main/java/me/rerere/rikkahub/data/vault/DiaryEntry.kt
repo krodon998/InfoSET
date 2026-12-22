@@ -98,7 +98,7 @@ internal class DiaryPageView(
 internal fun JsonObject.withDiaryDefaults(): JsonObject {
     if (field("kind") != "JRN" || "diarySchema" in this) return this
     // Pre-1215 JRN never carried access controls. Do not infer grants from imported fields.
-    return JsonObject(this + buildJsonObject {
+    return JsonObject(this - "diaryRecycle" + buildJsonObject {
         put("diarySchema", 2)
         put("owner", "aire")
         put("visibility", "private")
@@ -157,8 +157,11 @@ internal class DiaryEntry(val row: JsonObject) {
     val access = events.fold(DiaryAccess()) { state, event -> state.apply(owner, event) }
     val privatePage get() = visibility == DiaryVisibility.PRIVATE
 
+    val recycle = recycleRecord()
+    val trashed get() = recycle?.trashed == true
+
     init {
-        require(row.field("kind") == "JRN" && row.field("diarySchema") == "2")
+        require(row.field("kind") == "JRN" && row.field("diarySchema") == (if (trashed) "3" else "2"))
         require(created > 0 && edited > 0 && version > events.size && (privatePage || events.isEmpty()))
         require(events.all { it.at > 0 } && events.zipWithNext().all { (a,b) -> a.at <= b.at })
         require(row.field("owner") == owner.name.lowercase() && row.field("visibility") == visibility.name.lowercase())
@@ -168,29 +171,43 @@ internal class DiaryEntry(val row: JsonObject) {
         }
     }
 
-    fun canRead(viewer: DiaryOwner, now: Long) = access.canRead(owner, visibility, viewer, now)
+    private fun requireActive() {
+        if (trashed) throw DiaryPageRecycled()
+    }
+
+    fun canRead(viewer: DiaryOwner, now: Long) = !trashed && access.canRead(owner, visibility, viewer, now)
 
     // An access lookup never needs the author's text, tags or attachment data.
-    fun header() = snapshot(null)
+    fun header(): DiaryPageView {
+        requireActive()
+        return snapshot(null)
+    }
 
     private fun snapshot(content: DiaryContent?) =
         DiaryPageView(id, version, owner, visibility, day, created, edited, access, events, content, imported)
 
-    fun view(viewer: DiaryOwner, now: Long, metadataOnly: Boolean = false) = snapshot(
-        if (canRead(viewer, now)) {
-            val tags = row.getValue("tags").jsonArray.map { it.jsonPrimitive.content }
-            val attachments = row.getValue("attachments").jsonArray
-            require(attachments.size <= 6 && tags.size <= 24 && tags.all { it.length <= 48 })
-            DiaryContent(
-                row.field("body"), row.field("title"), tags,
-                attachments.map {
-                    val name = it.jsonObject.field("name")
-                    if (metadataOnly) DiaryFile.label(name) else DiaryFile(name, it.jsonObject.field("data"))
-                },
-                row.field("source_tag"), row.field("category")
-            )
-        } else null
-    )
+    fun view(viewer: DiaryOwner, now: Long, metadataOnly: Boolean = false): DiaryPageView {
+        requireActive()
+        return snapshot(if (canRead(viewer, now)) content(metadataOnly) else null)
+    }
+
+    fun validateStoredContent() {
+        content(metadataOnly = false)
+    }
+
+    private fun content(metadataOnly: Boolean): DiaryContent {
+        val tags = row.getValue("tags").jsonArray.map { it.jsonPrimitive.content }
+        val attachments = row.getValue("attachments").jsonArray
+        require(attachments.size <= 6 && tags.size <= 24 && tags.all { it.length <= 48 })
+        return DiaryContent(
+            row.field("body"), row.field("title"), tags,
+            attachments.map {
+                val name = it.jsonObject.field("name")
+                if (metadataOnly) DiaryFile.label(name) else DiaryFile(name, it.jsonObject.field("data"))
+            },
+            row.field("source_tag"), row.field("category")
+        )
+    }
 
     fun change(actor: DiaryOwner, action: DiaryAction, now: Long): JsonObject {
         require(privatePage && now >= (events.lastOrNull()?.at ?: 1))
@@ -203,8 +220,9 @@ internal class DiaryEntry(val row: JsonObject) {
     }
 
     fun edit(actor: DiaryOwner, body: String, tags: List<String>, files: List<DiaryFile>, now: Long): JsonObject {
+        requireActive()
         require(actor == owner && !imported && day == diaryDay(now))
-        return JsonObject(row + diaryFields(body, tags, files) + buildJsonObject {
+        return JsonObject(row - "diaryRecycle" + diaryFields(body, tags, files) + buildJsonObject {
             put("editedAt", now)
             put("version", version + 1)
         })

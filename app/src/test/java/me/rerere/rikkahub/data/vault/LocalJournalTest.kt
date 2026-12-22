@@ -6,6 +6,7 @@ import javax.crypto.KeyGenerator
 import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.ai.tools.diaryAccessReceipt
 import me.rerere.rikkahub.data.ai.tools.diaryToolPage
+import me.rerere.rikkahub.data.ai.tools.diaryTrashPage
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -122,6 +123,100 @@ class LocalJournalTest {
             journal.deletePage(id, version, owner)
             assertFalse(id in journal.ids(100))
         }
+    }
+
+    @Test fun sharedRecycleSurvivesRestartAndBindsEachRestoreToItsAuthorAndRevision() {
+        val me = DiaryOwner.YIN
+        val other = DiaryOwner.AIRE
+        val id = journal.writePage(me, DiaryVisibility.SHARED, "fixture", listOf("tag"), listOf(DiaryFile("f", "YWJj")))
+        val before = journal.page(id, other)
+        val record = checkNotNull(journal.deletePage(id, before.version, me))
+        val reopened = LocalJournal(root, key)
+        assertEquals(2L, record.version)
+        assertEquals(record, reopened.recyclePage(id, 1, me))
+        assertEquals("fixture", reopened.trash(me).single().preview)
+        assertTrue(reopened.trash(other).isEmpty())
+        assertTrue(reopened.stamps().isEmpty())
+        for (viewer in DiaryOwner.entries) {
+            assertTrue(reopened.pages(viewer).isEmpty())
+            assertTrue(runCatching { reopened.page(id, viewer) }.exceptionOrNull() is DiaryPageRecycled)
+        }
+        assertTrue(runCatching { reopened.access(id) }.exceptionOrNull() is DiaryPageRecycled)
+        assertTrue(runCatching {
+            reopened.writePage(me, DiaryVisibility.SHARED, "changed", emptyList(), emptyList(), id, 2)
+        }.isFailure)
+        assertTrue(runCatching { reopened.recyclePage(id, 2, other, record.receipt) }.isFailure)
+        assertTrue(runCatching { reopened.recyclePage(id, 1, me, record.receipt) }.exceptionOrNull() is DiaryVersionChanged)
+        assertTrue(runCatching { reopened.recyclePage(id, 2, me, UUID.randomUUID()) }.exceptionOrNull() is DiaryReceiptMismatch)
+        val restored = reopened.recyclePage(id, 2, me, record.receipt)
+        assertEquals(restored, journal.recyclePage(id, 2, me, record.receipt))
+        assertEquals(3L, restored.version)
+        assertTrue(journal.trash(me).isEmpty())
+        val after = journal.page(id, other)
+        assertEquals(before.created, after.created)
+        assertEquals(before.day, after.day)
+        assertEquals(before.edited, after.edited)
+        assertEquals("fixture", after.content?.body)
+        assertEquals(listOf("tag"), after.content?.tags)
+        assertEquals("YWJj", after.content?.files?.single()?.encoded)
+        assertTrue(runCatching { journal.recyclePage(id, 1, me) }.exceptionOrNull() is DiaryVersionChanged)
+        val next = journal.recyclePage(id, 3, me)
+        assertNotEquals(record.receipt, next.receipt)
+        assertTrue(runCatching { journal.recyclePage(id, 4, me, record.receipt) }.exceptionOrNull() is DiaryReceiptMismatch)
+        assertEquals(next, journal.trash(me).single().record)
+        val secret = journal.writePage(other, DiaryVisibility.PRIVATE, "secret", emptyList(), emptyList())
+        assertTrue(runCatching { journal.recyclePage(secret, 1, other) }.isFailure)
+        assertEquals("secret", journal.page(secret, other).content?.body)
+    }
+
+    @Test fun portablePackPreservesTrashAndBlocksStaleProjectionAndMalformedRecycleState() {
+        val me = DiaryOwner.AIRE
+        val id = journal.writePage(me, DiaryVisibility.SHARED, "fixture-body", listOf("fixture-tag"),
+            listOf(DiaryFile("fixture-file", "YWJj")))
+        val original = journal.page(id, me)
+        val projection = newDiary(me, DiaryVisibility.SHARED, "fixture-body", emptyList(), emptyList(),
+            id, original.created, original.day, original.edited, "room")
+        val record = journal.recyclePage(id, 1, me)
+        val row = journal.load(id)
+        assertTrue(runCatching { DiaryEntry(JsonObject(row - "diaryRecycle")) }.isFailure)
+        assertTrue(runCatching { DiaryEntry(JsonObject(row + ("diarySchema" to JsonPrimitive(2)))) }.isFailure)
+        val pass = "twelve-little-moons".toCharArray()
+        val output = java.io.ByteArrayOutputStream()
+        assertEquals(1, JournalPack.write(journal, pass, output, true))
+        assertFalse(output.toString("UTF-8").contains("fixture-"))
+        val second = LocalJournal(root.resolve("device"), KeyGenerator.getInstance("AES").generateKey())
+        second.importShared(projection)
+        repeat(2) { assertEquals(1, JournalPack.restore(second, pass, output.toByteArray().inputStream(), true)) }
+        assertTrue(second.pages(me).isEmpty())
+        assertTrue(runCatching { second.importShared(projection) }.isFailure)
+        assertEquals(record, second.trash(me).single().record)
+        second.recyclePage(id, 2, me, record.receipt)
+        assertEquals("YWJj", second.page(id, me).content?.files?.single()?.encoded)
+        assertTrue(runCatching { JournalPack.restore(second, pass, output.toByteArray().inputStream(), true) }.isFailure)
+        assertEquals(3L, second.page(id, me).version)
+    }
+
+    @Test fun trashPaginationOnlyReturnsAireReceiptsAndNoContent() {
+        val me = DiaryOwner.AIRE
+        for (n in 0..25) {
+            val owner = if (n == 25) DiaryOwner.YIN else me
+            val id = journal.writePage(owner, DiaryVisibility.SHARED, "fixture-body", listOf("fixture-tag"),
+                listOf(DiaryFile("fixture-file", "YWJj")))
+            journal.recyclePage(id, 1, owner, now = 100L + n)
+        }
+        val records = journal.trash(me) + journal.trash(DiaryOwner.YIN)
+        val first = diaryTrashPage(records, "", null, 0)
+        assertEquals("25", first.field("total"))
+        assertFalse("fixture-" in first.toString() || "YWJj" in first.toString())
+        assertEquals(24, first.getValue("items").jsonArray.size)
+        val tail = diaryTrashPage(records, "", null, first.field("next_offset").toInt())
+        assertEquals("false", tail.field("has_more"))
+        val last = tail.getValue("items").jsonArray.single().jsonObject
+        assertEquals("100", last.field("deleted_at"))
+        assertEquals("trashed", last.field("status"))
+        val exact = diaryTrashPage(records, last.field("day"), UUID.fromString(last.field("segmentId")), 0)
+        assertEquals(last, exact.getValue("items").jsonArray.single())
+        assertTrue(runCatching { diaryTrashPage(records, "", null, -1) }.isFailure)
     }
 
     @Test fun durableAndIdempotent() {

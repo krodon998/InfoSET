@@ -52,7 +52,7 @@ internal object DeviceJournal {
 
     suspend fun list(context: Context, binding: VaultBrainBinding, limit: Int) = withContext(Dispatchers.IO) {
         val journal = open(context, binding)
-        journal.ids(Int.MAX_VALUE).asSequence().mapNotNull { id ->
+        journal.storedIds(Int.MAX_VALUE).asSequence().mapNotNull { id ->
             val data = journal.load(id)
             if (data.field("kind") == "JRN" && (data.field("owner") != "aire" || data.field("visibility") != "private")) {
                 return@mapNotNull null

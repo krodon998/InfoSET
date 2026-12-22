@@ -36,22 +36,52 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         if (waiting) file.createNewFile() else file.delete()
     }
 
-    private suspend fun project(page: DiaryPageView) {
+    private suspend fun project(page: DiaryPageView, editing: Boolean = false) {
         if (page.visibility != DiaryVisibility.SHARED) return
         val row = DiarySegment(page.id.toString(), if (page.owner == DiaryOwner.YIN) human else aire,
             page.day, page.created, page.edited, checkNotNull(page.content).body)
         val previous = dao.segment(row.id)
-        check(previous == null || previous.author in setOf(human, aire, actor.toString(), INFOSET_USER_ACTOR_ID))
-        if (previous != row) dao.backupSharedSegment(row)
+        if (previous == row) return
+        if (previous != null) {
+            check(matchesAuthor(previous.author, page.owner) && previous.created == row.created && previous.day == row.day)
+            if (!editing) check(previous.edited < row.edited || previous.edited == row.edited && previous.body == row.body)
+        }
+        dao.backupSharedSegment(row)
+        check(dao.segment(row.id) == row)
     }
 
-    private suspend fun prepare(): LocalJournal {
+    private fun matchesAuthor(author: String, writer: DiaryOwner) = when (writer) {
+        DiaryOwner.YIN -> author == human || author == INFOSET_USER_ACTOR_ID
+        DiaryOwner.AIRE -> author == aire || author == actor.toString()
+    }
+
+    private fun checkProjection(row: DiarySegment, entry: DiaryEntry) {
+        check(!entry.privatePage && matchesAuthor(row.author, entry.owner))
+        check(row.day == entry.day && row.created == entry.created)
+        check(row.edited < entry.edited || row.edited == entry.edited && row.body == entry.row.field("body"))
+    }
+
+    private suspend fun withdrawProjection(journal: LocalJournal, id: UUID) {
+        val row = dao.segment(id.toString()) ?: return
+        val entry = DiaryEntry(journal.load(id))
+        check(entry.trashed)
+        checkProjection(row, entry)
+        check(dao.removeSharedSegment(row.id, row.author, row.edited) == 1)
+        check(dao.segment(row.id) == null)
+    }
+
+    private suspend fun projections() = dao.journal(listOf(human, aire, INFOSET_USER_ACTOR_ID, actor.toString())).first()
+
+    private suspend fun prepare(rows: List<DiarySegment>): LocalJournal {
         val journal = book
-        val rows = dao.journal(listOf(human, aire, INFOSET_USER_ACTOR_ID, actor.toString())).first()
-        val existing = journal.ids(Int.MAX_VALUE).toHashSet()
+        val existing = journal.storedIds(Int.MAX_VALUE).toHashSet()
         rows.forEach { row ->
             val id = UUID.fromString(row.id)
             if (id !in existing || row.author == INFOSET_USER_ACTOR_ID || row.author == actor.toString()) {
+                if (id in existing && DiaryEntry(journal.load(id)).trashed) {
+                    withdrawProjection(journal, id)
+                    return@forEach
+                }
                 val writer = if (row.author == human || row.author == INFOSET_USER_ACTOR_ID) DiaryOwner.YIN else DiaryOwner.AIRE
                 journal.importShared(newDiary(writer, DiaryVisibility.SHARED, row.body, emptyList(), emptyList(),
                     id, row.created, row.day, row.edited, "room"))
@@ -61,12 +91,27 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
         return journal
     }
 
-    suspend fun pages(viewer: DiaryOwner, hidePrivate: Boolean = false) = withContext(Dispatchers.IO) {
-        serial.withLock {
-            val pages = prepare().pages(viewer, hidePrivate = hidePrivate)
-            signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
-            pages
+    private suspend fun prepare() = prepare(projections())
+
+    // Repair a crash between the encrypted write and the ordinary backup update. Only
+    // missing/mismatched projections require extra I/O when opening the timeline.
+    private suspend fun snapshot(viewer: DiaryOwner, hidePrivate: Boolean): List<DiaryPageView> {
+        val rows = projections()
+        val journal = prepare(rows)
+        val pages = journal.pages(viewer, hidePrivate = hidePrivate)
+        val pending = rows.associateBy { UUID.fromString(it.id) }.toMutableMap()
+        for (page in pages) {
+            if (page.visibility != DiaryVisibility.SHARED) continue
+            val previous = pending.remove(page.id)
+            if (previous == null || previous.body != page.content?.body || previous.edited != page.edited) project(page)
         }
+        for (id in pending.keys) withdrawProjection(journal, id)
+        signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
+        return pages
+    }
+
+    suspend fun pages(viewer: DiaryOwner, hidePrivate: Boolean = false) = withContext(Dispatchers.IO) {
+        serial.withLock { snapshot(viewer, hidePrivate) }
     }
 
     suspend fun access(id: UUID) = withContext(Dispatchers.IO) {
@@ -83,32 +128,59 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
     ) = withContext(Dispatchers.IO) {
         serial.withLock {
             val journal = prepare()
+            if (id != null && visibility == DiaryVisibility.SHARED) {
+                dao.segment(id.toString())?.let { checkProjection(it, DiaryEntry(journal.load(id))) }
+            }
             val key = journal.writePage(author, visibility, diaryText(body), tags, files, id, version)
             DeviceJournal.changed()
-            project(journal.page(key, author))
+            project(journal.page(key, author), editing = id != null)
             key
         }
     }
 
-    suspend fun delete(id: UUID, version: Long, writer: DiaryOwner) = withContext(Dispatchers.IO) {
+    suspend fun trash(writer: DiaryOwner) = withContext(Dispatchers.IO) {
+        serial.withLock {
+            val rows = projections()
+            val journal = prepare(rows)
+            val items = journal.trash(writer)
+            val projected = rows.mapTo(hashSetOf()) { UUID.fromString(it.id) }
+            for (item in items) if (item.record.id in projected) withdrawProjection(journal, item.record.id)
+            items
+        }
+    }
+
+    suspend fun trashShared(id: UUID, version: Long, writer: DiaryOwner) =
+        checkNotNull(changeDeletion(id, version, writer))
+
+    suspend fun restoreShared(id: UUID, version: Long, writer: DiaryOwner, receipt: UUID) =
+        checkNotNull(changeDeletion(id, version, writer, restoring = receipt))
+
+    suspend fun delete(id: UUID, version: Long, writer: DiaryOwner) =
+        changeDeletion(id, version, writer, allowPrivate = true)
+
+    private suspend fun changeDeletion(
+        id: UUID, version: Long, writer: DiaryOwner, restoring: UUID? = null, allowPrivate: Boolean = false,
+    ): DiaryReceipt? = withContext(Dispatchers.IO) {
         serial.withLock {
             val journal = prepare()
-            val row = journal.page(id, writer)
-            check(row.owner == writer && row.version == version && !row.imported)
-            if (row.visibility == DiaryVisibility.SHARED) {
-                val author = if (writer == DiaryOwner.YIN) human else aire
-                if (dao.segment(id.toString()) != null) {
-                    check(dao.removeSharedSegment(id.toString(), author, row.edited) == 1)
-                }
-            }
+            // Refuse an ordinary backup conflict before altering the encrypted original.
+            dao.segment(id.toString())?.let { checkProjection(it, DiaryEntry(journal.load(id))) }
+            val record = if (allowPrivate) journal.deletePage(id, version, writer)
+                else journal.recyclePage(id, version, writer, restoring)
             try {
-                journal.deletePage(id, version, writer)
-            } catch (e: Exception) {
-                project(journal.page(id, writer))
-                throw e
+                if (record == null) {
+                    if (writer == DiaryOwner.AIRE) {
+                        signal(journal.pages(writer, hidePrivate = true).any { it.owner == writer && it.access.pending })
+                    }
+                } else if (record.trashed) {
+                    withdrawProjection(journal, id)
+                } else {
+                    project(journal.page(id, writer))
+                }
+                record
+            } finally {
+                DeviceJournal.changed()
             }
-            DeviceJournal.changed()
-            if (writer == DiaryOwner.AIRE) signal(journal.pages(writer, hidePrivate = true).any { it.owner == writer && it.access.pending })
         }
     }
 
@@ -133,9 +205,7 @@ internal class DiaryStore(context: Context, private val actor: Uuid, private val
             val journal = prepare()
             val count = JournalPack.restore(journal, pass, source, diaryOnly)
             DeviceJournal.changed()
-            val pages = journal.pages(DiaryOwner.YIN)
-            pages.forEach { project(it) }
-            signal(pages.any { it.owner == DiaryOwner.AIRE && it.access.pending })
+            snapshot(DiaryOwner.YIN, hidePrivate = true)
             count
         }
     }
@@ -156,6 +226,8 @@ internal class DiaryResolver(private val context: Context, private val dao: Life
             DiaryStore(context, actor, dao).page(id, viewer)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (_: DiaryPageRecycled) {
+            return ObjectResolution(ref, ObjectAvailability.DELETED, "日记已移入回收站")
         } catch (_: Exception) {
             return null
         }

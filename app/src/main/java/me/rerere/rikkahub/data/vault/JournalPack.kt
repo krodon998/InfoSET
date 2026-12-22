@@ -84,7 +84,7 @@ internal object JournalPack {
                 val row = verifiedJournal(read(), false)
                 if (row.field("kind") == "JRN") {
                     val entry = DiaryEntry(row)
-                    entry.view(entry.owner, System.currentTimeMillis())
+                    entry.validateStoredContent()
                 } else {
                     check(manifest.field("scope") == "all")
                     if (diaryOnly) return@repeat

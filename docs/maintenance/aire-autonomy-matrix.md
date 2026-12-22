@@ -181,3 +181,15 @@ MEM-011、DADDY-036。上下文编排页短按切换预设，长按打开重命�
 Aire 在目录 search、describe、execute 调用 infoset_context_workbench，先 list 取编号和 version。rename_preset 和 delete_preset 复用 SettingsStore、ContextConfiguration 版本与历史，需 CONTEXT_TUNE、SETTINGS_WRITE，删除另需确认。export_preset_md 需调节权限和确认，返回同一份 Markdown 与建议文件名。另存时使用当前预览中的开关、顺序、预算与作用范围。各模式共用设置观察和下一轮编排，无新增数据表或迁移。
 
 本地 ContextSlotsTest 13 项及工具目录联测 3 项通过，后者以设置存储和权限替身验证写后读回、旧版本拒绝、权限、导出和另存。ContextPresetGestureTest 已接入模拟器回归，覆盖同名、短按、长按、空白名称、取消与确认删除。Android 系统选址、手势和 vivo 设备待验。
+
+## 12 月 22 日晚 · 共享日记回收与恢复
+
+DIARY-005、DIARY-007、DIARY-008、DIARY-010、DIARY-012、DIARY-013、DIARY-014。隐在自己的共享页菜单点删除，确认后可在 8 秒内撤销，也可从「日记设置 → 回收站」按原日期、正文预览、附件数和移入时间选中一篇，确认恢复并回到原页。无定时清理。私密页仍沿用已有删除规则，确认文案说明后果。迁入的私密原件及旧库数据保持原样。
+
+Aire 通过目录 search、describe、execute 调用 infoset_diary。要求 TOOL_EXECUTE 与 ACTIVITY_JOURNAL_WRITE。delete 传自己共享页的 segmentId 和 version，返回 trashed、该次 receipt、删除时间、新版本及 can_restore。trash 只查本人删除回执，支持 day、segmentId 和 offset，每页 24 条，按 next_offset 续查。restore 传同次回执的 segmentId、version、receipt，返回 restored 和恢复时间。回执不含正文、标签或附件名。删除和恢复逐次确认，缺少回执在确认前返回 INVALID_ARGUMENT。版本冲突为 STALE_VERSION，旧回执为 RECEIPT_MISMATCH。恢复冲突从 trash 重查。相同请求在对应状态下重试读回同一回执。
+
+隐和 Aire 共用 DiaryStore、LocalJournal 及原编号的加密 JRN。保留作者、原日期、创建与编辑时间、来源、标签、正文和附件。每次删除分配独立回执，恢复核对作者、共享范围、删除版本与回执。已回收页使用 diarySchema 3，旧读取器会拒绝。双方时间线、搜索、权限查询、直接读取和编辑均排除回收页，跨应用引用解析返回 DELETED。DeviceJournal 变更通知刷新界面，各模式复用同一数据源。
+
+普通 Room 备份只保留可见的共享正文。删除前核对已有副本，写入加密状态后撤回普通副本并读回确认。恢复时按原编号重建。若两次写入之间中断，重新打开日记会根据加密记录核对副本。日记包和整库加密包包含回收状态，导入后仍在回收站。数据库结构不变。
+
+LocalJournalTest 覆盖两位作者隔离、重启重试、过期版本、旧回执、分页、附件及加密迁移。DiaryToolAccessTest 通过工具目录和授权层验证逐次确认、缺参拦截、冲突保护、普通副本修复及双方恢复，沿用迁移回归脚本。Android 真机、Room 与 vivo 上的撤销、回收站返回和恢复定位待验。

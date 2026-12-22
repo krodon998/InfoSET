@@ -16,6 +16,9 @@ internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?
     if (name == VAULT_INTENT && (args == null || !validIntentArguments(args))) {
         return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
     }
+    if (name == "infoset_diary" && args != null && !validDiaryRecycleArguments(args)) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
+    }
     val spec = schema as? InputSchema.Obj
     val key = when {
         args == null -> "arguments"
@@ -32,6 +35,26 @@ internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?
         put("field", key)
         put("reason", "请按 describe 返回的参数定义补全或更正该字段。")
     }.toString()
+}
+
+// Reject incomplete or mixed deletion requests before asking for a decision.
+internal fun validDiaryRecycleArguments(args: JsonObject): Boolean {
+    fun uuid(key: String): Boolean {
+        val value = (args[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+        return runCatching { java.util.UUID.fromString(value).toString().equals(value, ignoreCase = true) }.getOrDefault(false)
+    }
+    return when ((args["action"] as? JsonPrimitive)?.content) {
+        "delete", "restore" -> {
+            val restoring = args["action"] == JsonPrimitive("restore")
+            val fields = setOf("action", "segmentId", "version")
+            val version = (args["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return false
+            args.keys == (if (restoring) fields + "receipt" else fields) &&
+                version > 0 && uuid("segmentId") && (!restoring || uuid("receipt"))
+        }
+        "trash" -> args.keys.all { it in setOf("action", "day", "segmentId", "offset") } &&
+            ("segmentId" !in args || uuid("segmentId"))
+        else -> "receipt" !in args
+    }
 }
 
 private fun matchesRule(value: JsonElement, rule: JsonObject): Boolean {

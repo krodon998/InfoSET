@@ -194,6 +194,7 @@ private fun VaultMoveContent(actor: Uuid, diaryOnly: Boolean, close: () -> Unit)
                         message = ""
                     }) { Text("加密迁移包 · 导出与恢复") }
                 } else {
+                    Text("加密包包含回收站中的共享日记。导入后，这些日记仍在回收站。")
                     Text("独立口令至少 12 位，遗失无法找回。恢复到当前角色，同 ID 不覆盖。")
                     OutlinedTextField(
                         password,

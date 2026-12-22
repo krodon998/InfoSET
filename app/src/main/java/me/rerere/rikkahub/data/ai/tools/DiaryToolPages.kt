@@ -45,7 +45,6 @@ internal fun diaryToolPage(
     offset: Int,
     now: Long,
 ): JsonObject {
-    require(offset >= 0)
     val matching = pages.filter { row ->
         (!inbox || (row.owner == DiaryOwner.AIRE && row.visibility == DiaryVisibility.PRIVATE && row.access.pending)) &&
             (segmentId == null || row.id == segmentId) && row.day.startsWith(day) &&
@@ -54,6 +53,41 @@ internal fun diaryToolPage(
     val ordered = if (inbox) {
         matching.sortedWith(compareByDescending<DiaryPageView> { it.events.lastOrNull()?.at }.thenBy { it.id })
     } else matching
+    return diaryBatch(ordered, offset) { row ->
+        val receipt = row.diaryAccessReceipt(now)
+        if (row.visibility == DiaryVisibility.SHARED) {
+            val content = checkNotNull(row.content)
+            JsonObject(receipt + buildJsonObject {
+                put("body", content.body.take(1500))
+                put("tags", JsonArray(content.tags.map(::JsonPrimitive)))
+            })
+        } else receipt
+    }
+}
+
+internal fun DiaryReceipt.toolReceipt() = buildJsonObject {
+    put("status", if (trashed) "trashed" else "restored")
+    put("segmentId", id.toString())
+    put("owner", owner.name.lowercase())
+    put("day", day)
+    put("version", version)
+    put("receipt", receipt.toString())
+    put("deleted_at", deletedAt)
+    put("can_restore", trashed)
+    restoredAt?.let { put("restored_at", it) }
+}
+
+internal fun diaryTrashPage(
+    items: List<DiaryTrashItem>, day: String, segmentId: UUID?, offset: Int,
+): JsonObject {
+    val records = items.map { it.record }.filter {
+        it.owner == DiaryOwner.AIRE && it.trashed && (segmentId == null || it.id == segmentId) && it.day.startsWith(day)
+    }
+    return diaryBatch(records, offset) { it.toolReceipt() }
+}
+
+private fun <T> diaryBatch(ordered: List<T>, offset: Int, render: (T) -> JsonObject): JsonObject {
+    require(offset >= 0)
     val batch = ordered.drop(offset).take(DIARY_PAGE_SIZE)
     val next = offset + batch.size
     return buildJsonObject {
@@ -61,17 +95,6 @@ internal fun diaryToolPage(
         put("offset", offset)
         put("has_more", next < ordered.size)
         if (next < ordered.size) put("next_offset", next)
-        put("items", buildJsonArray {
-            for (row in batch) {
-                val receipt = row.diaryAccessReceipt(now)
-                if (row.visibility == DiaryVisibility.SHARED) {
-                    val content = checkNotNull(row.content)
-                    add(JsonObject(receipt + buildJsonObject {
-                        put("body", content.body.take(1500))
-                        put("tags", JsonArray(content.tags.map(::JsonPrimitive)))
-                    }))
-                } else add(receipt)
-            }
-        })
+        put("items", JsonArray(batch.map(render)))
     }
 }
