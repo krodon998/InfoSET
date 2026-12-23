@@ -77,7 +77,7 @@ class ReaderOrbitTest {
             val state = rememberTranslationView(id, body, pending)
             Column {
                 Text(state.displayed ?: "原始内容")
-                TranslationButton(state.displayed != null, pending, state.toggle)
+                TranslationButton(state.displayed != null, pending, onClick = state.toggle)
             }
         }
         compose.onNodeWithContentDescription("查看译文").performClick()
