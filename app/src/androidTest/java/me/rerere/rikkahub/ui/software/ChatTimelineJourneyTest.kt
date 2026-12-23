@@ -692,6 +692,7 @@ class ChatTimelineJourneyTest {
                 assistantId = assistant.id
             ).copy(title = title).updateCurrentMessages(lines)
         val primary = window("保留窗口", listOf(UIMessage.assistant("保留记录")))
+        val kept = window("保留工作窗口", listOf(UIMessage.assistant("未删除的工作记录")))
         val hidden = (1..34).map { UIMessage.user("隐藏记录 $it").withLifecycleState(MessageLifecycleState.HIDDEN) }
         val longText = "跨页长文本。" + "同一条消息里的正文会自然换行。".repeat(18)
         val visible = (0..49).map { index ->
@@ -980,13 +981,27 @@ class ChatTimelineJourneyTest {
                     } finally {
                         for (grant in grants) home.revoke(grant)
                     }
+                    // The pinned narration host is outside the selectable list. Add a third
+                    // work window only now, leaving the earlier paging and tool fixtures intact.
+                    repository.insertConversation(kept)
                 }
+                awaitNode(hasText(kept.title))
+                awaitNode(hasText(old.title))
+                awaitNode(hasText(extra.title))
                 compose.onNode(hasText(old.title)).performTouchInput { longClick() }
+                awaitNode(hasText("已选 1"))
                 click(hasText(extra.title))
+                awaitNode(hasText("已选 2"))
                 click(hasText("全选"))
                 awaitNode(hasText("已选 3"))
-                awaitNode(hasText("取消全选"))
-                click(hasText(primary.title))
+                click(hasText("取消全选"))
+                awaitNode(hasText("档案馆"))
+                compose.onNode(hasText(old.title)).performTouchInput { longClick() }
+                awaitNode(hasText("已选 1"))
+                click(hasText("全选"))
+                awaitNode(hasText("已选 3"))
+                click(hasText(kept.title))
+                awaitNode(hasText("已选 2"))
                 awaitNode(hasText("全选"))
                 val remove = hasContentDescription("删除")
                 click(remove)
@@ -1000,13 +1015,17 @@ class ChatTimelineJourneyTest {
                 }
                 closeWindowsToChat()
                 openWindows()
-                awaitNode(hasText(primary.title))
+                awaitNode(hasText(kept.title))
                 compose.onNode(hasText(old.title)).assertDoesNotExist()
                 compose.onNode(hasText(extra.title)).assertDoesNotExist()
                 compose.captureJourneyFrame("history-after-delete.png")
-                click(hasText(primary.title))
-                awaitNode(hasText("保留记录"))
+                click(hasText(kept.title))
+                awaitNode(hasText("未删除的工作记录"))
                 runBlocking {
+                    assertEquals(kept.id, repository.getConversationById(kept.id)?.id)
+                    assertTrue(repository.getConversationById(primary.id)?.messageNodes?.any {
+                        it.currentMessage.id == replyId
+                    } == true)
                     assertEquals(null, repository.getConversationById(old.id))
                     assertEquals(null, repository.getConversationById(extra.id))
                 }
@@ -1015,7 +1034,7 @@ class ChatTimelineJourneyTest {
             runBlocking {
                 model.close()
                 temporaryGrants.forEach { homeForPrompt.revoke(it) }
-                listOf(old.id, extra.id).forEach { koin.get<ChatService>().deleteConversation(it) }
+                listOf(old.id, extra.id, kept.id).forEach { koin.get<ChatService>().deleteConversation(it) }
                 store.update { prior }
             }
         }
