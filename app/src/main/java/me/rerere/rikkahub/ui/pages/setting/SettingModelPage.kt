@@ -1,5 +1,12 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.saveTaskOrder
+import me.rerere.rikkahub.data.datastore.withoutOperationModelPool
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -61,6 +68,25 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState(initialPage = if (routing) ModelSettingTab.ROUTING.ordinal else 0) { ModelSettingTab.entries.size }
 
+    var editing by rememberSaveable { mutableStateOf<ModelOperation?>(null) }
+    editing?.let { operation ->
+        BackHandler { editing = null }
+        ModelSelectionPage(
+            operation = operation,
+            settings = settings,
+            onDismiss = { editing = null },
+            onReset = {
+                vm.updateSettings { it.withoutOperationModelPool(operation) }
+                editing = null
+            },
+            onSave = { order ->
+                vm.updateSettings { it.saveTaskOrder(operation, order) }
+                editing = null
+            },
+        )
+        return
+    }
+
     Scaffold(
         containerColor = CustomColors.topBarColors.containerColor,
         topBar = {
@@ -100,7 +126,7 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
                     .weight(1f),
             ) { page ->
                 when (ModelSettingTab.entries[page]) {
-                    ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding)
+                    ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding) { editing = it }
                     ModelSettingTab.PROMPT -> PromptSettingsPage(
                         settings = settings,
                         vm = vm,

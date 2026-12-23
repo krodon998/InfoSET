@@ -8,6 +8,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReadingShelfActionsTest {
+    @Test fun failuresHaveMachineReadableCodesAndSafeReasons() {
+        val invalid = readingFailure(IllegalArgumentException("请提供章节"))
+        assertFalse(invalid.getValue("ok").jsonPrimitive.boolean)
+        assertEquals("INVALID_ARGUMENT", invalid.getValue("error_code").jsonPrimitive.content)
+        assertEquals("请提供章节", invalid.getValue("reason").jsonPrimitive.content)
+        assertEquals("READING_CONFLICT", readingFailure(IllegalStateException("目录不一致"))["error_code"]?.jsonPrimitive?.content)
+        assertFalse(readingFailure(Exception("internal details")).toString().contains("internal details"))
+    }
+
     private fun parse(text: String) = Json.parseToJsonElement(text).jsonObject.readingSelection()
 
     @Test

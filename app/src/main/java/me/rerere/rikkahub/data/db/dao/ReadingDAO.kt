@@ -85,7 +85,7 @@ interface ReadingDAO {
         SELECT i.reading_item_id AS itemId, i.title, i.author, i.series_id AS seriesId,
                s.title AS seriesTitle, COALESCE(m.order_index, i.series_order) AS orderIndex,
                i.document_version AS documentVersion, i.favorite,
-               CASE WHEN s.owner_actor_id = :actor AND m.reading_item_id IS NOT NULL
+               CASE WHEN (s.owner_actor_id = :actor OR s.owner_actor_id = :owner) AND m.reading_item_id IS NOT NULL
                     AND o.source_binding_id = :binding THEN 1 ELSE 0 END AS authoredByMe
         FROM reading_group_membership t
         JOIN reading_group g ON g.group_id = t.group_id
@@ -127,6 +127,19 @@ interface ReadingDAO {
     @Query("SELECT * FROM reading_series ORDER BY updated_at DESC, title") fun observeSeries(): Flow<List<ReadingSeriesEntity>>
     @Query("SELECT * FROM reading_series WHERE series_id = :id") suspend fun getSeries(id: String): ReadingSeriesEntity?
     @Upsert suspend fun upsertSeries(series: ReadingSeriesEntity)
+    @Query("SELECT reading_item_id FROM reading_item WHERE series_id = 'novel:' || source_object_id")
+    suspend fun authoredRoots(): List<String>
+
+    @Query("SELECT * FROM reading_series_member WHERE reading_item_id = :id")
+    suspend fun membershipsForChapter(id: String): List<ReadingSeriesMemberEntity>
+
+    @Query("SELECT * FROM reading_item WHERE series_id = :series ORDER BY series_order, reading_item_id")
+    suspend fun seriesItems(series: String): List<ReadingItemEntity>
+
+    @Query("""UPDATE reading_item SET series_id = :series, series_order = :position
+        WHERE reading_item_id = :id""")
+    suspend fun assignChapter(id: String, series: String, position: Int): Int
+
     @Upsert suspend fun upsertSeriesMember(member: ReadingSeriesMemberEntity)
     @Query("SELECT COUNT(*) FROM reading_item WHERE series_id = :seriesId")
     suspend fun countSeriesItems(seriesId: String): Int

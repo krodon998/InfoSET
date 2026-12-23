@@ -243,7 +243,7 @@ class SoftwareVisualSettingsTest {
                     compose.onNode(matcher).performClick()
                 }
                 openSoftwareSetting(context.getString(R.string.setting_model_routing_title), "models.routing")
-                open(hasText("Chat"))
+                open(hasText("叙说") and hasClickAction())
                 val save = hasText(context.getString(R.string.setting_model_routing_save))
                 waitFor(save)
                 compose.onNode(save).assertIsDisplayed()
@@ -260,10 +260,11 @@ class SoftwareVisualSettingsTest {
                             }
                     }
                 }
-                open(hasText("Chat"))
-                waitFor(list)
-                compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
-                compose.onNode(hasText(models.last().displayName)).assertIsOn()
+                open(hasText("叙说") and hasClickAction())
+                waitFor(hasTestTag("routing.picker"))
+                val chosen = hasTestTag("selected:${provider.id}:${models.last().id}")
+                waitFor(chosen)
+                compose.onNode(chosen).assertIsOn()
                 compose.onNode(save).assertIsDisplayed()
             }
         } finally {
@@ -271,6 +272,7 @@ class SoftwareVisualSettingsTest {
                 store.update {
                     it.copy(
                         providers = initial.providers,
+                        chatModelId = initial.chatModelId,
                         modelRoutingPolicy = initial.modelRoutingPolicy
                     )
                 }

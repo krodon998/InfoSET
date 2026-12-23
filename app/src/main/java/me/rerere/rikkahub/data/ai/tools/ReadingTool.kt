@@ -16,7 +16,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，仅操作自己写的书，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。create_series 用同一 series_id 和 series_title 改书名。",
+    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -52,10 +52,12 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             put("progress",buildJsonObject{put("type","number")});put("favorite",buildJsonObject{put("type","boolean")})
         },required=listOf("action"))
     },
-    execute={raw->withContext(Dispatchers.IO){
-        home.requireCapability(DaddyCapability.TOOL_EXECUTE);val a=raw.jsonObject;val action=a.getValue("action").jsonPrimitive.content
-        fun t(k: String) = a[k]?.jsonPrimitive?.content
-        fun req(k: String) = requireNotNull(t(k)) { "$k is required" }
+    execute = { raw -> readingResult {
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        val a = raw.jsonObject
+        val action = requireNotNull(a["action"]?.jsonPrimitive?.contentOrNull) { "请提供 action" }
+        fun t(k: String) = a[k]?.jsonPrimitive?.contentOrNull
+        fun req(k: String) = requireNotNull(t(k)) { "缺少必填参数 $k" }
         fun int(k: String) = a[k]?.jsonPrimitive?.intOrNull
         fun pageValue(key: String): Int? = if (key !in a) null else requireNotNull(int(key)) { "$key 应为整数" }
 
@@ -76,9 +78,9 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 requireNotNull(int("document_version")) { "编辑章节需要 document_version" }, t("title"), a.chapterBody()))
             "reorder_chapters" -> {
                 val order = a.readingSelection()
-                require(order.size == a.getValue("item_ids").jsonArray.size)
+                require(order.size == (a["item_ids"] as? JsonArray)?.size) { "请提供不重复的完整 item_ids" }
                 repository.arrangeChapters(actorId, req("series_id"), order)
-                buildJsonObject { put("item_ids", JsonArray(order.map(::JsonPrimitive))) }
+                buildJsonObject { put("series_id", req("series_id")); put("item_ids", JsonArray(order.map(::JsonPrimitive))) }
             }
             "remove_chapter", "restore_chapter", "remove_book", "restore_book" -> {
                 val removed = action.startsWith("remove_")
@@ -99,8 +101,12 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             "list_items", "list_removed" -> {
                 val removed = repository.observeRemovedIds(actorId).first()
                 val trash = repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()
-                val series = repository.observeSeries().first().associateBy { it.seriesId }
-                val rows = repository.allItems().filter { (it.readingItemId in removed) == (action == "list_removed") }
+                val (titles, items) = repository.shelfSnapshot()
+                val rows = items.filter {
+                    (it.readingItemId in removed) == (action == "list_removed") &&
+                        (action == "list_removed" || it.readingItemId !in trash) &&
+                        (t("series_id") == null || it.seriesId == t("series_id"))
+                }.sortedWith(compareBy({ it.seriesId }, { it.seriesOrder }))
                 buildJsonObject {
                     put("items", buildJsonArray {
                         rows.forEach { item ->
@@ -112,7 +118,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                                 item.author?.let { put("author", it) }
                                 item.seriesId?.let {
                                     put("series_id", it)
-                                    put("series_title", series[it]?.title)
+                                    put("series_title", titles[it])
                                     put("order_index", item.seriesOrder)
                                 }
                                 put("shared_trash", item.readingItemId in trash)
@@ -148,7 +154,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 val shared = repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()
                 val hits = repository.search(req("query")).filterNot {
                     it.item.readingItemId in removed || it.item.readingItemId in shared
-                }
+                }.sortedWith(compareBy({ it.item.seriesId }, { it.item.seriesOrder }))
                 buildJsonObject {
                     put("hits", buildJsonArray {
                         hits.forEach { hit ->
@@ -197,14 +203,39 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             }
             "add_annotation"->{val q=req("quote");val x=repository.addAnnotation(actorId,req("item_id"),int("document_version")?:error("document_version is required"),req("section_id"),int("start_offset")?:0,int("end_offset")?:q.length,q,t("note"));buildJsonObject{put("annotation_id",x.annotationId)}}
             "reply"->{val c=repository.reply(actorId,req("annotation_id"),req("body"));buildJsonObject{put("comment_id",c.commentId)}}
-            "create_series"->{val s=repository.createSeries(actorId,req("series_title"),t("series_id")?:java.util.UUID.randomUUID().toString());buildJsonObject{put("series_id",s.seriesId);put("status",s.status)}}
-            "add_to_series"->{repository.addToSeries(actorId,req("series_id"),req("item_id"),int("order_index"));buildJsonObject{put("ok",true)}}
-            else->error("Unknown reading action: "+action)
+            "create_series" -> {
+                val ids = if ("item_id" in a || "item_ids" in a) a.readingSelection() else emptyList()
+                val sid = t("series_id") ?: java.util.UUID.nameUUIDFromBytes(
+                    "reading-series:$actorId:${t("request_id") ?: ids.joinToString()}".toByteArray()
+                ).toString()
+                val book = repository.createSeries(actorId, req("series_title"), sid, itemIds = ids)
+                buildJsonObject {
+                    put("series_id", book.seriesId)
+                    put("status", book.status)
+                    put("item_ids", JsonArray(repository.seriesMembers(book.seriesId).map { JsonPrimitive(it.readingItemId) }))
+                }
+            }
+            "add_to_series" -> {
+                val row = repository.addToSeries(actorId, req("series_id"), req("item_id"), pageValue("order_index"))
+                buildJsonObject { put("ok", true); receipt(row).forEach { (key, value) -> put(key, value) } }
+            }
+            else -> throw IllegalArgumentException("不支持的共读动作，请核对 action")
         }
         if(action !in setOf("list_items","list_groups","list_removed","list_shared_removed","list_sections","read_section","read_original","search"))home.recordAudit(action="READING_"+action.uppercase(),capability=DaddyCapability.TOOL_EXECUTE,targetRef=(t("item_id") ?: result["item_id"]?.jsonPrimitive?.content)?.let{"infoset.reading/item/"+it} ?: t("series_id"),result="SUCCEEDED",executionSource="CHAT_TOOL")
-        listOf(UIMessagePart.Text(result.toString()))
+        result
     }}
 )
+
+private suspend fun readingResult(action: suspend () -> JsonObject): List<UIMessagePart> {
+    val receipt = try {
+        withContext(Dispatchers.IO) { action() }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        readingFailure(e)
+    }
+    return listOf(UIMessagePart.Text(receipt.toString()))
+}
 
 internal fun prizeTool(life: me.rerere.rikkahub.data.repository.LifeRandomRepository,
     home: DaddyHomeRepository, actor: String) = Tool(

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -76,7 +75,6 @@ import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.supportsOperation
 import me.rerere.rikkahub.data.datastore.withOperationModelPool
-import me.rerere.rikkahub.data.datastore.saveTaskOrder
 import me.rerere.rikkahub.data.datastore.withTaskEffort
 import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.ai.core.ReasoningLevel
@@ -91,16 +89,29 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.rikkahub.ui.components.ui.LiftReorderList
+import me.rerere.rikkahub.ui.components.ui.liftedCardBorder
+import me.rerere.rikkahub.ui.components.ui.previewLiftOrder
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) = SettingModelPage(vm, routing = true)
 
 @Composable
-internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: PaddingValues) {
-    var editing by remember { mutableStateOf<ModelOperation?>(null) }
+internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: PaddingValues, edit: (ModelOperation) -> Unit) {
     var effort by remember { mutableStateOf<ModelOperation?>(null) }
     val groups = listOf(
         "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION),
@@ -145,7 +156,7 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
                 }
                 CardGroup {
                     item(
-                        onClick = { editing = op },
+                        onClick = { edit(op) },
                         leadingContent = { CardGroupIcon(glyph, containerColor = tint, contentColor = ink) },
                         headlineContent = { Text(op.label()) },
                         supportingContent = {
@@ -196,26 +207,25 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
         }
     }
 
-    editing?.let { operation ->
-        ModelPoolSheet(
-            operation = operation,
-            settings = settings,
-            onDismiss = { editing = null },
-            onReset = {
-                vm.updateSettings { it.withoutOperationModelPool(operation) }
-                editing = null
-            },
-            onSave = { selected ->
-                vm.updateSettings { it.saveTaskOrder(operation, selected) }
-                editing = null
-            },
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ModelPoolSheet(
+    operation: ModelOperation,
+    settings: Settings,
+    onDismiss: () -> Unit,
+    onReset: () -> Unit,
+    onSave: (List<ModelCandidateRef>) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        ModelSelectionPage(operation, settings, onDismiss, onReset, onSave)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ModelSelectionPage(
     operation: ModelOperation,
     settings: Settings,
     onDismiss: () -> Unit,
@@ -229,160 +239,141 @@ internal fun ModelPoolSheet(
         (pool.priority.filter { it in pool.allowedCandidates } +
             pool.allowedCandidates.filterNot { it in pool.priority }).distinct()
     } ?: inherited
-    var selected by remember(operation, settings.modelRoutingPolicy.version) {
-        mutableStateOf(initialOrder)
-    }
-    val options = settings.providers.flatMap { provider ->
-        provider.models.filter { it.supportsOperation(operation) }.map { model ->
-            Triple(provider, model, ModelCandidateRef(provider.id, model.id))
-        }
-    }
-    val optionByRef = options.associateBy { it.third }
-    val selectedListState = rememberLazyListState()
-    fun keyOf(ref: ModelCandidateRef) = "selected:${ref.providerId}:${ref.modelId}"
-    val reorderableState = rememberReorderableLazyListState(selectedListState) { from, to ->
-        val fromRef = selected.firstOrNull { keyOf(it) == from.key }
-        val toRef = selected.firstOrNull { keyOf(it) == to.key }
-        if (fromRef != null && toRef != null && fromRef != toRef) {
-            val next = selected.toMutableList()
-            val fromIndex = next.indexOf(fromRef)
-            val toIndex = next.indexOf(toRef)
-            next.add(toIndex, next.removeAt(fromIndex))
-            selected = next
-        }
-    }
-
-    val sheet = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                operation.label(),
-                modifier = Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Text(
-                "勾选可用模型，按从上到下的顺序调用。长按右侧手柄排序。",
-                modifier = Modifier.padding(horizontal = 24.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (selected.isNotEmpty()) {
-                Text(
-                    "调用顺序",
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                LazyColumn(
-                    state = selectedListState,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp).testTag("routing.priority"),
-                ) {
-                    items(
-                        items = selected,
-                        key = { keyOf(it) },
-                    ) { ref ->
-                        val option = optionByRef[ref] ?: return@items
-                        val (provider, model, _) = option
-                        val runtimeStatus = availability.status(provider)
-                        ReorderableItem(
-                            state = reorderableState,
-                            key = keyOf(ref),
-                        ) {
-                            ListItem(
-                                modifier = Modifier.toggleable(
-                                    value = true,
-                                    role = Role.Checkbox,
-                                    onValueChange = { selected = selected.filterNot { it == ref } },
-                                ),
-                                headlineContent = {
-                                    Text(
-                                        "${selected.indexOf(ref) + 1}. " +
-                                            model.displayName.ifBlank { model.modelId }
-                                    )
-                                },
-                                supportingContent = {
-                                    Text(buildString {
-                                        append(provider.name)
-                                        if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
-                                    })
-                                },
-                                leadingContent = { Checkbox(checked = true, onCheckedChange = null) },
-                                trailingContent = {
-                                    Icon(
-                                        imageVector = HugeIcons.DragDropHorizontal,
-                                        contentDescription = "拖动调整调用顺序",
-                                        modifier = Modifier.longPressDraggableHandle(),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
+    val options = remember(settings.providers, operation) {
+        settings.providers.flatMap { provider ->
+            provider.models.filter { it.supportsOperation(operation) }.map { model ->
+                Triple(provider, model, ModelCandidateRef(provider.id, model.id))
             }
+        }.distinctBy { it.third }
+    }
+    val optionByRef = remember(options) { options.associateBy { it.third } }
+    val orderSaver = remember {
+        listSaver<List<ModelCandidateRef>, String>(
+            save = { refs -> refs.map { "${it.providerId}:${it.modelId}" } },
+            restore = { keys -> keys.map { ModelCandidateRef(Uuid.parse(it.substringBefore(':')), Uuid.parse(it.substringAfter(':'))) } },
+        )
+    }
+    var selected by rememberSaveable(operation, stateSaver = orderSaver) {
+        mutableStateOf(initialOrder.distinct())
+    }
+    val candidates = remember(options, selected) { options.filterNot { it.third in selected } }
+    val priorityState = rememberLazyListState()
+    var appended by remember { mutableStateOf<ModelCandidateRef?>(null) }
+    LaunchedEffect(appended) {
+        val index = selected.indexOf(appended ?: return@LaunchedEffect)
+        if (index >= 0) priorityState.animateScrollToItem(index)
+        appended = null
+    }
+    fun keyOf(ref: ModelCandidateRef) = "selected:${ref.providerId}:${ref.modelId}"
 
-            Text(
-                "候选模型",
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelLarge,
+    Scaffold(
+        modifier = Modifier.fillMaxSize().testTag("routing.picker"),
+        topBar = {
+            TopAppBar(
+                title = { Text("选择模型", maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = onDismiss) { Icon(HugeIcons.ArrowLeft01, stringResource(R.string.back)) }
+                },
+                actions = {
+                    TextButton(onClick = onReset) { Text(stringResource(R.string.setting_model_routing_reset)) }
+                    Button(onClick = { onSave(selected) }, modifier = Modifier.padding(end = 12.dp)) {
+                        Text(stringResource(R.string.setting_model_routing_save))
+                    }
+                },
             )
-            LazyColumn(
-                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().testTag("routing.candidates"),
-            ) {
-                options.forEach { (provider, model, ref) ->
-                    item("candidate:${provider.id}:${model.id}") {
-                        val runtimeStatus = availability.status(provider)
-                        val checked = ref in selected
-                        ListItem(
-                            modifier = Modifier.toggleable(
-                                value = checked,
-                                role = Role.Checkbox,
-                                onValueChange = { value ->
-                                    selected = when {
-                                        value && ref !in selected -> selected + ref
-                                        !value && ref in selected -> selected.filterNot { it == ref }
-                                        else -> selected
+        },
+    ) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
+            val limit = if (candidates.isEmpty()) maxHeight else maxHeight * .48f
+            Column(Modifier.fillMaxSize()) {
+                Text(
+                    "${operation.label()} · 已勾选模型 ${selected.size}",
+                    Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                )
+                if (selected.isNotEmpty()) {
+                    LiftReorderList(
+                        modifier = Modifier.fillMaxWidth().height(
+                            minOf((selected.size * 84 + 14).dp, (limit - 44.dp).coerceAtLeast(64.dp))
+                        ).testTag("routing.priority"),
+                        list = priorityState,
+                        rows = selected,
+                        rowKey = ::keyOf,
+                        gestureKey = operation,
+                        canSort = selected.size > 1,
+                        inset = 18.dp,
+                        gap = 8.dp,
+                        trailingControl = DpSize(56.dp, 48.dp),
+                        onDrop = { ref, target ->
+                            selected = previewLiftOrder(selected, selected.indexOf(ref), selected.indexOfFirst { keyOf(it) == target })
+                        },
+                        row = { ref, lifted ->
+                            val option = optionByRef[ref]
+                            val colors = MaterialTheme.colorScheme
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer,
+                                border = if (lifted) liftedCardBorder() else null,
+                                shadowElevation = if (lifted) 13.dp else 0.dp,
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().testTag(keyOf(ref)).toggleable(
+                                        value = true, enabled = !lifted, role = Role.Checkbox,
+                                        onValueChange = { selected = selected - ref },
+                                    ).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(HugeIcons.DragDropHorizontal, "长按拖动排序", tint = colors.primary)
+                                    Text((selected.indexOf(ref) + 1).toString(), style = MaterialTheme.typography.labelLarge)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(option?.second?.run { displayName.ifBlank { modelId } } ?: "模型已不可用",
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val provider = option?.first
+                                        val status = provider?.let { availability.status(it) }
+                                        Text(
+                                            (provider?.name ?: ref.modelId.toString()) +
+                                                if (status?.ready == false) " · ${status.reason}" else "",
+                                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                },
-                            ),
+                                    Checkbox(checked = true, onCheckedChange = null, modifier = Modifier.size(48.dp))
+                                }
+                            }
+                        },
+                        header = {},
+                    )
+                }
+                if (candidates.isNotEmpty()) {
+                    Text("候选模型 · ${candidates.size}", Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.titleSmall)
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("routing.candidates")) {
+                    items(candidates, key = { "candidate:${it.third.providerId}:${it.third.modelId}" }) { (provider, model, ref) ->
+                        val status = availability.status(provider)
+                        ListItem(
+                            modifier = Modifier.toggleable(value = false, role = Role.Checkbox, onValueChange = {
+                                if (ref !in selected) {
+                                    selected = selected + ref
+                                    appended = ref
+                                }
+                            }),
                             headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
                             supportingContent = {
                                 Text(buildString {
                                     append(provider.name)
-                                    if (checked) {
-                                        append(" · 已授权")
-                                    } else {
-                                        append(" · ctx ")
-                                        append(model.contextLength)
-                                    }
+                                    append(" · ctx ${model.contextLength}")
                                     if (Modality.IMAGE in model.inputModalities) append(" · image")
                                     if (ModelAbility.TOOL in model.abilities) append(" · tool")
                                     if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
-                                    if (!runtimeStatus.ready) append(" · ${runtimeStatus.reason}")
+                                    if (!status.ready) append(" · ${status.reason}")
                                 })
                             },
-                            leadingContent = { Checkbox(checked = checked, onCheckedChange = null) },
+                            trailingContent = { Checkbox(checked = false, onCheckedChange = null) },
                         )
                     }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, androidx.compose.ui.Alignment.CenterHorizontally),
-            ) {
-                TextButton(onClick = onReset) {
-                    Text(stringResource(R.string.setting_model_routing_reset))
-                }
-                Button(
-                    onClick = { onSave(selected) },
-                ) {
-                    Text(stringResource(R.string.setting_model_routing_save))
                 }
             }
         }

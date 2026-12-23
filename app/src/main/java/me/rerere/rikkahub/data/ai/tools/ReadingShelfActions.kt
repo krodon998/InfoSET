@@ -66,3 +66,21 @@ internal fun ReadingOriginalPage.toReadingReceipt(): JsonObject = buildJsonObjec
     put("has_more", nextOffset != null)
     nextOffset?.let { put("next_offset", it) }
 }
+
+internal fun readingFailure(error: Exception): JsonObject = buildJsonObject {
+    val invalid = error is IllegalArgumentException
+    val conflict = error is IllegalStateException
+    val reason = error.message?.takeIf { invalid || conflict }
+    put("ok", false)
+    put("error_code", when {
+        reason?.startsWith("Daddy capability") == true -> "CAPABILITY_REQUIRED"
+        reason?.contains("request_id 已被使用") == true -> "REQUEST_ID_CONFLICT"
+        reason?.contains("只能") == true || reason?.contains("其他作者") == true -> "NOT_AUTHOR"
+        reason?.startsWith("找不到") == true -> "NOT_FOUND"
+        invalid -> "INVALID_ARGUMENT"
+        conflict -> "READING_CONFLICT"
+        else -> "READING_FAILED"
+    })
+    put("reason", if (reason?.startsWith("Daddy capability") == true) "当前没有共读工具执行权限" else reason?.takeUnless { it == "Failed requirement." || it == "Check failed." }
+        ?: if (invalid) "参数无效，请核对动作和章节标识" else "共读操作未能确认，请读回书架后重试")
+}

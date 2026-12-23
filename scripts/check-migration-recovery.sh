@@ -17,6 +17,8 @@ run_case() {
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
+run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
+run_case me.rerere.rikkahub.ui.pages.reading.MixedShelfTest both
 run_case me.rerere.rikkahub.ui.components.ui.LauncherIconTest both
 run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
 run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
@@ -31,6 +33,8 @@ run_case 'me.rerere.rikkahub.ui.pages.software.DiaryLeavesTest' both
 run_case 'me.rerere.rikkahub.data.repository.HouseholdReopenTest' both
 run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowToolsRetryRestoreReadAndUndoOnRealRoom' both
 run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowPagingHandlesTimestampTiesAndLiteralSearch' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#mixedContinuationIsVerifiedBeforeCleanupAndSurvivesReopen' both
+run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages' both

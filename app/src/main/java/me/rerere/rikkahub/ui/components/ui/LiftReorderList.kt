@@ -94,9 +94,9 @@ internal fun <T : Any> LiftReorderList(
     gap: Dp = 4.dp,
     inset: Dp = 16.dp,
     trailingControl: DpSize = DpSize.Zero,
+    list: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     header: LazyListScope.() -> Unit,
 ) {
-    val list = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val still = systemReducedMotion() || dockPowerLimited()
