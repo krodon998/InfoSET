@@ -177,9 +177,11 @@ class ChatRequestFactory(
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val memoryId = assistant.memoryId
         val legacyMemories = if (assistant.enableMemory) memoryRepository.getFiles(memoryId) else emptyList()
-        val recallQuery = conversation.currentMessages.withoutPermanentlyDeleted().lastOrNull {
+        val recallHistory = conversation.currentMessages.withoutPermanentlyDeleted()
+        val recallIndex = recallHistory.indexOfLast {
             it.role == MessageRole.USER && !it.isContextCheckpoint
         }
+        val recallQuery = recallHistory.getOrNull(recallIndex)
         val projectContext = conversation.config?.projectContext
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
@@ -193,8 +195,13 @@ class ChatRequestFactory(
                 }
             }
         }
-        val cueText = recallQuery?.parts.orEmpty().filterIsInstance<UIMessagePart.Text>()
+        val actualCue = recallQuery?.takeUnless { it.isSynthetic || it.developerInstruction }?.parts.orEmpty().filterIsInstance<UIMessagePart.Text>()
             .joinToString("\n") { it.text }
+        val nearbyUser = recallHistory.take(recallIndex.coerceAtLeast(0)).asReversed()
+            .takeWhile { !it.isContextCheckpoint && !it.isSynthetic && !it.developerInstruction }
+            .take(4).firstOrNull { it.role == MessageRole.USER }
+            ?.parts.orEmpty().filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+        val cueText = contextualRecallQuery(actualCue, nearbyUser)
         val intent = RecallIntent(cueText, excluded)
         val recallPrefs = assistant.recallPolicy.current
         val archiveRecall = if (recallPrefs.includeArchive && assistant.enableMemory && intent.archiveAllowed) {
@@ -638,6 +645,7 @@ class ChatRequestFactory(
                     providerId = prepared.providerSetting.id,
                     providerName = prepared.providerSetting.name,
                     tools = emptyList(),
+                    maxTokens = minOf(prepared.model.maxOutputTokens ?: 8192, 8192),
                 )
                 runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
                 val dispatched = System.nanoTime()
@@ -658,6 +666,9 @@ class ChatRequestFactory(
                 val summary = result.message.compressionSummaryOrNull()
                     ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
                 check(isStructuredSummary(summary)) { "模型未返回结构化摘要，已保留原上下文。请检查压缩模型后重试。" }
+                check(isBoundedCompressionSummary(summary)) {
+                    "模型返回的摘要仍过长，已保留原上下文。请检查压缩模型后重试。"
+                }
                 summary
             },
             commit = { summary ->
@@ -1935,6 +1946,9 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
         UIMessage.user(transcript).copy(isSynthetic = true),
     )
 }
+
+internal fun isBoundedCompressionSummary(value: String): Boolean =
+    ContextComposer.estimateTextTokens(value) <= 4096
 
 internal fun isStructuredSummary(value: String): Boolean {
     val headings = listOf("User Goals", "Key Context", "Decisions and Conclusions", "Tool Results and Artifacts",

@@ -105,7 +105,14 @@ internal fun DrawScope.accretion(
     val fine = !small && r >= 11.dp.toPx()
     val corona = Brush.sweepGradient(listOf(ice, iris, porcelain, blue, iris, ice), at)
     val hair = max(.31.dp.toPx(), .0055f * r)
-    halo(at, r * 2.12f, midnight, .72f * opacity)
+    // Feather the dark exterior all the way to transparent, rather than allowing
+    // a plain dark disk edge to stand out on light backgrounds.
+    val shadowReach = r * 2.18f
+    drawCircle(Brush.radialGradient(
+        0f to midnight.copy(alpha = .70f), .42f to midnight.copy(alpha = .31f),
+        .55f to midnight.copy(alpha = .15f), .76f to midnight.copy(alpha = .04f),
+        1f to midnight.copy(alpha = 0f), center = at, radius = shadowReach,
+    ), shadowReach, at, opacity)
     rotate(view.heading, at) {
         if (fine) {
             // Taper the glow continuously beyond the limb. Everything behind the horizon
@@ -118,6 +125,13 @@ internal fun DrawScope.accretion(
                     1f to violet.copy(alpha = 0f), center = at, radius = haze,
                 ), haze, at, opacity,
             )
+            for (lane in 0..5) {
+                val w = span * (.72f + .052f * lane)
+                val h = view.bend * (1.25f + .18f * lane)
+                val bounds = Size(w * 2f, h * 2f)
+                drawArc(corona, 180f, 180f, false, at - Offset(w, h), bounds,
+                    alpha = (.30f - .023f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
+            }
             val far = diskStrand(at, span, -view.bend * 1.82f)
             drawPath(far, disk, .10f * opacity, style = Stroke(r * .32f))
             drawPath(far, disk, .39f * opacity, style = Stroke(r * .035f))
@@ -179,6 +193,14 @@ internal fun DrawScope.accretion(
         }
         val front = diskStrand(at, span, view.bend)
         if (fine) {
+            // The near halves join their matching far tracks at exactly the
+            // same projected endpoints, and remain in front of the sphere.
+            for (lane in 0..5) {
+                val w = span * (.72f + .052f * lane)
+                val h = view.bend * (1.25f + .18f * lane)
+                drawArc(corona, 0f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
+                    alpha = (.36f - .027f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
+            }
             drawPath(front, disk, .08f * opacity, style = Stroke(.37f * r))
             drawPath(front, disk, .15f * opacity, style = Stroke(.21f * r))
             drawPath(front, disk, .32f * opacity, style = Stroke(.094f * r))

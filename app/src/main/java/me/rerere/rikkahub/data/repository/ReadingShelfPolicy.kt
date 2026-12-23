@@ -47,21 +47,31 @@ internal val ReadingItemEntity.shelfKey: String
 internal fun readingShelfCards(
     rows: List<ReadingItemEntity>,
     titles: Map<String, String>,
-): List<ReadingItemEntity> = rows.groupBy { it.shelfKey }.values.map { chapters ->
-    val series = chapters.first().seriesId
-    if (series.isNullOrBlank()) return@map chapters.first()
-    val target = chapters.minWith(
-        compareByDescending<ReadingItemEntity> { it.lastOpenedAt }
-            .thenBy { it.seriesOrder ?: Int.MAX_VALUE }
-            .thenBy { it.sourcePath }
-            .thenBy { it.readingItemId }
-    )
-    target.copy(
-        title = titles[series]?.takeIf { it.isNotBlank() } ?: target.title,
-        author = target.author?.takeIf { it.isNotBlank() }
-            ?: chapters.firstNotNullOfOrNull { it.author?.takeIf(String::isNotBlank) },
-    )
+    allActive: List<ReadingItemEntity> = rows,
+): List<ReadingItemEntity> {
+    val byBook = allActive.groupBy { it.shelfKey }
+    return rows.groupBy { it.shelfKey }.values.map { chapters ->
+        val series = chapters.first().seriesId
+        if (series.isNullOrBlank()) return@map chapters.first()
+        val allChapters = byBook[chapters.first().shelfKey] ?: chapters
+        val target = chapters.minWith(
+            compareByDescending<ReadingItemEntity> { it.lastOpenedAt }
+                .thenBy { it.seriesOrder ?: Int.MAX_VALUE }
+                .thenBy { it.sourcePath }
+                .thenBy { it.readingItemId }
+        )
+        target.copy(
+            title = titles[series]?.takeIf { it.isNotBlank() } ?: target.title,
+            author = allChapters.minWith(compareBy<ReadingItemEntity> { it.createdAt }
+                .thenBy { it.seriesOrder ?: Int.MAX_VALUE }.thenBy { it.readingItemId }).author,
+            favorite = allChapters.any { it.favorite },
+        )
+    }
 }
+
+/** Membership is on chapter records, but a shelf filter decides whole-book visibility. */
+internal fun shelfBookKeys(rows: List<ReadingItemEntity>, matchingIds: Set<String>): Set<String> =
+    rows.filter { it.readingItemId in matchingIds }.mapTo(hashSetOf()) { it.shelfKey }
 
 internal fun selectedReadingItems(
     selected: List<String>,

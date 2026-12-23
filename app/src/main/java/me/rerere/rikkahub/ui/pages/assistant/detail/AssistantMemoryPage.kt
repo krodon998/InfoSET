@@ -304,6 +304,10 @@ fun AssistantMemoryPage(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (selectedSection == "decisions") {
+                        Text("主动整理与撤回", style = MaterialTheme.typography.titleSmall)
+                        Text("允许单独删除时，仅移除错误或无效记忆，保留聊天原文。合并保留一颗星及双方来源；整理记录可撤回。")
+                    }
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
                     Text("从窗口分批提取原子，保留摘要与原话。点星系查看整理进度、原子和账本，长按管理星系。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
                     Text("召回检查器", style = MaterialTheme.typography.titleSmall)
@@ -462,10 +466,7 @@ fun AssistantMemoryPage(
                             important.take(6).forEach { atom ->
                                 Text(atom.statement, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                TextButton(onClick = { fromGalaxy = "important"; selectedSection = "organize" }) { Text("复核原子") }
-                                TextButton(onClick = { selectedSection = "recall" }) { Text("上下文注入") }
-                            }
+
                         }
                         if (group == "sync") SoftwareVisualHost {
                             MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }

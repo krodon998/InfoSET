@@ -17,6 +17,8 @@ import me.rerere.rikkahub.data.repository.DreamMaintenance
 import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Clock01
 
 @Composable
 internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<MemoryAtom>) {
@@ -51,15 +53,18 @@ internal fun DreamReceipts(library: String, actor: Assistant, atoms: List<Memory
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text("主动整理时允许单独删除")
-            Text("删除只移除错误或无效记忆，保留聊天原文。合并会保留一颗星和双方来源。可在整理记录中撤回。",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         SetGlassSwitch(allowed == true && allowDelete, { enabled ->
             runWrite({ service.setDeleteEnabled(library, enabled) }, { allowDelete = enabled })
         }, enabled = allowed == true && !busy)
     }
     MemoryNotice(status) { status = "" }
-    TextButton(onClick = { open = true; status = "" }) { Text("整理记录与撤回 · " + entries.size) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+        Text(entries.size.toString(), style = MaterialTheme.typography.labelSmall)
+        IconButton(onClick = { open = true; status = "" }) {
+            Icon(HugeIcons.Clock01, "整理记录与撤回 · " + entries.size)
+        }
+    }
     if (!open) return
     val source = remember(atoms) { atoms.associateBy { it.id } }
     SoftwareAlertDialog(onDismissRequest = { open = false },

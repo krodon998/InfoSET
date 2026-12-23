@@ -73,4 +73,18 @@ class LauncherIconTest {
             if (dx * dx + dy * dy > 68 * 68) assertEquals(0, Color.alpha(mask.getPixel(x, y)))
         }
     }
+    @Test fun notificationUsesAPlanetAlphaMaskInsteadOfTheOldDiamond() {
+        val bitmap = requireNotNull(context.getDrawable(R.drawable.ic_stat_infoset)).renderLayer()
+        assertEquals(0, Color.alpha(bitmap.getPixel(108, 108)))
+        assertEquals(0, Color.alpha(bitmap.getPixel(0, 0)))
+        var opaque = 0
+        for (y in 0 until bitmap.height) for (x in 0 until bitmap.width) {
+            val color = bitmap.getPixel(x, y)
+            if (Color.alpha(color) == 255) {
+                assertEquals(Color.WHITE, color)
+                opaque++
+            }
+        }
+        assertTrue(opaque > 1000)
+    }
 }

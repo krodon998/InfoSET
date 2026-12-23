@@ -77,14 +77,14 @@ internal fun RestoreChatViewport(
         }
         // Start during the incoming route transition, before RESUMED reveals a stale first page.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var intentionalDrag = state.isScrollInProgress
+            var intentionalDrag by mutableStateOf(state.isScrollInProgress)
             // A complete swipe can start and end between Room's refresh and its first layout.
             val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
                 state.interactionSource.interactions.first { it is DragInteraction.Start }
                 intentionalDrag = true
             }
             if (!followJump && message == null && !state.isScrollInProgress) {
-                state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
+                state.requestScrollToItem(Int.MAX_VALUE / 2)
             }
             // Room paging can replace an entire page between STARTED and first layout.
             // Keep following the footer while refresh is pending, but yield to an explicit scroll.
@@ -92,7 +92,7 @@ internal fun RestoreChatViewport(
                 snapshotFlow {
                     Triple(archive.loadState.refresh, state.layoutInfo.totalItemsCount, state.isScrollInProgress)
                 }.first { (refresh, count, moving) ->
-                    if (!moving && !intentionalDrag && count > 0 && state.canScrollForward) state.requestScrollToItem(count - 1)
+                    if (!moving && !intentionalDrag && count > 0 && state.canScrollForward) state.requestScrollToItem(Int.MAX_VALUE / 2)
                     moving || refresh !is LoadState.Loading
                 }
             }
@@ -129,7 +129,29 @@ internal fun RestoreChatViewport(
             }
             if (!skipRestore && !state.isScrollInProgress && !intentionalDrag) {
                 val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                state.requestScrollToItem(index, if (found) offset else 0)
+                // A route's saved LazyListState may have been restored against a different
+                // Paging generation. Scroll to the stable target and wait for its actual
+                // layout before recording another reading position. In particular, never
+                // interpret the first row of a briefly restored archive page as a user scroll.
+                state.scrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
+                snapshotFlow {
+                    val layout = state.layoutInfo
+                    val ready = archive == null || archive.loadState.refresh is LoadState.NotLoading
+                    val target = if (found) {
+                        val row = if (historyIndex >= 0) page[historyIndex] else tail[tailIndex]
+                        layout.visibleItemsInfo.any {
+                            it.size > 0 && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
+                        }
+                    } else {
+                        !state.canScrollForward && layout.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
+                    }
+                    when {
+                        intentionalDrag || state.isScrollInProgress -> true
+                        !ready -> false
+                        target -> true
+                        else -> false
+                    }
+                }.first { it }
             }
             watchDrag.cancel()
             initialized()

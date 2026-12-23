@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.data.model.budgetText
@@ -24,12 +25,25 @@ internal fun TokenBudgetDialog(
     val window = inherited != null
     SoftwareAlertDialog(
         onDismissRequest = close,
-        title = { Text(if (window) "窗口上下文" else "助手默认上下文") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (window) "窗口上下文" else "助手默认上下文")
+                if (window) {
+                    Text(
+                        if (unlimited) "当前 · 无限制" else "忆脉流动 · ${(saved ?: inherited!!).budgetText()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (window) {
-                    Text(if (unlimited) "当前 · 无限制" else "忆脉流动 · ${(saved ?: inherited!!).budgetText()}")
-                    TextButton(onClick = { apply(saved, true) }) { Text("无限制 · 停止自动压缩") }
+                    TextButton(
+                        onClick = { apply(saved, true) },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) { Text("无限制 · 停止自动压缩") }
                     Text("保留已有摘要。新请求仍给模型输出留位，受服务端上限约束。", style = MaterialTheme.typography.bodySmall)
                     HorizontalDivider()
                     Text("忆脉流动")
@@ -39,7 +53,8 @@ internal fun TokenBudgetDialog(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 TextButton(
-                    onClick = { apply(null, false) }
+                    onClick = { apply(null, false) },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) { Text(inherited?.let { "跟随助手 · ${it.budgetText()}" } ?: "自动") }
                 Row {
                     listOf("32K", "48K", "64K", "1M").forEach { size ->

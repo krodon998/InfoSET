@@ -16,6 +16,12 @@ class CompressionSummaryTest {
         assertEquals(true, request.last().toText().contains(raw))
     }
 
+    @Test
+    fun oversizedSummaryCannotBecomeCheckpoint() {
+        assertEquals(true, isBoundedCompressionSummary("保留必要证据"))
+        assertEquals(false, isBoundedCompressionSummary("字".repeat(4097)))
+    }
+
     private fun reply(vararg parts: UIMessagePart) = UIMessage(
         role = MessageRole.ASSISTANT,
         parts = parts.toList(),

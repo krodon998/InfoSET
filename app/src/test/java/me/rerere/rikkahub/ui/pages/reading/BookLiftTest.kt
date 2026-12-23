@@ -161,10 +161,12 @@ class BookLiftTest {
     }
 
     @Test
-    fun sameSeriesKeepsItsClothAndVolumesHaveIndependentCrests() {
+    fun sameSeriesKeepsItsCoverAndStandaloneVolumesHaveIndependentCrests() {
         val volumes = (0..80).map { VolumeStock("volume" + it, "First edition") }
         assertEquals(1, volumes.map { it.dye }.distinct().size)
-        assertEquals(8, volumes.map { it.scene }.distinct().size)
+        assertEquals(1, volumes.map { it.scene }.distinct().size)
+        assertEquals(1, volumes.map { it.phase }.distinct().size)
+        assertEquals(8, (0..80).map { VolumeStock("volume" + it, null).scene }.distinct().size)
         assertEquals(VolumeStock("second", null).scene, VolumeStock("second", null).scene)
     }
 }

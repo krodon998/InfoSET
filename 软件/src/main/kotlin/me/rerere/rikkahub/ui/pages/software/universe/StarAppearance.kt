@@ -145,3 +145,8 @@ private fun log2(value: Double): Double = ln(value) / LN_2
 
 private val LN_2 = ln(2.0)
 private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
+
+/** Negative camera-space depth is further away. Fade only the far hemisphere,
+ * preserving a readable lower bound and all selected-star affordances. */
+internal fun starDepthOpacity(depth: Float): Float =
+    if (depth.isFinite()) 1f - .30f * (-depth / .9f).coerceIn(0f, 1f) else 1f

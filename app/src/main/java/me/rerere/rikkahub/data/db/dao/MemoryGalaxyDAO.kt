@@ -17,6 +17,11 @@ data class MemoryGalaxyRow(
     @ColumnInfo("atom_count") val atomCount: Int,
 )
 
+data class VisibleGalaxyCount(
+    @androidx.room.ColumnInfo(name = "galaxy_id") val galaxyId: String,
+    @androidx.room.ColumnInfo(name = "atom_count") val atomCount: Int,
+)
+
 @Dao
 interface MemoryGalaxyDAO {
     @Query(
@@ -33,6 +38,12 @@ interface MemoryGalaxyDAO {
             "WHERE g.memory_id = :memoryId ORDER BY m.created_at, m.galaxy_id, m.atom_id"
     )
     fun observeMemberships(memoryId: String): Flow<List<MemoryGalaxyMembershipEntity>>
+
+    // Same visible membership scope as UniverseSnapshot, without loading atom bodies.
+    @Query("SELECT m.galaxy_id, COUNT(DISTINCT m.atom_id) AS atom_count FROM memory_galaxy_membership m " +
+        "JOIN memory_galaxy g ON g.id = m.galaxy_id JOIN memory_atom a ON a.id = m.atom_id " +
+        "WHERE g.memory_id = :memoryId AND a.memory_id = :memoryId AND a.state != 'TOMBSTONED' GROUP BY m.galaxy_id")
+    fun observeVisibleMembershipCounts(memoryId: String): Flow<List<VisibleGalaxyCount>>
 
     @Query("SELECT id FROM memory_galaxy WHERE memory_id = :memoryId ORDER BY id")
     suspend fun syncGalaxyIds(memoryId: String): List<String>

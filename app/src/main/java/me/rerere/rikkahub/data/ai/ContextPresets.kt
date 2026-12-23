@@ -65,6 +65,36 @@ internal fun ContextConfiguration.afterPresetEdit(saved: ContextConfiguration): 
     return edited.copy(history = saved.history, version = saved.version)
 }
 
+/** Save the visible controls as a new preset without mutating previously saved presets.
+ * The underlying shared slot definitions keep their edits, but their base controls remain intact.
+ */
+internal fun ContextConfiguration.saveControlsAsPreset(
+    saved: ContextConfiguration,
+    name: String,
+): ContextConfiguration {
+    check(version == saved.version) { "Context configuration changed" }
+    check(saved.presets.size < 100) { "Preset limit reached" }
+    val savedSlots = saved.slots.associateBy(ContextSlot::id)
+    val base = slots.map { slot ->
+        val previous = savedSlots[slot.id] ?: return@map slot
+        if (previous.locked) previous else slot.copy(
+            enabled = previous.enabled,
+            order = previous.order,
+            tokenBudget = previous.tokenBudget,
+            maxTokens = previous.maxTokens,
+            scope = previous.scope,
+        )
+    }
+    val baseById = base.associateBy(ContextSlot::id)
+    val next = ContextPreset(name = name, slots = previewSlots().map { slot ->
+        ContextPresetSlotState(
+            slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
+            slot.scope.takeIf { it != baseById[slot.id]?.scope },
+        )
+    })
+    return copy(slots = base, presets = saved.presets + next, activePresetId = next.id)
+}
+
 /** The picker holds only immutable export entries. Stream long prompts on the IO dispatcher. */
 internal class PresetDocument(val fileName: String, private val render: Appendable.() -> Unit) {
     fun writeTo(output: Appendable) = output.render()

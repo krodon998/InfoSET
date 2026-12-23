@@ -27,6 +27,7 @@ import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
 import me.rerere.rikkahub.data.sync.EncryptedSnapshotStore
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -234,15 +235,24 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             pauseAfterError("本步处理超时，已保留进度。点继续从最近的进度重试。")
         } catch (e: CancellationException) {
             currentCoroutineContext().ensureActive()
-            pauseAfterError()
-        } catch (_: Exception) {
-            pauseAfterError()
+            pauseAfterError("后台任务已中断，已保留进度。可继续重试。")
+        } catch (e: RuntimeExecutionWaitingException) {
+            pauseAfterError(e.guidance ?: reviewFailureReasons(e.failedAttempts.mapNotNull { it.failureReason },
+                e.execution.waitingReason))
+        } catch (e: Exception) {
+            pauseAfterError(reviewFailureReasons(emptyList(), when (e) {
+                is java.net.UnknownHostException -> "network_dns"
+                is java.net.SocketTimeoutException -> "network_timeout"
+                is java.io.IOException -> "io_error"
+                is IllegalStateException, is IllegalArgumentException, is NoSuchElementException -> "state_changed"
+                else -> null
+            }))
         } finally {
             key?.let { tag -> GalaxyReviews.activity.update { it - tag } }
         }
     }
 
-    private suspend fun pauseAfterError(reason: String = "本批未完成，已保留进度。请检查模型额度、连接和星系状态后继续。"): Result {
+    private suspend fun pauseAfterError(reason: String): Result {
         GalaxyReviews.lock.withLock {
             current()?.let { session.save(it.pauseWith(reason)) }
         }

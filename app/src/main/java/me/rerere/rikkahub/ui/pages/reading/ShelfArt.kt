@@ -265,7 +265,7 @@ internal fun ShelfViewTools(
         ) {
             order((sort + 1) % 3)
         }
-        ShelfAction(if (tray) "回到书架" else "共享已移除", run = toggleTray)
+        ShelfButton(ShelfTool.Trash, active = tray, name = if (tray) "回到书架" else "共享已移除", action = toggleTray)
         ShelfButton(ShelfTool.Transfer, enabled = !importing, action = migrate)
         if (canDrop) ShelfButton(ShelfTool.Trash, name = "删除当前分组", action = dropGroup)
     }

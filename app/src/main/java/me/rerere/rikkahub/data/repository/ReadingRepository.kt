@@ -506,8 +506,16 @@ class ReadingRepository(
         dao.upsertProgress(ReadingProgressEntity(actorId,itemId,documentVersion,sectionId,anchorOffset.coerceAtLeast(0),progress.coerceIn(0f,1f),now))
     }
     suspend fun setFavorite(itemId: String, favorite: Boolean, now: Long = System.currentTimeMillis()) = db.withTransaction {
-        check(dao.setFavorite(itemId, favorite, now) == 1) { "书架里找不到这篇作品，请刷新书架" }
-        check(dao.getItem(itemId)?.favorite == favorite) { "收藏状态没有保存，请重新打开作品" }
+        val row = checkNotNull(dao.getItem(itemId)) { "书架里找不到这篇作品，请刷新书架" }
+        // A series is one shelf book. Both UI and tool requests address it by any chapter ID.
+        val chapters = row.seriesId?.takeIf { it.isNotBlank() }?.let { dao.seriesItems(it) } ?: listOf(row)
+        check(chapters.any { it.readingItemId == itemId }) { "书籍目录不一致，请刷新书架" }
+        for (chapter in chapters) {
+            if (chapter.favorite != favorite) check(dao.setFavorite(chapter.readingItemId, favorite, now) == 1) {
+                "收藏状态没有保存，请重新打开作品"
+            }
+            check(dao.getItem(chapter.readingItemId)?.favorite == favorite) { "收藏状态没有保存，请重新打开作品" }
+        }
     }
 
     suspend fun createGroup(actorId:String,name:String,now:Long=System.currentTimeMillis()):ReadingGroupEntity {

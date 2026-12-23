@@ -21,6 +21,19 @@ class RecallIntentTest {
         }
     }
 
+    @Test fun referentialFollowupsUseOnlyNearbyNonSensitiveTopic() {
+        val previous = "之前的待办提醒时间"
+        val inherited = RecallIntent(contextualRecallQuery("那个呢？", previous))
+        assertFalse(inherited.quiet)
+        assertFalse(inherited.archiveAllowed)
+        assertTrue(inherited.relevance("待办提醒时间") > 0.0)
+        for (cue in listOf("呜呜", "老公", "测试", "谢谢")) {
+            assertEquals(cue, contextualRecallQuery(cue, previous))
+        }
+        assertEquals("那个呢？", contextualRecallQuery("那个呢？", "私密日记的待办提醒"))
+        assertEquals("那个呢？", contextualRecallQuery("那个呢？", null))
+    }
+
     @Test fun sameTopicDoesNotUnlockPrivateOrArchivedMaterials() {
         val rows = listOf(atom("ok", "待办创建报错"), atom("archived", "新增待办失败"),
             atom("third", "创建任务清单发生异常").copy(tags = listOf("成人")),

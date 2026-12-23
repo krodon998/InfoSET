@@ -165,6 +165,31 @@ class ReadingRepositoryTest {
         assertEquals(revised, reopened.editableText(edited))
     }
 
+    @Test fun appendedChapterRetainsBothCollectionsAndSharedBookFavorite() = runBlocking {
+        val a = reading.writeChapter("writer", "favorite1", null, "测试书", "第一章", "开头", "Aire")
+        val sid = requireNotNull(a.seriesId)
+        val owner = INFOSET_USER_ACTOR_ID
+        val mine = reading.createGroup(owner, "我的")
+        val partner = reading.createGroup("writer", "对方的")
+        reading.addToGroup(owner, mine.groupId, a.readingItemId)
+        reading.addToGroup("writer", partner.groupId, a.readingItemId)
+        reading.setFavorite(a.readingItemId, true)
+        reading.saveProgress(owner, a.readingItemId, 1, "section", 1, .5f)
+        val b = reading.writeChapter("writer", "favorite2", sid, null, "第二章", "继续", "Aire")
+        val rows = reading.allItems()
+        assertEquals(1, readingShelfCards(rows, mapOf(sid to "测试书")).size)
+        assertTrue(readingShelfCards(rows, emptyMap()).single().favorite)
+        assertEquals(listOf(a.readingItemId), reading.groupMembers(mine.groupId).map { it.readingItemId })
+        assertEquals(listOf(a.readingItemId), reading.groupMembers(partner.groupId).map { it.readingItemId })
+        reading.setFavorite(b.readingItemId, false)
+        assertTrue(reading.allItems().none { it.favorite })
+        reading.setFavorite(b.readingItemId, true)
+        assertTrue(reading.allItems().all { it.favorite })
+        assertEquals(1, reading.progress(owner, a.readingItemId, 1)?.anchorOffset)
+        assertEquals(a.sourceRef, reading.getItem(a.readingItemId)?.sourceRef)
+        assertEquals(b.sourceRef, reading.getItem(b.readingItemId)?.sourceRef)
+    }
+
     @Test fun sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds() = runBlocking {
         val title = "书架章节衔接验收"
         val a = reading.writeChapter("writer", "trash1", null, title, "第一章", "开头", "Aire")

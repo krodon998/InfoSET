@@ -202,6 +202,27 @@ class ContextSlotsTest {
         assertFalse(restored.previewSlots().single().enabled)
     }
 
+    @Test fun saveAsPreservesPreviouslySavedControlsAndBase() {
+        val slot = ContextSlot(id = "reading-note", content = "shared note", order = 30, tokenBudget = 500)
+        val first = ContextPreset("old", "阅读", listOf(ContextPresetSlotState(slot.id, true, 10, 150)))
+        val other = ContextPreset("other", "学习", listOf(ContextPresetSlotState(slot.id, false, 20, 200)))
+        val saved = ContextConfiguration(listOf(slot), listOf(first, other), activePresetId = first.id)
+        val draft = saved.applySlotEdits(listOf(saved.previewSlots().single().copy(enabled = false, order = 42, tokenBudget = 70)))
+        val fork = draft.saveControlsAsPreset(saved, "另存")
+        assertEquals(saved.presets, fork.presets.dropLast(1))
+        assertEquals(slot, fork.slots.single())
+        assertFalse(fork.previewSlots().single().enabled)
+        assertEquals(42, fork.previewSlots().single().order)
+        assertEquals(70, fork.previewSlots().single().tokenBudget)
+        assertTrue(fork.copy(activePresetId = first.id).previewSlots().single().enabled)
+        assertEquals(150, fork.copy(activePresetId = first.id).previewSlots().single().tokenBudget)
+        assertEquals(500, fork.copy(activePresetId = null).previewSlots().single().tokenBudget)
+        val baseDraft = saved.copy(activePresetId = null).applySlotEdits(listOf(slot.copy(enabled = false, tokenBudget = 25)))
+        val baseFork = baseDraft.saveControlsAsPreset(saved, "另存基础")
+        assertEquals(25, baseFork.previewSlots().single().tokenBudget)
+        assertEquals(slot, baseFork.copy(activePresetId = null).previewSlots().single())
+    }
+
     @Test fun presetVersionGuardRejectsStaleOrInvalidActions() {
         val one = ContextPreset("one", "晚间", emptyList())
         val config = ContextConfiguration(presets = listOf(one), version = 10)

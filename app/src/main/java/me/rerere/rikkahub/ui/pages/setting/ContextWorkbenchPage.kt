@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.afterPresetEdit
 import me.rerere.rikkahub.data.ai.editPreset
 import me.rerere.rikkahub.data.ai.presetDocument
+import me.rerere.rikkahub.data.ai.saveControlsAsPreset
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -73,8 +74,6 @@ import me.rerere.rikkahub.data.ai.ContextActivationKind
 import me.rerere.rikkahub.data.ai.ContextCachePolicy
 import me.rerere.rikkahub.data.ai.ContextConfiguration
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
-import me.rerere.rikkahub.data.ai.ContextPreset
-import me.rerere.rikkahub.data.ai.ContextPresetSlotState
 import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.ai.ContextSlotManager
 import me.rerere.rikkahub.data.ai.ContextSlotRole
@@ -458,15 +457,13 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val preset = ContextPreset(
-                        name = presetName.ifBlank { "未命名预设" },
-                        slots = displayed.map { slot ->
-                            ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
-                                slot.scope.takeIf { scope -> draft.slots.find { it.id == slot.id }?.scope != scope })
-                        },
-                    )
-                    if (draft.presets.size >= 100) return@TextButton
-                    draft = draft.copy(presets = draft.presets + preset, activePresetId = preset.id)
+                    if (draft.presets.size >= 100 || !canSave) return@TextButton
+                    val saved = settings.contextConfiguration.withMaterializedLegacySlots(settings)
+                    if (saved.version != draft.version) {
+                        toaster.show("配置已变化，请重新核对预设")
+                        return@TextButton
+                    }
+                    draft = draft.saveControlsAsPreset(saved, presetName.ifBlank { "未命名预设" })
                     persist("保存并启用上下文预设", "context_preset")
                     presetName = ""
                     showPreset = false

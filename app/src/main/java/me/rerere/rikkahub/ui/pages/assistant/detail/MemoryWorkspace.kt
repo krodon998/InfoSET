@@ -41,6 +41,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.View
+import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
@@ -207,6 +208,12 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
         FilledTonalButton({ start(null, "新建") }, enabled = !busy) { Text("＋ 新建") }
     }
     MemoryNotice(note) { note = "" }
+    val db = koinInject<AppDatabase>()
+    val visibleCounts by remember(db, library) {
+        db.memoryGalaxyDao().observeVisibleMembershipCounts(library).map { rows ->
+            rows.associate { it.galaxyId to it.atomCount }
+        }
+    }.collectAsStateWithLifecycle(initialValue = null)
     val shown = if (archived) rows.filter { it.status == "ARCHIVED" } else active
     if (shown.isEmpty()) Text(if (archived) "还没有归档星系" else "从新建一个星系开始")
     val app = LocalContext.current.applicationContext
@@ -237,7 +244,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
             report.paused -> "已暂停"
             else -> "查看进度"
         }
-        MemoryTile(g.name, "${g.atomIds.size} 颗星 · $detail", selected?.id == g.id && action.isNotEmpty(),
+        MemoryTile(g.name, (visibleCounts?.let { "${it[g.id] ?: 0} 颗星" } ?: "读取星数") + " · $detail", selected?.id == g.id && action.isNotEmpty(),
             "memory.galaxy." + g.id, {
                 if (archived) edit() else open(g.id, if (filtered) "pending" else "review")
             }, edit, ledger = if (archived) null else ({ open(g.id, "ledger") }))
@@ -578,6 +585,7 @@ internal fun reviewMemberIds(
 internal fun GalaxyPageFrame(
     title: String, back: () -> Unit,
     controls: @Composable () -> Unit = {},
+    info: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     androidx.activity.compose.BackHandler { back() }
@@ -587,6 +595,7 @@ internal fun GalaxyPageFrame(
                 IconButton(onClick = back) { Icon(HugeIcons.ArrowLeft01, "返回") }
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                info?.invoke()
             }
             Column(Modifier.fillMaxWidth().weight(1f), content = content)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.Center,
@@ -766,7 +775,28 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             }
         return
     }
+    var showReviewInfo by remember(session) { mutableStateOf(false) }
+    if (showReviewInfo) SoftwareAlertDialog(
+        onDismissRequest = { showReviewInfo = false },
+        title = { Text("关于星系整理") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("整理原子：逐批检查原话，合并重复记录，调整归属、标签和表述。")
+                Text("整理账本：重读有长期价值的原子，核对变动与来源。")
+                Text("更新决策：汇总各星系的账本，选出后续记忆与聊天所需内容。")
+                Text("本轮只比较当批可整理原子；入库时已经合并的来源不计入本轮。需核对日期、主体和否定表述，不能确定时不自动合并。")
+                Text("合并保留一颗星及双方来源。删除只移除记忆，保留聊天原文；关闭自动删除后须逐条确认，可从整理记录撤回。")
+                Text("星系星数为当前未移除的成员数；整理批次另排除固定星系成员、不可整理或已处理的记忆。")
+            }
+        },
+        confirmButton = { TextButton({ showReviewInfo = false }) { Text("关闭") } },
+    )
     GalaxyPageFrame(if (pendingOnly) "待确认 · " + source.name else source.name, ::close,
+        info = {
+            IconButton(onClick = { showReviewInfo = true }, modifier = Modifier.testTag("memory.review.info")) {
+                Icon(HugeIcons.InformationCircle, "关于星系整理")
+            }
+        },
         content = {
             val scroll = if (pendingOnly) Modifier else Modifier.verticalScroll(rememberScrollState())
             Column(Modifier.fillMaxSize().then(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -801,9 +831,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                         Text("本轮允许自动删除无效记忆", Modifier.weight(1f))
                         me.rerere.rikkahub.ui.components.ui.SetGlassSwitch(allowDelete, { allowDelete = it }, enabled = !busy)
                     }
-                    Text("合并保留一颗星和双方来源。删除只移除记忆，保留聊天原文。关闭后删除须逐条确认。可从整理记录撤回。",
-                        style = MaterialTheme.typography.bodySmall)
-                    Text("选中 ${page.size} 颗 · 约 ${(page.size + 15) / 16} 批 · 共 ${ordered.size} 颗")
+                    Text("选中 ${page.size} 颗 · 约 ${(page.size + 15) / 16} 批 · 可整理 ${ordered.size} 颗")
                 }
                 if (p != null && !pendingOnly) {
                     // When the review hands off to the ledger, the label and bar must use its cursor.
@@ -824,9 +852,16 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     }
                     Text(p.mergeSummary(), Modifier.testTag("memory.review.merges"),
                         style = MaterialTheme.typography.labelMedium)
-                    Text("入库时为同一事实合并来源，不计入本轮。合并前需核对日期、主体和否定表述。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (p.failure.isNotEmpty()) Text(p.failure, style = MaterialTheme.typography.bodySmall)
+                    if (p.completed > 0 && p.merged == 0 && p.notes.none { it.merge != null } && p.mergeSkipped == 0 && p.failure.isBlank())
+                        Text("已处理的批次暂无合并建议", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (p.failure.isNotEmpty()) Surface(
+                        Modifier.fillMaxWidth().testTag("memory.review.failure"),
+                        shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                        Text(p.failure, Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
                     if (p.changes.isNotEmpty()) TextButton(onClick = { history = true; status = "" }) {
                         Text(if (stable) "查看整理记录与撤回" else "查看整理记录 · 暂停后可撤回")
                     }
@@ -1019,12 +1054,6 @@ private fun GalaxyReviewSteps(progress: ReviewProgress?) {
                         style = MaterialTheme.typography.labelLarge)
                 }
             }
-            Text(when (current) {
-                0 -> "逐批检查原话，合并重复记录，调整归属、标签和表述。拿不准的留给你看。"
-                1 -> "重读有长期价值的原子，核对变动和来源，整理这个星系的长期记录。"
-                2 -> "汇总各星系的账本，选出今后聊天和处理记忆时要带上的内容。"
-                else -> "本轮已完成。打开星系账本可以对照这个星系的记录和整库常驻决策。"
-            }, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
     }
 }

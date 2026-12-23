@@ -3,6 +3,9 @@ package me.rerere.rikkahub.data.ai
 import me.rerere.rikkahub.data.model.MemoryAtom
 
 /** Local eligibility precedes scoring. Neither a high weight nor a graph neighbour buys eligibility. */
+internal fun contextualRecallQuery(current: String, previousUser: String?): String =
+    RecallIntent.resolveReferent(current, previousUser)
+
 class RecallIntent internal constructor(query: String, val excludedWindows: Set<String> = emptySet()) {
     private val prompt = query.takeLast(2400).lowercase()
     private val phrases = tokens(prompt)
@@ -79,6 +82,22 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
 
     companion object {
         private val lookup = Regex("记得|回忆|还记|查找|查一查|查一下|以前|上次|之前|当初|原话|历史|当时|那次|曾经|哪天|上个窗|最早|recall|remember|previous")
+        // Only explicit anaphoric follow-ups can borrow a nearby topic. Affection,
+        // acknowledgments and bare distress cues must not inherit old topics.
+        private val referent = Regex("^(?:那|这个|那个|这件事|那件事|这件|那件|它|那项|这项)(?:呢|怎么办|怎么样|是什么|如何|还有吗|怎么处理)?[？?。！!…\\s]*$")
+        internal fun resolveReferent(current: String, previousUser: String?): String {
+            val recent = previousUser?.trim()?.takeIf { it.length <= 180 } ?: return current
+            if (!referent.matches(current.trim())) return current
+            val prior = RecallIntent(recent)
+            if (prior.quiet || prior.sensitive(recent) || prior.declinesMemory) return current
+            // Do not inherit a request to search archives, or treat prior words as
+            // new instructions. Use only the immediately preceding topic terms.
+            // Keep the follow-up within the short-query budget. Never broaden it
+            // into the full long-term overview merely because the prior turn was long.
+            val room = 10 - current.count { it.isLetterOrDigit() }
+            val term = prior.searchTerms.firstOrNull { it.length <= room } ?: return current
+            return "$current $term"
+        }
         private val refusal = Regex("不要.{0,4}(回忆|提起|召回|引用)|别.{0,3}(提起|回忆|召回)|只看(这条|当前)|不引用")
         private val archivedSummary = Regex("""(?i)已归档旁支|归档旁支摘要|旁支归档摘要|<archived_branch|<branch_join|archived_branch_summary""")
         private val windowId = Regex("""(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}""")

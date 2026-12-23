@@ -6,6 +6,8 @@ import me.rerere.rikkahub.data.repository.ReadingSection
 import me.rerere.rikkahub.data.repository.matchReadingMetadata
 import me.rerere.rikkahub.data.repository.matchReadingText
 import me.rerere.rikkahub.data.repository.readingShelfCards
+import me.rerere.rikkahub.data.repository.shelfBookKeys
+import me.rerere.rikkahub.data.repository.shelfKey
 import me.rerere.rikkahub.data.repository.removedBookChapters
 import me.rerere.rikkahub.data.repository.selectedReadingItems
 import org.junit.Assert.*
@@ -58,6 +60,24 @@ class ReaderAnchorTest {
             assertEquals(2, updated.documentVersion)
             assertEquals("第一章", matches.last().title)
         }
+    }
+
+    @Test
+    fun appendedChapterRetainsBookGroupFavoriteAndOriginalAuthor() {
+        val original = chapter("original").copy(seriesOrder = 0, author = null, favorite = true, lastOpenedAt = 10)
+        val added = chapter("added").copy(seriesOrder = 1, author = "New author", createdAt = 2)
+        val rows = listOf(original, added)
+        val keys = shelfBookKeys(rows, setOf(original.readingItemId))
+        assertTrue(rows.all { it.shelfKey in keys })
+        assertEquals(emptyList<ReadingItemEntity>(), rows.filter { it.shelfKey !in keys })
+        val card = readingShelfCards(rows, emptyMap()).single()
+        assertEquals(original.readingItemId, card.readingItemId)
+        assertTrue(card.favorite)
+        val matched = readingShelfCards(listOf(added), emptyMap(), rows).single()
+        assertEquals(added.readingItemId, matched.readingItemId)
+        assertTrue(matched.favorite)
+        assertNull(matched.author)
+        assertFalse(added.favorite)
     }
 
     @Test

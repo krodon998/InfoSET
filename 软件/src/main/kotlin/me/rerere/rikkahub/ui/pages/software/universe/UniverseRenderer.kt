@@ -1028,10 +1028,12 @@ private fun DrawScope.drawStars(
                 radius >= 3.5f -> 1
                 else -> 0
             }
+        val depthAdjustedAlpha = scene.starAlpha[starIndex] *
+            if (scene.starAtomIds[starIndex] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[starIndex])
         val alphaBucket =
             when {
-                scene.starAlpha[starIndex] < .44f -> 0
-                scene.starAlpha[starIndex] < .72f -> 1
+                depthAdjustedAlpha < .44f -> 0
+                depthAdjustedAlpha < .72f -> 1
                 else -> 2
             }
         buckets[(colorIndex * SIZE_BUCKETS + sizeBucket) * ALPHA_BUCKETS + alphaBucket].add(
@@ -1070,7 +1072,8 @@ private fun DrawScope.drawStars(
         val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
         if (scene.localDisc && scene.starAtomIds.size <= 40) {
             // Reserve full rings for metadata and selection.
-            drawCircle(palette.ink, radius.coerceAtLeast(1.65.dp.toPx()), center, alpha = .86f)
+            drawCircle(palette.ink, radius.coerceAtLeast(1.65.dp.toPx()), center,
+                alpha = .86f * if (scene.starAtomIds[starIndex] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[starIndex]))
         }
         val flags = scene.starFlags[starIndex]
         val alpha = scene.starAlpha[starIndex].coerceIn(.10f, 1f)
@@ -1287,7 +1290,8 @@ private fun DrawScope.drawStars(
                     .58f * scene.starAlpha[starIndex].coerceIn(.2f, 1f)
                 }) *
                     pulse *
-                    (.68f + sharpness * .32f),
+                    (.68f + sharpness * .32f) *
+                    (if (selected) 1f else starDepthOpacity(projection.starDepth[starIndex])),
             )
             if (!selected) drawnHalos += 1
             if (selected) {

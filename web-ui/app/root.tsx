@@ -20,7 +20,7 @@ import { WebAuthGate } from "./components/web-auth-gate";
 const queryClient = new QueryClient();
 
 export const links: Route.LinksFunction = () => [
-  { rel: "icon", href: "/infoset.svg", type: "image/svg+xml", sizes: "any" },
+  { rel: "icon", href: "/infoset.png", type: "image/png", sizes: "192x192" },
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {

@@ -156,16 +156,21 @@ internal fun ShelfScene(
     val shelfReady = itemsSnapshot != null && trashSnapshot != null
     val books =
         remember(all, tab, sort, group, grouped, inside, removed, needle, found, byBook, titles, shelfReady) {
+            val active = all.filterNot { it.readingItemId in removed }
+            val groupedBooks = shelfBookKeys(active, grouped)
+            val insideBooks = shelfBookKeys(active, inside)
+            val starBooks = shelfBookKeys(active, active.filter { it.favorite }.mapTo(hashSetOf()) { it.readingItemId })
+            val recentBooks = shelfBookKeys(active, active.filter { it.lastOpenedAt != null || byBook[it.readingItemId]?.any { mark -> mark.actorId == owner } == true }.mapTo(hashSetOf()) { it.readingItemId })
             val data = all.filter { b ->
                 val id = b.readingItemId
                 shelfReady && ((id in removed) == tray) &&
                     (needle.isEmpty() || id in found) &&
                     when (tab) {
-                        "loose" -> id !in grouped
-                        "star" -> b.favorite
-                        "recent" -> b.lastOpenedAt != null || byBook[id]?.any { it.actorId == owner } == true
+                        "loose" -> b.shelfKey !in groupedBooks
+                        "star" -> b.shelfKey in starBooks
+                        "recent" -> b.shelfKey in recentBooks
                         "all", "removed" -> true
-                        else -> if (group != null) id in inside else b.seriesId == tab
+                        else -> if (group != null) b.shelfKey in insideBooks else b.seriesId == tab
                     }
             }
             val sorted = when {
@@ -180,7 +185,7 @@ internal fun ShelfScene(
                 else -> data
             }
             // The trash still restores individual items. In every shelf view a series is one book.
-            val cards = if (tray) sorted else readingShelfCards(sorted, titles)
+            val cards = if (tray) sorted else readingShelfCards(sorted, titles, active)
             if (sort == 1 && tab != "recent" && tab !in titles) cards.sortedBy { it.title } else cards
         }
     val ids = remember(books) { books.mapTo(hashSetOf()) { it.readingItemId } }

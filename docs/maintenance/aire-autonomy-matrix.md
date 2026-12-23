@@ -7,6 +7,7 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| READ-001/011/013 · MEM-005/007/011/012/014/015/025/029 · RUN-021 · SYS-053 · MIG-005 | 共读、上下文工作台、记忆整理、叙说与星图。本次不新增工具 | 书架与 infoset_reading 继续共用 ReadingRepository；系列收藏按现有事务和稳定 ID，保留审批与来源。预设另存不覆盖旧控制；记忆整理仅分类已知失败，无原始请求泄露；召回短指代仍走权限及预算；摘要超限不覆盖原文。无 Schema 迁移 | [试玩 458–465](software-1239.md) · 新增本地回归及 Room/Compose 用例，完整 CI 未运行。完整缓存和跨批证据体系待后续验证。 |
 | READ-001 · 共读书架与永久连载 | infoset_reading · new_book / write_chapter / create_series / add_to_series / reorder_chapters / remove_chapter / restore_chapter / search / list_items | ReadingRepository 与 ReadingSeriesStore 在 Room 事务内同步本地系列、成员和书架投影，保留来源与文档版本。沿用 TOOL_EXECUTE 和移除审批，编辑与移除仅限本人创作。失败返回错误码，书架和目录订阅数据库。 | ReadingRepositoryTest、MixedShelfTest 覆盖合成数据、回滚、搜索和重开，真机数据待验。 |
 | SYS-053 · MEM-012 | 桌面和关于页采用记忆之宇静态星空、分层金环。叙说压缩保留斜光带，恢复蓝色光晕、星点和细轨道 | 仅改绘制。背景取自固定种子，与个人记忆数据无关。压缩沿用原有触发、取消、回执和归档，无新增工具或业务写入 | [试玩 450–453](software-1237.md) · LauncherIconTest、DiskProjectionTest、DiskRibbonTest。真机显示待验 |
 | MEM-003/010/011/013/015/018/021/023 · DADDY-018/019/020/036 · CHAT-028/034 · DIARY-002 | 直接选窗口、查看星系进度与账本。memory_review 支持 status、ledger 和 decide，可由获准整理的心跳或轻拍使用 | 与设置共用 MemoryConsolidationScheduler。按当前助手和库复查执行及记忆读权限，写入需记忆写权限与审批，单星系和整库授权分开。同步沿用当前库设置。译文、黑洞和日记为界面变化，无新数据表 | [试玩 441–449](software-1236.md) · MemoryStepsTest、AtomEvidenceTest、ReviewProgressTest、WakeBudgetTest、ScopedGrantTest、DiskRibbonTest、MessageInteractionTest、ToolResultProjectionTest。真机和线上同步待验 |

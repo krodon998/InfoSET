@@ -43,6 +43,9 @@ class MixedShelfTest {
                 books.materializeSourceObject("page$i", seriesIdOverride = sid, seriesTitleOverride = title,
                     seriesOrderOverride = i)
             }
+            val group = books.createGroup(INFOSET_USER_ACTOR_ID, "测试分类")
+            books.addToGroup(INFOSET_USER_ACTOR_ID, group.groupId, "reading:page1")
+            books.setFavorite("reading:page1", true)
             books.writeChapter("writer", "root", null, title, "合成续章", text, "Aire")
             books.addToSeries("writer", sid, id)
         }
@@ -68,6 +71,11 @@ class MixedShelfTest {
         val cards = SemanticsMatcher("book card") {
             it.config.getOrElse(SemanticsProperties.TestTag) { "" }.startsWith("reading.book.")
         }
+        compose.onAllNodes(cards).assertCountEquals(1)
+        compose.onNodeWithText("未分组").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(cards).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("收藏").performClick()
+        waitFor(card)
         compose.onAllNodes(cards).assertCountEquals(1)
         compose.onNode(card).assertIsDisplayed().performClick()
         val detail = hasTestTag("reading.detail.reading:page1")

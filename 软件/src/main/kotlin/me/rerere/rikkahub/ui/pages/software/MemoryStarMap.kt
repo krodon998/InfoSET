@@ -893,7 +893,8 @@ internal fun MemoryStarMap(
                                 val importance = (star.atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
                                 val alpha = (
                                     .18f + activation * .38f + activity * .10f + importance * .20f
-                                    ).coerceIn(.20f, .94f)
+                                    ).coerceIn(.20f, .94f) * (if (selectedStar) 1f else
+                                    me.rerere.rikkahub.ui.pages.software.universe.starDepthOpacity(star.depth))
                                 val color = if (star.atom.pinned || selectedStar) {
                                     p.gold
                                 } else if (star.galaxyId != null) {
