@@ -341,7 +341,7 @@ fun ChatMessage(
         onTapAssistant = onTapAssistant,
         translationButton = if (translation == null) null else {
             {
-                TranslationButton(shownTranslation != null, pending) {
+                TranslationButton(shownTranslation != null, pending, message.role) {
                     actionTarget = null
                     translationView.toggle()
                 }

@@ -54,6 +54,20 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.paperGrain
 
+// Mask the list contents only. Padding keeps the last readable line above the disappearing edge.
+private fun Modifier.diaryEdges(top: androidx.compose.ui.unit.Dp, bottom: androidx.compose.ui.unit.Dp) =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        if (size.height > 0f) {
+            val first = (top.toPx() / size.height).coerceAtMost(.4f)
+            val last = (bottom.toPx() / size.height).coerceAtMost(.4f)
+            drawRect(Brush.verticalGradient(
+                0f to Color.Transparent, first to Color.Black,
+                1f - last to Color.Black, 1f to Color.Transparent,
+            ), blendMode = BlendMode.DstIn)
+        }
+    }
+
 private val DiaryOwner.signature get() = if (this == DiaryOwner.AIRE) "Aire" else "隐"
 
 // Gravity gives an absolute, bounded view even on devices without a rotation vector.
@@ -240,13 +254,8 @@ internal fun DiaryCurtain(
             if (hinge > head + 38.dp) {
                 LazyColumn(state = overview, reverseLayout = true, modifier = Modifier.fillMaxWidth().padding(top = head).height(hinge - head - 24.dp)
                     .graphicsLayer { translationX = size.width * (drape.seamX - .5f); alpha = drape.dates }
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 45.dp.toPx()),
-                            blendMode = BlendMode.DstIn)
-                    },
-                    contentPadding = PaddingValues(top = 42.dp, bottom = 4.dp)) {
+                    .diaryEdges(45.dp, 26.dp),
+                    contentPadding = PaddingValues(top = 45.dp, bottom = 25.dp)) {
                     items(dates.keys.toList(), key = { it }) { day ->
                         val rows = dates.getValue(day)
                         val date = LocalDate.parse(day)
@@ -366,12 +375,8 @@ internal fun HangingDays(
     LaunchedEffect(list, target, jumpTo) {
         if (target >= 0) { turn = null; list.scrollToItem(target); onJump() }
     }
-    LazyColumn(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), endY = 21.dp.toPx()),
-                blendMode = BlendMode.DstIn)
-        }, state = list, reverseLayout = latestAtBottom && leaves.isNotEmpty(),
+    LazyColumn(Modifier.fillMaxSize().diaryEdges(21.dp, 18.dp),
+        state = list, reverseLayout = latestAtBottom && leaves.isNotEmpty(),
         contentPadding = PaddingValues(top = 22.dp, bottom = if (latestAtBottom && !reserveUndo) 18.dp else 78.dp)) {
         if (leaves.isEmpty()) item {
             Text((side?.signature ?: "") + "还没写下第一篇", Modifier.padding(24.dp), style = Infoset.type.bodySmall)

@@ -38,6 +38,13 @@ class AtomEvidenceTest {
         assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "喜欢", selected = true).isEmpty())
     }
 
+    @Test fun partialExcerptCannotHideAnotherChoiceOrReverseADenial() {
+        val options = turns + (-1 to line("a", "红色还是蓝色怎么样？", "Aire"))
+        assertTrue(parse(response, options).isEmpty())
+        val negated = turns + (0 to line("b", "我不喜欢这个"))
+        assertTrue(parse(response.replace("我喜欢这个", "喜欢这个"), negated).isEmpty())
+    }
+
     @Test fun activeSubjectIsBackedByBothTurnsAndNoGeneratedTextBecomesAQuote() {
         val candidate = parse().single()
         assertEquals("隐喜欢蓝色", candidate.fact)

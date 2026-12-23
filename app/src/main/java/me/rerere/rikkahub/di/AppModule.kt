@@ -124,6 +124,7 @@ val appModule = module {
 
     single {
         ChatToolFactory(
+            memoryScheduler = lazy { get() },
             vaultProviders = get(),
             vaultAvailability = get(),
             chatGptMigrator = get(),

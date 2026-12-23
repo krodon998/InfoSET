@@ -4,15 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DiskProjectionTest {
-    @Test fun bothEndsLieOnTheForegroundOrbitAndShareItsTangent() {
-        for (a in listOf(3f, 96f, 360f)) for (tilt in listOf(.05f, .17f, .28f, .39f)) {
-            val b = a * tilt
-            val p = diskProjection(a, tilt)
-            assertEquals(1f, p.x * p.x / (a * a) + p.y * p.y / (b * b), .00001f)
-            assertEquals(0f, (p.shoulderX - p.x) * p.x / (a * a) +
-                (p.shoulderY - p.y) * p.y / (b * b), .00001f)
-            assertTrue(p.x > p.shoulderX && p.shoulderX > p.crestX && p.crestX > 0f)
-            assertTrue(p.crestY < 0f && p.y > 0f)
+    @Test fun darkCoreIsExposedAtEveryTiltAndSize() {
+        for (r in listOf(4f, 96f, 340f)) for (pitch in listOf(-1f, 0f, 1f)) {
+            for (step in 0..64) {
+                val disk = diskProjection(r, step / 64f, step * .25f, step.toFloat(), pitch, step % 2f, 0f)
+                assertTrue(disk.span in (1.99f * r)..(2.19f * r))
+                assertTrue(disk.bend in (.05f * r)..(.38f * r))
+                assertTrue(disk.heading in -43f..5f)
+            }
         }
     }
 }

@@ -27,7 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -153,23 +156,31 @@ internal fun rememberTranslationView(id: String, translation: String?, pending: 
 }
 
 @Composable
-internal fun TranslationButton(translated: Boolean, pending: String?, onClick: () -> Unit) {
+internal fun TranslationButton(
+    translated: Boolean, pending: String?, speaker: MessageRole? = null, onClick: () -> Unit,
+) {
     val action = pending ?: if (translated) "查看原文" else "查看译文"
     val colors = MaterialTheme.colorScheme
     val still = systemReducedMotion()
-    val target = if (translated) colors.primary else colors.primaryContainer
+    val paper = speaker != null && LocalSoftwareSurface.current
+    val role = speaker ?: MessageRole.ASSISTANT
+    val shape = if (paper) chatBubbleShape(role, 13.dp) else RoundedCornerShape(50)
+    val target = if (paper) branchBubbleFill(role, LocalSettings.current.displaySetting.bubbleOpacity)
+        else if (translated) colors.primary else colors.primaryContainer
     val fill by animateColorAsState(
         targetValue = target,
         animationSpec = if (still) snap() else tween(140),
         label = "translation button",
     )
-    val ink = if (translated) colors.onPrimary else colors.onPrimaryContainer
+    val ink = if (paper) colors.onSurface else if (translated) colors.onPrimary else colors.onPrimaryContainer
+    val material = if (paper && LocalSettings.current.displaySetting.liquidGlassBubbles)
+        Modifier.liquidBubble(shape, fill, role == MessageRole.USER)
+    else Modifier.background(fill).border(.75.dp, Brush.verticalGradient(listOf(
+        Color.White.copy(alpha = .26f), colors.outlineVariant.copy(alpha = .28f),
+        colors.outlineVariant.copy(alpha = .60f))), shape)
     Box(
         Modifier.size(36.dp).testTag("chat.translation.switch")
-            .clip(CircleShape)
-            .background(fill.copy(alpha = .95f))
-            .border(.75.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = .44f),
-                ink.copy(alpha = .16f))), CircleShape)
+            .clip(shape).then(material)
             .semantics { contentDescription = action }
             .clickable(interactionSource = remember { MutableInteractionSource() },
                 indication = GlassPress(still, ink), enabled = pending == null, role = Role.Button, onClick = onClick),
@@ -188,7 +199,7 @@ internal fun TranslationButton(translated: Boolean, pending: String?, onClick: (
                     contentDescription = null,
                     modifier = Modifier.size(20.dp)
                         .testTag(if (showOriginal) "chat.translation.original" else "chat.translation.translate"),
-                    tint = if (showOriginal) colors.onPrimary else colors.onPrimaryContainer,
+                    tint = if (paper) ink else if (showOriginal) colors.onPrimary else colors.onPrimaryContainer,
                 )
             }
         }

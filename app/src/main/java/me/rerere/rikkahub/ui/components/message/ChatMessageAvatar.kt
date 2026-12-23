@@ -5,8 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -59,49 +58,40 @@ internal fun ChatMessageLayout(
         val assistantIcon = showIdentity && message.role == MessageRole.ASSISTANT &&
             (assistant?.useAssistantAvatar == true || (model != null && settings.showModelIcon))
         val hasAvatar = assistantIcon || (user && showIdentity && settings.showUserAvatar)
-        Box(modifier.fillMaxWidth()) {
-            val minimum = when {
-                translationButton == null -> 0.dp
-                hasAvatar -> 76.dp
-                else -> 36.dp
+        // Keep the switch in the portrait rail. Long translations must not move its tap target.
+        Row(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (!user && (assistantIcon || translationButton != null)) {
+                Column(Modifier.width(translationRail), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (assistantIcon) Box(Modifier.size(28.dp), contentAlignment = Alignment.TopCenter) {
+                        ChatMessageAssistantAvatar(message.role, loading, model, assistant,
+                            onDoubleTap = onTapAssistant, portraitOnly = true)
+                    }
+                    translationButton?.invoke()
+                }
             }
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = minimum),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.Top,
+            Column(
+                Modifier.weight(1f).then(if (translationButton != null &&
+                    !me.rerere.rikkahub.ui.pages.software.systemReducedMotion()) Modifier.animateContentSize() else Modifier),
+                horizontalAlignment = align,
+                verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
             ) {
-                if (assistantIcon) {
-                    Box(Modifier.size(translationRail), contentAlignment = Alignment.TopCenter) {
-                        ChatMessageAssistantAvatar(
-                            message.role,
-                            loading,
-                            model,
-                            assistant,
-                            onDoubleTap = onTapAssistant,
-                            portraitOnly = true,
-                        )
-                    }
-                } else if (!user && translationButton != null) {
-                    Spacer(Modifier.size(translationRail))
-                }
-                Column(
-                    Modifier.weight(1f).then(if (translationButton != null &&
-                        !me.rerere.rikkahub.ui.pages.software.systemReducedMotion()) Modifier.animateContentSize() else Modifier),
-                    horizontalAlignment = align,
-                    verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
-                ) {
-                    content()
-                    if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
-                        val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
-                        if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                }
-                if (user && (hasAvatar || translationButton != null)) {
-                    Box(Modifier.size(translationRail), contentAlignment = Alignment.TopCenter) { userAvatar() }
+                content()
+                if (showIdentity && message.role == MessageRole.ASSISTANT && settings.showModelName) {
+                    val name = if (assistant?.useAssistantAvatar == true) assistant.name else model?.displayName
+                    if (!name.isNullOrBlank()) Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
-            if (translationButton != null) {
-                Box(Modifier.align(if (user) Alignment.BottomEnd else Alignment.BottomStart)) { translationButton() }
+            if (user && (hasAvatar || translationButton != null)) {
+                Column(Modifier.width(translationRail), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    userAvatar()
+                    translationButton?.invoke()
+                }
             }
         }
     } else {

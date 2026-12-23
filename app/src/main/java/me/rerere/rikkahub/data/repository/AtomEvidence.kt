@@ -86,6 +86,12 @@ internal fun buildEvidence(
         support += AtomQuote(previous.source, previous.text, previous.speaker, stamp = previous.stamp)
     }
     if (needsAntecedent(quote) && support.none { it.quote.any(Char::isLetterOrDigit) && !needsAntecedent(it.quote) }) return null
+    // Check the whole turn. An extracted substring can conceal a second option or a preceding denial.
+    if (needsAntecedent(quote)) {
+        val supportingTurns = spans.mapNotNull { lines[it.n] }.ifEmpty { listOfNotNull(lines[index - 1]) }
+        if (supportingTurns.any { alternative.containsMatchIn(it.text) && question.containsMatchIn(it.text) } ||
+            (!denied.containsMatchIn(quote) && anchor.text.contains("不" + quote.removePrefix("我")))) return null
+    }
     val meaning = supportedInterpretation(bundle?.interpretation, quote, support.map { it.quote })?.takeUnless { summary ->
         // A first-person affirmation belongs to its actual author, even if the other person asked first.
         quote.trimStart().startsWith("我") && (if (anchor.speaker == null) summary.startsWith("Aire", true)
@@ -242,6 +248,8 @@ internal val atomExtractionPrompt = """
 context 最多四段逐字原话，每段含 n 和 quote，每段至多 360 字。负序号仅供上下文引用。
 需要上下文才能懂的句子要同时选出指代对象和回应。interpretation 为场外总结，使用隐、Aire 等实际称呼，
 只表述原话共同支持的事实，不强行推断，原话可独立理解时可省略。topic 为 TOPIC_LABELS 之一。
+“这个、那个、它”等指代必须回到前后原文，附足以确定对象、说话人和态度的多段原话。
+若同一句列出多个选项，回应无法区分所指，就不要把任一选项记成偏好。
 confidence 为 0 至 1 的可信度，证据明确且可直接保存时给 0.95 以上。不要把示例当成证据。
 若上一条是“蓝色怎么样？”、本条是“我喜欢这个”，可返回
 {"summary":"我问隐对蓝色的看法，隐表示喜欢。","quotes":[{"n":0,"quote":"我喜欢这个","context":[{"n":-1,"quote":"蓝色怎么样？"}],"interpretation":"隐喜欢蓝色","topic":"偏好","confidence":0.98}]}。

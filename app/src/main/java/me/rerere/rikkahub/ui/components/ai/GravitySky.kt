@@ -91,112 +91,75 @@ internal fun DrawScope.accretion(
     small: Boolean = false,
 ) {
     if (r < 1f || opacity <= .01f) return
-    halo(at, r * 2.08f, midnight, .44f * opacity)
-    val radiator =
-        Brush.sweepGradient(listOf(iris, porcelain, iris, Color.White, iris, porcelain, iris), at)
-    val heading = -15f + sin(a * .39f) * 5f + sin(longitude) * 8f + pitch * 13f + 23f * newborn
-    rotate(heading, at) {
-        val tilt = .199f + mass * .042f + .031f * sin(a * .56f) + pitch * .107f
-        val shift = reserve.coerceIn(0f, 1f) * .15f
-        for (i in 0..14 step (if (small) 5 else 1)) {
-            val f = 1.17f + i * .075f - shift
-            val start = (i * 127 + a * (42f - i * 1.38f) + longitude * 57.29578f) % 360f
-            val axis = Offset(r * f, r * f * tilt)
-            val theta = start * TAU / 360f
-            val phase = cos(theta)
-            val light = (.74f + .26f * phase) * (if (i % 3 == 0) .78f else .40f)
-            drawOval(
-                radiator,
-                at - axis,
-                Size(axis.x * 2f, axis.y * 2f),
-                alpha = opacity * light,
-                style = Stroke(max(.28.dp.toPx(), .004f * r)),
-            )
-            val pos = at + Offset(phase * axis.x, sin(theta) * axis.y)
-            drawCircle(tint, r * .021f, pos, .59f * opacity)
-            drawCircle(silver, r * .016f, pos, .94f * opacity)
-            if (i == 7 || i == 13) fourStar(pos, r * .094f, Color.White, opacity)
-        }
-        drawCircle(
-            Brush.radialGradient(
-                0f to Color(0xff040715),
-                .67f to Color(0xff080b19),
-                .86f to Color(0xff172443),
-                .965f to Color(0xff8391b3),
-                1f to silver,
-                center = at,
-                radius = 1.022f * r,
-            ),
-            r,
-            at,
-            opacity,
-        )
-        drawCircle(silver, r, at, .80f * opacity, style = Stroke(.014f * r))
-        rotate(a * 48f + longitude * 57.29578f, at) {
-            repeat(if (small) 1 else 5) { i ->
-                val d = r * (1.02f + .037f * i)
-                drawArc(
-                    radiator,
-                    i * 107f,
-                    115f + i * 8f,
-                    false,
-                    at - Offset(d, d),
-                    Size(d * 2, d * 2),
-                    alpha = opacity * (.86f - i * .127f),
-                    style = Stroke(r * if (i == 0) .038f else .012f),
-                )
+    val view = diskProjection(r, mass, a, longitude, pitch, reserve, newborn)
+    val span = view.span
+    val blue = Color(0xff9dc5ff)
+    val violet = Color(0xff8e93ca)
+    val ice = Color(0xffe4edff)
+    val disk = Brush.horizontalGradient(
+        0f to blue.copy(alpha = 0f), .13f to violet.copy(alpha = .42f),
+        .32f to blue, .43f to Color.White, .58f to silver,
+        .77f to porcelain, .92f to blue.copy(alpha = .36f), 1f to blue.copy(alpha = 0f),
+        startX = at.x - span, endX = at.x + span,
+    )
+    halo(at, r * 2.12f, midnight, .78f * opacity)
+    rotate(view.heading, at) {
+        if (!small) {
+            // The rear disk is occulted by the dark interior, including the dust travelling behind it.
+            val far = diskStrand(at, span, -view.bend * 1.82f)
+            drawPath(far, disk, .10f * opacity, style = Stroke(r * .32f))
+            drawPath(far, disk, .38f * opacity, style = Stroke(r * .042f))
+            for (i in 0 until 78) {
+                val lane = ((i * 47) % 79) / 79f
+                val phi = 2.39996f * i + longitude + a * (.39f + .61f * (1f - lane))
+                val x = (1.24f + .91f * lane) * cos(phi)
+                val y = (.25f + lane * .38f) * sin(phi)
+                val point = at + Offset(x, y) * r
+                val gain = opacity * (.27f + .24f * cos(3f * phi))
+                drawCircle(if (i % 5 == 0) tint else ice, (.004f + .009f * lane) * r, point, gain)
             }
-            val tip = at + Offset(1.03f * r, 0f)
-            halo(tip, .34f * r, porcelain, opacity)
-            fourStar(tip, .153f * r, Color.White, opacity)
         }
-        if (!small)
-            for (j in 0..47) {
-                val z = ((j * 39) % 61) / 61f
-                val theta = j * 2.399f + a * (.32f + z * .53f)
-                val off = Offset(cos(theta), sin(theta)) * r * (.27f + .70f * z)
-                drawCircle(
-                    iris,
-                    r * (.0018f + .004f * z),
-                    at + off,
-                    (.55f + .33f * cos(3 * theta)) * opacity,
-                )
+        // The photon ring is circular and independent of the foreground disk.
+        val corona = Brush.sweepGradient(listOf(blue, ice, violet, blue, Color.White, blue), at)
+        val ring = max(.65.dp.toPx(), r * .017f)
+        if (!small) {
+            for (i in 1..4) {
+                drawCircle(corona, r * (1f + .036f * i), at, opacity * (.16f / i),
+                    style = Stroke(.107f * i * r))
             }
-        // Occlude only the far side of the direct image. Its stroke has no exposed end caps.
-        val shadow = Path().apply {
-            arcTo(Rect(at, r), 180f, 180f, true)
-            close()
         }
-        clipPath(shadow, ClipOp.Difference) {
-            val axis = Offset(1f, tilt) * ((1.85f - shift) * r)
-            val bounds = Size(axis.x * 2f, axis.y * 2f)
+        drawCircle(Color(0xff02030a), r, at, opacity)
+        drawCircle(corona, r, at, opacity * .93f, style = Stroke(ring))
+        rotate(a * 32f + longitude * 57.29578f, at) {
+            val d = r * 1.027f
+            val corner = at - Offset(d, d)
+            val box = Size(2 * d, 2 * d)
+            drawArc(corona, 102f, 105f, false, corner, box, alpha = .72f * opacity,
+                style = Stroke(ring * 1.4f, cap = StrokeCap.Round))
             if (!small) {
-                drawOval(iris, at - axis, bounds, .19f * opacity, style = Stroke(.053f * r))
+                drawArc(corona, 263f, 53f, false, corner, box, alpha = .63f * opacity,
+                    style = Stroke(ring * .65f, cap = StrokeCap.Round))
+                halo(at + Offset(-d, 0f), .26f * r, ice, .53f * opacity)
             }
-            drawOval(radiator, at - axis, bounds, .83f * opacity, style = Stroke(.011f * r))
         }
 
-        val ribbon = diskRibbon(at, r, r * (1.68f - shift), tilt)
+        val front = diskStrand(at, span, view.bend)
         if (!small) {
-            // Pull the glow in when viewed edge-on, so the two turns remain legible.
-            val spread = r * min(1f, tilt * 8f)
-            drawPath(ribbon, midnight, .26f * opacity, style = Stroke(.075f * spread))
-            drawPath(ribbon, iris, .062f * opacity, style = Stroke(.187f * spread))
-            drawPath(ribbon, iris, .11f * opacity, style = Stroke(.113f * spread))
-            drawPath(ribbon, silver, .19f * opacity, style = Stroke(.069f * spread))
-            drawPath(ribbon, porcelain, .32f * opacity, style = Stroke(.038f * spread))
+            drawPath(front, disk, .08f * opacity, style = Stroke(.37f * r))
+            drawPath(front, disk, .15f * opacity, style = Stroke(.21f * r))
+            drawPath(front, disk, .32f * opacity, style = Stroke(.094f * r))
+            for (j in -5..5) {
+                if (j == 0) continue
+                val delta = .026f * j + .006f * sin(a * 1.4f + j)
+                val path = diskStrand(at + Offset(0f, r * delta * .36f), span, view.bend + r * delta)
+                drawPath(path, disk, (.42f - abs(j) * .067f) * opacity, style = Stroke(.012f * r))
+            }
+            val x = sin(a * .83f + longitude) * .77f
+            val point = at + Offset(x * span, view.bend * (1f - x * x))
+            halo(point, r * .21f, blue, .82f * opacity)
         }
-        val thread = max(.016f * r, min(.42.dp.toPx(), .05f * r))
-        drawPath(ribbon, silver, .96f * opacity, style = Stroke(thread, join = StrokeJoin.Round))
+        drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
     }
-    if (!small)
-        for (i in 0..56) {
-            val d = r * (1.08f + ((i * 79) % 43) * .030f)
-            val theta = i * 2.4f + a * (.25f + i * .007f)
-            val pos = at + Offset(cos(theta), sin(theta)) * d
-            val strength = opacity * (.49f + .38f * sin(theta * 3))
-            drawCircle(if (i % 2 == 0) silver else tint, .005f * r * (i % 3 + 1), pos, strength)
-        }
 }
 
 private fun DrawScope.eject(at: Offset, r: Float, p: GravityBeat, tint: Color) {

@@ -3,6 +3,7 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -168,16 +169,18 @@ class MessageInteractionTest {
                 ChatMessageLayout(
                     message = message, assistant = null, model = null, loading = false,
                     modifier = Modifier.width(200.dp), onTapAssistant = null,
-                    translationButton = { TranslationButton(false, null) {} },
+                    translationButton = { TranslationButton(false, null, message.role) {} },
                 ) {
-                    Text("body", Modifier.fillMaxWidth().testTag("bubble"))
+                    Text("body", Modifier.fillMaxWidth().height(216.dp).testTag("bubble"))
                 }
             }
         }
         fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
         assertTrue(bounds("chat.translation.switch").right <= bounds("bubble").left)
+        assertTrue(bounds("chat.translation.switch").bottom < bounds("bubble").center.y)
         compose.runOnIdle { message = UIMessage.user("second") }
         assertTrue(bounds("chat.translation.switch").left >= bounds("bubble").right)
+        assertTrue(bounds("chat.translation.switch").bottom < bounds("bubble").center.y)
     }
 
     @Test fun translationWaitsInTheSameSpaceWithLargeFontsAndDarkColors() {

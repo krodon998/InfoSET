@@ -46,6 +46,7 @@ private val organize = setOf(
 )
 // Do not expose segment visibility, bulk rewrites or import through the source-based repair path.
 private val wakeActions = mapOf(
+    "memory_review" to setOf("status", "ledger", "decide"),
     "memory_segment" to setOf("search", "read", "receipt", "revision", "undo"),
     "memory_atom_commit" to setOf("commit", "undo"),
 )
@@ -104,6 +105,11 @@ internal fun wakeSchema(kinds: Set<String>, name: String, schema: InputSchema?):
 
 /** These titles are also the only action hints visible in the next wake's activity_journal list. */
 internal fun wakeActionTitle(tool: String, action: String?): String = when (tool) {
+    "memory_review" -> when (action) {
+        "ledger" -> "更新星系账本"
+        "decide" -> "统合记忆决策"
+        else -> "查看记忆整理进度"
+    }
     "infoset_reading" -> when (action) {
         "read_section", "read_original" -> "阅读章节"
         "new_book", "write_chapter", "edit_chapter" -> "创作章节"
@@ -157,7 +163,7 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
     val taskWrite = tool == "infoset_tasks" && action in setOf("create", "edit", "complete", "reopen", "archive", "restore", "delete")
     val projectWrite = tool == "github_project_files" && action in setOf("apply", "rollback")
     val requiresReceipt = taskWrite || projectWrite || tool in setOf("mailbox_write_letter", "mailbox_open_letter", "infoset_add_prize",
-        "memory_atom_commit", "memory_regenerate_segment", "memory_dream_sweep") ||
+        "memory_atom_commit", "memory_regenerate_segment", "memory_dream_sweep", "memory_review") ||
         tool == "infoset_reading" && action in setOf("new_book", "write_chapter", "edit_chapter")
     val receipt = body.takeIf { it.length <= (if (requiresReceipt) 262144 else 32768) && it.startsWith("{") }
         ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
@@ -214,6 +220,22 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
             val errors = items.count { it !is JsonObject || "code" in it }
             if (errors == items.size) return failed
             if (errors > 0) return WakeOutcome("部分未完成", failed = true)
+        }
+    }
+    if (tool == "memory_review") {
+        if (receipt.field("action") != action) return failed
+        val status = receipt.field("status")
+        if (action == "status") return when (status) {
+            "running" -> WakeOutcome("记忆整理中")
+            "idle" -> WakeOutcome("记忆库空闲")
+            else -> failed
+        }
+        if (status != "completed") return failed
+        return when (action) {
+            "ledger" -> if (receipt.field("ledgers") == "1") WakeOutcome("星系账本已核对") else failed
+            "decide" -> receipt.field("selected")?.toIntOrNull()?.takeIf { it >= 0 }
+                ?.let { WakeOutcome("常驻记忆选入 $it 条") } ?: failed
+            else -> failed
         }
     }
     if (tool == "memory_dream_sweep") {

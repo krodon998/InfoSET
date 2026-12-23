@@ -19,9 +19,13 @@ private val readOnlyHistoryTools = setOf(
     "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
 )
 private val readActions = mapOf(
-    "infoset_reading" to setOf("read_original", "read_section", "list_sections", "list_items", "list_groups"),
+    "infoset_reading" to setOf("read_original", "read_section", "list_sections", "list_items", "list_groups", "search"),
     "infoset_tasks" to setOf("read", "list"),
     "memory_segment" to setOf("read", "search", "revision"),
+    "memory_galaxy_manage" to setOf("list", "resolve"),
+    "memory_atom_provenance" to setOf("read"),
+    "memory_ledger" to setOf("status"),
+    "memory_review" to setOf("status"),
     "github_project_files" to setOf("read", "list", "search", "history", "compare", "branches"),
 )
 
@@ -67,9 +71,12 @@ private fun String.keepReceipt(): Boolean {
     if (firstOrNull { !it.isWhitespace() } != '{') return false
     if (length > 65536) return true
     val obj = asObject() ?: return true
-    return "error" in obj || "receipt" in obj || "operationId" in obj ||
+    return "error" in obj || "receipt" in obj || "operationId" in obj || "receiptId" in obj ||
+        "receipts" in obj || "operation_id" in obj || "receipt_id" in obj ||
         obj["ok"] == JsonPrimitive(false) || obj["success"] == JsonPrimitive(false) ||
-        obj.string("status")?.lowercase() in setOf("error", "failed", "denied", "conflict", "cancelled")
+        obj.string("status")?.lowercase() in setOf("error", "failed", "denied", "conflict", "cancelled",
+            "canceled", "rejected", "stale", "partial", "not_found", "permission_required", "locked_by_user",
+            "needs_user", "review_requires_user", "actor_not_allowed", "unavailable")
 }
 
 private fun String.readOnly(args: JsonObject?): Boolean =

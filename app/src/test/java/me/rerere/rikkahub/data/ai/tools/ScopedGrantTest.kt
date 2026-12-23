@@ -12,6 +12,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScopedGrantTest {
+    @Test fun memoryLedgerGrantCannotPublishADifferentGalaxyOrTheGlobalDecision() {
+        fun target(args: String) = grantTarget("memory_review", Json.parseToJsonElement(args))
+        val a = target("""{"action":"ledger","galaxy_id":"a"}""")
+        assertNotNull(a)
+        assertNotEquals(a, target("""{"action":"ledger","galaxy_id":"b"}"""))
+        assertNotEquals(a, target("""{"action":"decide"}"""))
+        assertNull(target("""{"action":"ledger"}"""))
+        assertNull(target("""{"action":"decide","galaxy_id":"a"}"""))
+    }
+
     @Test fun batchIntentReversalRequiresTheSameApprovalAsASingleReversal() {
         for (operation in listOf("undo", "restore", "archive", "update")) {
             val args = buildJsonObject { put("action", "batch"); put("operation", operation) }

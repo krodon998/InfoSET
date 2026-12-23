@@ -11,6 +11,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WakeBudgetTest {
+    @Test fun memoryPublishingNeedsAnOrganizingWakeAndAnExactOperationReceipt() {
+        val tool = "memory_review"
+        for (op in listOf("status", "ledger", "decide")) {
+            assertTrue(wakeAllows(setOf("ORGANIZE"), tool, op))
+            assertFalse(wakeAllows(setOf("MAINTAIN", "PLAY", "CREATE"), tool, op))
+            assertTrue(wakeOutcome(tool, op, "{}").failed)
+        }
+        assertFalse(wakeAllows(setOf("ORGANIZE"), tool, "sync"))
+        val decision = """{"action":"decide","status":"completed","selected":0}"""
+        assertFalse(wakeOutcome(tool, "decide", decision).failed)
+        assertTrue(wakeOutcome(tool, "ledger", decision).failed)
+        assertTrue(wakeOutcome(tool, "decide", decision.replace(":0", ":-1")).failed)
+        assertTrue(wakeOutcome(tool, "decide", decision.replace("completed", "failed")).failed)
+        assertFalse(wakeOutcome(tool, "ledger", """{"action":"ledger","status":"completed","ledgers":1}""").failed)
+    }
+
     @Test fun galaxyTransferRequiresAnOrganizingWakeAndAnExactReceipt() {
         val tool = "memory_galaxy_transfer"
         val allowed = setOf("ORGANIZE")

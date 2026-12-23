@@ -20,29 +20,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiskRibbonTest {
-    @Test
-    fun bothTurnsBelongToOneClosedContourAtEveryScale() {
-        val at = Offset(332.5f, 278.25f)
+    @Test fun frontLightNeverClosesOverTheTop() {
+        val at = Offset(330f, 276f)
         for (r in listOf(4f, 22f, 118f, 340f)) {
-            for (tilt in listOf(.061f, .2f, .379f)) {
-                for (scale in listOf(1.53f, 1.68f)) {
-                    val path = diskRibbon(at, r, r * scale, tilt)
-                    val verbs = path.iterator().asSequence().map { it.type }.toList()
-                    assertEquals(1, verbs.count { it == PathSegment.Type.Move })
-                    assertEquals(1, verbs.count { it == PathSegment.Type.Close })
-                    // getBounds() includes the conic control points beyond the visible turns.
-                    val trace = PathMeasure().apply { setPath(path, false) }
-                    val points = (0 until 1024).map { trace.getPosition(trace.length * it / 1024f) }
-                    assertEquals(at.x - r * scale, points.minOf { it.x }, .01f * r)
-                    assertEquals(at.x + r * scale, points.maxOf { it.x }, .01f * r)
-                    assertTrue(points.minOf { it.y } < at.y - r && points.maxOf { it.y } > at.y)
-                }
+            for (pitch in listOf(-1f, 0f, 1f)) {
+                val view = diskProjection(r, .5f, 0f, 0f, pitch, 0f, 0f)
+                val path = diskStrand(at, view.span, view.bend)
+                val verbs = path.iterator().asSequence().map { it.type }.toList()
+                assertEquals(1, verbs.count { it == PathSegment.Type.Move })
+                assertEquals(0, verbs.count { it == PathSegment.Type.Close })
+                val trace = PathMeasure().apply { setPath(path, false) }
+                val points = (0..256).map { trace.getPosition(trace.length * it / 256f) }
+                assertEquals(at.x - view.span, points.first().x, .01f * r)
+                assertEquals(at.x + view.span, points.last().x, .01f * r)
+                assertTrue(points.all { it.y >= at.y - .001f && it.y <= at.y + view.bend + .01f })
             }
         }
     }
 
-    @Test
-    fun luminousStrokeSurvivesCompositingAcrossTheHorizonAndBothTips() {
+    @Test fun lightPassesInFrontOfAnEmptyShadowAtBothTiltLimits() {
         val at = Offset(256f, 176f)
         val r = 104f
         for (pitch in listOf(-1f, 0f, 1f)) for (reserve in listOf(0f, 1f)) {
@@ -52,16 +48,19 @@ class DiskRibbonTest {
                 accretion(at, r, 0f, .5f, 1f, Color.White, pitch = pitch, reserve = reserve)
             }
             val pixels = image.toPixelMap()
-            val angle = (-15f + 13f * pitch) * PI.toFloat() / 180f
-            val ribbon = diskRibbon(Offset.Zero, r, r * (1.68f - .15f * reserve), .22f + .107f * pitch)
-            val trace = PathMeasure().apply { setPath(ribbon, false) }
-            for (i in 0 until 1024) {
-                val point = trace.getPosition(trace.length * i / 1024f)
-                val x = (at.x + cos(angle) * point.x - sin(angle) * point.y).roundToInt()
-                val y = (at.y + sin(angle) * point.x + cos(angle) * point.y).roundToInt()
-                val lit = (x - 1..x + 1).any { u -> (y - 1..y + 1).any { v -> pixels[u, v].green > .64f } }
-                assertTrue("gap at ($x, $y) pitch=$pitch reserve=$reserve", lit)
+            val view = diskProjection(r, .5f, 0f, 0f, pitch, reserve, 0f)
+            val angle = view.heading * PI.toFloat() / 180f
+            fun brightness(x: Float, y: Float): Float {
+                val u = (at.x + cos(angle) * x - sin(angle) * y).roundToInt()
+                val v = (at.y + sin(angle) * x + cos(angle) * y).roundToInt()
+                return pixels[u,v].green
             }
+            for (i in -30..30) {
+                val x = i / 100f
+                assertTrue(brightness(x * view.span, view.bend * (1f - x * x)) > .6f)
+            }
+            assertTrue(brightness(0f, -.5f * r) < .08f)
+            assertTrue(brightness(0f, .7f * r) < .08f)
         }
     }
 }

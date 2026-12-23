@@ -235,3 +235,58 @@ internal fun ledgerTool(
         }.toString()))
     },
 )
+
+/** The UI and Aire share a serial lane and the same evidence-checked publisher. */
+internal fun memoryReviewTool(
+    assistant: Assistant, store: SettingsStore, home: DaddyHomeRepository,
+    scheduler: Lazy<me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler>,
+) = Tool(
+    name = "memory_review",
+    description = "查看当前库整理状态。ledger 用星系 ID 更新该星系长期账本。decide 汇总各星系，更新聊天及记忆处理使用的常驻内容。写入会调用忆脉模型，按已有设置同步。仅返回计数和状态。",
+    parameters = { InputSchema.Obj(properties = buildJsonObject {
+        put("action", buildJsonObject {
+            put("type", "string")
+            put("enum", buildJsonArray { add("status"); add("ledger"); add("decide") })
+        })
+        put("galaxy_id", buildJsonObject {
+            put("type", "string")
+            put("description", "仅 ledger 必填，从 memory_galaxy_manage 的 list 取得。")
+        })
+    }, required = listOf("action")) },
+    needsApproval = { it.jsonObject["action"] != JsonPrimitive("status") },
+    execute = { raw ->
+        val args = raw.jsonObject
+        val action = args.getValue("action").jsonPrimitive.content
+        require(action in setOf("status", "ledger", "decide"))
+        val galaxy = args["galaxy_id"]?.jsonPrimitive?.takeIf { it.isString }?.content
+        if (action == "ledger") require(args.keys == setOf("action", "galaxy_id") && !galaxy.isNullOrBlank())
+        else require(args.keys == setOf("action"))
+        val library = assistant.memoryId
+        val owner = assistant.id
+        home.requireCapability(DaddyCapability.TOOL_EXECUTE)
+        home.requireCapability(DaddyCapability.MEMORY_READ)
+        if (action != "status") home.requireCapability(DaddyCapability.MEMORY_WRITE)
+        val settings = store.awaitLoaded()
+        val actor = requireNotNull(settings.getAssistantById(owner))
+        check(settings.assistantId == owner && actor.enableMemory && actor.memoryId == library) { "处理助手或记忆库已变化" }
+        val worker = scheduler.value
+        val active = worker.statusOf(library).first().running
+        if (action != "status") {
+            check(actor.atomizationModelEnabled) { "请先在原子提取里开启模型处理" }
+            check(!active) { "当前记忆库正在整理，待本轮结束后再更新" }
+        }
+        val count = when (action) {
+            "ledger" -> worker.refreshLedger(library, owner, requireNotNull(galaxy))
+            "decide" -> worker.decideMemory(library, owner)
+            else -> null
+        }
+        val sync = store.awaitLoaded().memorySync[library]
+        listOf(UIMessagePart.Text(buildJsonObject {
+            put("action", action)
+            put("status", if (count != null) "completed" else if (active) "running" else "idle")
+            count?.let { put(if (action == "ledger") "ledgers" else "selected", it) }
+            put("model_enabled", actor.atomizationModelEnabled)
+            put("ledger_sync_enabled", sync?.enabled == true && MemorySyncCategory.LEDGER in sync.categories)
+        }.toString()))
+    },
+)

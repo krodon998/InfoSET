@@ -67,6 +67,7 @@ internal data class GrantTarget(val tool: String, val action: String, val scope:
                         }
                         .getOrDefault(scope)
                 tool == NowToolNames.POST && scope == "own_text_post" -> "仅以当前助手身份在此刻发布新文字动态"
+                tool == "memory_review" && scope.startsWith("galaxy:") -> "星系账本 · " + scope.removePrefix("galaxy:")
                 scope == "library" -> "当前记忆库"
                 scope == "own_archive" -> "当前助手可访问的对话"
                 else -> scope
@@ -164,6 +165,13 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? =
                     "memory_atom_provenance" -> action?.takeIf { it in setOf("read", "edit") }
                     "memory_atom_batch" -> if (args.keys == setOf("patches")) "update" else null
                     "memory_atom_commit" -> if (action == "commit") "commit" else null
+                    "memory_review" -> action?.takeIf {
+                        when (it) {
+                            "status", "decide" -> args.keys == setOf("action")
+                            "ledger" -> args.keys == setOf("action", "galaxy_id") && !field("galaxy_id").isNullOrBlank()
+                            else -> false
+                        }
+                    }
                     "memory_ledger" -> action?.takeIf { args.keys == setOf("action") && it in setOf("status", "refresh") }
                     "memory_graph_projection" -> if (action == null) "project" else null
                     "memory_atom_revision" ->
@@ -248,6 +256,7 @@ internal fun grantTarget(name: String, raw: JsonElement): GrantTarget? =
                         "github:" +
                             JsonObject(mapOf("bindingId" to JsonPrimitive(binding)) + coordinates)
                     }
+                    "memory_review" -> if (op == "ledger") "galaxy:" + field("galaxy_id") else "library"
                     "memory_atom_provenance" ->
                         if ("scope" in args) field("scope") ?: return null else "library"
                     else -> "library"

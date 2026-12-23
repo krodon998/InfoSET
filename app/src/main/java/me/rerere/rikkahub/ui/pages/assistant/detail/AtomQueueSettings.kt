@@ -41,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.tools.*
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
+import me.rerere.rikkahub.data.datastore.enabledModelCandidates
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.narrationMain
 import me.rerere.rikkahub.ui.hooks.readStringPreference
@@ -55,8 +59,14 @@ internal fun AtomQueueSettings(
     actor: Assistant,
     section: String,
     navigate: () -> Unit,
+    settings: Settings,
     update: (Assistant) -> Unit,
 ) {
+    val extractModels = remember(settings) {
+        val op = ModelOperation.MEMORY_EXTRACT
+        val order = settings.effectiveModelPool(op)?.priority.orEmpty()
+        settings.enabledModelCandidates(op).sortedBy { order.indexOf(it.ref).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
+    }
     val context = LocalContext.current.applicationContext
     val archive = koinInject<ConversationRepository>()
     val mainWindow by produceState<kotlin.uuid.Uuid?>(null, actor.id, archive) {
@@ -239,12 +249,15 @@ internal fun AtomQueueSettings(
                         TextButton({ retry++ }) { Text("窗口读取失败，点击重试") }
                     } else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val modelOn = actor.atomizationEnabled && actor.atomizationModelEnabled
-                    val enabled = !busy && actor.enableMemory && modelOn
+                    val enabled = !busy && actor.enableMemory && actor.atomizationEnabled
+                    val canExtract = enabled && modelOn && extractModels.isNotEmpty()
                     if (!actor.enableMemory) Text("请先开启记忆")
                     else if (selected == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text("模型处理", style = MaterialTheme.typography.titleSmall)
-                            Text("按「忆脉处理」中的提取和整理模型执行", style = MaterialTheme.typography.bodySmall,
+                            Text(if (extractModels.isEmpty()) "请在忆脉处理里选择可用的提取模型"
+                                else "提取 · " + extractModels.joinToString("、") { it.model.displayName },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         SetGlassSwitch(modelOn, { on ->
@@ -254,6 +267,9 @@ internal fun AtomQueueSettings(
                             update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = on,
                                 atomizationTrigger = "manual", atomizationWindow = null))
                         }, enabled = !busy)
+                    }
+                    if (selected != null && !history && !pendingOnly && actor.enableMemory && (!modelOn || extractModels.isEmpty())) {
+                        Text(if (!modelOn) "返回窗口列表开启模型处理" else "请在忆脉处理里选择可用的提取模型")
                     }
                     result?.let { (list, cursors) ->
                         val ids = list.items.map { it.id.toString() }
@@ -428,11 +444,11 @@ internal fun AtomQueueSettings(
                                         }
                                         ""
                                     }
-                                }, enabled = !busy && (active || enabled)) {
+                                }, enabled = !busy && (active || canExtract)) {
                                     Icon(if (active) HugeIcons.Pause else HugeIcons.Play,
                                         if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
-                                IconButton({ reset = true }, enabled = enabled && !active && "atomize/$id" !in queued &&
+                                IconButton({ reset = true }, enabled = canExtract && !active && "atomize/$id" !in queued &&
                                     cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {
                                     Icon(HugeIcons.Refresh01, "从头重读", Modifier.size(21.dp))
                                 }

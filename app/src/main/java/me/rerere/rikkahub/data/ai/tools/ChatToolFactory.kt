@@ -86,6 +86,7 @@ class ChatToolFactory internal constructor(
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val chatGptMigrator: me.rerere.rikkahub.data.sync.importer.ChatGptExportMigrator,
     private val filesManager: me.rerere.rikkahub.data.files.FilesManager,
+    private val memoryScheduler: Lazy<me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler>,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
     private val memoryGalaxyRepository: MemoryGalaxyRepository,
@@ -240,6 +241,7 @@ class ChatToolFactory internal constructor(
                     atomicMemoryRepository, daddyHome, conversationRepository, atomMerges, memoryGalaxyService, settingsStore, context.applicationContext)
                 if (cleaner.allowed(assistant.memoryId, assistant.id)) add(cleaner.wakeTool(assistant.memoryId, assistant.id))
                 add(memoryStageTool(settingsStore, daddyHome, assistant.memoryId))
+                add(memoryReviewTool(assistant, settingsStore, daddyHome, memoryScheduler))
                 add(ledgerTool(assistant, github, daddyHome, memoryRepository,
                     me.rerere.rikkahub.data.repository.AireLedger(database, memoryRepository, memoryGalaxyService)))
                 if (settings.enabledModelCandidates(ModelOperation.MEMORY_EMBED).isNotEmpty()) {

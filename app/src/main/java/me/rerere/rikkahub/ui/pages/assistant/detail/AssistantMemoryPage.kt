@@ -235,7 +235,7 @@ fun AssistantMemoryPage(
 
     if (management && initialSection in listOf("atoms", "windows", "grants")) {
         AtomQueueSettings(
-            assistant, if (initialSection == "grants") "grants" else "windows", { navController.popBackStack() },
+            assistant, if (initialSection == "grants") "grants" else "windows", { navController.popBackStack() }, settings,
         ) { vm.update(it) }
         return
     }

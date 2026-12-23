@@ -105,6 +105,7 @@ private val directoryTerms = mapOf(
     "memory_galaxy_transfer" to listOf("合并星系", "拆分星系", "星系合并", "星系拆分", "撤回星系"),
     "memory_atom_write" to listOf("删除原子", "删除记忆", "修订原子", "修改记忆", "记忆打标"),
     "memory_atom_provenance" to listOf("原话", "记忆来源", "核对来源"),
+    "memory_review" to listOf("星系账本", "更新决策", "记忆决策", "常驻记忆"),
     "memory_ledger" to listOf("长期账本", "记忆账本"),
     "activity_journal" to listOf("心跳", "轻拍", "街机", "活动记录"),
 )

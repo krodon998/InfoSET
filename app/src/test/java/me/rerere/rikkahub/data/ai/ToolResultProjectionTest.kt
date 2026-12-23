@@ -66,11 +66,26 @@ class ToolResultProjectionTest {
         assertEquals(history, history.send())
     }
 
+    @Test fun longGalaxyAndProvenanceReadsKeepOneFullSourceWhileEditsAndConflictsStayComplete() {
+        for ((tool, action) in listOf("memory_galaxy_manage" to "list", "memory_atom_provenance" to "read",
+            "infoset_reading" to "search")) {
+            val input = """{"action":"$action"}"""
+            val reads = listOf(reply(call("a", input, body, tool)), reply(call("b", input, body, tool)))
+            assertEquals(body, reads.send().results().first())
+            assertEquals("""{"identical_result_to_call":"a"}""", reads.send().results().last())
+            assertEquals(body, reads.takeLast(1).send().results().single())
+            val edit = """{"action":"update"}"""
+            val writes = listOf(reply(call("a", edit, body, tool), call("b", edit, body, tool)))
+            assertEquals(writes, writes.send())
+        }
+    }
+
     @Test fun failedReadsAndOperationReceiptsStayVisible() {
         for (result in listOf(
             """{"status":"error","detail":"$body"}""", """{"receipt":"42","result":"$body"}""",
             """{"ok":false,"detail":"$body"}""", """{"operationId":"42","text":"$body"}""",
-            "Error: $body",
+            """{"status":"locked_by_user","detail":"$body"}""", """{"receiptId":"1","detail":"$body"}""",
+            """{"status":"stale","detail":"$body"}""", "Error: $body",
         )) {
             val history = listOf(reply(call("a", text = result), call("b", text = result)))
             assertEquals(history, history.send())

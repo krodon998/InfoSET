@@ -214,7 +214,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
         row.id to key(assistant.id, library, row.id) { remember { GalaxyReviews(app, assistant.id, library, row.id) } }
     }
     val reports = sessions.mapValues { (_, session) -> key(session.name) { reviewReport(session) } }
-    val waiting = shown.filter { (reports[it.id]?.pending ?: 0) > 0 }
+    val waiting = shown.filter { !archived && (reports[it.id]?.pending ?: 0) > 0 }
     var inbox by remember(library, assistant.id, archived) { mutableStateOf(false) }
     val filtered = inbox && waiting.isNotEmpty()
     if (waiting.isNotEmpty()) {
@@ -229,6 +229,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
         val edit = { start(g, if (archived) "恢复" else "管理") }
         val report = reports[g.id]
         val detail = when {
+            archived -> "已归档"
             report == null -> policy
             report.pending > 0 -> "待确认 ${report.pending} 条"
             report.done -> "已整理"
@@ -626,7 +627,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     }
     val p = state
     val signal = p?.let { reviewSignal(session, session.report(it)) }
-    var allowDelete by remember(session) { mutableStateOf(true) }
+    var allowDelete by androidx.compose.runtime.saveable.rememberSaveable(session.name) { mutableStateOf(true) }
     var pendingOnly by remember(session) { mutableStateOf(tab == "pending") }
     LaunchedEffect(loaded, state) { if (loaded && state == null) pendingOnly = false }
     var ledger by remember(session) { mutableStateOf(tab == "ledger") }
@@ -713,7 +714,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
     if (ledger) {
         GalaxyPageFrame(source.name + " · 账本", ::close, controls = {
             TextButton({ ledger = false }) { Text("整理进度") }
-            FilledTonalButton(refresh, enabled = enabled && !running && (p == null || stable) && loaded) {
+            FilledTonalButton(refresh, enabled = assistant.enableMemory && assistant.atomizationModelEnabled &&
+                source.status == "ACTIVE" && !running && (p == null || stable) && loaded) {
                 Text("更新账本")
             }
         }) {
@@ -845,7 +847,11 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 chosen = emptySet()
                             } else exit("已结束本轮，已写入的整理结果保留")
                         }
-                    }) { Text(if (p.done && p.nextIds.isNotEmpty()) "略过剩余建议，下一组" else "结束本轮并清除待确认项") }
+                    }) { Text(when {
+                            p.done && p.nextIds.isNotEmpty() -> if (p.notes.isEmpty()) "下一组" else "略过剩余建议，下一组"
+                            p.notes.isEmpty() -> "结束本轮"
+                            else -> "结束本轮并清除待确认项"
+                        }) }
                 }
                 if (busy || result == null || !loaded && !readFailed) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (pendingOnly && p != null) {

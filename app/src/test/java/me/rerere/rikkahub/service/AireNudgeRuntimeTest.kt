@@ -19,6 +19,14 @@ class AireNudgeRuntimeTest {
     )
     private val all = AutonomousActivityKind.entries.toSet()
 
+    @Test fun memoryPublishingIsOfferedOnlyWithTheLiveGalaxyToolAndOrganizingAccess() {
+        val options = setOf("memory_review", "memory_galaxy_manage")
+        val organizing = setOf(AutonomousActivityKind.ORGANIZE)
+        assertEquals("memory_review", heartbeatAgenda(organizing, options, false, 0).preferred)
+        assertEquals("", heartbeatAgenda(organizing, options - "memory_galaxy_manage", false, 0).prompt)
+        assertFalse("memory_review" in heartbeatAgenda(setOf(AutonomousActivityKind.PLAY), options, false, 0).prompt)
+    }
+
     @Test fun disabledServicesAreNeverSuggestedDuringRotation() {
         val limited = tools.filterNot { it.startsWith("mailbox_") || it.startsWith("memory_") || it.startsWith("mcp__") }.toSet()
         val options = (0..30).joinToString { heartbeatAgenda(all, limited, false, it).prompt }

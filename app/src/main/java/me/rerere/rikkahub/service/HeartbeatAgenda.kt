@@ -46,6 +46,7 @@ internal fun heartbeatAgenda(
         offer("星系", "memory_galaxy_manage", "核对星系，给漂流星归类", "memory_galaxy_assign")
         offer("星系", "memory_galaxy_transfer", "核对来源后合并重复星系或拆分混杂主题，保留回执")
         offer("记忆片段", "memory_segment", "查旧版本，按原子来源用 memory_regenerate_segment 重写并回读", "memory_regenerate_segment")
+        offer("记忆决策", "memory_review", "核对整理状态，原子有变化时按需更新星系账本或整库决策", "memory_galaxy_manage")
         offer("账本", "memory_ledger", "查绑定版本，按需刷新并核对记忆归类")
         offer("栖所", "infoset_habitat_room", "查看房间，挑选或摆放物件（$roomCount 件）")
         offer("收藏室", "infoset_favorites", "翻看收藏室，搜索旧藏或收藏一条消息")
@@ -74,7 +75,8 @@ internal fun heartbeatAgenda(
     val suggestions = (priority + rotated).distinctBy { it.topic }.take(3)
     val prompt = buildString {
         append(suggestions.joinToString("；") { it.suggestion })
-        if (ideas.isNotEmpty()) append("。可自由串联或改选" + ideas.map { it.topic }.distinct().joinToString("、"))
+        val alternatives = ideas.map { it.topic }.distinct().filterNot { topic -> suggestions.any { topic in it.suggestion } }
+        if (alternatives.isNotEmpty()) append("。可自由串联或改选" + alternatives.joinToString("、"))
         if ("activity_journal" in live) append("。可用 activity_journal 的 list 查看上次行动")
     }
     return WakeAgenda(prompt, suggestions.first().tool)
