@@ -36,13 +36,18 @@ internal enum class TaskContextPolicy(val agent: Boolean = false) {
         require(this != VECTOR && params.contextBlocks.isEmpty()) { "后台任务不接受聊天层" }
         // A conversation ID in a session header can reconnect a stateful provider to Chat.
         val isolated = java.util.UUID.nameUUIDFromBytes("InfoSET/$name/$taskId".toByteArray()).toString()
+        val memory = this == EXTRACTION || this == ORGANIZATION
         return params.copy(
             sessionId = isolated,
+            promptCacheKey = params.promptCacheKey.takeIf { memory },
             contextSegmentId = null,
             tools = if (agent) params.tools.filterNot {
                 it.name == "use_skill" || it.name == "infoset_create_skill"
             } else emptyList(),
-            customBody = params.customBody.filterNot { it.key.trim().lowercase() in reserved },
+            customBody = params.customBody.filterNot {
+                val key = it.key.trim().lowercase()
+                key in reserved || (memory && key == "prompt_cache_key")
+            },
         )
     }
 

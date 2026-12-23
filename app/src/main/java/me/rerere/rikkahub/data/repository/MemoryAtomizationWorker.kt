@@ -12,7 +12,7 @@ import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.ai.memoryCacheSession
 import me.rerere.rikkahub.data.ai.memoryPages
 import me.rerere.rikkahub.data.ai.reviewEvidence
-import me.rerere.rikkahub.data.ai.backgroundTextGenerationParams
+import me.rerere.rikkahub.data.ai.memoryTextGenerationParams
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import androidx.work.*
@@ -262,7 +262,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             preferredCandidate = preferred,
             request = { prepared ->
                 val model = prepared.model.copy(tools = emptySet())
-                val params = backgroundTextGenerationParams(model,
+                val params = memoryTextGenerationParams(model,
                     memoryCacheSession(chat.assistantId, library, "atomize", chat.id.toString(), model.id.toString()),
                     if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                 runtime.annotateAttempt(prepared.attempt.id, params)
@@ -615,7 +615,7 @@ internal suspend fun auditGalaxy(
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel
-                    val params = backgroundTextGenerationParams(model,
+                    val params = memoryTextGenerationParams(model,
                         memoryCacheSession(actorId, source.memoryId, "galaxy", source.id, model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)

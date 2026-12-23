@@ -319,15 +319,26 @@ internal fun ChatMessageCopySheet(
                 details.lastUsage?.let { usage ->
                     MessageDetailRow("本次输入", usage.promptTokens.toString())
                     MessageDetailRow("本次输出", usage.completionTokens.toString())
-                    MessageDetailRow("缓存读取", usage.cachedTokens.toString())
-                    MessageDetailRow("未缓存输入", (usage.promptTokens - usage.cachedTokens).coerceAtLeast(0).toString())
-                    MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
+                    val cache = usage.cacheUsage()
+                    MessageDetailRow("本次缓存命中率", cache?.hitRate ?: "—")
+                    if (cache != null) {
+                        MessageDetailRow("缓存读取", cache.read.toString())
+                        MessageDetailRow("缓存写入", cache.written.toString())
+                        MessageDetailRow("普通输入", cache.ordinary.toString())
+                    }
                     MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
                 }
                 if (details.stepCount > 1) {
                     details.totalUsage?.let { usage ->
                         MessageDetailRow("累计输入", usage.promptTokens.toString())
                         MessageDetailRow("累计输出", usage.completionTokens.toString())
+                        val cache = usage.cacheUsage()
+                        MessageDetailRow("累计缓存命中率", cache?.hitRate ?: "—")
+                        if (cache != null) {
+                            MessageDetailRow("累计缓存读取", cache.read.toString())
+                            MessageDetailRow("累计缓存写入", cache.written.toString())
+                            MessageDetailRow("累计普通输入", cache.ordinary.toString())
+                        }
                     }
                 }
                 details.estimatedCostMicros?.let {

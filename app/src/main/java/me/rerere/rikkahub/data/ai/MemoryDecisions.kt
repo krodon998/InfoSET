@@ -238,7 +238,7 @@ internal class MemoryDecisions(
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel
-                    val params = backgroundTextGenerationParams(model,
+                    val params = memoryTextGenerationParams(model,
                         memoryCacheSession(actor.id, actor.memoryId, "ledger", path, model.id.toString()),
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)

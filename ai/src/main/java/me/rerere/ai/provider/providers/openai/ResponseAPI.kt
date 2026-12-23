@@ -301,8 +301,8 @@ class ResponseAPI(
                     add("reasoning.encrypted_content")
                 })
             }
-            // 会话 ID 作为 prompt_cache_key，同一会话的请求能命中提示缓存
-            params.sessionId?.let { put("prompt_cache_key", it) }
+            // Memory batches may share a prefix while retaining separate transport sessions.
+            (params.promptCacheKey?.toString() ?: params.sessionId)?.let { put("prompt_cache_key", it) }
 
             // tools
             // Response API 的 tools 是扁平数组, 函数工具和内置工具可以共存, 必须写在同一个 key 下,

@@ -64,6 +64,8 @@ import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.UsageSource
+import me.rerere.rikkahub.data.ai.cachePercentage
+import me.rerere.rikkahub.data.ai.reportedCacheRate
 import me.rerere.rikkahub.data.db.dao.SourceUsage
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
@@ -539,11 +541,7 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 icon = HugeIcons.PercentCircle,
                 label = stringResource(R.string.stats_page_cache_hit_rate),
-                value = if (totals.promptTokens > 0) {
-                    "%.1f%%".format(totals.cachedTokens * 100.0 / totals.promptTokens)
-                } else {
-                    "-"
-                },
+                value = cachePercentage(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens),
             )
         }
     }
@@ -582,6 +580,7 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
                     ?: stringResource(R.string.stats_page_usage_period_total),
                 promptTokens = selected?.promptTokens ?: usage.totals.promptTokens,
                 cachedTokens = selected?.cachedTokens ?: usage.totals.cachedTokens,
+                cacheWriteTokens = selected?.cacheWriteTokens ?: usage.totals.cacheWriteTokens,
                 completionTokens = selected?.completionTokens ?: usage.totals.completionTokens,
             )
             UsageColumnChart(
@@ -595,7 +594,13 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, completionTokens: Long) {
+private fun UsageReadout(
+    label: String,
+    promptTokens: Long,
+    cachedTokens: Long,
+    cacheWriteTokens: Long,
+    completionTokens: Long,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
@@ -614,6 +619,13 @@ private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, 
             ).forEach { (label, tokens) ->
                 Text(
                     text = "${stringResource(label)} ${formatTokens(tokens)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            reportedCacheRate(promptTokens, cachedTokens, cacheWriteTokens)?.let { rate ->
+                Text(
+                    text = "写入 ${formatTokens(cacheWriteTokens)} · 普通输入 ${formatTokens(promptTokens - cachedTokens - cacheWriteTokens)} · 命中 $rate",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

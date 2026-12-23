@@ -7,6 +7,7 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| CHAT-027/028/034 · DADDY-018/023/036 · MEM-010/011 · RUN-017 | 叙说、记忆提取与整理、消息详情、按日或按月用量。infoset_tool_directory 的 search、describe、execute 沿用原目标 | ToolResultProjection 仅在请求内引用入选的完整契约和指定只读结果，保留原消息、调用编号及授权。审批、版本变化、私密工具、MCP 和带附件结果沿用原流程。TaskContextPolicy 保留各任务独立会话，Responses 接收分域缓存键。OS、软件、游戏共用 RuntimeFactStore 和 UsageRecordDAO，无新增业务写入或迁移 | [试玩 434–440](software-1235.md) · ToolResultProjectionTest、MemoryPromptCacheTest、ResponseApiRequestMessageTest、CacheUsageTest。线上命中、实际费用和跨端显示待验 |
 | CHAT-014/015/016 · MEM-002/005/007/011 | 主线、调用详情与召回检查器。手动查看旁支和主动查证保留 | ChatRequestFactory 停止注入归档旁支。ContextComposer 在预算前过滤，录入当轮原文。ArchiveRawRecallEngine、AtomicMemoryRepository 按当前意图、来源与范围筛选。按 traceId 和 atomId 记录或撤回反馈。个人判断由隐操作，Aire 无代填入口 | [项 271–274](software-87.md) · RecallIntentTest、ContextComposerTest。旧数据与审批恢复待设备验证 |
 | TODO-001/004/013 · MAIL-001/021 | 待办与 infoset_tasks 的 create / read，共用 TaskRepository。信箱侧栏只改绘制和安全边距 | 新建可省 taskId，提供稳定 ID 可重试。按 actor 回读后返回，跨用户仍需 TASK_USER_MANAGE，缺项拒绝。Room 原任务表和提醒服务继续生效。信箱封存期不变 | [项 275–277](software-87.md) · TaskLifecycleTest。系统通知与亮暗色待真机 |
 | MEM-003/009/010/013/015/018/025 | 记忆设置的做梦开关与撤回。轻拍可选 memory_dream_sweep，整理阶段使用 memory_dream_tidy | DreamMaintenance 按库、当前角色、原子版本与聊天来源复核。MEMORY_DREAM 仅本库有效，精确去重兼容全局记忆写授权。AtomMergeService 留加密快照，ActorAuditEvent 留回执。冲突保留现状，原件不动 | [项 278–279](software-87.md) · DreamRulesTest。Room 事务、撤回与真机任务待验 |

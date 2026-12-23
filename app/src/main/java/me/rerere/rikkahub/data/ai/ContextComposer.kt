@@ -318,6 +318,8 @@ object ContextComposer {
                     messageId = chunk.firstOrNull()?.id?.toString(),
                 ),
                 messages = chunk,
+                // Only savings inside this atomic turn survive independent history trimming.
+                estimatedTokens = estimateTokens(chunk.projectRepeatedResults()),
                 content = if (chunk.first().role == MessageRole.USER) contextText(chunk.take(1)) else contextText(chunk),
                 sourceTimestamp = chunk.firstOrNull()?.contextTimestamp(),
                 priority = if (required) 950 else ContextLayerKind.RECENT_RAW.retentionPriority,
@@ -340,6 +342,7 @@ object ContextComposer {
                     messageId = user.id.toString(),
                 ),
                 messages = turn,
+                estimatedTokens = estimateTokens(turn.projectRepeatedResults()),
                 content = contextText(listOf(user)),
                 sourceTimestamp = user.contextTimestamp(),
                 required = true,

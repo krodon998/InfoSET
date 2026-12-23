@@ -143,7 +143,7 @@ fun ChatMessageNerdLine(
                         icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
                         content = {
                             Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
-                            val cached = stats.lastUsage.cachedTokens
+                            val cached = stats.lastUsage.cacheUsage()?.read ?: 0
                             if (cached > 0) {
                                 Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
                             }
@@ -179,15 +179,11 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
             UsageDetailRow("Context · ${block.kind.contextBlockLabel()}", block.estimatedTokens.exact())
         }
         UsageDetailRow("本次输入", stats.lastUsage.promptTokens.exact())
-        if (stats.lastUsage.cachedTokens > 0) {
-            UsageDetailRow("本次缓存读取", stats.lastUsage.cachedTokens.exact())
-            val hitRate = if (stats.lastUsage.promptTokens > 0) {
-                stats.lastUsage.cachedTokens.toDouble() / stats.lastUsage.promptTokens * 100.0
-            } else 0.0
-            UsageDetailRow("本次缓存命中率", String.format(Locale.US, "%.1f%%", hitRate))
-        }
-        if (stats.lastUsage.cacheWriteTokens > 0) {
-            UsageDetailRow("本次缓存写入", stats.lastUsage.cacheWriteTokens.exact())
+        stats.lastUsage.cacheUsage()?.let { cache ->
+            UsageDetailRow("本次缓存命中率", cache.hitRate)
+            UsageDetailRow("本次缓存读取", cache.read.exact())
+            if (cache.written > 0) UsageDetailRow("本次缓存写入", cache.written.exact())
+            UsageDetailRow("本次普通输入", cache.ordinary.exact())
         }
         val visibleOutput = (stats.lastUsage.completionTokens - stats.lastUsage.reasoningTokens).coerceAtLeast(0)
         UsageDetailRow("本次输出", visibleOutput.exact())
@@ -197,9 +193,13 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         if (stats.steps > 1) {
             UsageDetailRow(stringResource(R.string.chat_message_usage_step_count), stats.steps.toString())
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_input), total.promptTokens.exact())
-            if (total.cachedTokens > 0) UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), total.cachedTokens.exact())
+            total.cacheUsage()?.let { cache ->
+                UsageDetailRow("累计缓存命中率", cache.hitRate)
+                UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), cache.read.exact())
+                if (cache.written > 0) UsageDetailRow("累计缓存写入", cache.written.exact())
+                UsageDetailRow("累计普通输入", cache.ordinary.exact())
+            }
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
-            if (total.cacheWriteTokens > 0) UsageDetailRow("累计缓存写入", total.cacheWriteTokens.exact())
             if (total.reasoningTokens > 0) UsageDetailRow("累计推理", total.reasoningTokens.exact())
         }
         if (stats.tps != null) UsageDetailRow(stringResource(R.string.chat_message_usage_speed), "${stats.tps.toFixed(1)} tok/s")
@@ -251,7 +251,7 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
 private data class UsageSegment(val label: String, val tokens: Int, val color: Color)
 
 /**
- * 最后一次请求的上下文占用：缓存命中、未命中的输入、输出依次排开，剩下的是窗口里的空余
+ * 最后一次请求的上下文占用：缓存读取、缓存写入、普通输入、输出依次排开，剩下的是窗口里的空余
  */
 @Composable
 private fun ContextUsageBar(
@@ -260,12 +260,13 @@ private fun ContextUsageBar(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val cache = lastUsage.cacheUsage()
     val segments = listOf(
-        UsageSegment(stringResource(R.string.chat_message_usage_cached), lastUsage.cachedTokens, colorScheme.primary),
-        UsageSegment("缓存写入", lastUsage.cacheWriteTokens, colorScheme.secondary),
+        UsageSegment(stringResource(R.string.chat_message_usage_cached), cache?.read ?: 0, colorScheme.primary),
+        UsageSegment("缓存写入", cache?.written ?: 0, colorScheme.secondary),
         UsageSegment(
-            stringResource(R.string.chat_message_usage_input),
-            (lastUsage.promptTokens - lastUsage.cachedTokens).coerceAtLeast(0),
+            if (cache == null) stringResource(R.string.chat_message_usage_input) else "普通输入",
+            cache?.ordinary ?: lastUsage.promptTokens,
             colorScheme.primary.copy(alpha = 0.45f),
         ),
         UsageSegment(stringResource(R.string.chat_message_usage_output), lastUsage.completionTokens, colorScheme.tertiary),

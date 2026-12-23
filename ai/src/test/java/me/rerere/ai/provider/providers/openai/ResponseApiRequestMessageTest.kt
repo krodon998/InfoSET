@@ -43,6 +43,18 @@ import org.junit.Test
  */
 class ResponseApiRequestMessageTest {
 
+    @Test fun explicitPrefixKeySurvivesSeparateTaskSessions() {
+        val options = resolveResponseProviderCapabilities("api.openai.com")
+        val key = kotlin.uuid.Uuid.random()
+        for (task in listOf("one", "two")) {
+            val params = createReasoningParams().copy(sessionId = task, promptCacheKey = key)
+            val body = api.buildRequestBody(options, listOf(UIMessage.user("data")), params, false)
+            assertEquals(key.toString(), body.getValue("prompt_cache_key").jsonPrimitive.content)
+            assertFalse("session_id" in body)
+            assertEquals(task, params.sessionId)
+        }
+    }
+
     @Test fun sessionKeyAndSharedTranscriptSurviveChangesToCurrentEvidence() {
         val options = resolveResponseProviderCapabilities("api.openai.com")
         val params = createReasoningParams().copy(sessionId = "fixture-window")

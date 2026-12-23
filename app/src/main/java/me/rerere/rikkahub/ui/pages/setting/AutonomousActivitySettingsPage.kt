@@ -202,7 +202,7 @@ fun AutonomousActivitySettingsPage(
                     if (u != null) item(
                         headlineContent = { Text("${u.requests} 次 · 输入 ${u.inputTokens} tokens") },
                         supportingContent = {
-                            val ratio = me.rerere.rikkahub.data.ai.cachePercentage(u.inputTokens, u.hits)
+                            val ratio = me.rerere.rikkahub.data.ai.cachePercentage(u.inputTokens, u.hits, u.writes)
                             Text("缓存读取 ${u.hits}（$ratio） · 写入 ${u.writes} tokens。仅统计服务商回传的用量。")
                         },
                     )

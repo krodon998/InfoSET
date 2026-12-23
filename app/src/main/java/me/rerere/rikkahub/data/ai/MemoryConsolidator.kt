@@ -379,9 +379,9 @@ class MemoryConsolidator(
                     val level = if (reasoningLevel == ReasoningLevel.OFF &&
                         requestModel.modelId.contains("gpt-6.3-astra", ignoreCase = true)
                     ) ReasoningLevel.LOW else reasoningLevel
-                    val runtimeSessionId = memoryCacheSession(actor.id, memoryId, operation.name,
+                    val cacheKey = memoryCacheSession(actor.id, memoryId, operation.name,
                         cacheScope, requestModel.id.toString())
-                    val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, level)
+                    val params = memoryTextGenerationParams(requestModel, cacheKey, level)
                     runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
                     val system = (listOf(stageContext, systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
                         .filter { it.isNotBlank() }

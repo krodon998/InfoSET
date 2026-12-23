@@ -1,87 +1,171 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.core.isProtectedVaultInvocation
+import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 
-private data class ResponseKey(val tool: String, val input: String, val text: String)
+private const val DIRECTORY = "infoset_tool_directory"
+private const val MAX_ANCHORS = 256
+private val readOnlyHistoryTools = setOf(
+    "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
+)
+private val readActions = mapOf(
+    "infoset_reading" to setOf("read_original", "read_section", "list_sections", "list_items", "list_groups"),
+    "infoset_tasks" to setOf("read", "list"),
+    "memory_segment" to setOf("read", "search", "revision"),
+    "github_project_files" to setOf("read", "list", "search", "history", "compare", "branches"),
+)
 
-/**
- * Compress only exact, large repeats inside one reply. A reference never depends on an older turn
- * surviving context selection. Keep call identity, protocol order, the first response and any
- * distinct versions or receipts. Never change the source message.
- */
+private fun UIMessagePart.Tool.plainResult(): UIMessagePart.Text? {
+    if (metadata != null || toolCallId.isBlank() || toolCallId.length > 128 ||
+        approvalState != ToolApprovalState.Auto || toolName.startsWith("mcp__")) return null
+    return (output.singleOrNull() as? UIMessagePart.Text)?.takeIf { it.metadata == null }
+}
+
+private fun UIMessagePart.Tool.replacing(raw: UIMessagePart.Text, text: String): UIMessagePart.Tool =
+    if (text.length >= raw.text.length) this else copy(output = listOf(raw.copy(text = text)))
+
+private fun resultReference(id: String) = buildJsonObject { put("identical_result_to_call", id) }.toString()
+
+/** Legacy exact repeats stay local to one reply. Leave all directory and supported reads
+ * intact until selection, so a locally shortened copy can never become a second-hop reference. */
 internal fun UIMessage.projectToolResults(): UIMessage {
     if (role != MessageRole.ASSISTANT) return this
     val local = if (turnTiming != null) copy(turnTiming = null) else this
     if (parts.size < 2 || parts.none { it is UIMessagePart.Tool }) return local
-    val sent = HashMap<ResponseKey, String>()
-    var changed = false
-    val reduced =
-        parts.map { part ->
-            if (part !is UIMessagePart.Tool || part.toolCallId.isBlank()) return@map part
-            val raw = part.output.singleOrNull() as? UIMessagePart.Text ?: return@map part
-            if (
-                raw.text.length < 384 || raw.metadata != null || part.isProtectedVaultInvocation()
-            ) {
-                return@map part
-            }
-            val key = ResponseKey(part.toolName, part.input, raw.text)
-            val original = sent.getOrPut(key) { part.toolCallId }
-            if (original == part.toolCallId || original.length > 128) return@map part
-            changed = true
-            val reference = buildJsonObject { put("identical_result_to_call", original) }
-            part.copy(output = listOf(raw.copy(text = reference.toString())))
-        }
-    return if (changed) local.copy(parts = reduced) else local
+    val sent = HashMap<Triple<String, String, String>, String>()
+    val ids = parts.filterIsInstance<UIMessagePart.Tool>().groupingBy { it.toolCallId }.eachCount()
+    val reduced = parts.map { part ->
+        if (part !is UIMessagePart.Tool || part.toolName == DIRECTORY || part.toolName in readOnlyHistoryTools ||
+            part.toolName in readActions || ids[part.toolCallId] != 1) return@map part
+        val raw = part.plainResult() ?: return@map part
+        if (raw.text.length < 384 || part.isProtectedVaultInvocation()) return@map part
+        val key = Triple(part.toolName, part.input, raw.text)
+        val original = sent.getOrPut(key) { part.toolCallId }
+        if (original == part.toolCallId || raw.text.keepReceipt()) part else part.replacing(raw, resultReference(original))
+    }
+    return if (reduced == parts) local else local.copy(parts = reduced)
 }
 
-private val readOnlyHistoryTools = setOf(
-    "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
-)
+private fun String.asObject(): JsonObject? =
+    runCatching { Json.parseToJsonElement(this) as? JsonObject }.getOrNull()
 
-private fun UIMessagePart.Tool.isRepeatedReadCandidate(): Boolean {
-    if (toolName in readOnlyHistoryTools) return true
-    if (toolName != "infoset_tool_directory" || input.length > 16384) return false
-    val request = runCatching { Json.parseToJsonElement(input) as? JsonObject }.getOrNull() ?: return false
-    val target = (request["tool_name"] as? JsonPrimitive)?.content ?: return false
-    return when ((request["action"] as? JsonPrimitive)?.content) {
-        "execute" -> target in readOnlyHistoryTools
-        "describe" -> !target.startsWith("infoset_vault_") && !target.startsWith("mcp__")
-        else -> false
+private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+// Examine a structured result only after an exact repeat, not on every large first read.
+private fun String.keepReceipt(): Boolean {
+    if (startsWith("Error:", ignoreCase = true)) return true
+    if (firstOrNull { !it.isWhitespace() } != '{') return false
+    if (length > 65536) return true
+    val obj = asObject() ?: return true
+    return "error" in obj || "receipt" in obj || "operationId" in obj ||
+        obj["ok"] == JsonPrimitive(false) || obj["success"] == JsonPrimitive(false) ||
+        obj.string("status")?.lowercase() in setOf("error", "failed", "denied", "conflict", "cancelled")
+}
+
+private fun String.readOnly(args: JsonObject?): Boolean =
+    this in readOnlyHistoryTools || readActions[this]?.contains(args?.string("action")) == true
+
+private data class ReadResult(val name: String, val input: JsonObject?, val literal: String?, val output: String)
+
+private val versionFormat = Regex("[0-9a-f]{32}")
+private val contractFields = setOf("tool_name", "category", "description", "usage_notes", "parameters", "schema_version")
+
+/** A contract can arrive as the top search match or as a standalone description.
+ * Compare the complete descriptor, including notes and schema, never the version alone. */
+private class SelectedResults {
+    private val reads = HashMap<ReadResult, String>()
+    private val schemas = HashMap<JsonObject, String>()
+
+    fun compact(tool: UIMessagePart.Tool): UIMessagePart.Tool {
+        val raw = tool.plainResult() ?: return tool
+        if (raw.text.length < 384 || tool.input.length > 16384) return tool
+        val directory = tool.toolName == DIRECTORY
+        if (!directory && tool.toolName !in readOnlyHistoryTools && tool.toolName !in readActions) return tool
+        val input = tool.input.asObject()
+        if (directory) {
+            input ?: return tool
+            when (input.string("action")) {
+                "search", "describe" -> return contract(tool, raw, input)
+                "execute" -> {
+                    val target = input.string("tool_name") ?: return tool
+                    if (!target.readOnly(input["arguments"] as? JsonObject)) return tool
+                }
+                else -> return tool
+            }
+        } else if (!tool.toolName.readOnly(input)) return tool
+
+        // Keep schema versions, array order and original call arguments. Object key order
+        // and insignificant JSON whitespace alone do not make a different lookup.
+        val key = ReadResult(tool.toolName, input, if (input == null) tool.input else null, raw.text)
+        val first = reads[key]
+        if (first == null) {
+            if (reads.size < MAX_ANCHORS) reads[key] = tool.toolCallId
+            return tool
+        }
+        if (raw.text.keepReceipt()) return tool
+        return tool.replacing(raw, resultReference(first))
+    }
+
+    private fun contract(
+        tool: UIMessagePart.Tool,
+        raw: UIMessagePart.Text,
+        input: JsonObject,
+    ): UIMessagePart.Tool {
+        if (raw.text.length > 16384) return tool
+        val response = raw.text.asObject() ?: return tool
+        if ("error" in response || "status" in response) return tool
+        val search = input.string("action") == "search"
+        val matches = if (search) response["matches"] as? JsonArray ?: return tool else null
+        val doc = if (matches == null) response else matches.firstOrNull() as? JsonObject ?: return tool
+        val name = doc.string("tool_name") ?: return tool
+        val version = doc.string("schema_version") ?: return tool
+        if (name.isBlank() || name.startsWith("mcp__") || name.startsWith("infoset_vault_") ||
+            isPrivateVaultTool(name) || !versionFormat.matches(version) ||
+            doc.string("category") == null || doc.string("description") == null || "parameters" !in doc ||
+            !contractFields.containsAll(doc.keys) ||
+            (!search && input.string("tool_name") != name) ||
+            (search && response.string("next_step") != "execute")) return tool
+        val first = schemas[doc]
+        if (first == null) {
+            if (schemas.size < MAX_ANCHORS) schemas[doc] = tool.toolCallId
+            return tool
+        }
+        val ref = buildJsonObject {
+            put("tool_name", name)
+            put("schema_version", version)
+            put("not_modified", true)
+            put("schema_from_call", first)
+        }
+        val shorter = if (matches == null) ref else JsonObject(
+            response + ("matches" to JsonArray(listOf(ref) + matches.drop(1)))
+        )
+        return tool.replacing(raw, shorter.toString())
     }
 }
 
-/** Run on the final selected projection only: every reference has a surviving anchor. */
+/** No surviving Tool, authorization or output cache. Each projection starts from its own
+ * first complete result. Duplicate IDs cannot serve as unambiguous references. */
 internal fun List<UIMessage>.projectRepeatedResults(): List<UIMessage> {
-    val seen = HashMap<ResponseKey, String>()
+    val ids = asSequence().filter { it.role == MessageRole.ASSISTANT }.flatMap { it.parts.asSequence() }
+        .filterIsInstance<UIMessagePart.Tool>().groupingBy { it.toolCallId }.eachCount()
+    if (ids.size < 2) return this
+    val selected = SelectedResults()
     return map { message ->
         if (message.role != MessageRole.ASSISTANT) return@map message
-        var changed = false
-        val parts = message.parts.map part@{ part ->
-            if (part !is UIMessagePart.Tool || part.isProtectedVaultInvocation() ||
-                !part.isRepeatedReadCandidate() || part.toolCallId.isBlank() ||
-                part.toolCallId.length > 128 || part.metadata != null) return@part part
-            val raw = part.output.singleOrNull() as? UIMessagePart.Text ?: return@part part
-            if (raw.text.length < 512 || raw.metadata != null) return@part part
-            val key = ResponseKey(part.toolName, part.input, raw.text)
-            val anchor = seen[key]
-            if (anchor == null) {
-                if (seen.size < 256) seen[key] = part.toolCallId
-                return@part part
-            }
-            if (anchor == part.toolCallId) return@part part
-            changed = true
-            val ref = buildJsonObject { put("identical_result_to_call", anchor) }
-            part.copy(output = listOf(raw.copy(text = ref.toString())))
+        val parts = message.parts.map { part ->
+            if (part is UIMessagePart.Tool && ids[part.toolCallId] == 1) selected.compact(part) else part
         }
-        if (changed) message.copy(parts = parts) else message
+        if (parts == message.parts) message else message.copy(parts = parts)
     }
 }
 
