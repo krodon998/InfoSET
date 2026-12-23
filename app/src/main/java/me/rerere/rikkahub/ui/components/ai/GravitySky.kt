@@ -102,55 +102,89 @@ internal fun DrawScope.accretion(
         .77f to porcelain, .92f to blue.copy(alpha = .36f), 1f to blue.copy(alpha = 0f),
         startX = at.x - span, endX = at.x + span,
     )
-    halo(at, r * 2.12f, midnight, .78f * opacity)
+    val fine = !small && r >= 11.dp.toPx()
+    val corona = Brush.sweepGradient(listOf(ice, iris, porcelain, blue, iris, ice), at)
+    val hair = max(.31.dp.toPx(), .0055f * r)
+    halo(at, r * 2.12f, midnight, .72f * opacity)
     rotate(view.heading, at) {
-        if (!small) {
-            // The rear disk is occulted by the dark interior, including the dust travelling behind it.
+        if (fine) {
+            // Taper the glow continuously beyond the limb. Everything behind the horizon
+            // is drawn before the opaque centre, even at the maximum drag angle.
+            val haze = 1.44f * r
+            drawCircle(
+                Brush.radialGradient(
+                    0f to blue.copy(alpha = 0f), .65f to ice.copy(alpha = .72f),
+                    .70f to blue.copy(alpha = .49f), .764f to violet.copy(alpha = .19f),
+                    1f to violet.copy(alpha = 0f), center = at, radius = haze,
+                ), haze, at, opacity,
+            )
             val far = diskStrand(at, span, -view.bend * 1.82f)
             drawPath(far, disk, .10f * opacity, style = Stroke(r * .32f))
-            drawPath(far, disk, .38f * opacity, style = Stroke(r * .042f))
-            for (i in 0 until 78) {
+            drawPath(far, disk, .39f * opacity, style = Stroke(r * .035f))
+
+            // Keplerian trails share the plane of the new open ribbon. Each head
+            // stays on its own projected ellipse; the dark core masks the inner arcs.
+            for (i in 0..10) {
+                val lane = i / 10f
+                val w = span * (.58f + .407f * lane)
+                val h = view.bend * (1.19f + .85f * lane) + .023f * r * sin(i * 2.1f)
+                val theta = i * 2.39996f + longitude + a * (.86f - .43f * lane)
+                val corner = at - Offset(w, h)
+                val bounds = Size(w * 2f, h * 2f)
+                val sweep = 42f + i * 6f
+                if (i % 3 == 0) {
+                    drawOval(corona, corner, bounds, alpha = .38f * opacity, style = Stroke(hair))
+                }
+                drawArc(corona, theta * 57.29578f - sweep, sweep, false, corner, bounds,
+                    alpha = (.84f - .24f * lane) * opacity,
+                    style = Stroke(if (i == 4) r * .021f else hair, cap = StrokeCap.Round))
+                val pos = at + Offset(w * cos(theta), h * sin(theta))
+                drawCircle(ice, r * (.011f + .007f * lane), pos, .97f * opacity)
+                if (i == 4 || i == 8) {
+                    fourStar(pos, r * (.073f + .019f * cos(theta)), Color.White, opacity, blue)
+                }
+            }
+            for (i in 0 until 72) {
                 val lane = ((i * 47) % 79) / 79f
                 val phi = 2.39996f * i + longitude + a * (.39f + .61f * (1f - lane))
-                val x = (1.24f + .91f * lane) * cos(phi)
-                val y = (.25f + lane * .38f) * sin(phi)
-                val point = at + Offset(x, y) * r
-                val gain = opacity * (.27f + .24f * cos(3f * phi))
-                drawCircle(if (i % 5 == 0) tint else ice, (.004f + .009f * lane) * r, point, gain)
-            }
-        }
-        // The photon ring is circular and independent of the foreground disk.
-        val corona = Brush.sweepGradient(listOf(blue, ice, violet, blue, Color.White, blue), at)
-        val ring = max(.65.dp.toPx(), r * .017f)
-        if (!small) {
-            for (i in 1..4) {
-                drawCircle(corona, r * (1f + .036f * i), at, opacity * (.16f / i),
-                    style = Stroke(.107f * i * r))
-            }
-        }
-        drawCircle(Color(0xff02030a), r, at, opacity)
-        drawCircle(corona, r, at, opacity * .93f, style = Stroke(ring))
-        rotate(a * 32f + longitude * 57.29578f, at) {
-            val d = r * 1.027f
-            val corner = at - Offset(d, d)
-            val box = Size(2 * d, 2 * d)
-            drawArc(corona, 102f, 105f, false, corner, box, alpha = .72f * opacity,
-                style = Stroke(ring * 1.4f, cap = StrokeCap.Round))
-            if (!small) {
-                drawArc(corona, 263f, 53f, false, corner, box, alpha = .63f * opacity,
-                    style = Stroke(ring * .65f, cap = StrokeCap.Round))
-                halo(at + Offset(-d, 0f), .26f * r, ice, .53f * opacity)
+                val point = at + Offset(span * (.55f + .44f * lane) * cos(phi),
+                    (view.bend * (1f + lane) + .09f * r) * sin(phi))
+                drawCircle(if (i % 5 == 0) tint else ice, (.004f + .007f * lane) * r,
+                    point, opacity * (.39f + .30f * cos(3f * phi)))
             }
         }
 
+        // Restore the old deep-blue atmospheric rim without bending the disk over the pole.
+        val shadow = Brush.radialGradient(
+            0f to Color(0xff030510), .61f to Color(0xff060917), .76f to Color(0xff0a1126),
+            .86f to Color(0xff152649), .94f to Color(0xff475e8a),
+            .985f to Color(0xff99add6), 1f to ice, center = at, radius = r,
+        )
+        drawCircle(shadow, r, at, opacity)
+        drawCircle(corona, r, at, opacity * .95f, style = Stroke(max(.64.dp.toPx(), r * .015f)))
+        if (fine) {
+            for (i in 0..4) {
+                val d = r * (1.021f + .031f * i)
+                val start = i * 137.5f + a * (31f - 3.1f * i) + longitude * 57.29578f
+                drawArc(corona, start, 85f + 8f * i, false, at - Offset(d, d), Size(2f * d, 2f * d),
+                    alpha = opacity * (.83f - .136f * i),
+                    style = Stroke(if (i == 0) hair * 2.2f else hair, cap = StrokeCap.Round))
+            }
+            for (i in 0..32) {
+                val lane = ((i * 39) % 61) / 61f
+                val theta = i * 2.39996f + a * (.28f + lane * .47f)
+                val pos = at + Offset(cos(theta), sin(theta)) * r * (.34f + .57f * lane)
+                drawCircle(iris, r * (.0019f + .0038f * lane), pos, opacity * (.32f + .20f * cos(3f * theta)))
+            }
+        }
         val front = diskStrand(at, span, view.bend)
-        if (!small) {
+        if (fine) {
             drawPath(front, disk, .08f * opacity, style = Stroke(.37f * r))
             drawPath(front, disk, .15f * opacity, style = Stroke(.21f * r))
             drawPath(front, disk, .32f * opacity, style = Stroke(.094f * r))
-            for (j in -5..5) {
+            for (j in -3..3) {
                 if (j == 0) continue
-                val delta = .026f * j + .006f * sin(a * 1.4f + j)
+                val delta = .024f * j + .006f * sin(a * 1.4f + j)
                 val path = diskStrand(at + Offset(0f, r * delta * .36f), span, view.bend + r * delta)
                 drawPath(path, disk, (.42f - abs(j) * .067f) * opacity, style = Stroke(.012f * r))
             }
@@ -159,6 +193,17 @@ internal fun DrawScope.accretion(
             halo(point, r * .21f, blue, .82f * opacity)
         }
         drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
+        if (fine) {
+            val point = at + view.limbCrossing(r)
+            val pulse = .82f + .15f * cos(1.75f * a + longitude)
+            halo(point, r * .33f, porcelain, pulse * opacity)
+            halo(point, r * .115f, Color.White, .96f * opacity)
+            rotate(-view.heading, point) {
+                fourStar(point, r * .186f * pulse, Color.White, opacity)
+            }
+            val left = at + Offset(-span * .785f, view.bend * (1f - .785f * .785f))
+            fourStar(left, r * .076f, ice, .96f * opacity, blue)
+        }
     }
 }
 

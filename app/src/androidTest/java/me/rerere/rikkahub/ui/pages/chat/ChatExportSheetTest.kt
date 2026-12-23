@@ -86,18 +86,25 @@ class ChatExportSheetTest {
             }
         }
         fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performScrollTo().performClick()
-        fun copy(): String {
+        val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        fun copy(previous: String? = null): String {
             click(R.string.copy)
             compose.waitUntil(timeoutMillis = 10_000) { dismissed.get() }
-            return compose.runOnIdle {
-                val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                checkNotNull(manager.primaryClip).getItemAt(0).text.toString()
+            // Dismissing the sheet and returning window focus are separate Android events.
+            // Until focus returns the platform can hide the clip even after a successful write.
+            var copied: String? = null
+            compose.waitUntil(timeoutMillis = 5_000) {
+                val clip = manager.primaryClip
+                copied = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                copied != null && copied != previous
             }
+            return checkNotNull(copied)
         }
-        assertEquals("第一段\n\n第二段", copy())
+        val plain = copy()
+        assertEquals("第一段\n\n第二段", plain)
         compose.runOnIdle { dismissed.set(false); visible = true }
         click(R.string.chat_export_include_tools)
-        val tools = copy()
+        val tools = copy(plain)
         assertTrue("fixture_call" in tools && "工具标记" in tools)
         assertFalse("推理标记" in tools || "标题标记" in tools)
     }

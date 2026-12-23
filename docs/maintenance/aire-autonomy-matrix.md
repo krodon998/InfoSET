@@ -7,6 +7,7 @@
 ## 1. 新增与复审过的真实业务链
 | 功能 ID / 领域 | Tool / 可执行操作 | 共享事实源 / 权限 | 证据与余项 |
 |---|---|---|---|
+| SYS-053 · MEM-012 | 桌面和关于页采用记忆之宇静态星空、分层金环。叙说压缩保留斜光带，恢复蓝色光晕、星点和细轨道 | 仅改绘制。背景取自固定种子，与个人记忆数据无关。压缩沿用原有触发、取消、回执和归档，无新增工具或业务写入 | [试玩 450–453](software-1237.md) · LauncherIconTest、DiskProjectionTest、DiskRibbonTest。真机显示待验 |
 | MEM-003/010/011/013/015/018/021/023 · DADDY-018/019/020/036 · CHAT-028/034 · DIARY-002 | 直接选窗口、查看星系进度与账本。memory_review 支持 status、ledger 和 decide，可由获准整理的心跳或轻拍使用 | 与设置共用 MemoryConsolidationScheduler。按当前助手和库复查执行及记忆读权限，写入需记忆写权限与审批，单星系和整库授权分开。同步沿用当前库设置。译文、黑洞和日记为界面变化，无新数据表 | [试玩 441–449](software-1236.md) · MemoryStepsTest、AtomEvidenceTest、ReviewProgressTest、WakeBudgetTest、ScopedGrantTest、DiskRibbonTest、MessageInteractionTest、ToolResultProjectionTest。真机和线上同步待验 |
 | CHAT-027/028/034 · DADDY-018/023/036 · MEM-010/011 · RUN-017 | 叙说、记忆提取与整理、消息详情、按日或按月用量。infoset_tool_directory 的 search、describe、execute 沿用原目标 | ToolResultProjection 仅在请求内引用入选的完整契约和指定只读结果，保留原消息、调用编号及授权。审批、版本变化、私密工具、MCP 和带附件结果沿用原流程。TaskContextPolicy 保留各任务独立会话，Responses 接收分域缓存键。OS、软件、游戏共用 RuntimeFactStore 和 UsageRecordDAO，无新增业务写入或迁移 | [试玩 434–440](software-1235.md) · ToolResultProjectionTest、MemoryPromptCacheTest、ResponseApiRequestMessageTest、CacheUsageTest。线上命中、实际费用和跨端显示待验 |
 | CHAT-014/015/016 · MEM-002/005/007/011 | 主线、调用详情与召回检查器。手动查看旁支和主动查证保留 | ChatRequestFactory 停止注入归档旁支。ContextComposer 在预算前过滤，录入当轮原文。ArchiveRawRecallEngine、AtomicMemoryRepository 按当前意图、来源与范围筛选。按 traceId 和 atomId 记录或撤回反馈。个人判断由隐操作，Aire 无代填入口 | [项 271–274](software-87.md) · RecallIntentTest、ContextComposerTest。旧数据与审批恢复待设备验证 |

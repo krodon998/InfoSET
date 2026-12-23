@@ -27,6 +27,25 @@ class LauncherIconTest {
         return pixels
     }
 
+    @Test fun memorySkyFillsTheVisibleMarginWithStarsOnEverySide() {
+        val sky = requireNotNull(launcher().background).renderLayer()
+        val stars = IntArray(4)
+        var dark = 0
+        for (y in 0 until sky.height) for (x in 0 until sky.width) {
+            val dx = x - 108
+            val dy = y - 108
+            if (dx * dx + dy * dy !in (44 * 44)..(66 * 66)) continue
+            val pixel = sky.getPixel(x, y)
+            assertEquals(255, Color.alpha(pixel))
+            if (Color.red(pixel) < 48 && Color.green(pixel) < 66) dark++
+            if (Color.green(pixel) > 106) {
+                stars[(if (dy < 0) 0 else 2) + (if (dx < 0) 0 else 1)]++
+            }
+        }
+        assertTrue(dark > 5500)
+        for (count in stars) assertTrue("Visible stars in each quadrant: $count", count >= 5)
+    }
+
     @Test fun bothEndsOfTheGoldRingSurviveTheCircularSafeZone() {
         val pixels = requireNotNull(launcher().foreground).renderLayer()
         val center = pixels.getPixel(108, 108)

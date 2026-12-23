@@ -61,6 +61,18 @@ class DiskRibbonTest {
             }
             assertTrue(brightness(0f, -.5f * r) < .08f)
             assertTrue(brightness(0f, .7f * r) < .08f)
+            assertTrue(brightness(0f, -.95f * r) > .22f)
+            val rim = view.limbCrossing(r)
+            assertTrue(brightness(rim.x, rim.y) > .82f)
+            // The trailing arcs must remain visible beside the globe at every tilt.
+            for (side in listOf(-1f, 1f)) {
+                val lit = (112..194 step 2).sumOf { col ->
+                    (-75..75).count { row ->
+                        brightness(side * col * .01f * r, row * .01f * r) > .17f
+                    }
+                }
+                assertTrue("Orbit light on side $side at pitch $pitch: $lit", lit > 60)
+            }
         }
     }
 }

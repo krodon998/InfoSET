@@ -23,3 +23,15 @@ internal fun diskStrand(at: Offset, span: Float, bend: Float) = Path().apply {
     // A quadratic has half its control-point displacement at the midpoint.
     quadraticTo(at.x, at.y + 2f * bend, at.x + span, at.y)
 }
+
+// Solve x² + y² = r² on the bright quadratic. Its slope is small over all supported tilts.
+internal fun DiskProjection.limbCrossing(r: Float): Offset {
+    var x = r
+    repeat(4) {
+        val u = x / span
+        val y = bend * (1f - u * u)
+        x = kotlin.math.sqrt((r * r - y * y).coerceAtLeast(0f))
+    }
+    val u = x / span
+    return Offset(x, bend * (1f - u * u))
+}
