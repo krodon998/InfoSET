@@ -11,7 +11,12 @@ import me.rerere.ai.core.InputSchema
 internal const val WAKE_ACTION = "AIRE_WAKE_ACTION"
 internal const val WAKE_ID = "infoset_wake_id"
 internal const val WAKE_ALLOWED = "infoset_wake_kinds"
-internal const val WAKE_TARGET = "infoset_wake_target"
+internal const val WAKE_WINDOW = "infoset_wake_window"
+internal const val WAKE_ROTATION = "infoset_wake_rotation"
+internal const val WAKE_INBOX = "infoset_wake_inbox"
+internal const val WAKE_DIARY = "infoset_wake_diary"
+internal const val WAKE_ROOMS = "infoset_wake_rooms"
+internal const val WAKE_TASKS = "infoset_wake_tasks"
 internal const val WAKE_ACTOR = "infoset_wake_actor"
 internal const val WAKE_STEP_LIMIT = 12
 internal const val WAKE_TOOL_LIMIT = 10
@@ -30,6 +35,7 @@ private val arrangeShelf = setOf(
     "remove_from_shelf", "restore_to_shelf",
 )
 private val organize = setOf(
+    "memory_recall", "memory_regenerate_segment",
     "memory_dream_sweep", "memory_atom_read", "memory_atom_find", "memory_atom_receipt", "memory_atom_merge",
     "memory_galaxy_assign", "memory_vector_recall", "memory_read", "memory_list", "memory_ledger",
     "memory_atom_revision", "memory_atom_split", "memory_str_replace", "memory_append", "memory_write",
@@ -38,7 +44,12 @@ private val organize = setOf(
     "infoset_favorites", "infoset_habitat_room", "infoset_habitat_maintenance",
     "conversation_search", "conversation_read", "recent_chats",
 )
-private val playService = Regex("game|garden|island|leto|play|toy|chess|sudoku|puzzle|arcade|2048|游戏|花园|潮汐岛", RegexOption.IGNORE_CASE)
+// Do not expose segment visibility, bulk rewrites or import through the source-based repair path.
+private val wakeActions = mapOf(
+    "memory_segment" to setOf("search", "read", "receipt", "revision", "undo"),
+    "memory_atom_commit" to setOf("commit", "undo"),
+)
+private val playService = Regex("game|garden|island|leto|(?<!dis)(?<!re)play|toy|chess|sudoku|puzzle|arcade|2048|游戏|花园|潮汐岛", RegexOption.IGNORE_CASE)
 internal fun isWakeGame(service: String) = playService.containsMatchIn(service)
 
 /** This is an intersection with the live tool registry. Directory lookup grants no capabilities. */
@@ -61,6 +72,7 @@ internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null
             (discovery || action in setOf("list", "resolve", "create", "update", "delete", "restore"))
         name == "memory_atom_write" -> permits("ORGANIZE") &&
             (discovery || action in setOf("create", "update", "delete"))
+        name in wakeActions -> permits("ORGANIZE") && (discovery || action in wakeActions.getValue(name))
         name in organize -> permits("ORGANIZE")
         name in setOf("infoset_diary", "infoset_vault_append", "infoset_shared_state", "mailbox_write_letter",
             "mailbox_draft", "infoset_now_manage", "infoset_now_post", "infoset_now_interact") -> permits("CREATE")
@@ -81,35 +93,55 @@ internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null
 internal fun wakeSchema(kinds: Set<String>, name: String, schema: InputSchema?): InputSchema? {
     val obj = schema as? InputSchema.Obj ?: return schema
     val action = obj.properties["action"] as? JsonObject ?: return schema
-    val choices = action["enum"] as? JsonArray ?: return schema
+    val choices = action["enum"] as? JsonArray
+        ?: wakeActions[name]?.let { JsonArray(it.map(::JsonPrimitive)) }
+        ?: return schema
     val allowed = choices.filter { wakeAllows(kinds, name, (it as? JsonPrimitive)?.contentOrNull) }
-    if (allowed.size == choices.size) return schema
+    if (allowed.size == choices.size && "enum" in action) return schema
     return obj.copy(properties = JsonObject(obj.properties + ("action" to
         JsonObject(action + ("enum" to JsonArray(allowed))))))
 }
 
-internal fun wakeTarget(agenda: String): String = when {
-    agenda.startsWith("用 infoset_event_inbox") -> "infoset_event_inbox"
-    agenda.startsWith("用 infoset_diary") -> "infoset_diary"
-    agenda.startsWith("看信箱") -> "mailbox_query"
-    agenda.startsWith("写一封信") -> "mailbox_write_letter"
-    agenda.startsWith("查看伴侣") -> "infoset_shared_state"
-    agenda.startsWith("打开此刻") -> "infoset_now_manage"
-    agenda.startsWith("用 infoset_tasks") -> "infoset_tasks"
-    agenda.startsWith("用 infoset_habitat") -> "infoset_habitat_room"
-    agenda.startsWith("用 memory_atom_find") -> "memory_atom_find"
-    agenda.startsWith("用 memory_ledger") -> "memory_ledger"
-    agenda.startsWith("查看私密待办") -> "infoset_vault_intent"
-    agenda.startsWith("用 memory_galaxy_transfer") -> "memory_galaxy_transfer"
-    agenda.startsWith("用 memory_atom_write") -> "memory_atom_write"
-    agenda.startsWith("核对星系") -> "memory_galaxy_manage"
-    agenda.startsWith("整理栖所") -> "infoset_favorites"
-    agenda.startsWith("查 memory") -> "memory_dream_sweep"
-    agenda.startsWith("用 infoset_reading") -> "infoset_reading"
-    agenda.startsWith("用 infoset_add_prize") -> "infoset_add_prize"
-    agenda.startsWith("用 infoset_agenda") -> "infoset_agenda"
-    agenda.startsWith("查看 GitHub") -> "github_project_files"
-    else -> ""
+/** These titles are also the only action hints visible in the next wake's activity_journal list. */
+internal fun wakeActionTitle(tool: String, action: String?): String = when (tool) {
+    "infoset_reading" -> when (action) {
+        "read_section", "read_original" -> "阅读章节"
+        "new_book", "write_chapter", "edit_chapter" -> "创作章节"
+        "add_annotation", "reply" -> "共读批注"
+        "set_progress" -> "阅读进度"
+        else -> "书架"
+    }
+    "infoset_shared_state" -> "此刻状态"
+    "infoset_now_manage" -> "此刻动态"
+    "infoset_now_post" -> "撰写动态"
+    "infoset_now_interact" -> "动态互动"
+    "infoset_event_inbox" -> "事件收件箱"
+    "infoset_diary" -> when (action) {
+        "append", "edit" -> "写日记"
+        "read", "list" -> "翻阅日记"
+        else -> "日记管理"
+    }
+    "infoset_add_prize" -> "丰富奖池"
+    "mailbox_write_letter", "mailbox_draft" -> "写信"
+    "mailbox_query", "mailbox_open_letter" -> "收信"
+    "infoset_favorites" -> "收藏室"
+    "infoset_habitat_maintenance", "infoset_habitat_room" -> "布置栖所"
+    "infoset_agenda" -> if (action == "list") "查看日历" else "处理日程"
+    "infoset_tasks" -> if (action in setOf("list", "read")) "查看待办" else "处理待办"
+    "github_project_files" -> if (action in setOf("apply", "rollback")) "更新 GitHub 文件" else "GitHub 项目"
+    "github_repository_bindings" -> "查看项目绑定"
+    "memory_regenerate_segment" -> "重写记忆片段"
+    "memory_segment" -> "记忆片段"
+    "memory_recall", "memory_atom_provenance" -> "回查原话"
+    "activity_journal" -> "查看活动记录"
+    else -> when {
+        tool.startsWith("infoset_vault_") -> "私密操作"
+        tool.startsWith("memory_galaxy_") -> "整理星系"
+        tool.startsWith("memory_") -> "整理记忆"
+        tool.startsWith("mcp__") ->
+            if (isWakeGame(tool.removePrefix("mcp__").substringBefore("__"))) "玩游戏" else "外部服务"
+        else -> "轻拍行动"
+    }
 }
 
 /** Activity history only receives these labels, never a private receipt or diary text. */
@@ -122,9 +154,14 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
     if (body.isEmpty() || body == "私密操作暂不可用" || body.startsWith("日记操作未完成，请检查")) return failed
     // Shared diary reads return arbitrary user text, including JSON examples.
     if (tool == "infoset_diary" && action == "read") return received
-    val receipt = body.takeIf { it.length <= 32768 && it.startsWith("{") }
+    val taskWrite = tool == "infoset_tasks" && action in setOf("create", "edit", "complete", "reopen", "archive", "restore", "delete")
+    val projectWrite = tool == "github_project_files" && action in setOf("apply", "rollback")
+    val requiresReceipt = taskWrite || projectWrite || tool in setOf("mailbox_write_letter", "mailbox_open_letter", "infoset_add_prize",
+        "memory_atom_commit", "memory_regenerate_segment", "memory_dream_sweep") ||
+        tool == "infoset_reading" && action in setOf("new_book", "write_chapter", "edit_chapter")
+    val receipt = body.takeIf { it.length <= (if (requiresReceipt) 262144 else 32768) && it.startsWith("{") }
         ?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
-        ?: return if (tool == "memory_galaxy_transfer" || tool == "infoset_vault_intent" || tool == "infoset_vault_append" ||
+        ?: return if (requiresReceipt || tool == "memory_galaxy_transfer" || tool == "infoset_vault_intent" || tool == "infoset_vault_append" ||
             tool == "infoset_event_inbox" && action in setOf("ack", "acted")) failed else received
     fun JsonObject.field(key: String) = (this[key] as? JsonPrimitive)?.contentOrNull
     if (receipt.field("success") == "false" || receipt.field("ok") == "false" || receipt.field("isError") == "true" ||
@@ -152,7 +189,24 @@ internal fun wakeOutcome(tool: String, action: String?, text: String): WakeOutco
         if (receipt.field("status") != expected || receipt.field("receipt").isNullOrBlank()) return failed
         return WakeOutcome("已核对星系变更回执")
     }
-    if (tool == "mailbox_open_letter" && receipt.field("status") in setOf("sealed", "unavailable")) return failed
+    fun present(key: String) = !receipt.field(key).isNullOrBlank()
+    if (taskWrite) return if (present("taskId") && present("status")) WakeOutcome("已收到待办回执") else failed
+    if (projectWrite) {
+        if (!present("commit") || receipt.field("commit") != receipt.field("revision")) return failed
+        return if (present("receipt")) WakeOutcome("已收到提交回执") else WakeOutcome("文件没有变化")
+    }
+    if (tool == "mailbox_open_letter") return if (receipt.field("status") == "opened" && present("id"))
+        WakeOutcome("已拆信") else failed
+    if (tool == "mailbox_write_letter") return if (receipt.field("status") == "scheduled" && present("id"))
+        WakeOutcome("已寄信") else failed
+    if (tool == "infoset_add_prize") return if (present("source_object_id") &&
+        receipt.field("pool") in setOf("lottery", "reward", "note")) WakeOutcome("已加入奖池或纸条") else failed
+    if (tool == "infoset_reading" && requiresReceipt) return if (present("item_id") && present("series_id") &&
+        receipt.field("document_version")?.toLongOrNull() != null) WakeOutcome("已保存章节") else failed
+    if (tool == "memory_atom_commit") return if (present("receipt")) WakeOutcome("已收到批次回执") else failed
+    if (tool == "memory_regenerate_segment") return if (present("operationId") && present("version") &&
+        receipt.field("hasFile") == "true") WakeOutcome("已重写记忆片段") else failed
+    if (tool == "memory_segment" && action == "receipt" && receipt.field("found") != "true") return failed
     if (tool == "infoset_vault_intent") {
         if ("code" in receipt) return failed
         if (action == "batch") {

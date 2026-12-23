@@ -5,6 +5,7 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.tools.wakeMcpOwner
 import me.rerere.rikkahub.data.datastore.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +48,22 @@ class ConversationConfigTest {
         assistantId = assistant.id,
         messageNodes = emptyList(),
     )
+
+    @Test
+    fun wakeRechecksTheActiveWindowInsteadOfReplacingItsServicesWithAssistantDefaults() {
+        val main = conversation().bindConfig(settings())
+        val actor = assistant.id
+        val other = Uuid.random()
+        val latest = settings(assistant.copy(mcpServers = emptySet()))
+        assertEquals(setOf(mcpServer), latest.wakeMcpOwner(actor, main)?.mcpServers)
+        val disabled = main.copy(config = requireNotNull(main.config).copy(mcpServers = emptySet()))
+        assertEquals(emptySet<Uuid>(), settings().wakeMcpOwner(actor, disabled)?.mcpServers)
+        assertEquals(emptySet<Uuid>(), settings().copy(mcpServers = emptyList()).wakeMcpOwner(actor, main)?.mcpServers)
+        assertNull(settings().wakeMcpOwner(actor, null))
+        assertNull(settings().wakeMcpOwner(actor, main.copy(assistantId = other)))
+        assertNull(settings().copy(assistantId = other).wakeMcpOwner(actor, main))
+        assertNull(settings().copy(assistants = emptyList()).wakeMcpOwner(actor, main))
+    }
 
     @Test
     fun enabledSkillsFollowOnlyTheirOwnerEvenInAnOldWindow() {

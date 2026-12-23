@@ -9,40 +9,73 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AireNudgeRuntimeTest {
+    private val tools = setOf(
+        "infoset_shared_state", "infoset_now_manage", "infoset_now_interact", "infoset_now_post",
+        "infoset_diary", "infoset_reading", "infoset_add_prize", "mailbox_query", "mailbox_write_letter",
+        "mailbox_draft", "mailbox_open_letter", "memory_atom_find", "memory_dream_sweep", "memory_ledger",
+        "memory_segment", "memory_regenerate_segment", "memory_galaxy_transfer", "memory_atom_commit",
+        "infoset_habitat_room", "infoset_favorites", "infoset_tasks", "infoset_agenda", "infoset_vault_intent",
+        "github_project_files", "mcp__garden__turn", "mcp__files__save", "infoset_event_inbox", "activity_journal",
+    )
+    private val all = AutonomousActivityKind.entries.toSet()
+
     @Test fun disabledServicesAreNeverSuggestedDuringRotation() {
-        val facts = AireNudgeStateFacts(2, 3, true, true, false)
-        val options = (0..30).joinToString { turn ->
-            heartbeatAgenda(AutonomousActivityKind.entries.toSet(), facts, false, turn,
-                mailbox = false, memory = false, game = false, mcp = false)
-        }
+        val limited = tools.filterNot { it.startsWith("mailbox_") || it.startsWith("memory_") || it.startsWith("mcp__") }.toSet()
+        val options = (0..30).joinToString { heartbeatAgenda(all, limited, false, it).prompt }
         for (hidden in listOf("信箱", "写一封信", "memory_", "星系", "MCP", "mcp")) assertFalse(hidden in options)
-        for (shown in listOf("待办", "抽奖池", "收藏室", "书架", "续写", "日记", "此刻"))
-            assertTrue(shown in options)
+        for (shown in listOf("待办", "抽奖池", "收藏室", "书架", "续写", "日记", "此刻")) assertTrue(shown in options)
     }
 
     @Test fun wakeRotatesOnlyPermittedActionsAndKeepsDetailsPrivate() {
-        val facts = AireNudgeStateFacts(11, 9, true, false, false)
-        val create = heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), facts, true, 3)
-        assertTrue(create.startsWith("用 infoset_diary"))
-        assertFalse(create.contains("待办"))
-        val maintain = heartbeatAgenda(setOf(AutonomousActivityKind.MAINTAIN), facts, true, 0)
-        assertTrue(maintain.contains("9 件"))
-        assertFalse(maintain.contains("日记"))
-        assertFalse(maintain == heartbeatAgenda(setOf(AutonomousActivityKind.MAINTAIN), facts, true, 1))
-        assertEquals("", heartbeatAgenda(emptySet(), facts, true, 0))
+        val create = heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), tools, true, 3)
+        assertTrue(create.prompt.startsWith("用 infoset_diary"))
+        assertEquals("infoset_diary", create.preferred)
+        assertFalse(create.prompt.contains("待办"))
+        val maintenance = setOf(AutonomousActivityKind.MAINTAIN)
+        val maintain = heartbeatAgenda(maintenance, tools, true, 0, taskCount = 9)
+        assertTrue(maintain.prompt.contains("9 件"))
+        assertFalse(maintain.prompt.contains("日记"))
+        assertFalse(maintain == heartbeatAgenda(maintenance, tools, true, 1, taskCount = 9))
+        assertEquals("", heartbeatAgenda(emptySet(), tools, true, 0).prompt)
     }
 
     @Test fun liveInboxOnlyAddsRoutingHintsToPermittedHeartbeats() {
-        val facts = AireNudgeStateFacts(2, 3, false, false, false)
-        for (kind in AutonomousActivityKind.entries) {
-            val plan = heartbeatAgenda(setOf(kind), facts, false, 0, pendingInbox = true)
-            assertTrue(plan.startsWith("用 infoset_event_inbox"))
-            assertTrue(plan.contains("成功后"))
-            assertFalse(heartbeatAgenda(setOf(kind), facts, false, 0).contains("infoset_event_inbox"))
+        for (kind in all) {
+            val plan = heartbeatAgenda(setOf(kind), tools, false, 0, pendingInbox = true)
+            assertTrue(plan.prompt.startsWith("用 infoset_event_inbox"))
+            assertEquals("infoset_event_inbox", plan.preferred)
+            assertTrue(plan.prompt.contains("成功后"))
+            assertFalse(heartbeatAgenda(setOf(kind), tools, false, 0).prompt.contains("infoset_event_inbox"))
         }
-        assertEquals("", heartbeatAgenda(emptySet(), facts, false, 0, pendingInbox = true))
-        assertTrue(heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), facts, true, 0, true)
-            .startsWith("用 infoset_diary"))
+        assertEquals("", heartbeatAgenda(emptySet(), tools, false, 0, true).prompt)
+        assertEquals("infoset_diary", heartbeatAgenda(setOf(AutonomousActivityKind.CREATE), tools, true, 0, true).preferred)
+        assertEquals("infoset_agenda", heartbeatAgenda(setOf(AutonomousActivityKind.MAINTAIN),
+            setOf("infoset_agenda"), true, 0, true).preferred)
+    }
+
+    @Test fun allAreasAreVisibleEvenWhenTwoInboxEventsTakePriority() {
+        val plan = heartbeatAgenda(all, tools, true, 2, true)
+        for (word in listOf("叙说", "此刻状态", "动态", "日记", "信箱", "写信", "小说创作", "共读", "抽奖池",
+            "游戏 MCP", "其他 MCP", "GitHub", "记忆片段", "星系", "栖所", "收藏室", "日历", "待办")) {
+            assertTrue(word, word in plan.prompt)
+        }
+        assertTrue(plan.prompt.length < 420)
+        assertFalse("mcp__garden__turn" in plan.prompt)
+        assertFalse("mcp__files__save" in plan.prompt)
+    }
+
+    @Test fun noUnregisteredToolsOrPartialRecipesAreSuggested() {
+        val reduced = tools - setOf("memory_dream_sweep", "memory_regenerate_segment", "mailbox_query", "infoset_now_interact")
+        for (turn in 0..40) {
+            val plan = heartbeatAgenda(all, reduced, false, turn)
+            assertTrue(plan.preferred == null || plan.preferred in reduced)
+            for (word in listOf("memory_dream_sweep", "重写", "拆阅", "写信", "点赞或回复")) {
+                assertFalse(word in plan.prompt)
+            }
+        }
+        val single = heartbeatAgenda(setOf(AutonomousActivityKind.PLAY), tools, false, 0).prompt
+        assertTrue("游戏 MCP" in single)
+        for (hidden in listOf("其他 MCP", "GitHub", "日记", "小说创作", "记忆", "待办")) assertFalse(hidden in single)
     }
 
     private fun gate(

@@ -24,6 +24,8 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.analyzer.UniverseAnalysisRunner
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.repository.AtomMergeService
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -69,6 +71,13 @@ data class ChatToolRegistry(
     val alwaysAvailable: Set<String> = emptySet(),
     val wake: WakeSession? = null,
 )
+
+/** Never fall back to the account's current assistant for a removed or reassigned window. */
+internal fun Settings.wakeMcpOwner(actor: Uuid, window: Conversation?): Assistant? {
+    if (window == null || assistantId != actor || window.assistantId != actor ||
+        assistants.singleOrNull { it.id == actor } == null) return null
+    return getAssistantOf(window)
+}
 
 /** Creates the complete tool set for one generation run, including approval resumption. */
 class ChatToolFactory internal constructor(
@@ -142,7 +151,7 @@ class ChatToolFactory internal constructor(
     ): ChatToolRegistry {
         val selectedPartner = settingsStore.awaitLoaded().assistantId
         HomeToolAccess.initialize(context, selectedPartner.toString())
-        val wake = wakeNotice?.let { WakeSession(context, assistant, daddyHome, settingsStore, it) }
+        val wake = wakeNotice?.let { WakeSession(context, assistant, daddyHome, settingsStore, it, conversationId) }
         wake?.checkLive()
         if (ModelAbility.TOOL !in model.abilities) return ChatToolRegistry(wake = wake)
         val workspaceTools =
@@ -563,7 +572,9 @@ class ChatToolFactory internal constructor(
                 }
             }
 
-            val mcpTools = mcpManager.getAllAvailableTools(assistant)
+            val mcpTools = mcpManager.getAllAvailableTools(assistant).filter { (_, serverName, tool) ->
+                wake == null || wake.accepts("mcp__${serverName}__${tool.name}")
+            }
             val invalidNames = mcpTools
                 .map { it.second }
                 .distinct()
@@ -582,11 +593,13 @@ class ChatToolFactory internal constructor(
                         safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable,
                         runtimeKey = me.rerere.rikkahub.data.ai.mcp.mcpRuntimeToolKey(serverId, tool.name),
                         execute = { args ->
+                            val window = if (wake == null) null else lazyChatService.value.getConversation(conversationId)
                             val latest = settingsStore.awaitLoaded()
                             check(boundServer != null && latest.mcpServers.singleOrNull { it.id == serverId } == boundServer) {
                                 "服务连接已变更，请重新查询"
                             }
-                            val current = latest.assistants.singleOrNull { it.id == assistant.id }
+                            val current = if (wake != null) latest.wakeMcpOwner(assistant.id, window)
+                                else latest.assistants.singleOrNull { it.id == assistant.id }
                             val live = current?.let { mcpManager.getAllAvailableTools(it) }
                                 ?.singleOrNull { (id, name, available) ->
                                     id == serverId && name == serverName && available.name == tool.name
@@ -638,7 +651,9 @@ class ChatToolFactory internal constructor(
             names = hiddenTools.mapTo(hashSetOf()) { it.name },
             wake = wake != null,
         )
-        val directory = toolDirectoryTool(hiddenTools, model, schemas, preferred = wake?.target)
+        val agenda = wake?.agenda(hiddenTools.groupingBy { it.name }.eachCount().filterValues { it == 1 }.keys)
+        val directory = toolDirectoryTool(hiddenTools, model, schemas, preferred = agenda?.preferred,
+            wakePrompt = agenda?.prompt)
         return ChatToolRegistry(
             wake = wake,
             tools = listOf(directory) + directTools,

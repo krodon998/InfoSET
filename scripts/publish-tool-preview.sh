@@ -4,9 +4,9 @@ set -euo pipefail
 [[ "${GITHUB_REPOSITORY,,}" == krodon998/infoset && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/fix/tool-efficiency-reliability ]]
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-version=0.1.0-preview.1233-rc.1
+version=0.1.0-preview.1234-rc.1
 tag=v$version
-upgrade=v0.1.0-preview.1232-rc.1
+upgrade=v0.1.0-preview.1233-rc.1
 root=InfoSET-$version
 apk=$root-arm64-v8a.apk
 record=$root-verification.txt
@@ -27,13 +27,13 @@ import os, re
 from pathlib import Path
 e = os.environ
 base = Path('docs/maintenance')
-draft = (base / 'software-1233.md').read_text(encoding='utf-8')
-assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(419, 426))
+draft = (base / 'software-1234.md').read_text(encoding='utf-8')
+assert [int(n) for n in re.findall(r'^\| (\d+) ', draft, re.M)] == list(range(426, 434))
 fields = dict(x.split('=',1) for x in Path(e['record']).read_text().splitlines())
 repo = 'https://github.com/' + e['GITHUB_REPOSITORY']
 sha, run = e['GITHUB_SHA'], e['GITHUB_RUN_ID']
 draft = draft.replace('../software-visual-checks/', f'{repo}/blob/{sha}/docs/software-visual-checks/')
-body = f"""# InfoSET {e['version']} · 记忆处理与原文定位
+body = f"""# InfoSET {e['version']} · 自主唤醒与行动
 
 com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({repo}/commit/{sha}) · [签名与预发布]({repo}/actions/runs/{run})
 
@@ -44,7 +44,7 @@ com.infoset.app · arm64-v8a · 版本码 {fields['version_code']} · [源码]({
 ## 验证与未验项
 
 - [APK 签名与独立验证]({repo}/actions/runs/{run}) 已通过签名校验。JVM 和模拟器测试并行执行，结果请查看同一运行中的 check 作业。未执行模拟器覆盖升级。
-- 真机覆盖安装、在线模型的证据选择、主时间线空闲处理与跨端同步待验。
+- 真机覆盖安装、定时心跳、手动轻拍、跨端刷新和在线服务调用待验。
 - 桥梁子代理及自动修写旧分支历史仍暂缓。
 - APK SHA-256 为 `{fields['arm64_sha256']}`。
 """
@@ -56,7 +56,7 @@ remote="repos/$GITHUB_REPOSITORY"
 [[ "$(gh api "$remote/git/ref/heads/fix/tool-efficiency-reliability" --jq .object.sha)" == "$GITHUB_SHA" ]]
 [[ "$(gh api "$remote/git/matching-refs/tags/$tag" --jq 'length')" == 0 ]]
 gh release create "$tag" "$apk" "$record" "$notes" --repo "$GITHUB_REPOSITORY" \
-    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 记忆处理与原文定位" --notes-file "$notes"
+    --target "$GITHUB_SHA" --prerelease --latest=false --title "InfoSET $version · 自主唤醒与行动" --notes-file "$notes"
 [[ "$(gh api "$remote/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]]
 gh api "$remote/releases/tags/$tag" |
     jq -e --arg tag "$tag" '.tag_name == $tag and .prerelease and (.draft | not) and (.assets | length == 3)' >/dev/null

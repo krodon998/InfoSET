@@ -289,3 +289,11 @@ MEM-003、MEM-004、MEM-009、MEM-010、MEM-013、MEM-015、MEM-018、MEM-023。
 Aire 查看 memory_regenerate_segment 后按来源 ID 和文件版本重写片段，保留 TOOL_EXECUTE、MEMORY_READ、MEMORY_WRITE 和指定模型时的 MODEL_SWITCH。命名与重写由 MemoryStageReader 校验来源和助手，跨库、专属、已归档、已删除或变动时停止使用旧结果。星系命名失败沿用本地候选，片段写入保留原回执与撤销。memory_dream_tidy、memory_galaxy_assign 保留本轮选择和独立删除开关，固定项、原文与审批规则不变。OS、软件和游戏共用业务层，无新增存储或全局授权。
 
 [试玩 419–425](software-1233.md)。AtomEvidenceTest、MemoryPromptTest、MemoryDecisionPolicyTest 和 MemoryConsolidationSchedulerTest 覆盖提取、分批与权限范围。本地模拟另验两条模型路径。线上模型、设备与 GitHub 跨端待验。
+
+## 12 月 23 日 · 自主唤醒与行动
+
+DADDY-014/018/019/020/021/022/036、CHAT-028、MEM-009。栖所和设置进入同一自主活动页。定时心跳和轻拍沿用 AireNudgeRuntime、主线 Notice 与 WakeSession。每轮把活动类型、助手和窗口与目录取交集。查找和描述不授予权限。按主线的会话配置核对 MCP，派发时复查所选助手、服务与工具，保留原有审批和停用逻辑。
+
+叙说可留言。此刻、双人日记、信箱、小说、奖池、游戏、GitHub、日历、待办、收藏室与记忆沿用各自的工具和业务库。整理可用 memory_recall、memory_atom_commit、memory_segment 与 memory_regenerate_segment 核对来源、操作编号及版本。私密内容仍在专用通道。OS、软件和游戏继续观察同一业务对象，无数据库迁移。Activity Journal 用原活动 ID 计数，另记每次工具返回，分开记录失败、部分未完成、步数耗尽和手动打断。
+
+[试玩 426–433](software-1234.md)。AireNudgeRuntimeTest、WakeBudgetTest、ToolDirectoryToolTest、ConversationConfigTest 覆盖路由、权限与回执。本地模拟核对 12 步与 10 次调用、撤权、取消和审批接续。真机定时调度、外部服务和跨模式刷新待验。

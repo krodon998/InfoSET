@@ -1444,6 +1444,7 @@ class ChatService(
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
         var senderName = ""
         var activeRuntimeTaskId: String? = runtimeTaskIdOverride
+        var activeWake: me.rerere.rikkahub.data.ai.tools.WakeSession? = null
         try {
             val settings = settingsStore.awaitLoaded()
             // 只修改建议。不能发给模型的工具片段只在请求投影里排除，不能清掉实际回复。
@@ -1531,6 +1532,7 @@ class ChatService(
             } else {
                 turn.model.displayName
             }
+            activeWake = turn.toolRegistry.wake
             warnIfToolsUnavailable(turn, conversationId)
 
             var finishReason: AgentFinishReason? = null
@@ -1689,11 +1691,13 @@ class ChatService(
 
             val reason = checkNotNull(finishReason)
             turn.toolRegistry.wake?.finish(
+                stepLimit = reason == AgentFinishReason.StepLimitReached,
                 waiting = reason is AgentFinishReason.AwaitingApproval,
                 spoke = session.state.value.currentMessages.lastOrNull()?.let { reply ->
                     reply.role == MessageRole.ASSISTANT && reply.parts.any { it is UIMessagePart.Text && it.text.isNotBlank() }
                 } == true,
             )
+            activeWake = null
             if (reason is AgentFinishReason.AwaitingApproval && control.phase == TurnPhase.AWAITING_APPROVAL)
                 session.approvalContext = turn
             if (reason !is AgentFinishReason.AwaitingApproval) {
@@ -1715,6 +1719,7 @@ class ChatService(
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 if (e is UserStoppedGeneration) {
+                    activeWake?.interrupted(cancelled = true)
                     session.turnControl?.takeIf { it.turnId == activeRuntimeTaskId }?.let { active ->
                         val status = active.interrupt()
                         session.replyMessageId.value?.let { replyId ->
@@ -1790,6 +1795,7 @@ class ChatService(
             )
             return TurnResult.Failed
         } catch (e: Exception) {
+            activeWake?.interrupted(cancelled = false)
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）

@@ -92,6 +92,13 @@ private val directoryTerms = mapOf(
     "infoset_add_prize" to listOf("抽奖", "奖池", "奖品"),
     "mailbox_query" to listOf("信箱", "查信"),
     "mailbox_write_letter" to listOf("写信", "寄信"),
+    "github_project_files" to listOf("仓库文件", "项目文件", "项目分支"),
+    "mailbox_open_letter" to listOf("拆信", "读信"),
+    "mailbox_draft" to listOf("信件草稿", "草稿信"),
+    "memory_segment" to listOf("记忆片段", "片段回执"),
+    "memory_regenerate_segment" to listOf("重写片段", "重写记忆片段"),
+    "memory_atom_commit" to listOf("批量记忆", "补充证据"),
+    "memory_recall" to listOf("找原话", "回想"),
     "memory_atom_find" to listOf("查记忆", "找记忆"),
     "memory_dream_sweep" to listOf("整理记忆"),
     "memory_galaxy_manage" to listOf("星系"),
@@ -157,6 +164,7 @@ internal fun toolDirectoryTool(
     model: Model,
     schemas: DirectorySchemas = DirectorySchemas(),
     preferred: String? = null,
+    wakePrompt: String? = null,
 ): Tool {
     val grouped = hiddenTools.groupBy { it.name }
     val ambiguousNames = grouped.filterValues { it.size > 1 }.keys.sorted()
@@ -282,6 +290,7 @@ internal fun toolDirectoryTool(
             } else {
                 "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
                     (if (privatePlan) " 自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
+                    (wakePrompt?.takeIf { it.isNotBlank() }?.let { " 本轮可选行动包括 $it。" } ?: "") +
                     (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
             }
         },

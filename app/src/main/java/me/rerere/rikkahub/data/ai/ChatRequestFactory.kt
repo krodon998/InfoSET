@@ -359,7 +359,9 @@ class ChatRequestFactory(
             // callers keep the existing network retry policy.
             retry = if (runtimeTaskId == null) turn.settings.retryPolicy() else RetryPolicy.NONE,
             runtimeTaskId = runtimeTaskId,
-        ).let { if (turn.toolRegistry.wake == null) it else it.copy(maxSteps = 6) }
+        ).let { request ->
+            turn.toolRegistry.wake?.let { request.copy(maxSteps = it.remainingSteps) } ?: request
+        }
         var routedAttemptId: String? = null
         var routedStepIndex = 0
         var activeTurn = turn

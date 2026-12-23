@@ -19,6 +19,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDirectoryToolTest {
+    @Test fun liveAgendaStaysInsideTheWakeDirectoryAndNeverChangesDispatchApproval() = runBlocking {
+        var calls = 0
+        val tool = Tool("memory_regenerate_segment", "rewrite", needsApproval = { true },
+            execute = { calls++; emptyList() })
+        val ordinary = toolDirectoryTool(listOf(tool), model)
+        val wake = toolDirectoryTool(listOf(tool), model, preferred = tool.name, wakePrompt = "查旧版本")
+        assertFalse("查旧版本" in ordinary.systemPrompt(model, emptyList()))
+        assertTrue("查旧版本" in wake.systemPrompt(model, emptyList()))
+        val search = wake.execute(buildJsonObject { put("action", "search"); put("query", "重写片段") })
+        assertTrue(tool.name in (search.single() as UIMessagePart.Text).text)
+        assertTrue(wake.needsApproval(buildJsonObject { put("action", "execute"); put("tool_name", tool.name) }))
+        assertEquals(0, calls)
+    }
+
     @Test fun shortChineseGoalsFindEnglishOnlyToolsAndWakeCacheIsIsolated() {
         val goals = mapOf("心情" to "infoset_shared_state", "收藏室" to "infoset_favorites",
             "游戏" to "mcp__garden__play", "小说" to "infoset_reading", "日历" to "infoset_agenda")

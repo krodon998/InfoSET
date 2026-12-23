@@ -37,6 +37,8 @@ import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.data.ai.tools.WAKE_STEP_LIMIT
+import me.rerere.rikkahub.data.ai.tools.WAKE_TOOL_LIMIT
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
 import me.rerere.rikkahub.data.datastore.activityPolicyFor
@@ -155,13 +157,17 @@ fun AutonomousActivitySettingsPage(
                             wake = value
                         },
                         headlineContent = { Text("轻拍时唤醒叙说") },
-                        supportingContent = { Text("仅此设备，在主时间线发起一轮对话。每轮最多 12 个模型步骤、10 次业务调用，可能产生消息和模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
+                        supportingContent = { Text("仅此设备。心跳和手动轻拍都能在主时间线自由行动或休息。每轮最多 $WAKE_STEP_LIMIT 个模型步骤、$WAKE_TOOL_LIMIT 次业务调用，可能产生消息和模型费用。需后台唤醒、活动记录、原文读取与工具授权。") },
                     )
                 }
             }
             item("event-inbox") { EventInboxCard(key) }
             item("nudge-state") {
-                CardGroup(title = { Text("今日轻拍 · " + when {
+                var visible by remember(key) { mutableStateOf(4) }
+                val completed = recent.count {
+                    it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE && it.result == "SUCCEEDED"
+                }
+                CardGroup(title = { Text("今日轻拍 $completed/${policy.maxActivitiesPerDay} · " + when {
                     !policy.enabled -> "已关闭"
                     policy.paused -> "已暂停"
                     else -> runtimeSnapshot?.state?.label() ?: "待调度"
@@ -172,7 +178,7 @@ fun AutonomousActivitySettingsPage(
                             supportingContent = { Text("还没有后台轻拍记录。") },
                         )
                     } else {
-                        recent.take(4).forEach { row ->
+                        recent.take(visible).forEach { row ->
                             item(
                                 onClick = { nav.navigate(Screen.ActivityDetail(row.id)) },
                                 headlineContent = { Text(nudgeTimeLabel(row.startedAt)) },
@@ -180,6 +186,12 @@ fun AutonomousActivitySettingsPage(
                                 trailingContent = { CardGroupValue(row.result.resultLabel()) },
                             )
                         }
+                        if (recent.size > 4) item(
+                            onClick = { visible = if (visible >= recent.size) 4 else visible + 12 },
+                            headlineContent = {
+                                Text(if (visible >= recent.size) "收起记录" else "查看更多 · 还有 ${recent.size - visible} 条")
+                            },
+                        )
                     }
                 }
             }
@@ -216,7 +228,7 @@ fun AutonomousActivitySettingsPage(
                     }
                     formItem(
                         headlineContent = { Text("每日自主活动额度") },
-                        supportingContent = { Text("按有实际成果的轮次计数，休息和只投递消息不扣额度。") },
+                        supportingContent = { Text("一轮行动只计一次。休息、略过和只投递轻拍不扣额度。") },
                         trailingContent = { CardGroupValue("${policy.maxActivitiesPerDay} 次") },
                     ) {
                         SetGlassSlider(
@@ -320,10 +332,10 @@ private fun AutonomousActivityKind.label(): String = when (this) {
 }
 
 private fun AutonomousActivityKind.description(): String = when (this) {
-    AutonomousActivityKind.PLAY -> "游戏 MCP、共读互动与抽奖池"
-    AutonomousActivityKind.ORGANIZE -> "记忆与星系、栖所、收藏室、书架分组和查信"
-    AutonomousActivityKind.CREATE -> "叙说消息、此刻状态与动态、日记、信件、连载阅读与修订"
-    AutonomousActivityKind.MAINTAIN -> "日历、待办、绑定的 GitHub 项目与其他 MCP"
+    AutonomousActivityKind.PLAY -> "主时间线连接的游戏、共读批注、抽奖池与小纸条"
+    AutonomousActivityKind.ORGANIZE -> "回查原话、补充证据、整理记忆片段与星系、栖所收藏、书架分组和查信"
+    AutonomousActivityKind.CREATE -> "叙说留言、此刻状态与互动、日记和申请、收寄信件、创作与续写小说"
+    AutonomousActivityKind.MAINTAIN -> "日历、提醒、待办、已绑定的 GitHub 项目读写与其他 MCP"
 }
 
 
@@ -356,7 +368,7 @@ class AutonomousActivityVM(
         home.observeAssistantActivities(assistantId, activityRange(ActivityPeriod.DAY))
             .map { rows ->
                 rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE ||
-                    it.executionSource == me.rerere.rikkahub.data.ai.tools.WAKE_ACTION }.take(12)
+                    it.executionSource == me.rerere.rikkahub.data.ai.tools.WAKE_ACTION }
             }
 }
 

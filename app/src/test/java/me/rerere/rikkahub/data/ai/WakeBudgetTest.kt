@@ -4,6 +4,7 @@ import kotlin.uuid.Uuid
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.rikkahub.data.ai.tools.wakeSchema
+import me.rerere.rikkahub.data.ai.tools.wakeActionTitle
 import me.rerere.rikkahub.data.ai.tools.wakeAllows
 import me.rerere.rikkahub.data.ai.tools.wakeOutcome
 import org.junit.Assert.*
@@ -64,6 +65,8 @@ class WakeBudgetTest {
         assertFalse(wakeAllows(setOf("MAINTAIN"), "workspace_shell"))
         assertFalse(wakeAllows(emptySet(), "infoset_vault_append"))
         assertFalse(wakeAllows(play, "mcp__files__save"))
+        assertFalse(wakeAllows(play, "mcp__display__set"))
+        assertFalse(wakeAllows(play, "mcp__replay__send"))
         assertTrue(wakeAllows(play, "mcp__garden__read"))
     }
 
@@ -113,10 +116,63 @@ class WakeBudgetTest {
         assertEquals("25%", cachePercentage(100, 25))
     }
 
+    @Test fun organizingExposesOnlyTheSourceBasedSegmentAndBatchOperations() {
+        val kind = setOf("ORGANIZE")
+        val spec = InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject { put("type", "string") })
+        }, listOf("action"))
+        for ((name, actions) in mapOf(
+            "memory_segment" to setOf("search", "read", "revision", "receipt", "undo"),
+            "memory_atom_commit" to setOf("commit", "undo"),
+        )) {
+            val scoped = wakeSchema(kind, name, spec) as InputSchema.Obj
+            assertEquals(actions, scoped.properties.getValue("action").jsonObject.getValue("enum").jsonArray
+                .map { it.jsonPrimitive.content }.toSet())
+            for (action in actions) assertTrue(wakeAllows(kind, name, action))
+            for (action in listOf("policy", "delete", "write", "import")) assertFalse(wakeAllows(kind, name, action))
+        }
+        for (name in listOf("memory_recall", "memory_atom_commit", "memory_segment", "memory_regenerate_segment")) {
+            assertTrue(wakeAllows(kind, name, discovery = true))
+            assertFalse(wakeAllows(setOf("PLAY", "CREATE", "MAINTAIN"), name, discovery = true))
+        }
+    }
+
+    @Test fun writesNeedTheToolsOwnReturnFieldsAndNeverLogBodies() {
+        val samples = listOf(
+            Triple("mailbox_open_letter", null, """{"id":"id","status":"opened","body":"PRIVATE"}"""),
+            Triple("mailbox_write_letter", null, """{"id":"id","status":"scheduled"}"""),
+            Triple("infoset_add_prize", null, """{"source_object_id":"PRIVATE","pool":"note"}"""),
+            Triple("memory_atom_commit", "commit", """{"receipt":"PRIVATE"}"""),
+            Triple("memory_regenerate_segment", null, """{"operationId":"op","version":"v2","hasFile":true,"body":"PRIVATE"}"""),
+            Triple("infoset_reading", "write_chapter", """{"item_id":"i","series_id":"s","document_version":2}"""),
+        )
+        for ((name, action, body) in samples) {
+            assertTrue(name, wakeOutcome(name, action, "{}").failed)
+            assertTrue(name, wakeOutcome(name, action, "ok").failed)
+            val outcome = wakeOutcome(name, action, body)
+            assertFalse(name, outcome.failed)
+            assertFalse(name, "PRIVATE" in outcome.summary)
+        }
+        assertTrue(wakeOutcome("memory_segment", "receipt", """{"found":false}""").failed)
+    }
+
+    @Test fun journalNamesOnlyTheActivityAndVerifiesActualChanges() {
+        assertEquals("玩游戏", wakeActionTitle("mcp__garden__PRIVATE", "PRIVATE"))
+        assertEquals("外部服务", wakeActionTitle("mcp__files__PRIVATE", "PRIVATE"))
+        assertEquals("处理待办", wakeActionTitle("infoset_tasks", "create"))
+        assertEquals("查看待办", wakeActionTitle("infoset_tasks", "list"))
+        assertEquals("阅读章节", wakeActionTitle("infoset_reading", "read_original"))
+        assertEquals("创作章节", wakeActionTitle("infoset_reading", "new_book"))
+        assertTrue(wakeOutcome("infoset_tasks", "edit", """{"status":"active"}""").failed)
+        assertFalse(wakeOutcome("infoset_tasks", "edit", """{"taskId":"t","status":"active"}""").failed)
+        val files = "github_project_files"
+        assertTrue(wakeOutcome(files, "apply", """{"commit":"c","revision":"d"}""").failed)
+        assertEquals("文件没有变化", wakeOutcome(files, "apply", """{"commit":"c","revision":"c"}""").summary)
+        assertEquals("已收到提交回执", wakeOutcome(files, "apply", """{"commit":"d","revision":"d","receipt":"r"}""").summary)
+    }
+
     @Test fun inboxRoutingRequiresAnActualReceipt() {
         val tool = "infoset_event_inbox"
-        assertEquals(tool, me.rerere.rikkahub.data.ai.tools.wakeTarget("用 infoset_event_inbox 查看"))
-        assertEquals("infoset_agenda", me.rerere.rikkahub.data.ai.tools.wakeTarget("用 infoset_agenda 看日历"))
         assertTrue(wakeOutcome(tool, "acted", """{"status":"DELIVERED"}""").failed)
         assertTrue(wakeOutcome(tool, "acted", "cancelled").failed)
         assertTrue(wakeOutcome(tool, "read", """{"unavailable_reason":"deleted"}""").failed)
