@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewProgressTest {
+    @Test fun progressExplainsWhichUnitIsBeingProcessedIncludingRestoredReviews() {
+        val first = ReviewProgress("r", "g", 1, listOf("a", "b"), 0, 16, pendingDecision = true)
+        assertEquals(0, first.stageIndex)
+        val ledger = first.copy(completed = 1, ledgerIds = listOf("a"))
+        assertEquals(1, ledger.stageIndex)
+        assertTrue(ledger.label.contains("0 / 1 颗"))
+        val decision = ledger.advanceLedger(0, 1)
+        assertEquals(2, decision.stageIndex)
+        assertEquals(2, decision.pauseWith().stageIndex)
+        assertEquals(3, decision.advanceDecision(0, true).stageIndex)
+        assertEquals(2, first.copy(completed = 1).stageIndex)
+    }
+
     @Test fun matchingAcrossSixteenKeepsTheSelectionAndNeedsTheOriginalMergeChecks() {
         val original = List(33) { atom("id$it", "不同事项 $it") }.toMutableList()
         original[15] = atom("one", "我喜欢蓝色")

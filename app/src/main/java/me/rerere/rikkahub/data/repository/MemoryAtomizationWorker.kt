@@ -252,14 +252,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
         }
         val task = "atomize/" + UUID.randomUUID()
-        val modelId = chat.config?.chatModelId ?: assistant.chatModelId ?: settings.chatModelId
-        val preferred = settings.providers.firstOrNull { p -> p.models.any { it.id == modelId } }
-            ?.let { me.rerere.rikkahub.data.datastore.ModelCandidateRef(it.id, modelId) }
         val level = settings.memoryModelReasoningLevel
         val answer = runtime.executeSingleStep(
             taskId = task, operation = ModelOperation.MEMORY_EXTRACT, checkpointRef = task,
             usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id),
-            preferredCandidate = preferred,
             request = { prepared ->
                 val model = prepared.model.copy(tools = emptySet())
                 val params = memoryTextGenerationParams(model,
@@ -587,9 +583,6 @@ internal suspend fun auditGalaxy(
         val settings = store.awaitLoaded()
         val actor = requireNotNull(settings.getAssistantById(actorId))
         check(actor.memoryId == source.memoryId && actor.enableMemory && actor.atomizationModelEnabled)
-        val modelId = actor.chatModelId ?: settings.chatModelId
-        val preferred = settings.providers.firstOrNull { p -> p.models.any { it.id == modelId } }
-            ?.let { me.rerere.rikkahub.data.datastore.ModelCandidateRef(it.id, modelId) }
         val input = buildJsonObject {
             put("source", source.name.take(80))
             put("reference", reference)
@@ -611,7 +604,7 @@ internal suspend fun auditGalaxy(
         val answer = try {
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
-                usageTag = UsageTag(UsageSource.MEMORY, actorId, null), preferredCandidate = preferred,
+                usageTag = UsageTag(UsageSource.MEMORY, actorId, null),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel

@@ -18,8 +18,6 @@ import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
-import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetMemoryCandidateText
@@ -41,13 +39,9 @@ import me.rerere.rikkahub.data.ai.tools.memoryAtomWriteId
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
 import me.rerere.rikkahub.data.archive.archiveOrigin
 import me.rerere.rikkahub.data.archive.sourceClock
-import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
-import me.rerere.rikkahub.data.datastore.effectiveModelPool
-import me.rerere.rikkahub.data.datastore.findModelById
-import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.MemoryConsolidationDAO
@@ -58,7 +52,6 @@ import me.rerere.rikkahub.data.memory.universe.events.EventRunner
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
-import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
@@ -261,18 +254,7 @@ class MemoryConsolidator(
 
         val actor = requester ?: assistants.firstOrNull { it.id == batches.firstOrNull()?.conversation?.assistantId }
             ?: assistants.firstOrNull { it.id == settings.assistantId } ?: assistants.first()
-        val legacySelection = settings.consolidationModel(
-            batches.firstOrNull { it.conversation.assistantId == actor.id }?.conversation,
-            actor,
-        )
-        val preferredModel = legacySelection?.first
-        val preferredProvider = preferredModel?.findProvider(settings.providers)
-        val preferredCandidate = if (preferredModel != null && preferredProvider != null) {
-            ModelCandidateRef(preferredProvider.id, preferredModel.id)
-        } else {
-            null
-        }
-        val reasoningLevel = legacySelection?.second ?: settings.memoryModelReasoningLevel
+        val reasoningLevel = settings.memoryModelReasoningLevel
         val chatSourcesByMessageId = batches
             .flatMap { batch ->
                 batch.pending.turns.flatMap { turn ->
@@ -356,7 +338,6 @@ class MemoryConsolidator(
                     stepKey = "model:0",
                     checkpointRef = taskId,
                     usageTag = usageTag,
-                    preferredCandidate = preferredCandidate.takeIf { settings.effectiveModelPool(operation) == null },
                 )
             }
 
@@ -700,20 +681,6 @@ private fun List<Batch>.withinTranscriptBudget(): List<Batch> {
         length += batch.input.newTurns.length
         index == 0 || length <= MAX_TRANSCRIPT_LENGTH
     }
-}
-
-// 依次用记忆整理模型、快速模型，推理强度跟着用上的那个；整理要调用工具，都不支持时退回对话模型
-private fun Settings.consolidationModel(
-    conversation: Conversation?,
-    assistant: Assistant,
-): Pair<Model, ReasoningLevel>? {
-    fun toolModel(id: Uuid?) = id?.let { findModelById(it) }?.takeIf { ModelAbility.TOOL in it.abilities }
-    val (model, reasoningLevel) = toolModel(memoryModelId)?.let { it to memoryModelReasoningLevel }
-        ?: toolModel(fastModelId)?.let { it to fastModelReasoningLevel }
-        ?: (conversation?.let { getChatModelOf(it) } ?: findModelById(assistant.chatModelId ?: chatModelId))
-            ?.let { it to fastModelReasoningLevel }
-        ?: return null
-    return model.copy(tools = emptySet()) to reasoningLevel
 }
 
 /**

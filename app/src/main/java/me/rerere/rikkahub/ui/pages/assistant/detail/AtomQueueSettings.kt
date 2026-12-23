@@ -123,25 +123,6 @@ internal fun AtomQueueSettings(
             })
         }
     }
-    if (section.isEmpty()) Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("按窗口整理", style = MaterialTheme.typography.titleMedium)
-        if (!actor.enableMemory) Text("请先开启记忆")
-        else Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("用当前助手的模型读取所选窗口", Modifier.weight(1f))
-            SetGlassSwitch(actor.atomizationEnabled && actor.atomizationModelEnabled, { enabled ->
-                if (!enabled) actor.atomizationWindow?.let {
-                    WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$it")
-                }
-                update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = enabled,
-                    atomizationTrigger = "manual", atomizationWindow = null))
-            })
-        }
-        if (actor.enableMemory && actor.atomizationEnabled && actor.atomizationModelEnabled) {
-            mainWindow?.let { IdleDream(it.toString()) }
-        }
-        FilledTonalButton(navigate, Modifier.align(Alignment.CenterHorizontally)) { Text("窗口与审阅  ›") }
-    }
-    if (section.isEmpty()) return
     fun back() {
         when {
             history -> history = false
@@ -257,11 +238,23 @@ internal fun AtomQueueSettings(
                     if (loadFailed) {
                         TextButton({ retry++ }) { Text("窗口读取失败，点击重试") }
                     } else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    val enabled = !busy && actor.enableMemory && actor.atomizationEnabled
+                    val modelOn = actor.atomizationEnabled && actor.atomizationModelEnabled
+                    val enabled = !busy && actor.enableMemory && modelOn
                     if (!actor.enableMemory) Text("请先开启记忆")
-                    if (actor.enableMemory && (!actor.atomizationEnabled || !actor.atomizationModelEnabled))
-                        TextButton({ update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = true,
-                            atomizationTrigger = "manual", atomizationWindow = null)) }) { Text("用当前助手通读所选窗口") }
+                    else if (selected == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("模型处理", style = MaterialTheme.typography.titleSmall)
+                            Text("按「忆脉处理」中的提取和整理模型执行", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        SetGlassSwitch(modelOn, { on ->
+                            if (!on) actor.atomizationWindow?.let {
+                                WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$it")
+                            }
+                            update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = on,
+                                atomizationTrigger = "manual", atomizationWindow = null))
+                        }, enabled = !busy)
+                    }
                     result?.let { (list, cursors) ->
                         val ids = list.items.map { it.id.toString() }
                         val totals by remember(ids) { archive.atomizationSizes(ids) }.collectAsState(initial = emptyMap())

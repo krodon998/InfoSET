@@ -87,10 +87,16 @@ internal data class ReviewProgress(
         " · 待确认 ${notes.size}" +
         (if (ledgerIds.isNotEmpty()) " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
+    val stageIndex: Int get() = when {
+        done -> 3
+        readyForDecision -> 2
+        bindingLedger -> 1
+        else -> 0
+    }
     val label: String get() = when {
         done -> "复核完成 · $total 批"
-        readyForDecision -> (if (paused) "已暂停 · " else "") + "上交账本与更新记忆决策 · 第 ${decisionSteps + 1} 步"
-        bindingLedger -> (if (paused) "已暂停 · " else "") + "整理账本 $ledgerCursor / " + ledgerIds.size
+        readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
+        bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"
     }

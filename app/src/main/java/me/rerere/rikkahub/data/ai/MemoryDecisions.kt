@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -227,14 +226,11 @@ internal class MemoryDecisions(
                 }) }
             })
         }
-        val modelId = actor.chatModelId ?: settings.chatModelId
-        val preferred = settings.providers.firstOrNull { p -> p.models.any { it.id == modelId } }
-            ?.let { ModelCandidateRef(it.id, modelId) }
         val task = "memory-decision/" + UUID.randomUUID()
         val output = try {
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
-                usageTag = UsageTag(UsageSource.MEMORY, actor.id, null), preferredCandidate = preferred,
+                usageTag = UsageTag(UsageSource.MEMORY, actor.id, null),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel

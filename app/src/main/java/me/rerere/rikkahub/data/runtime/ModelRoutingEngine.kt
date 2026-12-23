@@ -142,11 +142,10 @@ class ModelRoutingEngine(
         val settings = settingsStore.settingsFlow.value
         val explicitPool = settings.effectiveModelPool(operation)
         val now = System.currentTimeMillis()
+        val preference = operation.routingPreference(preferredCandidate)
         val candidates = buildList {
             addAll(settings.resolveModelCandidates(operation).map { it.ref })
-            // Without an explicit pool, preserve the caller's legacy business preference too.
-            // This keeps per-conversation chat/compression/memory choices usable during migration.
-            if (explicitPool == null && preferredCandidate != null) add(preferredCandidate)
+            if (explicitPool == null && preference != null) add(preference)
         }.distinct()
         val task = RuntimeTaskExecution(
             taskId = taskId,
@@ -158,9 +157,9 @@ class ModelRoutingEngine(
                 policyVersion = settings.modelRoutingPolicy.version,
                 candidatePoolVersion = explicitPool?.version ?: 0L,
                 candidates = candidates,
-                priority = taskPriority(operation, candidates, explicitPool?.priority.orEmpty(), preferredCandidate),
+                priority = taskPriority(operation, candidates, explicitPool?.priority.orEmpty(), preference),
                 createdAt = now,
-                preferredCandidate = preferredCandidate?.takeIf { it in candidates },
+                preferredCandidate = preference?.takeIf { it in candidates },
                 requiredAbilities = requiredAbilities.toList(),
                 requiredInputModalities = requiredInputModalities.toList(),
             ),
@@ -954,4 +953,10 @@ internal fun taskPriority(
     val allowed = priority.filter { it in candidates }
     if (operation != ModelOperation.CHAT || preferred == null || preferred !in candidates) return allowed
     return listOf(preferred) + allowed.filterNot { it == preferred }
+}
+
+// The window identifies the evidence and usage owner. Only memory settings select a processing model.
+internal fun ModelOperation.routingPreference(candidate: ModelCandidateRef?): ModelCandidateRef? = when (this) {
+    ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE -> null
+    else -> candidate
 }

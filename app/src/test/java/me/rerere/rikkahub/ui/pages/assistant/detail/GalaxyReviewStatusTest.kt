@@ -14,6 +14,12 @@ class GalaxyReviewStatusTest {
     private val report = ReviewReport("review/run/16", "整理账本 16 / 342", "", 0,
         done = false, paused = false, failed = false)
 
+    @Test fun explainsContentionWithoutSuggestingAnotherStart() {
+        assertTrue(report.signal("等待同库任务", ReviewQueue.RUNNING).title.reviewWaitReason()!!.contains("自动继续"))
+        assertTrue(report.signal(null, ReviewQueue.RETRYING).title.reviewWaitReason()!!.contains("保存进度"))
+        assertEquals(null, report.signal(null, ReviewQueue.RUNNING).title.reviewWaitReason())
+    }
+
     @Test fun initialQueryDoesNotOfferResumeUntilWorkManagerAnswers() {
         val querying = report.signal(null, ReviewQueue.CHECKING)
         assertTrue(querying.checking)

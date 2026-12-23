@@ -151,7 +151,7 @@ fun AssistantMemoryPage(
     val settings by vm.settings.collectAsStateWithLifecycle()
     var showInfo by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var galaxySettingsDestination by remember(vm.memoryId) { mutableStateOf<GalaxySettingsDestination?>(null) }
-    val managing = management && galaxySettingsDestination == null && initialSection !in listOf("windows", "grants")
+    val managing = management && galaxySettingsDestination == null && initialSection !in listOf("atoms", "windows", "grants")
     var selectedSection by androidx.compose.runtime.saveable.rememberSaveable(id, initialSection) {
         mutableStateOf(initialSection?.substringBefore('/'))
     }
@@ -183,9 +183,10 @@ fun AssistantMemoryPage(
     }
     val scope = rememberCoroutineScope()
     val sourceWindow = initialSection?.takeIf { it.startsWith("organize/tags/") }?.substringAfterLast('/')
-    var fromGalaxy by remember(vm.memoryId) { mutableStateOf<String?>(null) }
+    val galaxyFilter = initialSection?.takeIf { it.startsWith("organize/galaxy/") }?.removePrefix("organize/galaxy/")
+    var fromGalaxy by remember(vm.memoryId, galaxyFilter) { mutableStateOf(galaxyFilter) }
     val returnToMap: () -> Unit = {
-        if (selectedSection != null && management && sourceWindow == null) selectedSection = null
+        if (selectedSection != null && management && sourceWindow == null && galaxyFilter == null) selectedSection = null
         else navController.popBackStack()
     }
 
@@ -232,10 +233,30 @@ fun AssistantMemoryPage(
         }
     }
 
-    if (management && initialSection in listOf("windows", "grants")) {
+    if (management && initialSection in listOf("atoms", "windows", "grants")) {
         AtomQueueSettings(
-            assistant, initialSection.orEmpty(), { navController.popBackStack() },
+            assistant, if (initialSection == "grants") "grants" else "windows", { navController.popBackStack() },
         ) { vm.update(it) }
+        return
+    }
+    if (management && initialSection?.startsWith("galaxies/") == true) {
+        val tab = initialSection.substringAfter('/').substringBefore('/')
+        val galaxyId = initialSection.substringAfter('/').substringAfter('/')
+        val row = memoryGalaxies.firstOrNull { it.id == galaxyId }
+        val leave: (String) -> Unit = { message ->
+            if (message.isNotBlank()) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            navController.popBackStack()
+        }
+        if (row == null) {
+            GalaxyPageFrame("星系整理", { leave("") }) {
+                Text("正在读取星系。若已移除，请返回重选。")
+            }
+        } else key(assistant.id, vm.memoryId, galaxyId) {
+            GalaxyReviewPage(row, memoryGalaxies, assistant, tab, consolidation.running || stepBusy,
+                { vm.updateLedger(galaxyId) },
+                { navController.navigate(Screen.AssistantMemory(id, true, "organize/galaxy/$galaxyId")) },
+                leave)
+        }
         return
     }
     if (management && galaxySettingsDestination != null) {
@@ -284,7 +305,7 @@ fun AssistantMemoryPage(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
-                    Text("从窗口分批提取原子，保留摘要与原话。长按星系可复核、合并与调整归属。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
+                    Text("从窗口分批提取原子，保留摘要与原话。点星系查看整理进度、原子和账本，长按管理星系。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
                     Text("召回检查器", style = MaterialTheme.typography.titleSmall)
                     Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
@@ -386,7 +407,8 @@ fun AssistantMemoryPage(
                     onUpdateSettings = { vm.updateSettings { _ -> it } },
                     focus = initialSection?.substringAfter('/', ""),
                     group = selectedSection, select = { next ->
-                        if (next == null && sourceWindow != null) returnToMap()
+                        if (next == null && (sourceWindow != null || galaxyFilter != null)) returnToMap()
+                        else if (next == "atoms") navController.navigate(Screen.AssistantMemory(id, true, "windows"))
                         else if (next == "grants") navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         else { fromGalaxy = null; selectedSection = next }
                     },
@@ -395,9 +417,6 @@ fun AssistantMemoryPage(
                             Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
-                        if (group == "atoms") AtomQueueSettings(assistant, "", {
-                            navController.navigate(Screen.AssistantMemory(id, true, "windows"))
-                        }) { vm.update(it) }
                         if (group == "grants") TextButton(onClick = {
                             navController.navigate(Screen.AssistantMemory(id, true, "grants"))
                         }) { Text("管理授权与使用记录  ›") }
@@ -406,15 +425,13 @@ fun AssistantMemoryPage(
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
                             vm::organizeSelected, onDecide = { selectedSection = "decisions" })
                         if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
-                            assistant,
-                            running = consolidation.running || stepBusy, refresh = vm::updateLedger) { galaxy ->
-                            fromGalaxy = galaxy
-                            selectedSection = "organize"
+                            assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
+                            navController.navigate(Screen.AssistantMemory(id, true, "galaxies/$tab/$galaxy"))
                         }
                         if (group == "decisions") {
                             val ready = assistant.enableMemory && assistant.atomizationModelEnabled && !stepBusy && !consolidation.running
                             if (assistant.enableMemory && !assistant.atomizationModelEnabled) {
-                                TextButton({ selectedSection = "atoms" }) { Text("前往启用模型处理") }
+                                TextButton({ navController.navigate(Screen.AssistantMemory(id, true, "windows")) }) { Text("前往启用模型处理") }
                             }
                             val library = vm.memoryId
                             val paths by key(library) {
