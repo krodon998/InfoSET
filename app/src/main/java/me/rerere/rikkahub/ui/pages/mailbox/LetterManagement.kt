@@ -58,14 +58,13 @@ internal fun LetterShareDialog(
         onDismissRequest = close,
         title = { Text(letter.title, maxLines = 2) },
         text = {
-            Text(if (shareToChat == null) "通过系统分享信件全文" else "分享到叙说会附上全文，点发送后 Aire 才能看到。")
+            Text(if (shareToChat == null) "通过系统分享信件全文" else "分享到叙说会附上信件引用，不复制全文。")
         },
         confirmButton = {
             if (shareToChat != null) {
                 TextButton(onClick = {
                     close()
-                    shareToChat(letter.id, listOfNotNull("信件 · " + letter.title, letter.salutation,
-                        letter.body, letter.signature).joinToString("\n\n"))
+                    shareToChat(letter.id, "信件")
                 }) { Text("分享到叙说") }
             }
         },

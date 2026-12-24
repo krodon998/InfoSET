@@ -966,6 +966,22 @@ internal fun openedMailboxReference(db: AppDatabase, refs: ObjectReferenceReposi
         }
     }
 
+/** Read only what the owner can already see in the inbox or management page.
+ * Private drafts remain owner-only; opening this reference never unseals or mutates a letter.
+ */
+internal fun chatMailboxReference(db: AppDatabase, refs: ObjectReferenceRepository, id: String) =
+    db.invalidationTracker.createFlow("mailbox_letters", "object_source_state").map {
+        db.withTransaction {
+            val dao = db.mailboxLetterDao()
+            val ref = ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, id)
+            dao.getSentByUser(id) ?: dao.getDraftOwned(id, INFOSET_USER_ACTOR_ID)
+                ?.takeIf { it.mailboxEnvelope()?.archivedAt == null } ?:
+                if (refs.resolve(ref, INFOSET_USER_ACTOR_ID).availability == ObjectAvailability.AVAILABLE)
+                    dao.getOpened(id, System.currentTimeMillis())
+                else null
+        }
+    }
+
 /**
  * The letter page reads without marking it opened. The user unseals by hand (long-press the wax
  * seal or the 拆封 action); only then `MailboxLetterDAO.open` records openedAt (P139/P145).
@@ -976,6 +992,7 @@ fun MailboxLetterPage(
     restoredNavigationState: NavigationSourceState? = null,
     dao: MailboxLetterDAO = koinInject(),
     referenceOnly: Boolean = false,
+    chatReference: Boolean = false,
     shareToChat: ((String, String) -> Unit)? = null,
 ) {
     var letter by remember(id, referenceOnly) { mutableStateOf<MailboxLetterEntity?>(null) }
@@ -994,7 +1011,7 @@ fun MailboxLetterPage(
     val refs = if (referenceOnly) koinInject<ObjectReferenceRepository>() else null
     LaunchedEffect(id, referenceOnly) {
         if (db != null && refs != null) {
-            openedMailboxReference(db, refs, id).collect { opened ->
+            (if (chatReference) chatMailboxReference(db, refs, id) else openedMailboxReference(db, refs, id)).collect { opened ->
                 letter = opened
                 loaded = true
             }
@@ -1056,8 +1073,10 @@ fun MailboxLetterPage(
                     }
                 }
             },
-            letter = letter?.let {
-                LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, it.openedAt,
+            letter = letter?.takeUnless { chatReference && id in MailTrash.ids(context) }?.let {
+                val displayOpened = if (chatReference && it.source in setOf("user_sent", "mailbox_draft"))
+                    it.openedAt ?: it.writtenAt else it.openedAt
+                LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt, displayOpened,
                     showWrittenAt = hasLetterDate(it.source))
             } ?: if (sealed) LetterUi(id, "待拆的信", null, "", null, 0L, null) else null,
             loaded = loaded,

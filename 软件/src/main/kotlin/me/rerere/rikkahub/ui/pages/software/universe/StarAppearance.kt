@@ -150,3 +150,13 @@ private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
  * preserving a readable lower bound and all selected-star affordances. */
 internal fun starDepthOpacity(depth: Float): Float =
     if (depth.isFinite()) 1f - .30f * (-depth / .9f).coerceIn(0f, 1f) else 1f
+
+/** Six opacity bins preserve a visible depth gradient while batching large star fields. */
+internal fun starAlphaBucket(alpha: Float): Int = when {
+    alpha < .29f -> 0
+    alpha < .43f -> 1
+    alpha < .57f -> 2
+    alpha < .71f -> 3
+    alpha < .85f -> 4
+    else -> 5
+}

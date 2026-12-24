@@ -1030,12 +1030,7 @@ private fun DrawScope.drawStars(
             }
         val depthAdjustedAlpha = scene.starAlpha[starIndex] *
             if (scene.starAtomIds[starIndex] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[starIndex])
-        val alphaBucket =
-            when {
-                depthAdjustedAlpha < .44f -> 0
-                depthAdjustedAlpha < .72f -> 1
-                else -> 2
-            }
+        val alphaBucket = starAlphaBucket(depthAdjustedAlpha)
         buckets[(colorIndex * SIZE_BUCKETS + sizeBucket) * ALPHA_BUCKETS + alphaBucket].add(
             projection.starX[starIndex],
             projection.starY[starIndex],
@@ -1070,10 +1065,12 @@ private fun DrawScope.drawStars(
         if (projection.starVisible[starIndex].toInt() == 0) return@forEach
         val center = Offset(projection.starX[starIndex], projection.starY[starIndex])
         val radius = projection.starRadius[starIndex].coerceAtLeast(.8f)
+        val depthOpacity =
+            if (scene.starAtomIds[starIndex] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[starIndex])
         if (scene.localDisc && scene.starAtomIds.size <= 40) {
             // Reserve full rings for metadata and selection.
             drawCircle(palette.ink, radius.coerceAtLeast(1.65.dp.toPx()), center,
-                alpha = .86f * if (scene.starAtomIds[starIndex] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[starIndex]))
+                alpha = .86f * depthOpacity)
         }
         val flags = scene.starFlags[starIndex]
         val alpha = scene.starAlpha[starIndex].coerceIn(.10f, 1f)
@@ -1082,26 +1079,26 @@ private fun DrawScope.drawStars(
         when (lifecycle) {
             StarLifecycleCode.COOLING -> {
                 drawCircle(
-                    color = P9_COOLING.copy(alpha = (.50f + alpha * .34f).coerceAtMost(.82f)),
+                    color = P9_COOLING.copy(alpha = (.50f + alpha * .34f).coerceAtMost(.82f) * depthOpacity),
                     radius = radius * .86f,
                     center = center,
                 )
             }
             StarLifecycleCode.DORMANT -> {
                 drawCircle(
-                    color = P9_DORMANT.copy(alpha = (.42f + alpha * .28f).coerceAtMost(.70f)),
+                    color = P9_DORMANT.copy(alpha = (.42f + alpha * .28f).coerceAtMost(.70f) * depthOpacity),
                     radius = radius * .74f,
                     center = center,
                 )
             }
             StarLifecycleCode.WHITE_DWARF -> {
                 drawCircle(
-                    color = P9_WHITE_DWARF.copy(alpha = .94f),
+                    color = P9_WHITE_DWARF.copy(alpha = .94f * depthOpacity),
                     radius = radius * .78f,
                     center = center,
                 )
                 drawCircle(
-                    color = Color.White.copy(alpha = .70f),
+                    color = Color.White.copy(alpha = .70f * depthOpacity),
                     radius = radius + 1.4.dp.toPx(),
                     center = center,
                     style = Stroke(.62.dp.toPx()),
@@ -1119,7 +1116,7 @@ private fun DrawScope.drawStars(
                     else -> palette.ink
                 }
             drawRect(
-                color = stampColor.copy(alpha = .72f),
+                color = stampColor.copy(alpha = .72f * depthOpacity),
                 topLeft = Offset(center.x - half, center.y - half),
                 size = Size(half * 2f, half * 2f),
             )
@@ -1140,7 +1137,7 @@ private fun DrawScope.drawStars(
             rotate(degrees = rotation, pivot = center) {
                 if (!lowGpu) {
                     drawOval(
-                        color = palette.ink.copy(alpha = .10f),
+                        color = palette.ink.copy(alpha = .10f * depthOpacity),
                         topLeft = Offset(center.x - ringRadius, center.y - ringHeight),
                         size = Size(ringRadius * 2f, ringHeight * 2f),
                         style =
@@ -1153,7 +1150,7 @@ private fun DrawScope.drawStars(
                     )
                 }
                 drawOval(
-                    color = palette.ink.copy(alpha = if (lowGpu) .44f else .32f),
+                    color = palette.ink.copy(alpha = (if (lowGpu) .44f else .32f) * depthOpacity),
                     topLeft = Offset(center.x - ringRadius, center.y - ringHeight),
                     size = Size(ringRadius * 2f, ringHeight * 2f),
                     style = Stroke(if (lowGpu) .55.dp.toPx() else .72.dp.toPx()),
@@ -1163,7 +1160,7 @@ private fun DrawScope.drawStars(
 
         if (flags and SceneStarFlags.PINNED != 0) {
             drawCircle(
-                color = palette.gold.copy(alpha = .74f),
+                color = palette.gold.copy(alpha = .74f * depthOpacity),
                 radius = radius + 2.0.dp.toPx(),
                 center = center,
                 style = Stroke(.72.dp.toPx()),
@@ -1172,7 +1169,7 @@ private fun DrawScope.drawStars(
 
         if (flags and SceneStarFlags.REVIEW_ONLY != 0) {
             drawCircle(
-                color = palette.steel.copy(alpha = .52f),
+                color = palette.steel.copy(alpha = .52f * depthOpacity),
                 radius = radius + 2.4.dp.toPx(),
                 center = center,
                 style = Stroke(.62.dp.toPx()),
@@ -1204,7 +1201,7 @@ private fun DrawScope.drawStars(
                 palette,
             )
         drawCircle(
-            color = color.copy(alpha = .90f),
+            color = color.copy(alpha = .90f * if (scene.starAtomIds[owner] == selectedAtomId) 1f else starDepthOpacity(projection.starDepth[owner])),
             radius = (ownerRadius * .30f).coerceAtLeast(1.15.dp.toPx()),
             center = companionCenter,
         )
@@ -1261,8 +1258,8 @@ private fun DrawScope.drawStars(
                 val spoke = min(halo * .78f, 12.dp.toPx()) * intensity
                 val across = Offset(spoke, .15f * spoke)
                 val up = Offset(-.09f * spoke, .6f * spoke)
-                drawLine(palette.ink, point - across, point + across, .62.dp.toPx(), alpha = .63f * intensity)
-                drawLine(palette.ink, point - up, point + up, .52.dp.toPx(), alpha = .48f * intensity)
+                drawLine(palette.ink, point - across, point + across, .62.dp.toPx(), alpha = .63f * intensity * starDepthOpacity(projection.starDepth[starIndex]))
+                drawLine(palette.ink, point - up, point + up, .52.dp.toPx(), alpha = .48f * intensity * starDepthOpacity(projection.starDepth[starIndex]))
             }
             val side = (halo * 2f).roundToInt().coerceAtLeast(2)
             drawImage(
@@ -1405,9 +1402,9 @@ private const val GALAXY_COLOR_BUCKETS = 6
 private const val ACCENT_COLOR_INDEX = 6
 private const val COLOR_BUCKETS = 7
 private const val SIZE_BUCKETS = 3
-private const val ALPHA_BUCKETS = 3
+private const val ALPHA_BUCKETS = 6
 private const val P9_RELATION_TOP_LIMIT = 40
-private val STAR_ALPHA_LEVELS = floatArrayOf(.36f, .60f, .88f)
+private val STAR_ALPHA_LEVELS = floatArrayOf(.22f, .36f, .50f, .64f, .78f, .92f)
 private val P9_COOLING = Color(0xFFE0A05B)
 private val P9_DORMANT = Color(0xFF8D3E43)
 private val P9_WHITE_DWARF = Color(0xFFDDEBFF)

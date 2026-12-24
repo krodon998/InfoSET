@@ -891,10 +891,11 @@ internal fun MemoryStarMap(
                                     ).toFloat().coerceIn(0f, 1.5f)
                                 val activation = star.atom.activation.toFloat().coerceIn(0f, 1f)
                                 val importance = (star.atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
+                                val depthOpacity = if (selectedStar) 1f else
+                                    me.rerere.rikkahub.ui.pages.software.universe.starDepthOpacity(star.depth)
                                 val alpha = (
                                     .18f + activation * .38f + activity * .10f + importance * .20f
-                                    ).coerceIn(.20f, .94f) * (if (selectedStar) 1f else
-                                    me.rerere.rikkahub.ui.pages.software.universe.starDepthOpacity(star.depth))
+                                    ).coerceIn(.20f, .94f) * depthOpacity
                                 val color = if (star.atom.pinned || selectedStar) {
                                     p.gold
                                 } else if (star.galaxyId != null) {
@@ -913,13 +914,13 @@ internal fun MemoryStarMap(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         listOf(
-                                            color.copy(alpha = if (selectedStar) {
+                                            color.copy(alpha = (if (selectedStar) {
                                                 .34f
                                             } else if (multiGalaxyOverview) {
                                                 .13f
                                             } else {
                                                 .19f
-                                            }),
+                                            }) * depthOpacity),
                                             color.copy(alpha = 0f),
                                         ),
                                         center = star.center,

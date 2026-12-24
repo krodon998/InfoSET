@@ -59,6 +59,26 @@ class WakeBudgetTest {
         assertFalse(wakeAllows(setOf("PLAY"), "activity_journal", "update_policy"))
     }
 
+    @Test fun knownGameAliasesStayInPlayAndCalendarUsesOnlyRealActions() {
+        for (name in listOf("Galatea", "Cedar", "FogTide", "TidalIsland", "Leto")) {
+            val tool = "mcp__${name}__list"
+            assertTrue(wakeAllows(setOf("PLAY"), tool))
+            assertFalse(wakeAllows(setOf("MAINTAIN"), tool))
+        }
+        assertFalse(wakeAllows(setOf("PLAY"), "mcp__CedarArchive__save"))
+        val schema = InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject { put("type", "string") })
+        }, listOf("action"))
+        val calendar = wakeSchema(setOf("MAINTAIN"), "infoset_agenda", schema) as InputSchema.Obj
+        val verbs = calendar.properties.getValue("action").jsonObject.getValue("enum").jsonArray
+            .map { it.jsonPrimitive.content }.toSet()
+        assertEquals(setOf("list", "create", "edit", "complete", "reopen", "color",
+            "set_notice", "clear_notice", "delete"), verbs)
+        for (verb in verbs) assertTrue(wakeAllows(setOf("MAINTAIN"), "infoset_agenda", verb))
+        assertFalse(wakeAllows(setOf("MAINTAIN"), "infoset_agenda", "export"))
+        assertFalse(wakeAllows(setOf("PLAY"), "infoset_agenda", "list"))
+    }
+
     @Test fun externalAndLocalFailuresNeverBecomeSuccessReceipts() {
         for (response in listOf("", """{"isError":true}""", """{"status":"CONFLICT"}""",
             """{"success":false}""", """{"status":"partial"}""", """{"ok":false}""")) {

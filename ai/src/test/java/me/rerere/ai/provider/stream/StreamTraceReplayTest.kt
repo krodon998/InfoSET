@@ -518,6 +518,10 @@ class StreamTraceReplayTest {
                         put("type", "moment_reference")
                         put("postId", annotation.postId)
                     })
+                    is UIMessageAnnotation.LetterReference -> add(buildJsonObject {
+                        put("type", "letter_reference")
+                        put("letterId", annotation.letterId)
+                    })
                     is UIMessageAnnotation.ReplyReference -> add(buildJsonObject {
                         put("type", "reply_reference")
                         put("targetMessageId", annotation.targetMessageId.toString())

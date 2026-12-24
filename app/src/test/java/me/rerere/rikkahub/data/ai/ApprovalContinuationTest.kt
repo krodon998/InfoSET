@@ -32,6 +32,19 @@ class ApprovalContinuationTest {
     }
 
     @Test
+    fun elapsedApprovalCannotReuseStaleRuntimeClock() {
+        val cache = ApprovalContinuation<String>()
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val before = me.rerere.rikkahub.data.ai.transformers.runtimeTimeReminder(emptyList(), 60,
+            kotlin.time.Instant.parse("2026-12-23T15:54:00Z"), zone)
+        val after = me.rerere.rikkahub.data.ai.transformers.runtimeTimeReminder(emptyList(), 60,
+            kotlin.time.Instant.parse("2026-12-23T17:51:00Z"), zone)
+        cache.retain(listOf("task", before), listOf(prompt), listOf(UIMessage.system(before), prompt), "compiled")
+        assertNull(cache.resume(listOf("task", after), listOf(prompt, result), result.id))
+        assertNotNull(cache.resume(listOf("task", before), listOf(prompt, result), result.id))
+    }
+
+    @Test
     fun changedModelTaskHistoryOrReplyRejectsReuse() {
         val cache = ApprovalContinuation<String>()
         cache.retain("key", listOf(prompt), listOf(prompt), "params")

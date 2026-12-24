@@ -86,6 +86,20 @@ class AireNudgeRuntimeTest {
         for (hidden in listOf("其他 MCP", "GitHub", "日记", "小说创作", "记忆", "待办")) assertFalse(hidden in single)
     }
 
+    @Test fun independentReadActionsRemainAvailableWithoutTheirCompanionMutationTool() {
+        val create = setOf(AutonomousActivityKind.CREATE)
+        val options = setOf("infoset_now_manage", "mailbox_query")
+        val plans = (0..5).joinToString { heartbeatAgenda(create, options, false, it).prompt }
+        assertTrue(plans.contains("查看已有动态和未读互动"))
+        assertTrue(plans.contains("查看信件的到期状态"))
+        assertFalse(plans.contains("点赞或回复"))
+        assertFalse(plans.contains("拆阅"))
+        val play = heartbeatAgenda(setOf(AutonomousActivityKind.PLAY), setOf("mcp__Galatea__list"), false, 0)
+        assertTrue("游戏 MCP" !in play.prompt || "查存档" in play.prompt)
+        assertTrue("查存档" in play.prompt)
+        assertFalse("其他 MCP" in play.prompt)
+    }
+
     private fun gate(
         enabled: Boolean = true,
         paused: Boolean = false,

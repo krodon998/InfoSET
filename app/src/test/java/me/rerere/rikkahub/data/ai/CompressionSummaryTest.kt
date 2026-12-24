@@ -19,7 +19,8 @@ class CompressionSummaryTest {
     @Test
     fun oversizedSummaryCannotBecomeCheckpoint() {
         assertEquals(true, isBoundedCompressionSummary("保留必要证据"))
-        assertEquals(false, isBoundedCompressionSummary("字".repeat(4097)))
+        assertEquals(true, isBoundedCompressionSummary("字".repeat(3072)))
+        assertEquals(false, isBoundedCompressionSummary("字".repeat(3073)))
     }
 
     private fun reply(vararg parts: UIMessagePart) = UIMessage(

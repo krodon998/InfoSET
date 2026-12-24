@@ -77,6 +77,11 @@ sealed class UIMessageAnnotation {
     @SerialName("moment_reference")
     data class MomentReference(val postId: String) : UIMessageAnnotation()
 
+    /** Local mailbox reference, never a persisted copy of a letter body. */
+    @Serializable
+    @SerialName("letter_reference")
+    data class LetterReference(val letterId: String) : UIMessageAnnotation()
+
     @Serializable
     @SerialName("reply_reference")
     data class ReplyReference(

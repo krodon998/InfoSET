@@ -302,3 +302,9 @@ DADDY-014/018/019/020/021/022/036、CHAT-028、MEM-009。栖所和设置进入�
 叙说可留言。此刻、双人日记、信箱、小说、奖池、游戏、GitHub、日历、待办、收藏室与记忆沿用各自的工具和业务库。整理可用 memory_recall、memory_atom_commit、memory_segment 与 memory_regenerate_segment 核对来源、操作编号及版本。私密内容仍在专用通道。OS、软件和游戏继续观察同一业务对象，无数据库迁移。Activity Journal 用原活动 ID 计数，另记每次工具返回，分开记录失败、部分未完成、步数耗尽和手动打断。
 
 [试玩 426–433](software-1234.md)。AireNudgeRuntimeTest、WakeBudgetTest、ToolDirectoryToolTest、ConversationConfigTest 覆盖路由、权限与回执。本地模拟核对 12 步与 10 次调用、撤权、取消和审批接续。真机定时调度、外部服务和跨模式刷新待验。
+
+## 1240 · 信件引用、自主活动与记忆证据
+
+- CHAT / MAIL 沿用叙说对象引用和原信定位，UI 与模型都保留稳定 ID；原读信路径决定权限，打开引用不写入信件、不自动拆封。MomentShareTest、DeliveryJournalTest、ChatInputStateTest；设备待验。
+- DADDY-018/019/020/021/022/036、CHAT-028、MEM-009：WakePlan 与 HeartbeatAgenda 修复既有游戏类别和独立只读方向，九种议程动作与真实实现对齐。沿用原发起人、能力、授权、回执、预算、调度及跨模式仓库；无新增权限或外部执行。WakeBudgetTest、AireNudgeRuntimeTest。
+- MEM：SegmentEvidenceVersions 服从原子范围和版本，旧片段失效不修改原文；重写沿用原版本校验，显式读取保留原授权。SegmentEvidenceVersionsTest、MessageFtsManagerTest。完整 CI 与真机待验。

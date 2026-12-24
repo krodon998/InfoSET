@@ -49,9 +49,17 @@ private val wakeActions = mapOf(
     "memory_review" to setOf("status", "ledger", "decide"),
     "memory_segment" to setOf("search", "read", "receipt", "revision", "undo"),
     "memory_atom_commit" to setOf("commit", "undo"),
+    "infoset_agenda" to setOf("list", "create", "edit", "complete", "reopen", "color",
+        "set_notice", "clear_notice", "delete"),
 )
 private val playService = Regex("game|garden|island|leto|(?<!dis)(?<!re)play|toy|chess|sudoku|puzzle|arcade|2048|游戏|花园|潮汐岛", RegexOption.IGNORE_CASE)
-internal fun isWakeGame(service: String) = playService.containsMatchIn(service)
+// Configured names are alphanumeric (MCP registry validates names), so names such as
+// Galatea and Cedar do not necessarily carry a generic game word. Match only the known
+// game aliases here; external tools still go through the bound server and grant checks.
+private val knownGameServices = setOf("galatea", "galateagarden", "cedar", "cedartoy",
+    "fogtide", "fogtideisland", "fogtidearchipelago", "tidalisland")
+internal fun isWakeGame(service: String) =
+    service.lowercase() in knownGameServices || playService.containsMatchIn(service)
 
 /** This is an intersection with the live tool registry. Directory lookup grants no capabilities. */
 internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null, discovery: Boolean = false): Boolean {
@@ -73,13 +81,14 @@ internal fun wakeAllows(kinds: Set<String>, name: String, action: String? = null
             (discovery || action in setOf("list", "resolve", "create", "update", "delete", "restore"))
         name == "memory_atom_write" -> permits("ORGANIZE") &&
             (discovery || action in setOf("create", "update", "delete"))
-        name in wakeActions -> permits("ORGANIZE") && (discovery || action in wakeActions.getValue(name))
+        name in wakeActions -> permits(if (name == "infoset_agenda") "MAINTAIN" else "ORGANIZE") &&
+            (discovery || action in wakeActions.getValue(name))
         name in organize -> permits("ORGANIZE")
         name in setOf("infoset_diary", "infoset_vault_append", "infoset_shared_state", "mailbox_write_letter",
             "mailbox_draft", "infoset_now_manage", "infoset_now_post", "infoset_now_interact") -> permits("CREATE")
         name == "infoset_add_prize" -> permits("PLAY")
         name == "github_repository_bindings" -> permits("MAINTAIN") && (discovery || action in setOf("list", "inspect"))
-        name in setOf("infoset_tasks", "infoset_vault_intent", "infoset_agenda", "github_project_files") ->
+        name in setOf("infoset_tasks", "infoset_vault_intent", "github_project_files") ->
             permits("MAINTAIN")
         name.startsWith("mcp__") -> {
             val service = name.removePrefix("mcp__").substringBefore("__")

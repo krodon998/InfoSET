@@ -199,6 +199,7 @@ fun ChatPage(
     requestToken: String? = null,
     pendingLetters: Map<String, String> = emptyMap(),
     onLettersAttached: () -> Unit = {},
+    viewportRouteActive: Boolean = true,
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -454,8 +455,8 @@ fun ChatPage(
         null
     }
     val historyCount = archive?.itemCount ?: 0
-    LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive) {
-        if (pagedTimeline) {
+    LaunchedEffect(chatListState, vm, pagedTimeline, reachedStart, conversation.messageNodes.size, archive, viewportRouteActive) {
+        if (pagedTimeline && viewportRouteActive) {
             androidx.compose.runtime.snapshotFlow {
                 // At the live end, archive[0] would move Paging's refresh anchor to the
                 // oldest row. Normal item access still fills an undersized viewport.
@@ -526,6 +527,7 @@ fun ChatPage(
         state = chatListState,
         archive = archive,
         memory = vm.readingPosition,
+        routeActive = viewportRouteActive,
         followReflow = setting.displaySetting.enableAutoScroll,
         live = if (hideCurrentFromTimeline) emptyList() else conversation.messageNodes,
         explicitJump = (!fromRequest && (messageId != null || nodeId != null) &&

@@ -7,6 +7,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -24,12 +25,21 @@ class ChatInputStateTest {
         state.clearInput()
         state.attachLetter("id", "letter")
         state.appendText("after")
-        assertEquals(listOf(UIMessagePart.Text("letter"), UIMessagePart.Text("after")), state.getContents())
+        assertEquals(listOf(UIMessagePart.Text("after")), state.getContents())
+        assertEquals(listOf(UIMessageAnnotation.LetterReference("id")), state.outgoingAnnotations())
         state.removeLetter("id")
         assertEquals(listOf(UIMessagePart.Text("after")), state.getContents())
         state.attachLetter("id", "letter")
         state.clearInput()
         assertEquals(true, state.isEmpty())
+    }
+
+    @Test fun referenceOnlyLetterHasCaptionAndNeverExposesDraftBody() {
+        val state = ChatInputState()
+        state.attachLetter("letter-123", "private draft body")
+        assertEquals(false, state.isEmpty())
+        assertEquals(listOf(UIMessagePart.Text("分享信件")), state.getContents())
+        assertEquals(listOf(UIMessageAnnotation.LetterReference("letter-123")), state.outgoingAnnotations())
     }
 
     @Test

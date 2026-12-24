@@ -45,9 +45,9 @@ internal fun buildCompressPrompt(
 
         Requirements:
         - Keep the section headings as given above, but write the content in the same language as the conversation; if unclear, use $locale
-        - Aim for 2000 estimated tokens and never more than 4000; prioritize the next action, exact evidence references, and durable facts over transcript reproduction.
+        - Aim for 1200–1600 estimated tokens and never more than 3000; prioritize the next action, exact evidence references, and durable facts over transcript reproduction.
         - State each distinct fact once. Fold repeated progress reports into the latest verified state.
-        - Omit boilerplate, repeated tool output and superseded plans. Retain corrections, unresolved risks and identifiers.
+        - Omit boilerplate, repeated tool output and superseded plans. For projected reads, record the revision, path or call reference and relevant evidence; do not invent omitted text. Retain corrections, unresolved risks and identifiers.
         - Be specific and concrete; prefer exact names and values over general descriptions
         - Do not add any explanation or commentary outside the summary
         """.trimIndent()

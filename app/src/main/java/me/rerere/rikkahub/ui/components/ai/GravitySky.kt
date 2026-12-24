@@ -103,6 +103,9 @@ internal fun DrawScope.accretion(
         startX = at.x - span, endX = at.x + span,
     )
     val fine = !small && r >= 11.dp.toPx()
+    // The parked checkpoint and toolbar regularly have a 5–10dp radius.
+    // Keep their identity as a luminous disk, not a sphere pierced by a single line.
+    val compact = !fine && r >= 3.dp.toPx()
     val corona = Brush.sweepGradient(listOf(ice, iris, porcelain, blue, iris, ice), at)
     val hair = max(.31.dp.toPx(), .0055f * r)
     // Feather the dark exterior all the way to transparent, rather than allowing
@@ -114,6 +117,24 @@ internal fun DrawScope.accretion(
         1f to midnight.copy(alpha = 0f), center = at, radius = shadowReach,
     ), shadowReach, at, opacity)
     rotate(view.heading, at) {
+        if (compact) {
+            val haze = r * 1.48f
+            drawCircle(
+                Brush.radialGradient(
+                    0f to blue.copy(alpha = 0f), .60f to blue.copy(alpha = .10f),
+                    .69f to blue.copy(alpha = .55f), .80f to violet.copy(alpha = .18f),
+                    1f to violet.copy(alpha = 0f), center = at, radius = haze,
+                ), haze, at, opacity,
+            )
+            // Two back half-orbits terminate at the same endpoints as the near halves.
+            // The opaque horizon below naturally occludes their central sections.
+            for (lane in 0..1) {
+                val w = span * (.75f + lane * .14f)
+                val h = max(r * (.35f + .15f * lane), view.bend * (1.4f + .3f * lane))
+                drawArc(corona, 180f, 180f, false, at - Offset(w, h), Size(2f * w, 2f * h),
+                    alpha = (.40f - .11f * lane) * opacity, style = Stroke(max(.27.dp.toPx(), hair)))
+            }
+        }
         if (fine) {
             // Taper the glow continuously beyond the limb. Everything behind the horizon
             // is drawn before the opaque centre, even at the maximum drag angle.
@@ -192,6 +213,16 @@ internal fun DrawScope.accretion(
             }
         }
         val front = diskStrand(at, span, view.bend)
+        if (compact) {
+            for (lane in 0..1) {
+                val w = span * (.75f + lane * .14f)
+                val h = max(r * (.35f + .15f * lane), view.bend * (1.4f + .3f * lane))
+                drawArc(corona, 0f, 180f, false, at - Offset(w, h), Size(2f * w, 2f * h),
+                    alpha = (.50f - .13f * lane) * opacity, style = Stroke(max(.27.dp.toPx(), hair)))
+            }
+            drawPath(front, disk, .15f * opacity, style = Stroke(.29f * r))
+            drawPath(front, disk, .35f * opacity, style = Stroke(.13f * r))
+        }
         if (fine) {
             // The near halves join their matching far tracks at exactly the
             // same projected endpoints, and remain in front of the sphere.
@@ -215,6 +246,11 @@ internal fun DrawScope.accretion(
             halo(point, r * .21f, blue, .82f * opacity)
         }
         drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
+        if (compact) {
+            val point = at + view.limbCrossing(r)
+            halo(point, r * .26f, blue, .86f * opacity)
+            fourStar(point, r * .17f, Color.White, .95f * opacity, blue)
+        }
         if (fine) {
             val point = at + view.limbCrossing(r)
             val pulse = .82f + .15f * cos(1.75f * a + longitude)

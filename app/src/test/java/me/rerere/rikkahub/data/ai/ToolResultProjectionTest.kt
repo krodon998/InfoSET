@@ -111,6 +111,64 @@ class ToolResultProjectionTest {
         assertEquals(ambiguous, ambiguous.send())
     }
 
+    @Test fun unrestrictedRevisionPinnedFileIsProjectedEvenForASingleCallWithoutMutatingHistory() {
+        val args = """{"action":"read","bindingId":"fixture","path":"long.md"}"""
+        val body = (1..1000).joinToString("\n") { "Line $it: " + "中".repeat(100) }
+        val original = buildJsonObject {
+            put("repository", "test/docs")
+            put("branch", "main")
+            put("revision", "a".repeat(40))
+            put("blob", "b".repeat(40))
+            put("text", body)
+        }.toString()
+        val history = listOf(reply(call("a", args, original, "github_project_files")))
+        val single = history.send()
+        val preview = Json.parseToJsonElement(single.results().single()).jsonObject
+        assertEquals(JsonPrimitive(true), preview["model_projection_only"])
+        assertEquals(JsonPrimitive(1), preview["startLine"])
+        assertEquals(JsonPrimitive(1000), preview["totalLines"])
+        val end = (preview.getValue("endLine") as JsonPrimitive).content.toInt()
+        assertEquals(JsonPrimitive(end + 1), preview["nextStartLine"])
+        assertEquals(JsonPrimitive(body.lines().take(end).joinToString("\n")), preview["text"])
+        assertEquals(JsonPrimitive("a".repeat(40)), preview["revision"])
+        assertEquals(JsonPrimitive("b".repeat(40)), preview["blob"])
+        assertEquals(args, single.single().getTools().single().input)
+        assertEquals("a", single.single().getTools().single().toolCallId)
+        assertEquals(original, history.results().single())
+        assertTrue(ContextComposer.estimateTextTokens(single.results().single()) <
+            ContextComposer.estimateTextTokens(original) / 10)
+        val summary = summaryRequest(history, "compress").last().toText()
+        assertTrue("model_projection_only" in summary)
+        assertFalse(body.lines().last() in summary)
+        println("Unique full file fixture: raw=${ContextComposer.estimateTextTokens(original)} " +
+            "projected=${ContextComposer.estimateTextTokens(single.results().single())}")
+
+        val repeated = history + reply(call("b", args, original, "github_project_files"))
+        assertEquals(single, repeated.send().take(1))
+        assertEquals("""{"identical_result_preview_to_call":"a"}""", repeated.send().results().last())
+        assertEquals(single.results(), repeated.takeLast(1).send().results())
+    }
+
+    @Test fun explicitRangeReceiptAndNonFileResultsRemainComplete() {
+        val args = """{"action":"read","bindingId":"fixture","path":"long.md"}"""
+        val result = buildJsonObject {
+            put("repository", "test/docs")
+            put("branch", "main")
+            put("revision", "a".repeat(40))
+            put("blob", "b".repeat(40))
+            put("text", "abcdefghij\n".repeat(10000))
+        }
+        for (tool in listOf(
+            call("a", args.replaceFirst("{", """{"startLine":1,"endLine":10000,"""), result.toString(), "github_project_files"),
+            call("a", args, JsonObject(result + ("receipt" to JsonPrimitive("42"))).toString(), "github_project_files"),
+            call("a", args, result.toString(), "mcp__fixture"),
+            call("a", args, result.toString(), "github_project_files").copy(approvalState = ToolApprovalState.Approved),
+        )) {
+            val history = listOf(reply(tool))
+            assertEquals(history, history.send())
+        }
+    }
+
     private fun fixture(name: String = "infoset_tasks", onRead: () -> Unit = {}): Tool {
         val target = Tool(name, "按编号读取任务，返回当前内容。".repeat(32), parameters = {
             InputSchema.Obj(buildJsonObject {

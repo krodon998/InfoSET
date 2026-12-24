@@ -87,4 +87,9 @@ class LauncherIconTest {
         }
         assertTrue(opaque > 1000)
     }
+    @Test fun oauthNotificationResolvesToTheSamePlanetMask() {
+        val appMask = requireNotNull(context.getDrawable(R.drawable.ic_stat_infoset)).renderLayer()
+        val oauthMask = requireNotNull(context.getDrawable(me.rerere.oauth.R.drawable.oauth_ic_notification)).renderLayer()
+        assertTrue(appMask.sameAs(oauthMask))
+    }
 }

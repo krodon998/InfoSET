@@ -63,14 +63,12 @@ class ChatInputState {
         private set
 
     fun attachLetter(id: String, text: String) {
-        if (id.isNotBlank() && text.isNotBlank()) letterShares = letterShares + (id to text)
+        if (id.isNotBlank() && text.isNotBlank()) letterShares = letterShares + (id to "信件")
     }
 
     fun removeLetter(id: String) {
         letterShares = letterShares - id
     }
-
-    private fun letterParts() = if (isEditing()) emptyList() else letterShares.values.map { UIMessagePart.Text(it) }
 
     fun attachMoment(id: String) {
         if (id.isNotBlank() && id !in momentIds) momentIds = momentIds + id
@@ -82,7 +80,10 @@ class ChatInputState {
 
     fun outgoingAnnotations(): List<UIMessageAnnotation> = buildList {
         replyReference?.let { add(it) }
-        if (!isEditing()) momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
+        if (!isEditing()) {
+            momentIds.forEach { add(UIMessageAnnotation.MomentReference(it)) }
+            letterShares.keys.forEach { add(UIMessageAnnotation.LetterReference(it)) }
+        }
     }
 
     /** 编辑中的消息允许改思考内容时不为 null，见 [setContents] */
@@ -137,7 +138,7 @@ class ChatInputState {
         inlineParts = emptyList()
     }
 
-    fun getContents(): List<UIMessagePart> = letterParts() + typedContents()
+    fun getContents(): List<UIMessagePart> = typedContents()
 
     private fun typedContents(): List<UIMessagePart> {
         val text = textContent.text.toString()
@@ -187,10 +188,10 @@ class ChatInputState {
             }
             return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
-        if (momentIds.isNotEmpty() && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
+        if ((momentIds.isNotEmpty() || letterShares.isNotEmpty()) && text.replace(INLINE_PART_MARKER, "").isBlank() && messageContent.isEmpty()) {
             // The inbox rejects empty turns. A short caption keeps a reference-only turn valid
             // without persisting a second copy of the source post.
-            return listOf(UIMessagePart.Text("分享此刻"))
+            return listOf(UIMessagePart.Text(if (letterShares.isNotEmpty()) "分享信件" else "分享此刻"))
         }
         if (inlineParts.isNotEmpty()) {
             val availableInlineParts = inlineParts.filter { it in messageContent }
@@ -209,7 +210,7 @@ class ChatInputState {
 
     /** Builds one user turn containing one text part per non-empty blank-line-delimited segment. */
     fun getSplitContents(): List<UIMessagePart> =
-        letterParts() + splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent
+        (splitBubbleText(textContent.text.toString()).map { UIMessagePart.Text(it) } + messageContent).ifEmpty { getContents() }
 
     fun isEmpty(): Boolean {
         return (isEditing() || (momentIds.isEmpty() && letterShares.isEmpty())) &&

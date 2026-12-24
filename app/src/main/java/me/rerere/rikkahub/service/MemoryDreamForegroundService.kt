@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import me.rerere.rikkahub.MEMORY_DREAM_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
@@ -135,6 +136,9 @@ class MemoryDreamForegroundService : Service() {
     private fun buildNotification() =
         NotificationCompat.Builder(this, MEMORY_DREAM_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_infoset)
+            // Some OEM shades show the full-color icon instead of the small alpha mask.
+            // Supply the current branded launcher explicitly for newly built dream notices.
+            .setLargeIcon(ContextCompat.getDrawable(this, R.mipmap.ic_launcher)?.toBitmap(96, 96))
             .setContentTitle(getString(R.string.memory_dreaming))
             .setContentText(getString(R.string.memory_dream_notification_text))
             .setContentIntent(

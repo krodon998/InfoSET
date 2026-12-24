@@ -103,6 +103,7 @@ import me.rerere.rikkahub.service.AppDiagnosticCenter
 import me.rerere.rikkahub.service.MediaCreationForegroundService
 import me.rerere.rikkahub.ui.activity.SafeModeActivity
 import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatLetter
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.components.ui.TTSController
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -1040,8 +1041,8 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.MailboxLetter> { key ->
-                                MailboxLetterPage(id = key.id,
-                                    shareToChat = if (inSet) ({ letterId, body ->
+                                MailboxLetterPage(id = key.id, referenceOnly = key.chatReference, chatReference = key.chatReference,
+                                    shareToChat = if (inSet && !key.chatReference) ({ letterId, body ->
                                         returnToNarration(letter = letterId to body)
                                     }) else null,
                                 )
@@ -1070,13 +1071,23 @@ class RouteActivity : ComponentActivity() {
                                 } else {
                                     null
                                 }
+                                val openLetter: ((String, String) -> Unit)? = if (Screen.SoftwareHome in backStack) {
+                                    ({ id, message ->
+                                        if (backStack.lastOrNull() == key) {
+                                            returnedFromMoment = true
+                                            originMessage = message
+                                            backStack.add(Screen.MailboxLetter(id, chatReference = true))
+                                        }
+                                    })
+                                } else null
                                 val shares = pendingMomentIds.takeIf {
                                     axis == SetAxis.CHAT && key.unifiedTimeline &&
                                         backStack.size == 2 && backStack.lastOrNull() == key
                                 }.orEmpty()
-                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
+                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment, LocalOpenChatLetter provides openLetter) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
+                                        viewportRouteActive = backStack.lastOrNull() == key,
                                         branchOffset = key.branchOffset,
                                         composeFrom = key.composeFrom,
                                         requestToken = key.requestToken,
@@ -1704,7 +1715,7 @@ sealed interface Screen : NavKey {
     data object Mailbox : Screen
 
     @Serializable
-    data class MailboxLetter(val id: String) : Screen
+    data class MailboxLetter(val id: String, val chatReference: Boolean = false) : Screen
 
     @Serializable
     data class MailboxSettings(val section: String = "") : Screen

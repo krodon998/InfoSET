@@ -498,6 +498,48 @@ class ChatTimelineJourneyTest {
     }
 
     @Test
+    fun returningFromMemorySettingsAndRecreatingKeepsNarrationViewport() {
+        val owner = runBlocking { GlobalContext.get().get<SettingsStore>().awaitLoaded().assistantId }
+        val chat = Conversation.ofId(Uuid.random(), assistantId = owner)
+            .updateCurrentMessages((0 until 200).map { UIMessage.user("设置返回位置 $it") })
+        fun node(index: Int) = hasTestTag("chat.node.${chat.messageNodes[index].id}")
+        withPrimaryChat(chat) { scenario ->
+            fun visitMemorySettings() {
+                val memory = hasTestTag("software.axis.memory")
+                val narration = hasTestTag("software.axis.chat")
+                awaitNode(memory)
+                compose.onNode(memory).performClick()
+                val settings = hasTestTag("memory.galaxy.settings")
+                awaitNode(settings)
+                compose.onNode(settings).performClick()
+                awaitNode(hasTestTag("memory.settings.base"))
+                val dao = GlobalContext.get().get<AppDatabase>().messageNodeDao()
+                runBlocking {
+                    val row = dao.getNodesOfConversation(chat.id.toString()).first()
+                    dao.update(row.copy(messages = row.messages))
+                }
+                compose.waitForIdle()
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(narration)
+                compose.onNode(narration).performClick()
+            }
+            awaitNode(node(199))
+            visitMemorySettings()
+            awaitNode(node(199))
+            compose.onNode(node(199)).assertIsDisplayed()
+            compose.onNode(hasTestTag("chat.timeline")).performScrollToKey(chat.messageNodes[156].id)
+            val anchor = compose.onNode(node(158))
+            val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            visitMemorySettings()
+            awaitNode(node(158))
+            assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            scenario.recreate()
+            awaitNode(node(158))
+            assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+        }
+    }
+
+    @Test
     fun readTwoOlderPagesAndOpenAnArchivedQuote() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val koin = GlobalContext.get()

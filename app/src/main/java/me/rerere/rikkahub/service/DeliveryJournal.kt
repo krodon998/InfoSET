@@ -23,7 +23,8 @@ internal data class PendingInput(
         require(
             annotations.all {
                 it is UIMessageAnnotation.ReplyReference ||
-                    it is UIMessageAnnotation.MomentReference
+                    it is UIMessageAnnotation.MomentReference ||
+                    it is UIMessageAnnotation.LetterReference
             } &&
                 !parts.isEmptyInputMessage() &&
                 parts.all {

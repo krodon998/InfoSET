@@ -1,12 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -42,25 +36,10 @@ internal fun PendingMomentShares(state: ChatInputState) {
         Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 7.dp)
             .heightIn(max = 128.dp).verticalScroll(rememberScrollState()),
     ) {
-        state.letterShares.forEach { (id, text) ->
+        state.letterShares.keys.forEach { id ->
             key("letter:$id") {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .78f),
-                    shape = MaterialTheme.shapes.large,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(start = 14.dp, top = 8.dp, bottom = 8.dp)) {
-                            Text(text.substringBefore('\n'), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleSmall)
-                            Text(if (state.isEditing()) "编辑结束后附上信件全文" else "发送时附上信件全文",
-                                style = MaterialTheme.typography.labelSmall)
-                        }
-                        IconButton(onClick = { state.removeLetter(id) }) {
-                            Icon(HugeIcons.Cancel01, "移除信件", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
+                LetterShare(id, Modifier.fillMaxWidth().testTag("chat.pendingLetter.$id"),
+                    editing = state.isEditing(), onRemove = { state.removeLetter(id) })
             }
         }
         state.momentIds.forEach { id ->
@@ -80,7 +59,14 @@ internal fun PendingMomentShares(state: ChatInputState) {
 internal fun SentMomentShares(message: UIMessage) {
     if (message.role != MessageRole.USER || message.isPermanentlyDeleted) return
     val refs = message.annotations.filterIsInstance<UIMessageAnnotation.MomentReference>()
-    if (refs.isEmpty()) return
+    val openLetter = LocalOpenChatLetter.current
+    message.annotations.filterIsInstance<UIMessageAnnotation.LetterReference>()
+        .distinctBy { it.letterId }.forEach { ref ->
+            key("letter:${ref.letterId}") {
+                LetterShare(ref.letterId, Modifier.testTag("chat.sentLetter.${ref.letterId}"),
+                    onOpen = openLetter?.let { navigate -> { navigate(ref.letterId, message.id.toString()) } })
+            }
+        }
     val open = LocalOpenChatMoment.current
     refs.distinctBy { it.postId }.forEach { ref ->
         key(ref.postId) {
@@ -123,6 +109,37 @@ private fun MomentShare(
                     Icon(HugeIcons.Cancel01, contentDescription = "移除此刻引用", modifier = Modifier.size(17.dp))
                 }
             }
+        },
+    )
+}
+
+val LocalOpenChatLetter = androidx.compose.runtime.staticCompositionLocalOf<((String, String) -> Unit)?> { null }
+
+@Composable
+private fun LetterShare(
+    id: String,
+    modifier: Modifier,
+    editing: Boolean = false,
+    onOpen: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+) {
+    val db = koinInject<me.rerere.rikkahub.data.db.AppDatabase>()
+    val refs = koinInject<me.rerere.rikkahub.data.repository.ObjectReferenceRepository>()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val letter by remember(db, refs, id) {
+        me.rerere.rikkahub.ui.pages.mailbox.chatMailboxReference(db, refs, id)
+            .catch { emit(null) }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val visible = letter?.takeUnless { id in me.rerere.rikkahub.ui.pages.mailbox.MailTrash.ids(context) }
+    ChatReferenceBlock(
+        heading = if (editing) "信件 · 编辑结束后待发送" else "信件",
+        preview = visible?.let { (it.title + "\n" + it.body.take(180)).trim() } ?: "信件暂不可用",
+        modifier = modifier,
+        onClick = if (visible != null) onOpen else null,
+        trailing = onRemove?.let { remove ->
+            { IconButton(onClick = remove) {
+                Icon(HugeIcons.Cancel01, contentDescription = "移除信件引用", modifier = Modifier.size(17.dp))
+            } }
         },
     )
 }

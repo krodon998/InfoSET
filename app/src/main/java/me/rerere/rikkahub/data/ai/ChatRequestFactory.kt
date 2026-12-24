@@ -51,7 +51,7 @@ import me.rerere.rikkahub.data.ai.transformers.ReplyReferenceTransformer
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.ThinkTagTransformer
 import me.rerere.rikkahub.data.ai.transformers.WorkspaceReminderTransformer
-import me.rerere.rikkahub.data.ai.transformers.applyTimeReminder
+import me.rerere.rikkahub.data.ai.transformers.runtimeTimeReminder
 import me.rerere.rikkahub.data.ai.transformers.collectInjections
 import me.rerere.rikkahub.data.ai.transformers.messageBreakContract
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
@@ -176,7 +176,7 @@ class ChatRequestFactory(
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val memoryId = assistant.memoryId
-        val legacyMemories = if (assistant.enableMemory) memoryRepository.getFiles(memoryId) else emptyList()
+        val legacyMemories = if (assistant.enableMemory) memoryRepository.getContextFiles(memoryId) else emptyList()
         val recallHistory = conversation.currentMessages.withoutPermanentlyDeleted()
         val recallIndex = recallHistory.indexOfLast {
             it.role == MessageRole.USER && !it.isContextCheckpoint
@@ -415,16 +415,19 @@ class ChatRequestFactory(
                 onRuntimeModelSelected(prepared)
                 Log.i(TAG, "prepareStep(runtime): ${prepared.model.id}")
                 val profile = runtimeModelExecutor.effectiveRequestProfile(prepared.execution)
+                val requestTime = if (activeTurn.assistant.enableTimeReminder) {
+                    runtimeTimeReminder(messages, activeTurn.assistant.timeReminderIntervalMinutes)
+                } else null
                 val key = listOf(
                     turn.conversationId, runtimeTaskId, activeTurn.assistant.id, activeTurn.projectContext,
                     prepared.providerSetting.id, prepared.model.id, profile,
                     settingsStore.awaitLoaded().contextConfiguration.reloadGeneration,
-                    state.context, state.current, state.selfContext,
+                    state.context, state.current, state.selfContext, requestTime,
                 )
                 val restored = resume?.let { turn.continuation.resume(key, messages, it) }
                 resume = null
                 val assembled = if (restored == null) {
-                    buildStep(activeTurn, messages, state, { pendingDelivery = it }, processingStatus, profile) { projected, params ->
+                    buildStep(activeTurn, messages, state, { pendingDelivery = it }, processingStatus, profile, requestTime) { projected, params ->
                         turn.continuation.retain(key, messages, projected, params)
                     }
                 } else {
@@ -690,6 +693,9 @@ class ChatRequestFactory(
         onSelected: (StateDelivery) -> Unit,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         profile: TaskRequestProfile? = null,
+        requestTime: String? = if (turn.assistant.enableTimeReminder) {
+            runtimeTimeReminder(messages, turn.assistant.timeReminderIntervalMinutes)
+        } else null,
         retain: ((List<UIMessage>, TextGenerationParams) -> Unit)? = null,
     ): StepRequest {
         val assistant = turn.assistant
@@ -1213,13 +1219,6 @@ class ChatRequestFactory(
             }
         }
 
-        val timeReminder = if (assistant.enableTimeReminder) {
-            applyTimeReminder(modelHistory, assistant.timeReminderIntervalMinutes)
-                .lastOrNull { it.isSynthetic && it.toText().contains("<time_reminder>") }
-                ?.toText()
-        } else {
-            null
-        }
         val runtimePrompt = buildString {
             appendLine("<runtime_state>")
             appendLine("provider=${turn.providerSetting.name}")
@@ -1232,7 +1231,7 @@ class ChatRequestFactory(
                 ))
             }
 
-            timeReminder?.let(::appendLine)
+            requestTime?.let(::appendLine)
             append("</runtime_state>")
         }
         val eventBudget = listOfNotNull(
@@ -1929,10 +1928,12 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
                         val first = if (only != null && only.metadata == null && only.text.length >= 384) {
                             firstResults.getOrPut(Triple(part.toolName, part.input, only.text)) { number }
                         } else number
+                        val projected = part.boundedFileReadPreview()
                         if (first != number) {
-                            appendLine("[identical result to tool #$first]")
+                            val description = if (projected != part) "identical result, preview in tool" else "identical result to tool"
+                            appendLine("[$description #$first]")
                         } else {
-                            for (output in part.output) if (output is UIMessagePart.Text) appendLine(output.text)
+                            for (output in projected.output) if (output is UIMessagePart.Text) appendLine(output.text)
                         }
                     }
                 }
@@ -1948,7 +1949,7 @@ internal fun summaryRequest(messages: List<UIMessage>, instructions: String): Li
 }
 
 internal fun isBoundedCompressionSummary(value: String): Boolean =
-    ContextComposer.estimateTextTokens(value) <= 4096
+    ContextComposer.estimateTextTokens(value) <= 3072
 
 internal fun isStructuredSummary(value: String): Boolean {
     val headings = listOf("User Goals", "Key Context", "Decisions and Conclusions", "Tool Results and Artifacts",

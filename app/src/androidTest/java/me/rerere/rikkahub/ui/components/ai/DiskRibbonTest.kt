@@ -75,4 +75,28 @@ class DiskRibbonTest {
             }
         }
     }
+    @Test fun parkedCheckpointHasLightBeyondTheSingleFrontNeedle() {
+        val at = Offset(80f, 80f)
+        val r = 20f // 10dp is the parked CheckpointRadius at 2x density.
+        val image = ImageBitmap(160, 160)
+        CanvasDrawScope().draw(Density(2f), LayoutDirection.Ltr, Canvas(image), Size(160f, 160f)) {
+            drawRect(Color.Black)
+            accretion(at, r, 0f, 0f, 1f, Color.White, small = true)
+        }
+        val pixels = image.toPixelMap()
+        val view = diskProjection(r, 0f, 0f, 0f, 0f, 0f, 0f)
+        val angle = view.heading * PI.toFloat() / 180f
+        // Both wings have light outside the globe and separated from the front
+        // strand. This exercises the compact branch rather than the large preview.
+        for (side in listOf(-1f, 1f)) {
+            var lit = 0
+            for (x in 22..34) for (y in -11..-4) {
+                val dx = side * x
+                val u = (at.x + cos(angle) * dx - sin(angle) * y).roundToInt()
+                val v = (at.y + sin(angle) * dx + cos(angle) * y).roundToInt()
+                if (pixels[u, v].green > .13f) lit++
+            }
+            assertTrue("Compact back-orbit light on side $side: $lit", lit > 4)
+        }
+    }
 }

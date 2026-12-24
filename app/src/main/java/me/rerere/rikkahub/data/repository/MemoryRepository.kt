@@ -48,6 +48,18 @@ class MemoryRepository(
     suspend fun getFiles(assistantId: String): List<MemoryFile> =
         memoryDAO.getFilesOfAssistant(assistantId).map { it.toMemoryFile() }
 
+    /** Automatic context excludes segments whose source or recorded version is stale. Preserve valid legacy links. */
+    internal suspend fun getContextFiles(assistantId: String): List<MemoryFile> {
+        val cache = mutableMapOf<String, SegmentSourceVersion?>()
+        return getFiles(assistantId).filter { file ->
+            if (!file.isMemorySegment) return@filter true
+            val atoms = atomicMemoryRepository ?: return@filter false
+            segmentVersionsMatch(me.rerere.rikkahub.data.skills.SkillFrontmatterParser.parse(file.content), allowLegacy = true) { id ->
+                if (id in cache) cache[id] else atoms.segmentSourceVersion(assistantId, id).also { cache[id] = it }
+            }
+        }
+    }
+
     internal suspend fun segmentPage(library: String, after: String, limit: Int) =
         memoryDAO.segmentPage(library, after, limit).map { it.toMemoryFile() }
 

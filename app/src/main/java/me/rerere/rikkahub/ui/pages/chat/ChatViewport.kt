@@ -56,6 +56,7 @@ internal fun RestoreChatViewport(
     live: List<MessageNode>,
     memory: ReadingPosition,
     explicitJump: Boolean,
+    routeActive: Boolean,
     followReflow: Boolean,
     initialKey: Int?,
     pageOf: suspend (Uuid, Uuid) -> Int?,
@@ -70,7 +71,11 @@ internal fun RestoreChatViewport(
     var offset by rememberSaveable(chatId.toString()) { mutableStateOf(memory.offset) }
 
     var followJump by remember(chatId) { mutableStateOf(false) }
-    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump) {
+    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump, routeActive) {
+        // NavDisplay retains an outgoing entry during its transition. Its lifecycle can
+        // still be STARTED while another axis is active; a transient layout must not
+        // overwrite the saved viewport of the inactive chat.
+        if (!routeActive) return@LaunchedEffect
         if (explicitJump) {
             followJump = true
             return@LaunchedEffect
@@ -157,6 +162,7 @@ internal fun RestoreChatViewport(
             initialized()
             var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
+            var lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
             var parkedIndex = state.firstVisibleItemIndex
             var parkedOffset = state.firstVisibleItemScrollOffset
             snapshotFlow<Triple<String?, String?, Int>?> {
@@ -170,8 +176,16 @@ internal fun RestoreChatViewport(
                 val view = state.layoutInfo
                 val anchor = view.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex }
                 if (anchor == null || anchor.offset != -state.firstVisibleItemScrollOffset) return@snapshotFlow null
+                val history = archive?.itemSnapshotList?.items.orEmpty()
+                val row = if (archive == null) nodes.getOrNull(anchor.index) else
+                    history.getOrNull(anchor.index) ?: unifiedTail(history, nodes).getOrNull(anchor.index - history.size)
+                if (row != null && anchor.key != row.id &&
+                    anchor.key != "archive-${row.sourceConversationId}-${row.id}") return@snapshotFlow null
                 if (!intentional && state.canScrollForward) {
-                    val changed = lastCount != state.layoutInfo.totalItemsCount
+                    // A Paging refresh can replace a 64-row page with another 64-row
+                    // page. Item count alone cannot distinguish it from a deliberate jump.
+                    val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+                    val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
                     if ((changed || follow) && shouldRepinTimeline(
                             changed, parkedIndex, parkedOffset,
                             state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
@@ -186,20 +200,20 @@ internal fun RestoreChatViewport(
                     parkedOffset = state.firstVisibleItemScrollOffset
                     return@snapshotFlow Triple(null, null, 0)
                 }
-                val history = archive?.itemSnapshotList?.items.orEmpty()
                 val first = visible.index
-                val row = if (archive == null) {
+                val visibleRow = if (archive == null) {
                     nodes.getOrNull(first)
                 } else {
                     history.getOrNull(first) ?: unifiedTail(history, nodes).getOrNull(first - history.size)
                 } ?: return@snapshotFlow null
-                if (visible.key != row.id && visible.key != "archive-${row.sourceConversationId}-${row.id}") {
+                if (visible.key != visibleRow.id && visible.key != "archive-${visibleRow.sourceConversationId}-${visibleRow.id}") {
                     return@snapshotFlow null
                 }
-                Triple(row.currentMessage.id.toString(), (row.sourceConversationId ?: chatId).toString(), -visible.offset)
+                Triple(visibleRow.currentMessage.id.toString(), (visibleRow.sourceConversationId ?: chatId).toString(), -visible.offset)
             }.collect { position ->
                 if (position == null) return@collect
                 lastCount = state.layoutInfo.totalItemsCount
+                lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
                 if (position.first == null) {
                     intentional = false
                     if (position.third == -1 && !state.isScrollInProgress) {

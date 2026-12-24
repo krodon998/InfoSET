@@ -49,7 +49,7 @@ internal fun regenerateSegmentTool(
         checkAccess()
         val path = args.getValue("path").jsonPrimitive.content
         val version = args.getValue("ifVersion").jsonPrimitive.content
-        check((service.read(library, path)?.version ?: MemoryRepository.NEW_FILE_VERSION) == version) { "Segment version conflict" }
+        check((service.versionForRewrite(library, path) ?: MemoryRepository.NEW_FILE_VERSION) == version) { "Segment version conflict" }
         val ids = args.getValue("sourceAtomIds").jsonArray.map { it.jsonPrimitive.content }
         val evidence = service.generationEvidence(library, ids)
         val sources = evidence.associate { it.id to it.statement }

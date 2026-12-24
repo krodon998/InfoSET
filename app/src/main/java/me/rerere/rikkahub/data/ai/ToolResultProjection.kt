@@ -15,6 +15,7 @@ import me.rerere.ai.ui.UIMessagePart
 
 private const val DIRECTORY = "infoset_tool_directory"
 private const val MAX_ANCHORS = 256
+private const val FILE_PREVIEW_CHARS = 4096
 private val readOnlyHistoryTools = setOf(
     "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
 )
@@ -38,7 +39,62 @@ private fun UIMessagePart.Tool.plainResult(): UIMessagePart.Text? {
 private fun UIMessagePart.Tool.replacing(raw: UIMessagePart.Text, text: String): UIMessagePart.Tool =
     if (text.length >= raw.text.length) this else copy(output = listOf(raw.copy(text = text)))
 
-private fun resultReference(id: String) = buildJsonObject { put("identical_result_to_call", id) }.toString()
+private fun resultReference(id: String, preview: Boolean = false) = buildJsonObject {
+    put(if (preview) "identical_result_preview_to_call" else "identical_result_to_call", id)
+}.toString()
+
+/**
+ * A full-file GitHub read has a revision-pinned, line-addressable recovery path.
+ * Limit only the model copy of a successful unrestricted read. Never cut a line,
+ * shorten explicitly requested ranges or hide errors, receipts, approvals or
+ * private tool results. The underlying stored Tool/output remains unchanged.
+ */
+internal fun UIMessagePart.Tool.boundedFileReadPreview(): UIMessagePart.Tool {
+    val raw = plainResult() ?: return this
+    if (raw.text.length < FILE_PREVIEW_CHARS || input.length > 16384 || isProtectedVaultInvocation()) return this
+    val invocation = input.asObject() ?: return this
+    val args = if (toolName == DIRECTORY) {
+        if (invocation.string("action") != "execute" ||
+            invocation.string("tool_name") != "github_project_files") return this
+        invocation["arguments"] as? JsonObject ?: return this
+    } else {
+        if (toolName != "github_project_files") return this
+        invocation
+    }
+    if (args.string("action") != "read" || "startLine" in args || "endLine" in args ||
+        args.string("bindingId").isNullOrBlank() || args.string("path").isNullOrBlank()) return this
+    val result = raw.text.asObject() ?: return this
+    if (result.keys != setOf("repository", "branch", "revision", "blob", "text")) return this
+    val revision = result.string("revision") ?: return this
+    val blob = result.string("blob") ?: return this
+    val body = result.string("text") ?: return this
+    if (!revision.matches(Regex("[0-9a-fA-F]{40}")) || !blob.matches(Regex("[0-9a-fA-F]{40}")) ||
+        body.length <= FILE_PREVIEW_CHARS) return this
+    val lines = body.lines()
+    var count = 0
+    var chars = 0
+    for (line in lines) {
+        val cost = line.length + if (count == 0) 0 else 1
+        if (cost > FILE_PREVIEW_CHARS - chars) break
+        chars += cost
+        count++
+    }
+    // A single oversized line cannot be safely paged in this schema.
+    if (count == 0 || count >= lines.size) return this
+    val projection = buildJsonObject {
+        result.forEach { (key, value) ->
+            if (key != "text") put(key, value)
+        }
+        put("text", lines.take(count).joinToString("\n"))
+        put("startLine", 1)
+        put("endLine", count)
+        put("totalLines", lines.size)
+        put("model_projection_only", true)
+        put("nextStartLine", count + 1)
+        put("read_more", "Preview only; omitted lines were not sent to the model. Re-read the same binding/path with this revision and blob, using an explicit startLine/endLine range as needed.")
+    }
+    return replacing(raw, projection.toString())
+}
 
 /** Legacy exact repeats stay local to one reply. Leave all directory and supported reads
  * intact until selection, so a locally shortened copy can never become a second-hop reference. */
@@ -90,7 +146,8 @@ private val contractFields = setOf("tool_name", "category", "description", "usag
 /** A contract can arrive as the top search match or as a standalone description.
  * Compare the complete descriptor, including notes and schema, never the version alone. */
 private class SelectedResults {
-    private val reads = HashMap<ReadResult, String>()
+    private data class Anchor(val id: String, val preview: Boolean)
+    private val reads = HashMap<ReadResult, Anchor>()
     private val schemas = HashMap<JsonObject, String>()
 
     fun compact(tool: UIMessagePart.Tool): UIMessagePart.Tool {
@@ -114,13 +171,15 @@ private class SelectedResults {
         // Keep schema versions, array order and original call arguments. Object key order
         // and insignificant JSON whitespace alone do not make a different lookup.
         val key = ReadResult(tool.toolName, input, if (input == null) tool.input else null, raw.text)
+        val preview = tool.boundedFileReadPreview()
         val first = reads[key]
         if (first == null) {
-            if (reads.size < MAX_ANCHORS) reads[key] = tool.toolCallId
-            return tool
+            if (reads.size < MAX_ANCHORS) reads[key] = Anchor(tool.toolCallId, preview != tool)
+            return preview
         }
-        if (raw.text.keepReceipt()) return tool
-        return tool.replacing(raw, resultReference(first))
+        if (first.preview) return tool.replacing(raw, resultReference(first.id, preview = true))
+        if (raw.text.keepReceipt()) return preview
+        return tool.replacing(raw, resultReference(first.id))
     }
 
     private fun contract(
@@ -165,7 +224,7 @@ private class SelectedResults {
 internal fun List<UIMessage>.projectRepeatedResults(): List<UIMessage> {
     val ids = asSequence().filter { it.role == MessageRole.ASSISTANT }.flatMap { it.parts.asSequence() }
         .filterIsInstance<UIMessagePart.Tool>().groupingBy { it.toolCallId }.eachCount()
-    if (ids.size < 2) return this
+    if (ids.isEmpty()) return this
     val selected = SelectedResults()
     return map { message ->
         if (message.role != MessageRole.ASSISTANT) return@map message

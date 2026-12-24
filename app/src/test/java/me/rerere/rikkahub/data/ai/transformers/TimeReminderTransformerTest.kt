@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai.transformers
 
 import kotlinx.datetime.LocalDateTime
+import java.time.ZoneId
+import kotlin.time.Instant
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -19,6 +21,44 @@ class TimeReminderTransformerTest {
 
     private fun getMessageText(msg: UIMessage): String =
         msg.parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
+
+    @Test
+    fun `runtime clock advances across midnight despite old reminders and short message gaps`() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val messages = listOf(
+            userMessage("First", LocalDateTime(2026, 12, 23, 23, 54, 0)),
+            userMessage("Second", LocalDateTime(2026, 12, 24, 0, 20, 0)),
+            userMessage("Third", LocalDateTime(2026, 12, 24, 1, 31, 0)),
+            userMessage("Fourth", LocalDateTime(2026, 12, 24, 1, 42, 0)),
+        )
+        val now = Instant.parse("2026-12-23T17:51:39Z")
+        val injected = runtimeTimeReminder(messages, 60, now, zone)
+        assertTrue(injected.contains("2026-12-24 01:51 +08:00 [Asia/Shanghai]"))
+        assertFalse(injected.contains("23:54"))
+        assertFalse(injected.contains("elapsed since"))
+        assertTrue(runtimeTimeReminder(messages, 5, now, zone).contains("9 min"))
+        assertEquals(injected, runtimeTimeReminder(messages, 60, Instant.parse("2026-12-23T17:51:59Z"), zone))
+        assertTrue(runtimeTimeReminder(messages, 60, Instant.parse("2026-12-23T17:52:00Z"), zone).contains("01:52"))
+    }
+
+    @Test
+    fun `runtime time works without history and tracks timezone changes`() {
+        val now = Instant.parse("2026-12-23T17:51:00Z")
+        assertTrue(runtimeTimeReminder(emptyList(), 60, now, ZoneId.of("UTC")).contains("2026-12-23 17:51 Z [UTC]"))
+        assertTrue(runtimeTimeReminder(emptyList(), 60, now, ZoneId.of("Asia/Shanghai")).contains("2026-12-24 01:51 +08:00"))
+    }
+
+    @Test
+    fun `legacy wall time cannot override fresh clock after timezone change`() {
+        val old = userMessage("Previous", LocalDateTime(2026, 12, 24, 1, 42, 0))
+        val now = Instant.parse("2026-12-23T17:51:00Z")
+        val utc = runtimeTimeReminder(listOf(old), 5, now, ZoneId.of("UTC"))
+        assertTrue(utc.contains("2026-12-23 17:51 Z [UTC]"))
+        assertFalse(utc.contains("elapsed since"))
+        val local = runtimeTimeReminder(listOf(old), 5, now, ZoneId.of("Asia/Shanghai"))
+        assertTrue(local.contains("local-clock estimate"))
+        assertTrue(local.contains("9 min"))
+    }
 
     @Test
     fun `single message should inject current time before first user message`() {
