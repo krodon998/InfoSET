@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
@@ -97,6 +98,10 @@ class OAuthCallbackForegroundService : Service() {
         }
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.oauth_ic_notification)
+            .apply {
+                val icon = applicationInfo.icon
+                if (icon != 0) setLargeIcon(Icon.createWithResource(this@OAuthCallbackForegroundService, icon))
+            }
             .setContentTitle(getString(R.string.oauth_notification_title))
             .setContentText(getString(R.string.oauth_notification_text))
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)

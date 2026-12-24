@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -636,6 +637,9 @@ class RouteActivity : ComponentActivity() {
         }
 
         val activeScreen = backStack.lastOrNull()
+        // An outgoing NavEntry can retain the provider that captured its old axis stack.
+        // That stack still ends in Chat while the user is in Memory settings.
+        val foregroundScreen by rememberUpdatedState(activeScreen)
         val habitatNight = remember { mutableStateOf(false) }
         val lowerFloor = inSet && activeScreen == Screen.Habitat && habitatNight.value
         val observation = when (activeScreen) {
@@ -1087,7 +1091,7 @@ class RouteActivity : ComponentActivity() {
                                 CompositionLocalProvider(LocalOpenChatMoment provides openMoment, LocalOpenChatLetter provides openLetter) {
                                     ChatPage(
                                         id = Uuid.parse(key.id),
-                                        viewportRouteActive = backStack.lastOrNull() == key,
+                                        viewportRouteActive = foregroundScreen == key,
                                         branchOffset = key.branchOffset,
                                         composeFrom = key.composeFrom,
                                         requestToken = key.requestToken,

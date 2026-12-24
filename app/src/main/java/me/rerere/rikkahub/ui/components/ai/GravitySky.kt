@@ -77,6 +77,45 @@ private val iris = Color(0xffa4b1d1)
 private val midnight = Color(0xff131629)
 private val porcelain = Color(0xfffdf6e9)
 
+/** Draw the same ellipse on either side of the opaque horizon, including the lights on it. */
+private fun DrawScope.compactOrbits(
+    at: Offset,
+    r: Float,
+    view: DiskProjection,
+    brush: Brush,
+    opacity: Float,
+    rear: Boolean,
+    detailed: Boolean,
+) {
+    val start = if (rear) 180f else 0f
+    val lanes = if (detailed) 3 else 2
+    for (lane in 0 until lanes) {
+        val w = view.span * (.73f + lane * .13f)
+        val h = max(r * (.32f + .15f * lane), view.bend * (1.4f + .3f * lane))
+        val corner = at - Offset(w, h)
+        val bounds = Size(2f * w, 2f * h)
+        val alpha = if (detailed) .76f - .13f * lane else .46f - .11f * lane
+        val stroke = if (detailed) (.45f - .046f * lane).dp else .31.dp
+        drawArc(brush, start, 180f, false, corner, bounds,
+            alpha = alpha * opacity, style = Stroke(stroke.toPx()))
+        if (!detailed) continue
+
+        // Keep a few resolved points and short trails even when the timeline is still.
+        val angle = start + when (lane) {
+            0 -> 32f
+            1 -> 152f
+            else -> 43f
+        }
+        val theta = angle * TAU / 360f
+        val tip = at + Offset(w * cos(theta), h * sin(theta))
+        drawArc(brush, angle - 21f, 21f, false, corner, bounds,
+            alpha = opacity * .72f, style = Stroke(.58.dp.toPx(), cap = StrokeCap.Round))
+        drawCircle(brush, r * .069f, tip, opacity)
+        drawCircle(silver, r * .044f, tip, opacity)
+        if (lane == 2 && rear) fourStar(tip, r * .19f, Color.White, opacity, iris)
+    }
+}
+
 internal fun DrawScope.accretion(
     at: Offset,
     r: Float,
@@ -106,7 +145,17 @@ internal fun DrawScope.accretion(
     // The parked checkpoint and toolbar regularly have a 5–10dp radius.
     // Keep their identity as a luminous disk, not a sphere pierced by a single line.
     val compact = !fine && r >= 3.dp.toPx()
+    val detailed = compact && r >= 8.dp.toPx()
     val corona = Brush.sweepGradient(listOf(ice, iris, porcelain, blue, iris, ice), at)
+    // A pale ring disappears against light chat surfaces. Shade only its wings,
+    // keeping the part crossing the dark centre icy white.
+    val orbit = if (tint.luminance() < .35f) {
+        val steel = Color(0xff3d6099)
+        Brush.horizontalGradient(
+            0f to steel, .22f to steel, .32f to ice, .68f to ice, .78f to steel, 1f to steel,
+            startX = at.x - span, endX = at.x + span,
+        )
+    } else corona
     val hair = max(.31.dp.toPx(), .0055f * r)
     // Feather the dark exterior all the way to transparent, rather than allowing
     // a plain dark disk edge to stand out on light backgrounds.
@@ -126,14 +175,7 @@ internal fun DrawScope.accretion(
                     1f to violet.copy(alpha = 0f), center = at, radius = haze,
                 ), haze, at, opacity,
             )
-            // Two back half-orbits terminate at the same endpoints as the near halves.
-            // The opaque horizon below naturally occludes their central sections.
-            for (lane in 0..1) {
-                val w = span * (.75f + lane * .14f)
-                val h = max(r * (.35f + .15f * lane), view.bend * (1.4f + .3f * lane))
-                drawArc(corona, 180f, 180f, false, at - Offset(w, h), Size(2f * w, 2f * h),
-                    alpha = (.40f - .11f * lane) * opacity, style = Stroke(max(.27.dp.toPx(), hair)))
-            }
+            compactOrbits(at, r, view, orbit, opacity, rear = true, detailed = detailed)
         }
         if (fine) {
             // Taper the glow continuously beyond the limb. Everything behind the horizon
@@ -150,7 +192,7 @@ internal fun DrawScope.accretion(
                 val w = span * (.72f + .052f * lane)
                 val h = view.bend * (1.25f + .18f * lane)
                 val bounds = Size(w * 2f, h * 2f)
-                drawArc(corona, 180f, 180f, false, at - Offset(w, h), bounds,
+                drawArc(orbit, 180f, 180f, false, at - Offset(w, h), bounds,
                     alpha = (.30f - .023f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
             }
             val far = diskStrand(at, span, -view.bend * 1.82f)
@@ -168,9 +210,9 @@ internal fun DrawScope.accretion(
                 val bounds = Size(w * 2f, h * 2f)
                 val sweep = 42f + i * 6f
                 if (i % 3 == 0) {
-                    drawOval(corona, corner, bounds, alpha = .38f * opacity, style = Stroke(hair))
+                    drawOval(orbit, corner, bounds, alpha = .38f * opacity, style = Stroke(hair))
                 }
-                drawArc(corona, theta * 57.29578f - sweep, sweep, false, corner, bounds,
+                drawArc(orbit, theta * 57.29578f - sweep, sweep, false, corner, bounds,
                     alpha = (.84f - .24f * lane) * opacity,
                     style = Stroke(if (i == 4) r * .021f else hair, cap = StrokeCap.Round))
                 val pos = at + Offset(w * cos(theta), h * sin(theta))
@@ -214,12 +256,15 @@ internal fun DrawScope.accretion(
         }
         val front = diskStrand(at, span, view.bend)
         if (compact) {
-            for (lane in 0..1) {
-                val w = span * (.75f + lane * .14f)
-                val h = max(r * (.35f + .15f * lane), view.bend * (1.4f + .3f * lane))
-                drawArc(corona, 0f, 180f, false, at - Offset(w, h), Size(2f * w, 2f * h),
-                    alpha = (.50f - .13f * lane) * opacity, style = Stroke(max(.27.dp.toPx(), hair)))
+            if (detailed) {
+                for (i in 0..2) {
+                    val d = r * (1.12f + .078f * i)
+                    drawArc(corona, 48f + 137.5f * i + 16f * a, 82f - 14f * i, false,
+                        at - Offset(d, d), Size(2f * d, 2f * d), alpha = (.8f - .16f * i) * opacity,
+                        style = Stroke(.38.dp.toPx(), cap = StrokeCap.Round))
+                }
             }
+            compactOrbits(at, r, view, orbit, opacity, rear = false, detailed = detailed)
             drawPath(front, disk, .15f * opacity, style = Stroke(.29f * r))
             drawPath(front, disk, .35f * opacity, style = Stroke(.13f * r))
         }
@@ -229,7 +274,7 @@ internal fun DrawScope.accretion(
             for (lane in 0..5) {
                 val w = span * (.72f + .052f * lane)
                 val h = view.bend * (1.25f + .18f * lane)
-                drawArc(corona, 0f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
+                drawArc(orbit, 0f, 180f, false, at - Offset(w, h), Size(w * 2f, h * 2f),
                     alpha = (.36f - .027f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
             }
             drawPath(front, disk, .08f * opacity, style = Stroke(.37f * r))
@@ -248,8 +293,10 @@ internal fun DrawScope.accretion(
         drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
         if (compact) {
             val point = at + view.limbCrossing(r)
-            halo(point, r * .26f, blue, .86f * opacity)
-            fourStar(point, r * .17f, Color.White, .95f * opacity, blue)
+            halo(point, r * .31f, if (detailed) porcelain else blue, .86f * opacity)
+            rotate(-view.heading, point) {
+                fourStar(point, r * (if (detailed) .34f else .17f), Color.White, .95f * opacity, blue)
+            }
         }
         if (fine) {
             val point = at + view.limbCrossing(r)

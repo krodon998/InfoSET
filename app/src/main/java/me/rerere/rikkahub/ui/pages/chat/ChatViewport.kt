@@ -34,6 +34,23 @@ internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: In
     else -> (itemCount - 1).coerceAtLeast(0)
 }
 
+internal fun timelineAnchorIndex(
+    chatId: Uuid,
+    source: Uuid,
+    message: Uuid,
+    history: List<MessageNode>,
+    tail: List<MessageNode>,
+): Int {
+    val historyIndex = history.indexOfFirst {
+        it.currentMessage.id == message && (it.sourceConversationId ?: chatId) == source
+    }
+    val tailIndex = if (historyIndex >= 0 || source != chatId) -1 else tail.indexOfFirst {
+        it.currentMessage.id == message
+    }
+    if (historyIndex < 0 && tailIndex < 0) return -1
+    return timelinePosition(history.size, historyIndex, tailIndex, history.size + tail.size)
+}
+
 /** A late layout of the same bubble can grow beyond the viewport without adding a row.
  * Preserve an explicit jump backwards (including accessibility scrollToItem) instead of
  * mistaking it for a resize. A different first row after a page load is expected. */
@@ -117,46 +134,42 @@ internal fun RestoreChatViewport(
                 return@repeatOnLifecycle
             }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
-            val page = archive?.itemSnapshotList?.items.orEmpty()
-            val tail = if (archive == null) nodes else unifiedTail(page, nodes)
-            val historyIndex = if (id == null) -1 else page.indexOfFirst {
-                it.currentMessage.id == id && (it.sourceConversationId ?: chatId) == source
-            }
-            val tailIndex = if (id == null || source != chatId) -1 else tail.indexOfFirst { it.currentMessage.id == id }
-            val found = historyIndex >= 0 || tailIndex >= 0
-            if (id != null && !found && archive != null) {
-                val key = pageOf(source, id)
-                if (key != null && key != initialKey && !intentionalDrag && !state.isScrollInProgress) {
-                    watchDrag.cancel()
-                    loadPage(key)
-                    return@repeatOnLifecycle
+            var found = false
+            while (!skipRestore && !intentionalDrag && !state.isScrollInProgress) {
+                val snapshot = archive?.itemSnapshotList
+                val page = snapshot?.items.orEmpty()
+                val tail = if (archive == null) nodes else unifiedTail(page, nodes)
+                val index = if (id == null) -1 else timelineAnchorIndex(chatId, source, id, page, tail)
+                found = index >= 0
+                if (id != null && !found && archive != null) {
+                    val key = pageOf(source, id)
+                    if (intentionalDrag || state.isScrollInProgress) break
+                    if (snapshot !== archive.itemSnapshotList) continue
+                    // A deleted or hidden target must not strand the reader at the end
+                    // of an old page. A null key opens the actual latest page.
+                    if (key != initialKey) {
+                        watchDrag.cancel()
+                        loadPage(key)
+                        return@repeatOnLifecycle
+                    }
                 }
-            }
-            if (!skipRestore && !state.isScrollInProgress && !intentionalDrag) {
-                val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                // A route's saved LazyListState may have been restored against a different
-                // Paging generation. Scroll to the stable target and wait for its actual
-                // layout before recording another reading position. In particular, never
-                // interpret the first row of a briefly restored archive page as a user scroll.
+                val row = if (found) page.getOrNull(index) ?: tail[index - page.size] else null
                 state.scrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
+                // A prepend or same-size refresh can move the target between resolving
+                // it and measuring it. Re-resolve on a new snapshot, not on a timer.
                 snapshotFlow {
                     val layout = state.layoutInfo
-                    val ready = archive == null || archive.loadState.refresh is LoadState.NotLoading
-                    val target = if (found) {
-                        val row = if (historyIndex >= 0) page[historyIndex] else tail[tailIndex]
-                        layout.visibleItemsInfo.any {
-                            it.size > 0 && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
-                        }
-                    } else {
-                        !state.canScrollForward && layout.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
-                    }
                     when {
                         intentionalDrag || state.isScrollInProgress -> true
-                        !ready -> false
-                        target -> true
-                        else -> false
+                        archive != null && archive.loadState.refresh !is LoadState.NotLoading -> false
+                        snapshot !== archive?.itemSnapshotList -> true
+                        row != null -> layout.visibleItemsInfo.any {
+                            it.size > 0 && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
+                        }
+                        else -> !state.canScrollForward && layout.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
                     }
                 }.first { it }
+                if (snapshot === archive?.itemSnapshotList) break
             }
             watchDrag.cancel()
             initialized()

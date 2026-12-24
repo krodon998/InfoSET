@@ -281,7 +281,12 @@ fun ChatPage(
     }
 
     val jumpRequested = messageId != null || nodeId != null || momentOrigin != null
-    val chatListState = androidx.compose.runtime.key(id) {
+    val chatListState = if (pagedTimeline && branchOffset == null) {
+        // Saved indices are local to a Paging generation. On return the same index
+        // may belong to an entirely different window. RestoreChatViewport owns
+        // the saved message, source and pixel offset, including a pinned live end.
+        remember(id) { LazyListState(firstVisibleItemIndex = if (jumpRequested) 0 else Int.MAX_VALUE / 2) }
+    } else androidx.compose.runtime.key(id) {
         val anchor = if (branchOffset != null) conversation.messageNodes.indexOfFirst { it.id == nodeId } else -1
         rememberLazyListState(
             initialFirstVisibleItemIndex = if (anchor >= 0) anchor else if (jumpRequested) 0 else Int.MAX_VALUE / 2,

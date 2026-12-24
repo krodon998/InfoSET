@@ -8,6 +8,8 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.utils.NotificationConfig
+import me.rerere.rikkahub.utils.NotificationUtil
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,5 +93,13 @@ class LauncherIconTest {
         val appMask = requireNotNull(context.getDrawable(R.drawable.ic_stat_infoset)).renderLayer()
         val oauthMask = requireNotNull(context.getDrawable(me.rerere.oauth.R.drawable.oauth_ic_notification)).renderLayer()
         assertTrue(appMask.sameAs(oauthMask))
+    }
+
+    @Test fun systemNotificationsCarryBothTheStatusMaskAndTheCurrentColorLauncher() {
+        val notification = NotificationUtil.buildNotification(context, "icon-test", NotificationConfig()).build()
+        val status = requireNotNull(notification.smallIcon?.loadDrawable(context)).renderLayer()
+        val color = requireNotNull(notification.getLargeIcon()?.loadDrawable(context)).renderLayer()
+        assertTrue(status.sameAs(requireNotNull(context.getDrawable(R.drawable.ic_stat_infoset)).renderLayer()))
+        assertTrue(color.sameAs(launcher().renderLayer()))
     }
 }

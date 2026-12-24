@@ -3,12 +3,30 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 class TimelineCompassTest {
+    @Test
+    fun restoreFollowsTheOriginalWindowAcrossPrependAndEqualSizeRefresh() {
+        val chat = Uuid.random()
+        val source = Uuid.random()
+        val page = List(64) { MessageNode.of(UIMessage.user("row $it")).copy(sourceConversationId = source) }
+        val other = page.map { it.copy(id = Uuid.random(), sourceConversationId = chat) }
+        val message = page[20].currentMessage.id
+        fun locate(rows: List<MessageNode>) = timelineAnchorIndex(chat, source, message, rows, other)
+
+        assertEquals(20, locate(page))
+        assertEquals(84, locate(other + page))
+        assertEquals(-1, locate(other))
+        assertEquals(20, timelineAnchorIndex(chat, chat, message, emptyList(), other))
+    }
+
     @Test
     fun reflowOfTheLastBubbleKeepsTheTailButManualReadingDoesNotMove() {
         assertTrue(shouldRepinTimeline(false, 9, 208, 9, 208))

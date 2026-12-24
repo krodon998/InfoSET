@@ -21,7 +21,9 @@ internal class FocusedGalaxyLight(
     private val plane = GalaxyPlane(galaxyId)
     private val hues = lightBands(tint)
     private val skyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val points = FloatArray(SKY_COUNT * 2)
+    // Sky and disc draw in succession. Reserve one disjoint slice per disc depth band.
+    private val points = FloatArray(maxOf(SKY_COUNT * 2, bandStride * DUST_DEPTH_BANDS))
+    private val usedByDepth = IntArray(DUST_DEPTH_BANDS)
     private val diffraction = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
 
     // A celestial sphere has no touch targets and no planar seams at either pole.
@@ -132,7 +134,7 @@ internal class FocusedGalaxyLight(
                 val zu = plane.z(c, 0f, s)
                 val zv = plane.z(0f, extent, 0f)
                 val zw = plane.z(-s, 0f, c)
-                var used = 0
+                usedByDepth.fill(0)
                 for (i in xyz.indices step 3 * stride) {
                     val u = xyz[i]
                     val v = xyz[i + 1]
@@ -148,17 +150,24 @@ internal class FocusedGalaxyLight(
                     val px = width * .5f + (x * cy + z * sy) * perspective
                     val py = height * .5f + (y * cp - rotatedZ * sp) * perspective
                     if (px < 0f || px > width || py < 0f || py > height) continue
-                    points[used++] = px
-                    points[used++] = py
+                    val layer = dustDepthBand(depth)
+                    val offset = layer * bandStride + usedByDepth[layer]
+                    points[offset] = px
+                    points[offset + 1] = py
+                    usedByDepth[layer] += 2
                 }
-                if (used == 0) continue
                 skyPaint.color = hues[band]
                 if (!economical && (band == 0 || band >= 4)) {
                     val light = .88f + .12f * sin(seconds * (.71f + band * .17f) + band * 2.1f)
                     skyPaint.alpha = (skyPaint.alpha * light).toInt()
                 }
                 skyPaint.strokeWidth = widths[band] * scope.density * camera.zoom.coerceIn(.62f, 1.65f)
-                canvas.nativeCanvas.drawPoints(points, 0, used, skyPaint)
+                val alpha = skyPaint.alpha
+                for (layer in usedByDepth.indices) {
+                    if (usedByDepth[layer] == 0) continue
+                    skyPaint.alpha = (alpha * dustOpacity(layer)).toInt()
+                    canvas.nativeCanvas.drawPoints(points, layer * bandStride, usedByDepth[layer], skyPaint)
+                }
             }
         }
     }
@@ -202,6 +211,7 @@ internal class FocusedGalaxyLight(
 
         // A warm spheroid, diffuse gas, paired arms, sparse amber giants and light knots.
         private val counts = intArrayOf(3300, 4600, 6200, 2200, 520, 1600, 1800)
+        private val bandStride = counts.max() * 2
 
         // Colour the gas and arms with the parent galaxy. Keep the hottest stars warm.
         internal fun lightBands(tint: Int): IntArray {

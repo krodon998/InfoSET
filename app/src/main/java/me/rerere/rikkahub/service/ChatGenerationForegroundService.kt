@@ -16,6 +16,7 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.utils.NotificationUtil
 import org.koin.android.ext.android.inject
 import kotlin.uuid.Uuid
 
@@ -163,8 +164,7 @@ class ChatGenerationForegroundService : Service() {
     }
 
     private fun buildNotification(generation: ActiveGeneration) =
-        NotificationCompat.Builder(this, CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_infoset)
+        NotificationUtil.appBuilder(this, CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(
                 getString(

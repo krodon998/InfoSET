@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -97,6 +98,35 @@ class DiskRibbonTest {
                 if (pixels[u, v].green > .13f) lit++
             }
             assertTrue("Compact back-orbit light on side $side: $lit", lit > 4)
+        }
+    }
+
+    @Test fun parkedOrbitsRetainContrastOnBothChatSurfaces() {
+        val at = Offset(100f, 80f)
+        for (density in listOf(2f, 3.5f)) for (light in listOf(true, false)) {
+            val r = 10f * density
+            val image = ImageBitmap(200, 160)
+            val paper = if (light) Color(0xfffafbff) else Color(0xff393941)
+            val ink = if (light) Color(0xff242940) else Color(0xffdedff9)
+            CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, Canvas(image), Size(200f, 160f)) {
+                drawRect(paper)
+                accretion(at, r, 0f, 0f, 1f, ink, small = true)
+            }
+            val pixels = image.toPixelMap()
+            val angle = diskProjection(r, 0f, 0f, 0f, 0f, 0f, 0f).heading * PI.toFloat() / 180f
+            fun green(x: Float, y: Float): Float {
+                val u = (at.x + r * (cos(angle) * x - sin(angle) * y)).roundToInt()
+                val v = (at.y + r * (sin(angle) * x + cos(angle) * y)).roundToInt()
+                return pixels[u, v].green
+            }
+            assertTrue("Upper shadow must stay open", green(0f, -.5f) < .1f)
+            for (side in listOf(-1f, 1f)) {
+                // Ignore the centre, main ribbon and its glow. Check the returning arcs on both sides.
+                val columns = (14..20).count { x ->
+                    (2..6).any { y -> abs(green(side * x / 10f, -y / 10f) - paper.green) > .16f }
+                }
+                assertTrue("Faint orbit ($light, ${density}x, side $side): $columns", columns >= 3)
+            }
         }
     }
 }

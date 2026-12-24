@@ -146,17 +146,27 @@ private fun log2(value: Double): Double = ln(value) / LN_2
 private val LN_2 = ln(2.0)
 private const val DAY_MILLIS = 24L * 60L * 60L * 1000L
 
-/** Negative camera-space depth is further away. Fade only the far hemisphere,
- * preserving a readable lower bound and all selected-star affordances. */
-internal fun starDepthOpacity(depth: Float): Float =
-    if (depth.isFinite()) 1f - .30f * (-depth / .9f).coerceIn(0f, 1f) else 1f
-
-/** Six opacity bins preserve a visible depth gradient while batching large star fields. */
-internal fun starAlphaBucket(alpha: Float): Int = when {
-    alpha < .29f -> 0
-    alpha < .43f -> 1
-    alpha < .57f -> 2
-    alpha < .71f -> 3
-    alpha < .85f -> 4
-    else -> 5
+/** Keep the near hemisphere clear. Most overview discs have a radius below 0.58,
+ * so ease out early while keeping distant memories legible even at the horizon. */
+internal fun starDepthOpacity(depth: Float): Float {
+    if (!depth.isFinite() || depth >= 0f) return 1f
+    val t = (1f + depth / .9f).coerceAtLeast(0f)
+    return .70f + .30f * t * t * t
 }
+
+// Half the old step, retaining the same peak and a floor for dim memories.
+internal const val STAR_ALPHA_BUCKETS = 12
+internal fun starAlphaBucket(alpha: Float): Int =
+    ((alpha - .15f) / .07f + .5f).toInt().coerceIn(0, STAR_ALPHA_BUCKETS - 1)
+
+internal fun starBucketOpacity(bucket: Int): Float = .15f + bucket * .07f
+
+// Approximate the softer squared halo fade with three batches for decorative dust.
+internal const val DUST_DEPTH_BANDS = 3
+internal fun dustDepthBand(depth: Float): Int = when {
+    depth < -.30f -> 0
+    depth < -.08f -> 1
+    else -> 2
+}
+
+internal fun dustOpacity(band: Int): Float = .5f + .25f * band

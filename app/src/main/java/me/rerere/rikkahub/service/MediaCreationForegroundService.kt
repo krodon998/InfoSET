@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import me.rerere.rikkahub.MEDIA_CREATION_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
+import me.rerere.rikkahub.utils.NotificationUtil
 import kotlin.uuid.Uuid
 
 private const val TAG = "MediaCreationFgs"
@@ -151,8 +152,7 @@ class MediaCreationForegroundService : Service() {
     }
 
     private fun buildNotification() =
-        NotificationCompat.Builder(this, MEDIA_CREATION_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_infoset)
+        NotificationUtil.appBuilder(this, MEDIA_CREATION_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.media_creation_title))
             .setContentText(getString(R.string.media_creation_notification_running, activeRecords.size))
             .setContentIntent(sessionPendingIntent(this, activeRecords.values.last()))

@@ -533,9 +533,22 @@ class ChatTimelineJourneyTest {
             visitMemorySettings()
             awaitNode(node(158))
             assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            // Leave the initial 64-row page. A new Pager starts at 136 again,
+            // where the old local row index now points at a different message.
+            val list = compose.onNode(hasTestTag("chat.timeline"))
+            list.performScrollToIndex(0)
+            compose.waitUntil(10_000) {
+                list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[92].id) >= 0
+            }
+            list.performScrollToKey(chat.messageNodes[92].id)
+            val older = compose.onNode(node(94))
+            val olderTop = older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            visitMemorySettings()
+            awaitNode(node(94))
+            assertEquals(olderTop, older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
             scenario.recreate()
-            awaitNode(node(158))
-            assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            awaitNode(node(94))
+            assertEquals(olderTop, older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
         }
     }
 
