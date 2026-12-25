@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
@@ -64,7 +65,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Search01
 import androidx.compose.material3.IconButton
-import me.rerere.hugeicons.stroke.DragDropHorizontal
+import me.rerere.hugeicons.stroke.Refresh01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -89,18 +90,16 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
-import me.rerere.hugeicons.stroke.ArrowLeft01
+import me.rerere.rikkahub.ui.pages.software.SoftwareVisualHost
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.components.ui.LiftReorderList
 import me.rerere.rikkahub.ui.components.ui.liftedCardBorder
 import me.rerere.rikkahub.ui.components.ui.previewLiftOrder
@@ -111,7 +110,13 @@ import kotlin.uuid.Uuid
 fun SettingModelRoutingPage(vm: SettingVM = koinViewModel()) = SettingModelPage(vm, routing = true)
 
 @Composable
-internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: PaddingValues, edit: (ModelOperation) -> Unit) {
+internal fun RoutingSettings(
+    settings: Settings,
+    vm: SettingVM,
+    contentPadding: PaddingValues,
+    listState: LazyListState,
+    edit: (ModelOperation) -> Unit,
+) {
     var effort by remember { mutableStateOf<ModelOperation?>(null) }
     val groups = listOf(
         "对话" to listOf(ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION),
@@ -120,7 +125,12 @@ internal fun RoutingSettings(settings: Settings, vm: SettingVM, contentPadding: 
         "记忆" to listOf(ModelOperation.MEMORY, ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE,
             ModelOperation.MEMORY_EMBED),
     )
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
         for ((title, operations) in groups) {
             item(title) {
                 Text(title, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.titleSmall,
@@ -256,15 +266,12 @@ internal fun ModelSelectionPage(
     var selected by rememberSaveable(operation, stateSaver = orderSaver) {
         mutableStateOf(initialOrder.distinct())
     }
-    val candidates = remember(options, selected) { options.filterNot { it.third in selected } }
-    val priorityState = rememberLazyListState()
-    var appended by remember { mutableStateOf<ModelCandidateRef?>(null) }
-    LaunchedEffect(appended) {
-        val index = selected.indexOf(appended ?: return@LaunchedEffect)
-        if (index >= 0) priorityState.animateScrollToItem(index)
-        appended = null
+    val selectedSet = remember(selected) { selected.toSet() }
+    val rows = remember(options, selected) {
+        selected + options.map { it.third }.filterNot { it in selectedSet }
     }
-    fun keyOf(ref: ModelCandidateRef) = "selected:${ref.providerId}:${ref.modelId}"
+    val list = rememberLazyListState()
+    fun keyOf(ref: ModelCandidateRef) = "candidate:${ref.providerId}:${ref.modelId}"
 
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("routing.picker"),
@@ -272,111 +279,89 @@ internal fun ModelSelectionPage(
             TopAppBar(
                 title = { Text("选择模型", maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = onDismiss) { Icon(HugeIcons.ArrowLeft01, stringResource(R.string.back)) }
+                    SoftwareVisualHost { RoundBack(onDismiss, stringResource(R.string.back)) }
                 },
                 actions = {
-                    TextButton(onClick = onReset) { Text(stringResource(R.string.setting_model_routing_reset)) }
-                    Button(onClick = { onSave(selected) }, modifier = Modifier.padding(end = 12.dp)) {
+                    IconButton(onClick = onReset) {
+                        Icon(HugeIcons.Refresh01, stringResource(R.string.setting_model_routing_reset))
+                    }
+                    TextButton(onClick = { onSave(selected) }, modifier = Modifier.padding(end = 12.dp)) {
                         Text(stringResource(R.string.setting_model_routing_save))
                     }
                 },
             )
         },
     ) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            val limit = if (candidates.isEmpty()) maxHeight else maxHeight * .48f
-            Column(Modifier.fillMaxSize()) {
-                Text(
-                    "${operation.label()} · 已勾选模型 ${selected.size}",
-                    Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                )
-                if (selected.isNotEmpty()) {
-                    LiftReorderList(
-                        modifier = Modifier.fillMaxWidth().height(
-                            minOf((selected.size * 84 + 14).dp, (limit - 44.dp).coerceAtLeast(64.dp))
-                        ).testTag("routing.priority"),
-                        list = priorityState,
-                        rows = selected,
-                        rowKey = ::keyOf,
-                        gestureKey = operation,
-                        canSort = selected.size > 1,
-                        inset = 18.dp,
-                        gap = 8.dp,
-                        trailingControl = DpSize(56.dp, 48.dp),
-                        onDrop = { ref, target ->
-                            selected = previewLiftOrder(selected, selected.indexOf(ref), selected.indexOfFirst { keyOf(it) == target })
-                        },
-                        row = { ref, lifted ->
-                            val option = optionByRef[ref]
-                            val colors = MaterialTheme.colorScheme
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                                shape = MaterialTheme.shapes.extraLarge,
-                                color = if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer,
-                                border = if (lifted) liftedCardBorder() else null,
-                                shadowElevation = if (lifted) 13.dp else 0.dp,
-                            ) {
-                                Row(
-                                    Modifier.fillMaxWidth().testTag(keyOf(ref)).toggleable(
-                                        value = true, enabled = !lifted, role = Role.Checkbox,
-                                        onValueChange = { selected = selected - ref },
-                                    ).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Icon(HugeIcons.DragDropHorizontal, "长按拖动排序", tint = colors.primary)
-                                    Text((selected.indexOf(ref) + 1).toString(), style = MaterialTheme.typography.labelLarge)
-                                    Column(Modifier.weight(1f)) {
-                                        Text(option?.second?.run { displayName.ifBlank { modelId } } ?: "模型已不可用",
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        val provider = option?.first
-                                        val status = provider?.let { availability.status(it) }
-                                        Text(
-                                            (provider?.name ?: ref.modelId.toString()) +
-                                                if (status?.ready == false) " · ${status.reason}" else "",
-                                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        )
+        LiftReorderList(
+            modifier = Modifier.fillMaxSize().padding(padding).testTag("routing.candidates"),
+            list = list,
+            rows = rows,
+            rowKey = ::keyOf,
+            gestureKey = operation,
+            canSort = selected.size > 1,
+            canLift = { it in selectedSet },
+            sameGroup = { _, target -> target in selectedSet },
+            inset = 18.dp,
+            gap = 8.dp,
+            topSpace = 8.dp,
+            trailingControl = DpSize(56.dp, 48.dp),
+            onDrop = { ref, target ->
+                selected = previewLiftOrder(selected, selected.indexOf(ref), selected.indexOfFirst { keyOf(it) == target })
+            },
+            row = { ref, lifted ->
+                val option = optionByRef[ref]
+                val checked = ref in selectedSet
+                val colors = MaterialTheme.colorScheme
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = if (lifted) colors.surfaceContainerHighest else colors.surfaceContainer,
+                    border = if (lifted) liftedCardBorder() else null,
+                    shadowElevation = if (lifted) 13.dp else 0.dp,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .testTag(if (checked) "selected:${ref.providerId}:${ref.modelId}" else keyOf(ref))
+                            .toggleable(
+                                value = checked, enabled = !lifted, role = Role.Checkbox,
+                                onValueChange = { enabled ->
+                                    // Pin the viewport even when its first visible model moves to the top group.
+                                    list.requestScrollToItem(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
+                                    selected = if (enabled) selected + ref else selected - ref
+                                },
+                            ).padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            val model = option?.second
+                            Text(
+                                model?.run { displayName.ifBlank { modelId } } ?: "模型已不可用",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            val provider = option?.first
+                            val status = provider?.let { availability.status(it) }
+                            Text(
+                                buildString {
+                                    append(provider?.name ?: ref.modelId.toString())
+                                    if (status?.ready == false) append(" · ${status.reason}")
+                                    if (model != null) {
+                                        append(" · ctx ${model.contextLength}")
+                                        if (Modality.IMAGE in model.inputModalities) append(" · image")
+                                        if (ModelAbility.TOOL in model.abilities) append(" · tool")
+                                        if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
                                     }
-                                    Checkbox(checked = true, onCheckedChange = null, modifier = Modifier.size(48.dp))
-                                }
-                            }
-                        },
-                        header = {},
-                    )
-                }
-                if (candidates.isNotEmpty()) {
-                    Text("候选模型 · ${candidates.size}", Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.titleSmall)
-                }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("routing.candidates")) {
-                    items(candidates, key = { "candidate:${it.third.providerId}:${it.third.modelId}" }) { (provider, model, ref) ->
-                        val status = availability.status(provider)
-                        ListItem(
-                            modifier = Modifier.toggleable(value = false, role = Role.Checkbox, onValueChange = {
-                                if (ref !in selected) {
-                                    selected = selected + ref
-                                    appended = ref
-                                }
-                            }),
-                            headlineContent = { Text(model.displayName.ifBlank { model.modelId }) },
-                            supportingContent = {
-                                Text(buildString {
-                                    append(provider.name)
-                                    append(" · ctx ${model.contextLength}")
-                                    if (Modality.IMAGE in model.inputModalities) append(" · image")
-                                    if (ModelAbility.TOOL in model.abilities) append(" · tool")
-                                    if (ModelAbility.REASONING in model.abilities) append(" · reasoning")
-                                    if (!status.ready) append(" · ${status.reason}")
-                                })
-                            },
-                            trailingContent = { Checkbox(checked = false, onCheckedChange = null) },
-                        )
+                                },
+                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.size(48.dp))
                     }
                 }
-            }
-        }
+            },
+            header = {},
+        )
     }
 }
 

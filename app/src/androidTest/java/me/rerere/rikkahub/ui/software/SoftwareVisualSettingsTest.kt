@@ -247,7 +247,7 @@ class SoftwareVisualSettingsTest {
                 val save = hasText(context.getString(R.string.setting_model_routing_save))
                 waitFor(save)
                 compose.onNode(save).assertIsDisplayed()
-                val list = hasTestTag("routing.candidates")
+                val list = hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates"))
                 compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
                 open(hasText(models.last().displayName))
                 compose.onNode(save).assertIsDisplayed().performClick()

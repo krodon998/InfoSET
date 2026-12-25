@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import me.rerere.rikkahub.ui.pages.software.dockPowerLimited
+import me.rerere.rikkahub.ui.pages.software.pageTravel
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -69,69 +76,77 @@ fun SettingModelPage(vm: SettingVM = koinViewModel(), routing: Boolean = false) 
     val pagerState = rememberPagerState(initialPage = if (routing) ModelSettingTab.ROUTING.ordinal else 0) { ModelSettingTab.entries.size }
 
     var editing by rememberSaveable { mutableStateOf<ModelOperation?>(null) }
-    editing?.let { operation ->
-        BackHandler { editing = null }
-        ModelSelectionPage(
-            operation = operation,
-            settings = settings,
-            onDismiss = { editing = null },
-            onReset = {
-                vm.updateSettings { it.withoutOperationModelPool(operation) }
-                editing = null
+    val routingList = rememberLazyListState()
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val still = systemReducedMotion() || dockPowerLimited()
+    BackHandler(enabled = editing != null) { editing = null }
+    AnimatedContent(
+        targetState = editing,
+        transitionSpec = { pageTravel(back = targetState == null, rtl = rtl, still = still) },
+        label = "选择模型",
+    ) { operation ->
+        if (operation != null) {
+            ModelSelectionPage(
+                operation = operation,
+                settings = settings,
+                onDismiss = { editing = null },
+                onReset = {
+                    vm.updateSettings { it.withoutOperationModelPool(operation) }
+                    editing = null
+                },
+                onSave = { order ->
+                    vm.updateSettings { it.saveTaskOrder(operation, order) }
+                    editing = null
+                },
+            )
+            return@AnimatedContent
+        }
+        Scaffold(
+            containerColor = CustomColors.topBarColors.containerColor,
+            topBar = {
+                LargeFlexibleTopAppBar(
+                    title = { Text("模型与提示词") },
+                    navigationIcon = { BackButton() },
+                    actions = { me.rerere.rikkahub.ui.components.ai.SubscriptionUsageButton(settings.providers) },
+                    scrollBehavior = scrollBehavior,
+                    colors = CustomColors.topBarColors,
+                )
             },
-            onSave = { order ->
-                vm.updateSettings { it.saveTaskOrder(operation, order) }
-                editing = null
-            },
-        )
-        return
-    }
-
-    Scaffold(
-        containerColor = CustomColors.topBarColors.containerColor,
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("模型与提示词") },
-                navigationIcon = { BackButton() },
-                actions = { me.rerere.rikkahub.ui.components.ai.SubscriptionUsageButton(settings.providers) },
-                scrollBehavior = scrollBehavior,
-                colors = CustomColors.topBarColors,
-            )
-        },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding())
-        ) {
-            PagerTabs(
-                pagerState = pagerState,
-                tabs = ModelSettingTab.entries,
-                modifier = Modifier.padding(bottom = 4.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-            )
-
-            // 导航条的位置留在列表的内边距里，内容可以滚到它下面
-            val contentPadding = PaddingValues(
-                start = 16.dp,
-                top = 8.dp,
-                end = 16.dp,
-                bottom = innerPadding.calculateBottomPadding() + 16.dp,
-            )
-            HorizontalPager(
-                state = pagerState,
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        ) { innerPadding ->
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { page ->
-                when (ModelSettingTab.entries[page]) {
-                    ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding) { editing = it }
-                    ModelSettingTab.PROMPT -> PromptSettingsPage(
-                        settings = settings,
-                        vm = vm,
-                        contentPadding = contentPadding,
-                    )
+                    .fillMaxSize()
+                    .padding(top = innerPadding.calculateTopPadding())
+            ) {
+                PagerTabs(
+                    pagerState = pagerState,
+                    tabs = ModelSettingTab.entries,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                )
+
+                // 导航条的位置留在列表的内边距里，内容可以滚到它下面
+                val contentPadding = PaddingValues(
+                    start = 16.dp,
+                    top = 8.dp,
+                    end = 16.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                )
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) { page ->
+                    when (ModelSettingTab.entries[page]) {
+                        ModelSettingTab.ROUTING -> RoutingSettings(settings, vm, contentPadding, routingList) { editing = it }
+                        ModelSettingTab.PROMPT -> PromptSettingsPage(
+                            settings = settings,
+                            vm = vm,
+                            contentPadding = contentPadding,
+                        )
+                    }
                 }
             }
         }

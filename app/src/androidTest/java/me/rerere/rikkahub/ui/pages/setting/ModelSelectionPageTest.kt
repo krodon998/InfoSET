@@ -24,8 +24,9 @@ class ModelSelectionPageTest {
         compose.setContent {
             ModelSelectionPage(operation, settings, {}, {}) { saved = settings.saveTaskOrder(operation, it) }
         }
+        val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates")))
         fun select(index: Int) {
-            compose.onNodeWithTag("routing.candidates").performScrollToKey("candidate:${provider.id}:${models[index].id}")
+            list.performScrollToKey("candidate:${provider.id}:${models[index].id}")
             compose.onNodeWithText(models[index].displayName).assertIsOff().performClick()
             compose.waitForIdle()
         }
@@ -33,9 +34,12 @@ class ModelSelectionPageTest {
         val save = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.setting_model_routing_save)
         compose.onNodeWithText("选择模型").assertIsDisplayed()
         select(109)
+        compose.onNodeWithText("Fixture 109").assertIsDisplayed()
         select(1)
+        list.performScrollToIndex(0)
         picked(109).assertIsOn().performClick()
         select(109)
+        list.performScrollToIndex(0)
         val a = picked(1).assertIsOn().fetchSemanticsNode().boundsInRoot
         val b = picked(109).assertIsOn().fetchSemanticsNode().boundsInRoot
         check(a.top < b.top)
