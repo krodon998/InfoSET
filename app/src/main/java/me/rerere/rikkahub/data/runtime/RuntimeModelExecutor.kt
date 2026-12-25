@@ -32,10 +32,14 @@ class RuntimeExecutionWaitingException(
     val failedAttempts: List<ModelAttemptFact> = emptyList(),
     private val skippedReasons: List<String> = emptyList(),
 ) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}") {
+    override val message: String?
+        get() = if (execution.operation == ModelOperation.COMPRESSION) guidance ?: super.message else super.message
+
     val guidance: String?
         get() {
             val operation = when (execution.operation) {
                 ModelOperation.CHAT -> "聊天"
+                ModelOperation.COMPRESSION -> "上下文压缩"
                 ModelOperation.MEMORY_EXTRACT -> "记忆提取"
                 ModelOperation.MEMORY_ORGANIZE -> "记忆整理"
                 else -> return null

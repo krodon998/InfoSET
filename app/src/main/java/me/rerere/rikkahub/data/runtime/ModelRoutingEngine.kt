@@ -137,7 +137,11 @@ class ModelRoutingEngine(
         initialProfile: TaskRequestProfile? = null,
     ): RuntimeTaskExecution {
         val previousTask = runtimeStore.task(taskId)
-        previousTask?.takeIf { it.status !in TERMINAL_STATUSES }?.let { return it }
+        // A manual summary retry reuses the same boundary ID. Refresh a stalled
+        // selection, never the running snapshot inside executeSingleStep's fallback loop.
+        if (previousTask != null && previousTask.status !in TERMINAL_STATUSES &&
+            !previousTask.refreshCompressionRoute(operation, checkpointRef)
+        ) return previousTask
         settingsStore.awaitLoaded()
         val settings = settingsStore.settingsFlow.value
         val explicitPool = settings.effectiveModelPool(operation)
@@ -956,6 +960,14 @@ internal fun taskPriority(
 }
 
 // The window identifies the evidence and usage owner. Only memory settings select a processing model.
+internal fun RuntimeTaskExecution.refreshCompressionRoute(request: ModelOperation, boundary: String?): Boolean =
+    request == ModelOperation.COMPRESSION && operation == request &&
+        boundary != null && checkpointRef == boundary && currentAttemptId == null &&
+        activeToolKey == null && resumeClaimId == null && requiredCapability == null &&
+        (status == RuntimeExecutionStatus.READY_TO_RESUME ||
+            (status == RuntimeExecutionStatus.WAITING_MODEL &&
+                (waitingReason == "no_available_candidate" || waitingReason == "all_candidates_exhausted")))
+
 internal fun ModelOperation.routingPreference(candidate: ModelCandidateRef?): ModelCandidateRef? = when (this) {
     ModelOperation.MEMORY_EXTRACT, ModelOperation.MEMORY_ORGANIZE -> null
     else -> candidate

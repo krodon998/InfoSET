@@ -142,6 +142,7 @@ internal fun DrawScope.accretion(
         startX = at.x - span, endX = at.x + span,
     )
     val fine = !small && r >= 11.dp.toPx()
+    val traveller = if (fine) at + view.traveller(a * .83f + longitude) else at
     // The parked checkpoint and toolbar regularly have a 5–10dp radius.
     // Keep their identity as a luminous disk, not a sphere pierced by a single line.
     val compact = !fine && r >= 3.dp.toPx()
@@ -195,7 +196,7 @@ internal fun DrawScope.accretion(
                 drawArc(orbit, 180f, 180f, false, at - Offset(w, h), bounds,
                     alpha = (.30f - .023f * lane) * opacity, style = Stroke(hair, cap = StrokeCap.Round))
             }
-            val far = diskStrand(at, span, -view.bend * 1.82f)
+            val far = diskStrand(at, span, view.bend * FAR_BEND)
             drawPath(far, disk, .10f * opacity, style = Stroke(r * .32f))
             drawPath(far, disk, .39f * opacity, style = Stroke(r * .035f))
 
@@ -231,6 +232,9 @@ internal fun DrawScope.accretion(
             }
         }
 
+        if (fine && traveller.y < at.y) {
+            halo(traveller, r * .21f, blue, .82f * opacity)
+        }
         // Restore the old deep-blue atmospheric rim without bending the disk over the pole.
         val shadow = Brush.radialGradient(
             0f to Color(0xff030510), .61f to Color(0xff060917), .76f to Color(0xff0a1126),
@@ -286,9 +290,7 @@ internal fun DrawScope.accretion(
                 val path = diskStrand(at + Offset(0f, r * delta * .36f), span, view.bend + r * delta)
                 drawPath(path, disk, (.42f - abs(j) * .067f) * opacity, style = Stroke(.012f * r))
             }
-            val x = sin(a * .83f + longitude) * .77f
-            val point = at + Offset(x * span, view.bend * (1f - x * x))
-            halo(point, r * .21f, blue, .82f * opacity)
+            if (traveller.y >= at.y) halo(traveller, r * .21f, blue, .82f * opacity)
         }
         drawPath(front, disk, opacity, style = Stroke(max(r * .033f, .78.dp.toPx())))
         if (compact) {

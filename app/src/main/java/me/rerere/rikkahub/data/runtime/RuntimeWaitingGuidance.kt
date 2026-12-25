@@ -20,6 +20,9 @@ internal fun waitingGuidance(
         return "「$operation」$scope。请检查当前网络和应用代理设置。"
     }
     if (reason != "no_available_candidate") return null
+    if (operation == "上下文压缩" && emptyPool) {
+        return "没有可用的压缩模型。请在模型设置的「对话 → 上下文压缩」中重新选择。"
+    }
     if (emptyPool) return "请在模型设置里为「$operation」添加候选模型。"
     val reasons = skipped.mapNotNull {
         when (it) {
@@ -33,6 +36,10 @@ internal fun waitingGuidance(
             else -> null
         }
     }.distinct()
+    if (operation == "上下文压缩") {
+        val detail = reasons.joinToString("。").ifEmpty { "暂无可用模型" }
+        return "上下文压缩：$detail。请检查「对话 → 上下文压缩」的候选模型。"
+    }
     if (reasons.isEmpty()) return null
     return "「$operation」当前无法启动。" + reasons.joinToString("。") + "。"
 }

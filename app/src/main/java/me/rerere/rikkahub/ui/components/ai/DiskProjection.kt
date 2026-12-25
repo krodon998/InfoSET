@@ -2,10 +2,20 @@ package me.rerere.rikkahub.ui.components.ai
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
+import kotlin.math.cos
 import kotlin.math.sin
 
 /** The foreground crosses below centre. Its two ends fade into dust instead of meeting over the pole. */
 internal data class DiskProjection(val span: Float, val bend: Float, val heading: Float)
+
+internal const val FAR_BEND = -1.82f
+
+// Follow the two quadratic ribbons all the way to their shared tips.
+// Depth selects both the strand and the draw pass, including the halo.
+internal fun DiskProjection.traveller(phase: Float): Offset {
+    val depth = cos(phase)
+    return Offset(span * sin(phase), bend * depth * depth * if (depth < 0f) FAR_BEND else 1f)
+}
 
 internal fun diskProjection(
     r: Float, mass: Float, phase: Float, longitude: Float, pitch: Float, reserve: Float, newborn: Float,

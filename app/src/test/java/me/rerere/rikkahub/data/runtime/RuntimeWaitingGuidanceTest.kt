@@ -4,8 +4,35 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import me.rerere.rikkahub.data.datastore.ModelOperation
 
 class RuntimeWaitingGuidanceTest {
+    @Test
+    fun compressionRetryRefreshesOnlyTheStalledSelectionAtThisBoundary() {
+        val op = ModelOperation.COMPRESSION
+        val task = RuntimeTaskExecution(
+            taskId = "t", operation = op, currentStepKey = "model:0",
+            status = RuntimeExecutionStatus.WAITING_MODEL, checkpointRef = "boundary",
+            routingSnapshot = ModelRoutingSnapshot(op, 1L, 1L, emptyList(), 1L),
+            waitingReason = "no_available_candidate", createdAt = 1L, updatedAt = 1L,
+        )
+        fun refresh(previous: RuntimeTaskExecution) = previous.refreshCompressionRoute(op, "boundary")
+        assertTrue(refresh(task))
+        assertTrue(refresh(task.copy(waitingReason = "all_candidates_exhausted")))
+        assertTrue(refresh(task.copy(status = RuntimeExecutionStatus.READY_TO_RESUME, waitingReason = null)))
+        assertFalse(refresh(task.copy(status = RuntimeExecutionStatus.RUNNING)))
+        assertFalse(refresh(task.copy(status = RuntimeExecutionStatus.WAITING_PERMISSION)))
+        assertFalse(refresh(task.copy(currentAttemptId = "active")))
+        assertFalse(refresh(task.copy(checkpointRef = "different")))
+        assertFalse(refresh(task.copy(waitingReason = "process_interrupted_model")))
+        assertFalse(task.refreshCompressionRoute(ModelOperation.CHAT, "boundary"))
+        assertTrue(RuntimeExecutionWaitingException(task).message.orEmpty().contains("对话 → 上下文压缩"))
+        val hint = waitingGuidance("上下文压缩", "no_available_candidate", false,
+            listOf("provider_disabled", "private-provider"), emptyList()).orEmpty()
+        assertTrue(hint.contains("停用"))
+        assertFalse(hint.contains("private-provider"))
+    }
+
     @Test
     fun configurationReasonsAreScopedAndSanitized() {
         fun hint(empty: Boolean, vararg skipped: String) =
