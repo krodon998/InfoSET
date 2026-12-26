@@ -198,6 +198,8 @@ fun MemoryUniverseScreen(
             val searchButton = remember { FocusRequester() }
             var toolbarHeight by remember { mutableIntStateOf(0) }
             var footerHeight by remember { mutableIntStateOf(0) }
+            // The lyric face must retain the measured detail aperture even after its footer leaves.
+            var recordDetailFooterHeight by rememberSaveable(memoryId) { mutableIntStateOf(0) }
             var crossing by remember(memoryId) { mutableStateOf<AtlasTransfer?>(null) }
             val hitIndex = remember(memoryId) { HitIndex() }
             val motion = remember(memoryId) { MotionState() }
@@ -836,6 +838,14 @@ fun MemoryUniverseScreen(
                     it.scene.viewport == UniverseViewport(width.toFloat(), height.toFloat())
             }
 
+            val player = playerActor != null && archiveReaderId == null && !reviewEntry && !safeNotice
+            val recordAperture = player && focused != null && recordDetailFooterHeight > 0
+            val recordShift by animateFloatAsState(
+                if (recordAperture) RecordViewportPolicy.verticalShift(height, toolbarHeight, recordDetailFooterHeight) else 0f,
+                if (env.atlasMotion && !jank.degraded) tween(280) else snap(),
+                label = "唱片视野重心",
+            )
+
             fun finishReading() {
                 if (sky) restoreStar = selectedId else archiveReaderId = null
                 passage = null
@@ -886,7 +896,7 @@ fun MemoryUniverseScreen(
                 passage = if (allowPassage && current != null && current.mode == sceneMode &&
                     current.sourceVersion == snapshot.version && current.focusedGalaxyId == focused
                 ) {
-                    SpecimenFlight.from(current, atomId, camera.pose())
+                    SpecimenFlight.from(current, atomId, camera.pose(), recordShift)
                 } else {
                     null
                 }
@@ -1120,7 +1130,8 @@ fun MemoryUniverseScreen(
                         if (env.lowGpu || jank.degraded) min(32, budget.maxVisibleStars) else budget.maxVisibleStars,
                         sky,
                         toolbarHeight,
-                        footerHeight,
+                        if (recordAperture) recordDetailFooterHeight else footerHeight,
+                        recordShift,
                     )
                 } else {
                     null
@@ -1151,7 +1162,8 @@ fun MemoryUniverseScreen(
             }
 
             val record = rememberGalaxyRecord(memoryId)
-            val player = playerActor != null && archiveReaderId == null && !reviewEntry && !safeNotice
+            // Freeze the same optical origin for an in-progress star or archive transfer.
+            val sceneShiftY = specimen?.verticalShiftY ?: transfer?.verticalShiftY ?: recordShift
             var archiveSearching by remember { mutableStateOf(false) }
             val canPage = player && clearSky && focused != null && selected == null && !record.finding
             BackHandler(
@@ -1227,6 +1239,8 @@ fun MemoryUniverseScreen(
                             .atlasLayer(transfer, paper = false, active = sky)
                             .then(if (sky) capture else Modifier)
                             .then(fallbackTransition)
+                            // Shift the whole projected hit/semantic layer together, not only a painted bitmap.
+                            .graphicsLayer { translationY = sceneShiftY }
                             .testTag("memory.galaxy.canvas")
                             .universePointerInput(
                                 camera = camera,
@@ -1299,8 +1313,10 @@ fun MemoryUniverseScreen(
                                 skyCamera = camera,
                                 camera = specimen?.camera ?: transfer?.camera ?: camera,
                                 carriedStar = specimen?.index ?: -1,
-                                frameTopPx = 0,
-                                frameBottomPx = dockEdge,
+                                frameTopPx = if (recordAperture) toolbarHeight else 0,
+                                frameBottomPx = if (recordAperture) recordDetailFooterHeight else dockEdge,
+                                backgroundCompensationY = -sceneShiftY,
+                                recordAperture = recordAperture,
                                 hitIndex = hitIndex,
                                 palette = palette.toUniverseRenderPalette(),
                                 budget = budget,
@@ -1338,6 +1354,7 @@ fun MemoryUniverseScreen(
                                         budget = budget,
                                         frameTopPx = 0,
                                         frameBottomPx = dockEdge,
+                                        backgroundCompensationY = -sceneShiftY,
                                         night = night,
                                     ),
                             )
@@ -1851,6 +1868,9 @@ fun MemoryUniverseScreen(
                                     onRename = { renameGalaxyId = it },
                                     onManage = { managedGalaxyId = it }, onReview = onReviewGalaxy,
                                     footer = { footerHeight = it },
+                                    detailFooter = { recordDetailFooterHeight = it },
+                                    opticalShiftY = sceneShiftY,
+                                    opticalTopPx = toolbarHeight,
                                     overviewExtras = { SkyReadout(Modifier) },
                                     interact = !phenomenaSheetOpen && previewGalaxyId == null &&
                                         renameGalaxyId == null && selectedNebulaFingerprint == null,

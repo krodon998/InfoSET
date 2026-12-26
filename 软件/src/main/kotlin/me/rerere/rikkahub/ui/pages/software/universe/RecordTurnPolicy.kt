@@ -12,3 +12,15 @@ internal object RecordTurnPolicy {
 
     fun finish(progress: Float): Boolean = progress >= .5f
 }
+
+/** Screen-space translation, with the original lens scale and camera pose unchanged. */
+internal object RecordViewportPolicy {
+    fun verticalShift(heightPx: Int, topInsetPx: Int, detailFooterPx: Int): Float {
+        if (heightPx <= 0 || detailFooterPx <= 0) return 0f
+        val top = topInsetPx.coerceIn(0, heightPx)
+        val bottom = detailFooterPx.coerceIn(0, heightPx)
+        // Before the layout is usable (for example a momentary resize), retain the ordinary origin.
+        if (top >= heightPx - bottom) return 0f
+        return (top - bottom) * .5f
+    }
+}

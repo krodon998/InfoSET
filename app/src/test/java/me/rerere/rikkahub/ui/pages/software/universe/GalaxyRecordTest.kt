@@ -16,6 +16,24 @@ class GalaxyRecordTest {
     private val page = ledgerDocument("我们", "basis", listOf(c, b, a).map { requireNotNull(it.ledgerFact()) })
 
     @Test
+    fun recordCentreIsTheMidpointOfTheUncoveredRectangle() {
+        // 900 px viewport, 56 px top chrome, 240 px measured footer (includes dock).
+        val offset = RecordViewportPolicy.verticalShift(900, 56, 240)
+        assertEquals(-92f, offset, .001f)
+        assertEquals((56f + (900f - 240f)) / 2f, 900f / 2f + offset, .001f)
+        assertEquals(0f, RecordViewportPolicy.verticalShift(900, 80, 80), .001f)
+        // Large text makes the actual reserved lower region larger; never hardcode an offset.
+        assertEquals(-162f, RecordViewportPolicy.verticalShift(900, 56, 380), .001f)
+    }
+
+    @Test
+    fun noOpticalShiftBeforeLayoutOrWhenTheAvailableRectangleCollapses() {
+        assertEquals(0f, RecordViewportPolicy.verticalShift(0, 56, 240), .001f)
+        assertEquals(0f, RecordViewportPolicy.verticalShift(900, 56, 0), .001f)
+        assertEquals(0f, RecordViewportPolicy.verticalShift(300, 56, 280), .001f)
+    }
+
+    @Test
     fun lyricsFollowLedgerOrderAndUseOnlyCurrentMembers() {
         val other = a.copy(id = "other")
         assertEquals(listOf(c, a), recordLyrics(page, listOf(a, other, c)))

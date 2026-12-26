@@ -10,20 +10,29 @@ InfoOS shell, shared-life state, capability control, and durable backup/runtime 
 
 ## Contributor entry
 
-Read [AGENTS.md](AGENTS.md), the [documentation entry](docs/README.md), and the README for your work line.
-The live product/design authority is in Aire-memory; dated branch snapshots and implementation notes
-are evidence, not independent requirements. Check all remote work branches as well as open PRs.
+Start at the [documentation entry](docs/README.md); it links [AGENTS.md](AGENTS.md), the work-line
+README, and the relevant product/engineering evidence. Read only the scope needed for this task.
+The live product/design authority is in Aire-memory. Dated branch snapshots and implementation notes
+are evidence, not independent requirements. Verify the actual target HEAD and relevant in-flight work.
 
-## Current baseline
+## Repository identity
 
 - Upstream source: [rikkahub/rikkahub](https://github.com/rikkahub/rikkahub)
 - Fixed upstream revision: 1fb09152942a0f3ae46bf796fe17eeaf2b022f19
 - License: GNU AGPL-3.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE)
 - Android application ID: com.infoset.app
-- Audited code baseline (2026-11-30): `87ba2ccb`, Room v47, merged PRs #1–#49; see [status and in-flight work](docs/README.md)
+- Current engineering state: [documentation entry](docs/README.md) links the live work-line status,
+  branches, PR and release evidence.
 - Upstream updates are reviewed and ported manually; InfoSET does not auto-merge upstream releases
 
-## InfoSET-owned capabilities already in main
+<details>
+<summary>Historical audited InfoSET capability baseline · 2026-11-30</summary>
+
+Audited code baseline: `87ba2ccb`, Room v47, merged PRs #1–#49. This is the retained 2026-11-30
+snapshot, not a statement of the current implementation or the current APK.
+See [historical evidence](docs/README.md#historical-evidence) for the audit.
+
+### InfoSET-owned capabilities at that audit
 
 - InfoOS lock screen / desktop / Settings shell and persistent backup foundation
 - Single-timeline conversation/archive work, structured reply/reference, stickers, split bubbles, tap interaction, questionnaires
@@ -42,6 +51,8 @@ are evidence, not independent requirements. Check all remote work branches as we
 The repository still contains inherited RikkaHub modules and historical architecture notes. Product
 requirements and final InfoOS visual direction evolve separately from the current implementation baseline;
 do not treat upstream UI defaults as the final InfoSET design.
+
+</details>
 
 ## Build
 

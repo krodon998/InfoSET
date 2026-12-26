@@ -5,23 +5,25 @@
 InfoSET is an independently maintained native Android LLM client based on RikkaHub revision
 `1fb09152942a0f3ae46bf796fe17eeaf2b022f19`. It supports switching between different AI providers
 while growing InfoSET-owned continuity, archive, and capability features.
-Built with Jetpack Compose, Kotlin, and follows Material 3 Expressive (MD3 Expressive) design language.
+Built with Jetpack Compose and Kotlin. The inherited Material 3 Expressive layer is a compatible
+implementation baseline, not a design requirement for InfoSET.
 
 Do not merge upstream automatically. Review and port individual upstream changes when they are
 explicitly selected. Preserve `LICENSE`, `NOTICE`, and upstream attribution.
 
 ## Start a scoped task
 
-Read [docs/README.md](docs/README.md), then the relevant [OS](OS/README.md),
-[software](软件/README.md), or [game](游戏/README.md) entry. Follow the linked Aire-memory
-document map, work-line README, engineering status and relevant feature IDs; load P/Q decisions
-and visual references for the affected scope. The source directories `OS/src/` and `软件/src/`
-are part of the app build, not separate data owners.
+Read [docs/README.md](docs/README.md) for the short task entry, then only the relevant work-line README,
+product decisions/feature rows, and source paths linked there. Do not preload all historical plans,
+the complete feature table or the entire visual archive. The source directories `OS/src/` and
+`软件/src/` are part of the same app build, not separate data owners.
 
-Before editing, inspect the working tree, remote main, every open PR and relevant no-PR branches.
-In the 2026-11-30 audit, #50 is frozen at `d7fd088c`; `visual/claude-software-finish` is a separate
-remote delivery containing #50 and further visual work. Preserve both until an integration task
-explicitly covers them. Do not mistake historical “next steps” or copied visual briefs for a new task.
+Before editing, inspect the working tree, remote main, actual target HEAD, and relevant open PRs
+and no-PR work lines. When the correct line is uncertain, first inspect branch/PR metadata;
+do not overwrite or merge unrelated work. The current engineering state is live in the linked
+product map and GitHub, not a dated SHA copied into this file. The 2026-11-30 frozen branches and
+audit remain documented in [historical evidence](docs/README.md#historical-evidence).
+Do not mistake historical “next steps” or copied visual briefs for a new task.
 
 For shared chat, Moment data, navigation/back, permissions or backup, record in the PR: what changed,
 what the other work line needs to do, and the commit/test evidence. Reference snapshots, demos,
@@ -43,21 +45,42 @@ do not move Later product work into an autonomy-only task.
 
 ## Design Language
 
-> **Implementation baseline, not final visual authority:** the current codebase uses Material 3 Expressive
-> as its coherent Compose baseline. InfoSET's final visual phase is intentionally later and may replace or
-> substantially restyle this layer (including Liquid Glass / InfoOS-specific materials). Do not infer that
-> inherited MD3 Expressive styling is a permanent product decision.
+**Current authority for visual and interaction work across InfoSET:** the most recent explicit
+product feedback and the [current visual authority](https://github.com/krodon998/Aire-memory/blob/main/待办项/Infoset前端/共通/视觉与表达原意总档.md#visual-authority) in Aire-memory, as located from [docs/README.md](docs/README.md). The points below only summarize engineering consequences; they do not form a second product design brief. The existing implementation, a screenshot or a prototype
+alone does not decide the product; old examples remain useful evidence, not new instructions.
 
-The UI currently follows Material 3 Expressive. Until a visual-migration task explicitly says otherwise,
-new and reworked screens should match it rather than the older baseline Material 3 look (cards with dividers,
-plain forms).
+- Read the actual relevant reference image/video and the current rendered page; reason from
+  content, eye-path, subject, proportions, real visual hierarchy, material, light and space.
+  Find the object that stays the same across two states before arranging its travel, scale,
+  perspective, occlusion, hand-following motion or the entry of new elements.
+- Visual work is expressly allowed to use real 3D, shaders, geometry, layered materials, glass,
+  complex lighting and multiple coherent camera/motion layers purely for expression, beauty
+  and experience. Choose appropriate tools and a feasible native implementation; there is no
+  requirement that visual spectacle add a new business function.
+- Older visual constraints that required 3D to carry extra information, barred rich motion on
+  ordinary screens, limited the camera to one operation at a time, restricted complete animation
+  to the first visit or once per day, or fixed universal duration/layer counts are superseded.
+  Do not reintroduce those constraints from historical diagrams, screenshots or design briefs.
+- Material 3 Expressive (`MaterialExpressiveTheme`, `MaterialShapes`, expressive typography),
+  `CardGroup`, Compose stocks, tonal containers and large radii remain available for inherited
+  conventional surfaces where appropriate. They are not mandatory styling templates. Do not force
+  them on a custom product surface, replace a designed hierarchy with generic forms, or treat
+  nested cards and decorative layers as a substitute for design. Reuse behavior and existing
+  components without blindly reusing their skin.
+- For significant new visual work, first validate composition and movement with a scoped visual
+  study/prototype (or the already approved reference where it suffices), then implement it in the
+  real Compose/renderer route. A desktop demo or screenshot is design evidence, not completion.
+  Small corrections do not require inventing an extra reference/prototype or questionnaire.
+- Engineering invariants still apply: actual content and permissions, stable object identity and
+  shared services, readable text and accessible named touch targets, correct focus/selection/
+  scrolling/back/cancel/reverse behavior, reduced motion and thermal/performance fallbacks.
+  Let a permitted effect run or repeat; submit a real action only once and show success only
+  after its result. Inspect the actual Android implementation and keep emulator, device and
+  preview evidence distinct. No renderer should own a second business truth.
 
-- The app theme is `MaterialExpressiveTheme` (app/src/main/java/me/rerere/rikkahub/ui/theme/Theme.kt); prefer the
-  expressive variants of components, shapes (`MaterialShapes`), emphasized typography (e.g. `titleSmallEmphasized`)
-  and motion from `androidx.compose.material3` over hand-rolled equivalents.
-- Settings-style and form pages use segmented groups via `CardGroup` (
-  app/src/main/java/me/rerere/rikkahub/ui/components/ui/CardGroup.kt) instead of a card with dividers.
-- Favor larger corner radii, filled/tonal containers, and whole-row click targets.
+For software-specific established visual decisions, see [software README](软件/README.md#视觉执行规则);
+newer approved decisions take precedence over old styling examples. Functional/data/permission
+constraints are not waived by a visual change.
 
 ## Build, Test, and Development Commands
 
