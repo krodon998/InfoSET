@@ -163,7 +163,12 @@ internal fun RestoreChatViewport(
                     }
                 }
                 val row = if (found) page.getOrNull(index) ?: tail[index - page.size] else null
-                state.scrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
+                // Snapshot readiness can resume synchronously while NavDisplay/IME is
+                // still measuring. scrollToItem forces a nested measure in that case.
+                // Schedule a position for the next lazy-list measure instead, then
+                // acknowledge only a measured layout, never the requested index alone.
+                val layoutBeforeRequest = state.layoutInfo
+                state.requestScrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
                 // A prepend or same-size refresh can move the target between resolving
                 // it and measuring it. Re-resolve on a new snapshot, not on a timer.
                 snapshotFlow {
@@ -172,6 +177,7 @@ internal fun RestoreChatViewport(
                         intentionalDrag || state.isScrollInProgress -> true
                         archive != null && archive.loadState.refresh !is LoadState.NotLoading -> false
                         snapshot !== archive?.itemSnapshotList -> true
+                        layout === layoutBeforeRequest -> false
                         row != null -> layout.visibleItemsInfo.any {
                             it.size > 0 && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
                         }
