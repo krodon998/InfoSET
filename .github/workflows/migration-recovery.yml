@@ -48,7 +48,7 @@ jobs:
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
             :ui:testDebugUnitTest --tests '*ToasterStateTest' \
             :ai:testDebugUnitTest --tests '*InlineUiStreamTest' --tests '*CodexEventStreamTest' --tests '*VaultIntentToolLifecycleTest' \
-            --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
+            --tests '*DelegatedDirectoryVaultBoundaryTest' --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
@@ -105,6 +105,7 @@ jobs:
           api-level: 35
           arch: x86_64
           profile: pixel_6
+          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
           script: INFOSET_PREBUILT_TEST_APKS=1 bash scripts/check-migration-recovery.sh ${{ matrix.shard }}
       - name: Collect synthetic cursor and archive previews

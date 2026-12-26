@@ -72,8 +72,35 @@ fun UIMessagePart.Tool.isProtectedVaultInvocation(): Boolean {
             val target = (obj["tool_name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             target.isNullOrBlank() || isPrivateVaultTool(target)
         }
+        // Secretary delegation is an ordinary bounded directory operation.
+        // Preserve actual arguments and receipts, but never unseal a nested
+        // private target, recursive directory, or ambiguous envelope.
+        "delegate_execute" -> obj.keys.any {
+            it !in setOf("action", "tool_name", "arguments", "schema_version", "secretary_id", "task_ref")
+        } || !obj.hasOrdinaryDelegatedTarget()
+        "delegate_read" -> {
+            val keys = setOf("action", "calls", "secretary_id", "task_ref", "question")
+            val calls = obj["calls"] as? JsonArray
+            obj.keys.any { it !in keys } || if (calls == null) {
+                // A complete action-only historical/failed receipt contains no target.
+                obj.keys != setOf("action")
+            } else {
+                calls.size !in 1..3 || calls.any {
+                    val call = it as? JsonObject ?: return@any true
+                    call.keys.any { key -> key !in setOf("tool_name", "arguments", "schema_version") } ||
+                        !call.hasOrdinaryDelegatedTarget()
+                }
+            }
+        }
         else -> true
     }
+}
+
+private fun JsonObject.hasOrdinaryDelegatedTarget(): Boolean {
+    val name = (this["tool_name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        ?.takeIf { it.isNotBlank() } ?: return false
+    return name != TOOL_DIRECTORY && !isPrivateVaultTool(name) &&
+        this["arguments"] is JsonObject
 }
 
 internal fun UIMessagePart.Tool.isVaultMetadataSearch(): Boolean =

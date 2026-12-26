@@ -2,18 +2,20 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.uuid.Uuid
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
@@ -31,7 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class ChatExportSheetTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun pngClipboardUsesAReadableImageUri() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -55,12 +57,16 @@ class ChatExportSheetTest {
     }
 
     @Test fun copySelectionIncludesToolsOnlyWhenRequested() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // Use the same foreground Activity identity as the sheet's LocalContext.
+        // On modern Android, clipboard reads from an unfocused test context can
+        // return null even though setPrimaryClip succeeded.
+        val context = compose.activity
         val settings = Settings()
+        val expectedPlain = "第一段 ${Uuid.random()}\n\n第二段"
         val message = UIMessage(
             role = MessageRole.ASSISTANT,
             parts = listOf(
-                UIMessagePart.Text("第一段\n\n第二段"), UIMessagePart.Reasoning("推理标记"),
+                UIMessagePart.Text(expectedPlain), UIMessagePart.Reasoning("推理标记"),
                 UIMessagePart.Tool("id", "fixture_call", "{}", listOf(UIMessagePart.Text("工具标记"))),
             ),
         )
@@ -87,25 +93,43 @@ class ChatExportSheetTest {
         }
         fun click(id: Int) = compose.onNodeWithText(context.getString(id)).performScrollTo().performClick()
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        fun copy(previous: String? = null): String {
-            click(R.string.copy)
-            compose.waitUntil(timeoutMillis = 10_000) { dismissed.get() }
-            // Dismissing the sheet and returning window focus are separate Android events.
-            // Until focus returns the platform can hide the clip even after a successful write.
-            var copied: String? = null
-            compose.waitUntil(timeoutMillis = 5_000) {
-                val clip = manager.primaryClip
-                copied = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-                copied != null && copied != previous
-            }
-            return checkNotNull(copied)
+        val observed = AtomicReference<String?>()
+        fun readClip(): String? = manager.primaryClip
+            ?.takeIf { it.itemCount > 0 && it.description.label == "Markdown" }
+            ?.getItemAt(0)?.text?.toString()
+        // Capture the real platform event while the dialog is still focused.
+        // If the system overlay delays it, read from the Activity after focus returns.
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            readClip()?.let(observed::set)
         }
-        val plain = copy()
-        assertEquals("第一段\n\n第二段", plain)
-        compose.runOnIdle { dismissed.set(false); visible = true }
-        click(R.string.chat_export_include_tools)
-        val tools = copy(plain)
-        assertTrue("fixture_call" in tools && "工具标记" in tools)
-        assertFalse("推理标记" in tools || "标题标记" in tools)
+        compose.runOnUiThread { manager.addPrimaryClipChangedListener(listener) }
+        try {
+            fun copy(previous: String? = null): String {
+                observed.set(null)
+                click(R.string.copy)
+                compose.waitUntil(timeoutMillis = 10_000) { dismissed.get() }
+                var copied: String? = null
+                compose.waitUntil(timeoutMillis = 15_000) {
+                    copied = observed.get()?.takeIf { it != previous }
+                    if (copied == null) compose.runOnUiThread {
+                        if (context.hasWindowFocus()) {
+                            copied = readClip()?.takeIf { it != previous }
+                        }
+                    }
+                    copied != null
+                }
+                return checkNotNull(copied)
+            }
+            val plain = copy()
+            assertEquals(expectedPlain, plain)
+            compose.runOnIdle { dismissed.set(false); visible = true }
+            click(R.string.chat_export_include_tools)
+            val tools = copy(plain)
+            assertTrue(expectedPlain.substringBefore("\n") in tools && "第二段" in tools)
+            assertTrue("fixture_call" in tools && "工具标记" in tools)
+            assertFalse("推理标记" in tools || "标题标记" in tools)
+        } finally {
+            compose.runOnUiThread { manager.removePrimaryClipChangedListener(listener) }
+        }
     }
 }
