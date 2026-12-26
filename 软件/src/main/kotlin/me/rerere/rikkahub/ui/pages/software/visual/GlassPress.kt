@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.software.visual
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
@@ -48,6 +50,8 @@ private class GlassPressNode(
 ) : Modifier.Node(), DrawModifierNode, PointerInputModifierNode {
     private var depth = Animatable(0f)
     private var transition: Job? = null
+    private var navigationPull = Animatable(Offset.Zero, Offset.VectorConverter)
+    private var pullTransition: Job? = null
     private var press: PressInteraction.Press? = null
     private var pointer: PointerId? = null
     private var focus by mutableStateOf(false)
@@ -65,6 +69,8 @@ private class GlassPressNode(
                         press = event
                         origin = event.pressPosition.takeIf { it.isSpecified } ?: Offset.Zero
                         point = origin
+                        pullTransition?.cancel()
+                        navigationPull = Animatable(Offset.Zero, Offset.VectorConverter)
                         respond(true)
                     }
                     is PressInteraction.Release -> if (event.press === press) respond(false)
@@ -91,6 +97,19 @@ private class GlassPressNode(
         }
     }
 
+    private fun trackPull(position: Offset) {
+        if (!style.restrainedPull || style.still || !origin.isSpecified) return
+        val target = position - origin
+        val animation = navigationPull
+        val velocity = animation.velocity
+        pullTransition?.cancel()
+        pullTransition = coroutineScope.launch {
+            // The finger's optical highlight is immediate; only the solid face lags.
+            // This avoids a rigid icon tracking every pointer event.
+            animation.animateTo(target, spring(dampingRatio = .88f, stiffness = 320f), initialVelocity = velocity)
+        }
+    }
+
     // Never consume changes or implement a second gesture recognizer.
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         if (pass != PointerEventPass.Initial || style.still) return
@@ -101,6 +120,7 @@ private class GlassPressNode(
                 pointer = null
             } else if (press != null) {
                 point = change.position
+                trackPull(change.position)
             }
         }
     }
@@ -115,6 +135,9 @@ private class GlassPressNode(
         collector = null
         transition?.cancel()
         transition = null
+        pullTransition?.cancel()
+        pullTransition = null
+        navigationPull = Animatable(Offset.Zero, Offset.VectorConverter)
         depth = Animatable(0f)
         pointer = null
         press = null
@@ -163,9 +186,9 @@ private class GlassPressNode(
         }
         val light = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
         val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else displacement
-        val dx = (if (style.restrainedPull) navigationGlassPull(point.x - origin.x, 8.dp.toPx())
+        val dx = (if (style.restrainedPull) navigationGlassPull(navigationPull.value.x, 8.dp.toPx())
             else glassPull(point.x - origin.x, 8.dp.toPx())) * lift
-        val dy = (if (style.restrainedPull) navigationGlassPull(point.y - origin.y, 6.dp.toPx())
+        val dy = (if (style.restrainedPull) navigationGlassPull(navigationPull.value.y, 6.dp.toPx())
             else glassPull(point.y - origin.y, 6.dp.toPx())) * lift
         val compact = size.maxDimension <= 64.dp.toPx()
         val growth = if (compact) {

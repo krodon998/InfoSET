@@ -52,6 +52,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalHapticFeedback
+import me.rerere.rikkahub.ui.context.QuietInteractionHaptics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -349,9 +351,17 @@ class RouteActivity : ComponentActivity() {
                         }
                         .build()
                 }
-                Box(Modifier.fillMaxSize()) {
-                    AppRoutes()
-                    me.rerere.rikkahub.web.ProjectionBadge()
+                val platformHaptics = LocalHapticFeedback.current
+                // Confirmed survey G39: no tactile ticks on ordinary touch or navigation.
+                // Retain the separate, explicitly enabled message-generation setting.
+                val interactionHaptics = remember(platformHaptics) {
+                    QuietInteractionHaptics(platformHaptics)
+                }
+                CompositionLocalProvider(LocalHapticFeedback provides interactionHaptics) {
+                    Box(Modifier.fillMaxSize()) {
+                        AppRoutes()
+                        me.rerere.rikkahub.web.ProjectionBadge()
+                    }
                 }
             }
         }
