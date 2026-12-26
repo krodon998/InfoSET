@@ -1,12 +1,15 @@
 package me.rerere.rikkahub.data.ai
 
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.MessageLifecycleState
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.withLifecycleState
 import me.rerere.rikkahub.data.ai.prompts.MemoryOverview
+import me.rerere.rikkahub.data.ai.tools.toolDirectoryTool
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -62,23 +65,36 @@ class StableRequestPrefixTest {
     }
 
     @Test fun directoryTaskHintsFollowRawHistoryWithoutChangingDeveloperAuthority() {
+        val model = Model(modelId = "fixture")
+        val directory = toolDirectoryTool(listOf(Tool("historical_import_github", "history") { emptyList() }), model)
         val toolSlot = defaultContextSlots().single { it.id == "tool_contract" }
-        fun projected(hint: String): List<UIMessage> {
-            val history = ContextComposer.historyLayers(prior + UIMessage.user("current"), minimumRecentTurns = 2)
-            val tool = layer(ContextLayerKind.TOOL_CONTRACT, "directory", hint, "active_tool_registry")
-                .let { it.copy(items = it.items.map { item -> item.defaultDynamicEvidence(toolSlot) }) }
-                .withSlot(toolSlot)
+        val stablePrompt = directory.systemPrompt(model, emptyList())
+        val migration = "从 GitHub 导入生活信"
+        fun projected(query: String, slot: ContextSlot = toolSlot): List<UIMessage> {
+            val messages = prior + UIMessage.user(query)
+            val history = ContextComposer.historyLayers(messages, minimumRecentTurns = 2)
+            val tool = layer(ContextLayerKind.TOOL_CONTRACT, "directory", directory.systemPrompt(model, messages))
+                .let { it.copy(items = it.items + listOfNotNull(directory.workflowContextItem(messages, slot, 1))) }
+                .withSlot(slot)
             val compiled = ContextComposer.compile(listOf(identity, tool, history.checkpoint,
                 history.recentRaw, history.currentUserMessage), 8000)
             return ContextProviderAdapter.project(compiled, provider).messages
         }
-        val a = projected("ordinary directory hint")
-        val b = projected("requested directory task hint")
-        assertEquals(a.take(3).map(UIMessage::toText), b.take(3).map(UIMessage::toText))
-        assertEquals(listOf("Stable identity", "Previous question", "Previous reply"), a.take(3).map(UIMessage::toText))
-        assertTrue(a[3].developerInstruction)
-        assertTrue(b[3].developerInstruction)
-        assertEquals("current", b.last().toText())
+        val a = projected("current")
+        val b = projected(migration)
+        assertEquals(listOf("Stable identity", stablePrompt, "Previous question", "Previous reply"), a.dropLast(1).map(UIMessage::toText))
+        assertEquals(a.dropLast(1).map(UIMessage::toText), b.take(4).map(UIMessage::toText))
+        assertTrue(a[1].developerInstruction)
+        assertTrue(b[4].developerInstruction)
+        assertTrue("monthly_life_letters" in b[4].toText())
+        assertEquals(migration, b.last().toText())
+
+        val custom = projected(migration, toolSlot.copy(version = 2,
+            insertionPoint = ContextInsertionPoint.BEFORE_RECENT))
+        assertTrue(custom.indexOfFirst { "monthly_life_letters" in it.toText() && it.developerInstruction }
+            in 0 until custom.indexOfFirst { it.id == oldUser.id })
+        val disabled = projected(migration, toolSlot.copy(enabled = false))
+        assertFalse(disabled.any { it.developerInstruction || "monthly_life_letters" in it.toText() })
     }
 
     @Test fun explicitSlotPlacementAndCacheChoiceRemainAuthorityBound() {

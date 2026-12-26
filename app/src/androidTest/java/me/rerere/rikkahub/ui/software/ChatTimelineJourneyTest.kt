@@ -175,7 +175,7 @@ class ChatTimelineJourneyTest {
             frame("4-windows")
             visit(hasText("档案馆"))
             visit(hasContentDescription("展开分类"))
-            for (label in listOf("已归档窗口", "已归档分支", "已隐藏消息", "合流记录")) {
+            for (label in listOf("已隐藏窗口", "已归档分支", "已隐藏消息", "合流记录", "已移除")) {
                 awaitNode(hasText(label))
                 compose.onNode(hasText(label)).assertIsDisplayed()
             }
@@ -577,28 +577,47 @@ class ChatTimelineJourneyTest {
             visitMemorySettings()
             awaitNode(node(199))
             compose.onNode(node(199)).assertIsDisplayed()
-            compose.onNode(hasTestTag("chat.timeline")).performScrollToKey(chat.messageNodes[156].id)
+            val list = compose.onNode(hasTestTag("chat.timeline"))
+            fun readAt(index: Int) {
+                list.performScrollToKey(chat.messageNodes[index].id)
+                val target = compose.onNode(node(index))
+                val aligned = target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+                list.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { scroll ->
+                    scroll(0f, 11f * compose.density.density)
+                }
+                compose.waitForIdle()
+                assertTrue("The reading offset must be non-zero",
+                    target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y < aligned - 1f)
+            }
+            fun assertRestored(index: Int, expectedY: Float) {
+                // A composed item alone need not be inside the new viewport yet.
+                compose.waitUntil(10_000) {
+                    val restored = compose.onAllNodes(node(index)).fetchSemanticsNodes().singleOrNull()
+                    restored != null && kotlin.math.abs(restored.positionInRoot.y - expectedY) <= 2f
+                }
+                assertEquals(expectedY, compose.onNode(node(index)).assertIsDisplayed()
+                    .fetchSemanticsNode().positionInRoot.y, 2f)
+            }
+            // Select the actual anchor, not another row that we assume is two
+            // messages above it. Leave a non-zero reading offset to restore.
+            readAt(158)
             val anchor = compose.onNode(node(158))
-            val before = anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            val before = anchor.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             visitMemorySettings()
-            awaitNode(node(158))
-            assertEquals(before, anchor.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertRestored(158, before)
             // Leave the initial 64-row page. A new Pager starts at 136 again,
             // where the old local row index now points at a different message.
-            val list = compose.onNode(hasTestTag("chat.timeline"))
             list.performScrollToIndex(0)
             compose.waitUntil(10_000) {
-                list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[92].id) >= 0
+                list.fetchSemanticsNode().config[SemanticsProperties.IndexForKey](chat.messageNodes[94].id) >= 0
             }
-            list.performScrollToKey(chat.messageNodes[92].id)
+            readAt(94)
             val older = compose.onNode(node(94))
-            val olderTop = older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+            val olderTop = older.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
             visitMemorySettings()
-            awaitNode(node(94))
-            assertEquals(olderTop, older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertRestored(94, olderTop)
             scenario.recreate()
-            awaitNode(node(94))
-            assertEquals(olderTop, older.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
+            assertRestored(94, olderTop)
         }
     }
 

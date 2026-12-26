@@ -19,6 +19,9 @@ data class Tool(
     val runtimeKey: String? = null,
     @kotlinx.serialization.Transient
     val executionPolicy: ((JsonElement) -> ToolExecutionPolicy)? = null,
+    /** Per-request guidance, kept separate from the tool schema and shared system prompt. */
+    @kotlinx.serialization.Transient
+    val requestWorkflowPrompt: (messages: List<UIMessage>) -> String = { "" },
     val execute: suspend (JsonElement) -> List<UIMessagePart>,
 ) {
     /** Resolve the actual target's recovery policy without executing it. */

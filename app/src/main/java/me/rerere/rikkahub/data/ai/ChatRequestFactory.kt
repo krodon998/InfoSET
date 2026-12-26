@@ -1386,13 +1386,15 @@ class ChatRequestFactory(
                 enabled = alwaysAvailable || tool.name in usedToolNames || relevance > 0f,
                 estimatedTokens = ContextComposer.estimateTextTokens(schemaText) +
                     ContextComposer.estimateTextTokens(prompt) + 8,
-            ).let { item ->
-                // The directory schema and order stay fixed; its workflow hint is
-                // request-specific. Keep native developer authority, but place it
-                // after the stable raw-dialogue prefix on default Responses routes.
-                if (tool.name == "infoset_tool_directory") item.defaultDynamicEvidence(activeSlot("tool_contract"))
-                else item
+            )
+        }
+        val toolSlot = activeSlot("tool_contract")
+        val toolWorkflowItems = turn.toolRegistry.tools.mapIndexedNotNull { index, tool ->
+            // A hint cannot introduce or retain a tool that would not actually be dispatched.
+            if (tool.name !in turn.toolRegistry.alwaysAvailable && tool.name !in usedToolNames) {
+                return@mapIndexedNotNull null
             }
+            tool.workflowContextItem(modelHistory, toolSlot, toolItems.size + index)
         }
         val toolContract = ContextLayer(
             kind = ContextLayerKind.TOOL_CONTRACT,
@@ -1400,8 +1402,8 @@ class ChatRequestFactory(
             selectionReason = "assistant/model/workspace scoped tools ranked for this task",
             enabled = toolItems.isNotEmpty(),
             tokenBudget = (totalBudget / 4).coerceIn(2_000, 16_000),
-            items = toolItems,
-        ).configured("tool_contract").let { layer ->
+            items = toolItems + toolWorkflowItems,
+        ).withSlot(toolSlot).let { layer ->
             if (profile?.toolTokens ==
                 null) {
                 layer
@@ -1481,7 +1483,7 @@ class ChatRequestFactory(
             )
         }
         val selectedToolNames = compiled.selectedItems
-            .filter { it.layer == ContextLayerKind.TOOL_CONTRACT }
+            .filter { it.layer == ContextLayerKind.TOOL_CONTRACT && it.contentKind == ContextContentKind.TOOL }
             .mapTo(linkedSetOf()) { it.provenance.sourceId }
         val selectedTools = turn.toolRegistry.tools.filter { it.name in selectedToolNames }
         val projection = ContextProviderAdapter.project(
@@ -1827,6 +1829,27 @@ internal fun ContextItem.defaultDynamicEvidence(slot: ContextSlot?): ContextItem
         cachePolicy = if (implicit) ContextCachePolicy.NO_CACHE else cachePolicy,
         implicitNoCache = implicit,
     )
+}
+
+/** Request guidance shares the tool slot's policy, but never defines a callable tool. */
+internal fun Tool.workflowContextItem(
+    messages: List<UIMessage>,
+    slot: ContextSlot?,
+    order: Int,
+): ContextItem? {
+    val hint = requestWorkflowPrompt(messages).trim().takeIf(String::isNotBlank) ?: return null
+    return ContextComposer.item(
+        id = "tool-workflow:$name",
+        layer = ContextLayerKind.TOOL_CONTRACT,
+        contentKind = ContextContentKind.RULE,
+        source = "active_tool_workflow",
+        selectionReason = "workflow guidance for an authorized active tool",
+        provenance = ContextProvenance("tool_workflow", name),
+        messages = listOf(UIMessage.system(hint).copy(isSynthetic = true)),
+        priority = ContextLayerKind.TOOL_CONTRACT.retentionPriority,
+        insertionOrder = order,
+        required = true,
+    ).defaultDynamicEvidence(slot)
 }
 
 /** The standing authorised ledger decision is independent of query overview.

@@ -12,6 +12,7 @@ import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -166,12 +167,22 @@ class ToolDirectoryToolTest {
         val history = Tool("historical_import_github", "history", execute = { emptyList() })
         val vault = Tool("infoset_vault_intent", "vault", execute = { emptyList() })
         val directory = toolDirectoryTool(listOf(history, vault), model)
-        val first = directory.systemPrompt(model, listOf(me.rerere.ai.ui.UIMessage.user("你好")))
-        val second = directory.systemPrompt(model, listOf(me.rerere.ai.ui.UIMessage.user("十二封未来信")))
-        assertEquals(first, second)
+        val greeting = listOf(UIMessage.user("你好"))
+        val letters = listOf(UIMessage.user("从 GitHub 导入生活信"))
+        val ownTasks = listOf(UIMessage.user("你的待办"))
+        val first = directory.systemPrompt(model, greeting)
+        assertEquals(first, directory.systemPrompt(model, letters))
+        assertEquals(first, directory.systemPrompt(model, ownTasks))
         assertTrue("historical_import_github" in first && "infoset_vault_intent" in first)
-        val empty = toolDirectoryTool(emptyList(), model).systemPrompt(model, emptyList())
-        assertFalse("historical_import_github" in empty || "infoset_vault_intent" in empty)
+        assertFalse("scanHash" in first || "handoff_review" in first)
+        assertTrue(directory.requestWorkflowPrompt(greeting).isBlank())
+        assertTrue("scanHash" in directory.requestWorkflowPrompt(letters))
+        assertTrue("handoff_review" in directory.requestWorkflowPrompt(ownTasks))
+        val empty = toolDirectoryTool(emptyList(), model)
+        val noTools = empty.systemPrompt(model, emptyList())
+        assertFalse("historical_import_github" in noTools || "infoset_vault_intent" in noTools)
+        assertTrue(empty.requestWorkflowPrompt(letters).isBlank())
+        assertTrue(empty.requestWorkflowPrompt(ownTasks).isBlank())
     }
 
     @Test fun liveAgendaStaysInsideTheWakeDirectoryAndNeverChangesDispatchApproval() = runBlocking {
@@ -180,8 +191,11 @@ class ToolDirectoryToolTest {
             execute = { calls++; emptyList() })
         val ordinary = toolDirectoryTool(listOf(tool), model)
         val wake = toolDirectoryTool(listOf(tool), model, preferred = tool.name, wakePrompt = "查旧版本")
-        assertFalse("查旧版本" in ordinary.systemPrompt(model, emptyList()))
-        assertTrue("查旧版本" in wake.systemPrompt(model, emptyList()))
+        val ordinaryContract = ordinary.systemPrompt(model, emptyList())
+        assertEquals(ordinaryContract, wake.systemPrompt(model, emptyList()))
+        assertFalse("查旧版本" in ordinaryContract)
+        assertFalse("查旧版本" in ordinary.requestWorkflowPrompt(emptyList()))
+        assertTrue("查旧版本" in wake.requestWorkflowPrompt(emptyList()))
         val search = wake.execute(buildJsonObject { put("action", "search"); put("query", "重写片段") })
         assertTrue(tool.name in (search.single() as UIMessagePart.Text).text)
         assertTrue(wake.needsApproval(buildJsonObject { put("action", "execute"); put("tool_name", tool.name) }))

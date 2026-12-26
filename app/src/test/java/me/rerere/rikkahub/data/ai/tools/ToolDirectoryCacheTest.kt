@@ -98,11 +98,11 @@ class ToolDirectoryCacheTest {
         assertEquals("memory_galaxy_transfer", first("拆分星系"))
         assertEquals("memory_atom_write", first("删除原子"))
         val directory = toolDirectoryTool(listOf(Tool(VAULT_INTENT, "fixture") { emptyList() }), model)
-        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("下午好"))))
-        assertTrue("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办"))))
-        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办"), UIMessage.user("你好"))))
-        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办").copy(isSynthetic = true))))
-        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("正式待办"))))
+        assertFalse("handoff_review" in directory.requestWorkflowPrompt(listOf(UIMessage.user("下午好"))))
+        assertTrue("handoff_review" in directory.requestWorkflowPrompt(listOf(UIMessage.user("你的待办"))))
+        assertFalse("handoff_review" in directory.requestWorkflowPrompt(listOf(UIMessage.user("你的待办"), UIMessage.user("你好"))))
+        assertFalse("handoff_review" in directory.requestWorkflowPrompt(listOf(UIMessage.user("你的待办").copy(isSynthetic = true))))
+        assertFalse("handoff_review" in directory.requestWorkflowPrompt(listOf(UIMessage.user("正式待办"))))
 
     }
 
@@ -209,16 +209,16 @@ class ToolDirectoryCacheTest {
         val tool = Tool("historical_import_github", "GitHub 生活信", execute = { calls++; emptyList() })
         val user = UIMessage.user("从 GitHub 导入生活信")
         val directory = toolDirectoryTool(listOf(tool), model)
-        val hint = directory.systemPrompt(model, listOf(user))
+        val hint = directory.requestWorkflowPrompt(listOf(user))
         assertTrue(hint.contains("monthly_life_letters") && hint.contains("scanHash"))
-        assertFalse(toolDirectoryTool(emptyList(), model).systemPrompt(model, listOf(user)).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(user, UIMessage.user("你好"))).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(UIMessage.system("GitHub 生活信"))).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(UIMessage.user("写一封生活信"))).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(user.copy(isSynthetic = true))).contains(tool.name))
-        assertFalse(toolDirectoryTool(listOf(tool), model, wakePrompt = "background fixture").systemPrompt(model, listOf(user)).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(user, UIMessage.user("内部通知").copy(isSynthetic = true))).contains(tool.name))
-        assertFalse(directory.systemPrompt(model, listOf(UIMessage.user("重复导入 GitHub 生活信"))).contains(tool.name))
+        assertFalse(toolDirectoryTool(emptyList(), model).requestWorkflowPrompt(listOf(user)).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(user, UIMessage.user("你好"))).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(UIMessage.system("GitHub 生活信"))).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(UIMessage.user("写一封生活信"))).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(user.copy(isSynthetic = true))).contains(tool.name))
+        assertFalse(toolDirectoryTool(listOf(tool), model, wakePrompt = "background fixture").requestWorkflowPrompt(listOf(user)).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(user, UIMessage.user("内部通知").copy(isSynthetic = true))).contains(tool.name))
+        assertFalse(directory.requestWorkflowPrompt(listOf(UIMessage.user("重复导入 GitHub 生活信"))).contains(tool.name))
 
         val ranked = rankToolDirectory(listOf(
             ToolDirectoryEntry("discover_history_sources", "import_migration", user.toText()),
