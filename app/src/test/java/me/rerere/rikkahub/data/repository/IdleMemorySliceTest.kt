@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class IdleMemorySliceTest {
+    @Test fun approvingPendingCandidatesDoesNotInvalidateAlreadyPaidExtraction() {
+        val cursor = AtomCursor(position = 20, anchor = "last", digest = "summary", inputEpoch = "one")
+        assertTrue(cursor.sameExtractionInput(cursor.copy(receipts = listOf("new"), reviewCount = 1, pauseRequested = true)))
+        assertFalse(cursor.sameExtractionInput(cursor.copy(inputEpoch = "reset")))
+        assertFalse(cursor.sameExtractionInput(cursor.copy(position = 21)))
+    }
+
     @Test fun afterFailedOrganizationResumeTheSavedBatchEvenAtEndOfWindow() {
         val batch = IdleReviewBatch("attempt", setOf("w#7"), setOf("one", "two", "three"))
         val cursor = AtomCursor(position = 7, anchor = "7", receipts = listOf("commit"), orbit = 4, idleBatch = batch)

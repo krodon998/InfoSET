@@ -69,7 +69,16 @@ internal data class AtomCursor(
     val partialStamp: String? = null,
     val idleReviewStamps: Map<String, String>? = null,
     val pauseRequested: Boolean = false,
+    val inputEpoch: String = "initial",
 )
+
+/** Candidate approvals write their own receipts under the queue lock; they are
+ * independent of the source page already sent to the extraction model. */
+internal fun AtomCursor.sameExtractionInput(other: AtomCursor): Boolean =
+    inputEpoch == other.inputEpoch && position == other.position && anchor == other.anchor &&
+        offset == other.offset && partialStamp == other.partialStamp && batchEnd == other.batchEnd &&
+        windowLimit == other.windowLimit && digest == other.digest && idleBatch == other.idleBatch &&
+        batchNumber == other.batchNumber && paused == other.paused
 
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
 
@@ -416,7 +425,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 }
                 AtomQueue.lock.withLock {
                     val live = AtomQueue.read(applicationContext, owner, id)
-                    if (live == oldState.copy(pauseRequested = live.pauseRequested))
+                    if (oldState.sameExtractionInput(live))
                         AtomQueue.save(applicationContext, owner, id, live.copy(status = message,
                             paused = !retry || live.pauseRequested, pauseRequested = false))
                 }
@@ -433,7 +442,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 var state = AtomQueue.read(applicationContext, actor, id)
                 if (state.paused) return@withLock Result.success()
                 val checked = if (actor.id != owner.id || actor.memoryId != owner.memoryId ||
-                    useModel != actor.atomizationModelEnabled || oldState.copy(pauseRequested = state.pauseRequested) != state) null
+                    useModel != actor.atomizationModelEnabled || !oldState.sameExtractionInput(state)) null
                 else archive.withAtomMessages(chat.id) { header, keys, read ->
                     if (header.assistantId != actor.id ||
                         !snapshot.unchanged(keys, state) { read(it).atomTurn(id, actor) }) return@withAtomMessages null
@@ -623,7 +632,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                             status = "已暂停 · 保留统合断点"))
                         return Result.success()
                     }
-                    AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = expected, status = "统合记忆中"))
+                    AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = expected, status = "统合记忆中",
+                        idleReviewStamps = saved.idleReviewStamps.orEmpty() + completedStamps))
                 }
                 setProgress(workDataOf("reading" to "做梦中 · 统合长期记忆"))
                 if (!canStartNightStep(id)) return deferNight(id)

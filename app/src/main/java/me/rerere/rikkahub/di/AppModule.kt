@@ -191,6 +191,7 @@ val appModule = module {
             templateTransformer = get(),
             workspaceRepository = get(),
             dynamicPostRepository = get(),
+            memoryMeter = get(),
         )
     }
 
@@ -212,6 +213,8 @@ val appModule = module {
             runtimeModelExecutor = get(),
             diagnosticCenter = get(),
             atomicMemoryRepository = get(),
+            cacheUsageRecorder = get(),
+            cacheHttpClient = get(),
         )
     }
 

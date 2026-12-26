@@ -65,6 +65,12 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.data.ai.adultPermissionEnabled
+import me.rerere.rikkahub.data.ai.chatCacheAuthorizationVersion
+import me.rerere.rikkahub.data.ai.UsageRecorder
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.providers.openai.ResponseAPI
+import me.rerere.rikkahub.data.datastore.contextFor
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ContextComposer
@@ -164,6 +170,8 @@ class ChatService(
     private val runtimeModelExecutor: RuntimeModelExecutor,
     private val diagnosticCenter: AppDiagnosticCenter,
     private val atomicMemoryRepository: AtomicMemoryRepository? = null,
+    private val cacheUsageRecorder: UsageRecorder? = null,
+    private val cacheHttpClient: okhttp3.OkHttpClient? = null,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     internal val lateToolResponses = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -467,7 +475,75 @@ class ChatService(
     }
 
     fun removeConversationReference(conversationId: Uuid) {
+        cacheKeepAlive?.stop(conversationId)
+        cacheKeepAlive?.api?.stopCacheObservation(conversationId.toString())
         sessionManager.release(conversationId)
+    }
+
+    private val cacheKeepAlive by lazy {
+        val client = cacheHttpClient
+        val recorder = cacheUsageRecorder
+        if (client == null || recorder == null) null
+        else ChatCacheKeepAlive(context.noBackupFilesDir, appScope, ResponseAPI(client), recorder)
+    }
+    private var cacheForegroundObserved = false
+    private val unavailableCacheDisplay = MutableStateFlow<Map<Uuid, CacheKeepWarmDisplay>>(emptyMap())
+    fun getCacheKeepWarmDisplay(): StateFlow<Map<Uuid, CacheKeepWarmDisplay>> =
+        cacheKeepAlive?.display ?: unavailableCacheDisplay.asStateFlow()
+
+    fun stopCacheKeepWarm(conversationId: Uuid) {
+        cacheKeepAlive?.stop(conversationId)
+    }
+
+    /** User explicitly plans to continue this foreground window at a given time and caps a
+     * single official prewarm. The future path is never armed by ordinary chat or opening a page. */
+    suspend fun startCacheKeepWarm(conversationId: Uuid, expectedMinutes: Int, budgetMicros: Long): Boolean {
+        val manager = cacheKeepAlive ?: return false
+        val session = sessionManager.get(conversationId)?.takeIf { it.isInitialized && it.isInUse } ?: return false
+        withContext(Dispatchers.Main.immediate) {
+            if (!cacheForegroundObserved) {
+                cacheForegroundObserved = true
+                androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
+                    androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) manager.stopAll()
+                    }
+                )
+            }
+        }
+        val baseline = session.state.value
+        val incarnation = session.incarnation
+        suspend fun isForeground(): Boolean = withContext(Dispatchers.Main.immediate) {
+            androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState
+                .isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        }
+        if (!isForeground() || session.getJob() != null || session.inbox.state.value.items.isNotEmpty() ||
+            baseline.isAwaitingToolApproval) return false
+        return manager.start(baseline.assistantId, conversationId, expectedMinutes, budgetMicros,
+            live = live@{ task, due ->
+                if (!isForeground() || sessionManager.get(conversationId) !== session ||
+                    !session.isInUse || session.incarnation != incarnation || session.getJob() != null ||
+                    session.hasBackgroundCompression() || session.inbox.state.value.items.isNotEmpty())
+                    return@live null
+                val conversation = session.state.value
+                // Any new message, branch edit or checkpoint changes the real continuation.
+                if (conversation.messageNodes !== baseline.messageNodes || conversation.assistantId != baseline.assistantId ||
+                    conversation.isAwaitingToolApproval) return@live null
+                val settings = settingsStore.settingsFlow.value
+                val assistant = settings.getAssistantOf(conversation)
+                val model = settings.getChatModelOf(conversation) ?: return@live null
+                val provider = model.findProvider(settings.providers) as? ProviderSetting.OpenAI ?: return@live null
+                val version = chatCacheAuthorizationVersion(settings, assistant, settings.contextFor(assistant.id),
+                    conversationId, conversation.config?.activeSegmentId ?: conversationId.toString(),
+                    conversation.config?.currentSharedState?.takeIf { it.isNotBlank() } ?: assistant.currentSharedState,
+                    conversation.customSystemPrompt, conversation.workspaceCwd, conversation.config?.projectContext)
+                    ?: return@live null
+                manager.api.prepareObservedCacheContinuation(provider, model, conversationId.toString(),
+                    version, task, due)
+            },
+            normalRequestInFlight = {
+                session.getJob() != null || session.hasBackgroundCompression() || session.inbox.state.value.items.isNotEmpty()
+            },
+        )
     }
 
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
@@ -1089,7 +1165,10 @@ class ChatService(
                 if (session.getJob() == null && isClosedTurn(session.state.value)) reconcileOnResume(conversationId)
                 return null
             }
-            return when (val next = session.inbox.takeNext() ?: return null) {
+            val next = session.inbox.takeNext() ?: return null
+            // Normal requests always win; an unexpected new turn invalidates a keep-warm plan.
+            cacheKeepAlive?.stop(conversationId)
+            return when (next) {
                 is InboxTurn.Message -> {
                     session.submittingMessage = next.message
                     sendQueuedMessage(session, next.message)
@@ -2860,6 +2939,8 @@ class ChatService(
             if (batch == null) previous?.let { filesManager.deleteChatFiles(it.files) }
         }
         compressionLeases.removeWindow(conversationId)
+        cacheKeepAlive?.stop(conversationId)
+        cacheKeepAlive?.api?.stopCacheObservation(conversationId.toString())
         sessionManager.removeIfIdle(session)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
         appScope.launch { backgroundShellManager.killConversation(conversationId) }

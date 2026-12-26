@@ -18,6 +18,8 @@ run_case() {
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
 run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
+run_case me.rerere.rikkahub.data.memory.MemoryAtomEditServiceTest both
+run_case me.rerere.rikkahub.data.db.dao.MemoryAtomDAOTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#composerMeasuresNarrowGlyphsAndKeepsFocusedDraftAcrossLayoutChanges' both
 run_case me.rerere.rikkahub.data.db.migrations.Migration_61_62_Test both
 run_case me.rerere.rikkahub.ui.components.ai.PaperComposerSizingTest both

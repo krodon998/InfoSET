@@ -98,7 +98,8 @@ internal fun TaskModelProfile.applyRequestLimits(params: TextGenerationParams,
         }
     }
     // Draft custom bodies may not re-expand or replace the actual task cap.
-    return params.copy(model = model, maxTokens = output, customBody = body)
+    val configured = params.copy(model = model, maxTokens = output, customBody = body)
+    return if (maxOutputTokens != null) configured.enforceOutputTokenCap(provider, maxOutputTokens) else configured
 }
 
 internal fun TaskModelProfile.checkContextBudget(messages: List<UIMessage>, params: TextGenerationParams) {

@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.memory
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import me.rerere.ai.ui.withLifecycleState
+import me.rerere.ai.ui.MessageLifecycleState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -153,4 +155,46 @@ class MemoryAtomEditServiceTest {
             repository.deleteAll(memoryId)
         }
     }
+    @Test
+    fun recoverableDeleteChecksOwnerMembershipAndOriginalSourceVersion() = runBlocking {
+        val store = koin.get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+        val assistant = me.rerere.rikkahub.data.model.Assistant(name = "Recycle test", enableMemory = true)
+        val owner = assistant.id.toString()
+        val chats = koin.get<me.rerere.rikkahub.data.repository.ConversationRepository>()
+        val galaxies = koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>()
+        val message = me.rerere.ai.ui.UIMessage.user("I visited a museum and admired the maps.")
+        val chat = me.rerere.rikkahub.data.model.Conversation.ofId(kotlin.uuid.Uuid.random(), assistantId = assistant.id)
+            .updateCurrentMessages(listOf(message))
+        store.update { it.copy(assistants = it.assistants + assistant) }
+        try {
+            chats.insertConversation(chat)
+            val atom = repository.create(owner, "I visited the museum", sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
+                sourceRef = "${chat.id}#${message.id}")
+            val galaxy = requireNotNull(galaxies.create(owner,
+                me.rerere.rikkahub.data.memory.universe.UniverseActor.User, "Museum").galaxyId)
+            galaxies.assign(owner, me.rerere.rikkahub.data.memory.universe.UniverseActor.User, listOf(atom.id), galaxy)
+            val saved = service.delete(owner, atom.id, atom.updatedAt, owner) as MemoryAtomEditResult.Success
+            assertEquals(MemoryAtomState.TOMBSTONED, repository.getAtom(owner, atom.id)?.state)
+            assertTrue(runCatching { service.restoreRemoved(owner, kotlin.uuid.Uuid.random().toString(), saved.operationId) }.isFailure)
+            assertEquals(atom.statement, service.previewRemoved(owner, owner, saved.operationId))
+            service.restoreRemoved(owner, owner, saved.operationId)
+            val restored = requireNotNull(repository.getAtom(owner, atom.id))
+            assertEquals(atom.statement, restored.statement)
+            assertEquals(listOf(galaxy), database.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId })
+            assertTrue(runCatching { service.restoreRemoved(owner, owner, saved.operationId) }.isFailure)
+            val second = service.delete(owner, atom.id, restored.updatedAt, owner) as MemoryAtomEditResult.Success
+            val hidden = message.withLifecycleState(MessageLifecycleState.HIDDEN)
+            chats.updateConversation(chat.updateCurrentMessages(listOf(hidden)))
+            assertTrue(runCatching { service.restoreRemoved(owner, owner, second.operationId) }.isFailure)
+            assertEquals(MemoryAtomState.TOMBSTONED, repository.getAtom(owner, atom.id)?.state)
+            service.finalizeRemoved(owner, owner, second.operationId)
+            assertTrue(runCatching { service.restoreRemoved(owner, owner, second.operationId) }.isFailure)
+        } finally {
+            chats.getConversationById(chat.id)?.let { chats.deleteConversation(it) }
+            koin.get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>().deleteAll(owner)
+            repository.deleteAll(owner)
+            store.update { it.copy(assistants = it.assistants.filterNot { item -> item.id == assistant.id }) }
+        }
+    }
+
 }

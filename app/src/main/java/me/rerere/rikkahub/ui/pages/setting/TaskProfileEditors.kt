@@ -14,6 +14,8 @@ import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
 import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
 import me.rerere.rikkahub.data.datastore.*
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.runtime.OutputCapTransport
+import me.rerere.rikkahub.data.runtime.outputCapTransport
 
 internal fun TaskModelKey.taskLabel(): String = when(this) {
     TaskModelKey.CHAT -> "叙说"
@@ -59,8 +61,15 @@ internal fun TaskProfileBudgetEditor(settings: Settings, owner: Uuid?, task: Tas
     }
     val flex = official && candidates.all { it.model.supportsOfficialFlex() }
     val textTask = task != TaskModelKey.MEMORY_EMBED
+    val transports = candidates.map { candidate ->
+        routes.providers.firstOrNull { it.id == candidate.ref.providerId }.outputCapTransport()
+    }
+    val outputSupported = allowOutputBudget && (task == TaskModelKey.PRIVATE_VAULT ||
+        transports.none { it == OutputCapTransport.OMITTED })
+    val unverified = task != TaskModelKey.PRIVATE_VAULT &&
+        (transports.isEmpty() || transports.any { it == OutputCapTransport.UNVERIFIED_GATEWAY })
     fun valid(value: String) = value.isBlank() || (value.toIntOrNull()?.let { it > 0 } == true)
-    val outputValid = valid(output) && (allowOutputBudget || output.isBlank()) &&
+    val outputValid = valid(output) && (outputSupported || output.isBlank()) &&
         (task != TaskModelKey.COMPRESSION || output.toIntOrNull()?.let { it > 0 } == true)
     AlertDialog(onDismissRequest = close, title = { Text(task.taskLabel() + " · 请求设置") },
         text = {
@@ -68,8 +77,11 @@ internal fun TaskProfileBudgetEditor(settings: Settings, owner: Uuid?, task: Tas
                 if (textTask) OutlinedTextField(output, { output = it.filter(Char::isDigit).take(9) },
                     label = { Text("最大输出 tokens") },
                     placeholder = { Text(effective?.maxOutputTokens?.let { "继承 $it" } ?: "跟随模型和任务") },
-                    supportingText = { Text(if (allowOutputBudget) "仅限制此任务的实际输出，与摘要长度目标独立。"
-                        else "该私库接口未确认支持输出预算；请清空或更换已支持接口。") },
+                    supportingText = { Text(when {
+                        !outputSupported -> "当前候选接口不发送最大输出上限；请更换模型或清除本任务及继承上限。"
+                        unverified -> "请求会编码输出上限，当前接口执行情况尚未核验；记忆硬费用预算不使用未核验中转。"
+                        else -> "实际请求字段仅限制此任务，与摘要长度目标独立。"
+                    }) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true, isError = !outputValid, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(context, { context = it.filter(Char::isDigit).take(9) },

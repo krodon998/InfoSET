@@ -8,6 +8,22 @@ class MemorySpendingTest {
     private fun row(id: String, amount: Long?) = MemoryCharge(id, "2026-12-26", id, "复核", "m", amount, price, 0L)
     private val ledger = MemorySpending(MemoryLimits(enabled = true, task = 2_000_000))
 
+    @Test fun longContextTariffAndReasoningWorstCaseAreReserved() {
+        val p = MemoryCostPolicy(official = true, explicitWrite = true, flexEligible = true,
+            textRequest = true, longThreshold = 50, longInputMultiplier = 2.0, longOutputMultiplier = 1.5)
+        assertEquals(560L, p.reserve(price, 100, 10))
+        val held = ledger.reserve(row("long", 560).copy(pricing = p))
+        val settled = held.finish("long", 100, 10, 20, 0, false, writeTotal = 60,
+            writes30m = 40, writes12h = 20, serviceTier = "flex", readReported = true, writeReported = true)
+        assertEquals(151L, settled.charges.single().counted)
+        assertNull(MemoryCostPolicy(textRequest = true).reserve(price, 200_001, 10))
+        assertEquals(120L, MemoryCostPolicy(reasoningMultiplier = 2.0).reserve(price, 40, 10))
+        val unknown = ledger.reserve(row("unknown", 200).copy(pricing = MemoryCostPolicy(textRequest = true)))
+            .finish("unknown", 200_001, 2, 0, 0, false)
+        assertNull(unknown.charges.single().counted)
+        assertEquals("费率待核", unknown.charges.single().status)
+    }
+
     @Test fun explicitCacheReservesWorstPriceAndUsesOnlyVerifiedTierAndTtl() {
         val policy = MemoryCostPolicy(official = true, explicitWrite = true, flexEligible = true)
         assertEquals(290L, policy.reserve(price, 100, 10))
@@ -17,9 +33,11 @@ class MemorySpendingTest {
             readReported = true, writeReported = true)
         assertEquals(81L, settled.charges.single().counted)
         val unknown = held.finish("ttl", 100, 10, 0, 0, false, writeTotal = 0,
-            serviceTier = null, readReported = false, writeReported = false)
+            serviceTier = "default", readReported = false, writeReported = false)
         assertEquals(290L, unknown.charges.single().counted)
         assertEquals("保守估算", unknown.charges.single().status)
+        assertNull(held.finish("ttl", 100, 10, 0, 0, false, writeTotal = 0,
+            serviceTier = null, readReported = false, writeReported = false).charges.single().counted)
         val duplicate = settled.finish("ttl", 1000, 1000, 0, 0, false)
         assertEquals(settled, duplicate)
     }

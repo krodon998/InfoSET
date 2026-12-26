@@ -16,7 +16,7 @@ import me.rerere.rikkahub.data.repository.ReadingRepository
 
 internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,actorId:String)=Tool(
     name="infoset_reading",
-    description="共读书架同源工具。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
+    description="共读书架同源工具。list_items 默认只返回真实个人分组、连载目录及未归组单本数量，不展开章节；传 group_id、series_id 或 item_id 查看指定范围，scope=loose 仅未归组单本，scope=all 显式查看全部分页，scope=directory 分页查看目录。固定筛选，沿用 next_offset；旧调用传 limit/offset 仍分页列条目。列表只返回元数据，正文用 read_original。同步已迁入来源、浏览章节、读取指定章节、按书名/章名/正文搜索、收藏、按 item_id 或 item_ids 批量归类、从自己的书架移除和还原、维护当前 actor 的分组与独立进度、稳定批注、多轮回复与永久连载系列。创建小说用 new_book，传 series_title、title（第一章）、body、request_id（稳定英文数字短键，重试沿用）。续写用 write_chapter，传 series_id、title、body、request_id。编辑 edit_chapter 传 series_id、item_id、document_version 及新 title 或完整 body。单次写章上限 $MAX_CHAPTER_UNITS 个 UTF-16 代码单元。用 read_original 传 item_id 无损读回 Markdown/TXT，续读沿用 document_version 和 next_offset 作为 offset，按顺序直接拼接 text，勿加分隔符。reorder_chapters 给 series_id 和全书有序 item_ids。remove_book / restore_book 操作整本，remove_chapter / restore_chapter 另传 item_id，均须 series_id，单章仅操作自己的创作，混合书不能整本移除，移除后进共享已移除。用 list_shared_removed 直接查共享已移除，按 next_offset 继续，authored_by_me 为真的条目可用上述恢复动作。list_removed 只查个人移除，用 restore_to_shelf 恢复。给导入连载续写沿用原 series_id。add_to_series 传目标 series_id 和已有 item_id，可将自己的单章书无损改挂，默认追加，勿重写或先删书。create_series 新建需 series_title 和 item_id 或 item_ids；更名传原 series_id 和 series_title。shared_progress 只查两位共读者的当前版本进度和批注计数；shared_annotations 分页查看同一共享作品的实际批注，传 item_id、document_version、可选 section_id、offset、limit。",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete_annotation","remove_from_shelf", "delete_group", "remove_chapter", "remove_book") },
     parameters={
         InputSchema.Obj(properties=buildJsonObject{
@@ -32,6 +32,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             })
             for(k in listOf("title","author","request_id","item_id","query","group_id","group_name","section_id","quote","note","annotation_id","body","series_id","series_title"))put(k,buildJsonObject{put("type","string")})
             for(k in listOf("document_version","anchor_offset","start_offset","end_offset","order_index"))put(k,buildJsonObject{put("type","integer")})
+            put("scope", buildJsonObject { put("type", "string"); put("enum", JsonArray(listOf("directory","all","loose").map(::JsonPrimitive))) })
             put("offset", buildJsonObject {
                 put("type", "integer")
                 put("description", "默认 0。read_original 用返回的 UTF-16 next_offset，list_shared_removed 用条目位置。")
@@ -45,7 +46,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
             })
             put("limit", buildJsonObject {
                 put("type", "integer")
-                put("description", "list_shared_removed 每页条数，默认 30。")
+                put("description", "列表一般每页默认 12，最多 20；共享已移除同样受限。")
                 put("minimum", 1)
                 put("maximum", 100)
             })
@@ -105,7 +106,7 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 }
             }
             "list_shared_removed" -> {
-                repository.listSharedRemoved(actorId, pageValue("offset") ?: 0, pageValue("limit") ?: 30)
+                repository.listSharedRemoved(actorId, pageValue("offset") ?: 0, (pageValue("limit") ?: 12).coerceIn(1, 20))
                     .toReadingReceipt()
             }
             "list_items", "list_removed" -> {
@@ -114,42 +115,75 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 val (titles, items) = repository.shelfSnapshot()
                 val rows = items.filter {
                     (it.readingItemId in removed) == (action == "list_removed") &&
-                        (action == "list_removed" || it.readingItemId !in trash) &&
-                        (t("series_id") == null || it.seriesId == t("series_id"))
-                }.sortedWith(compareBy({ it.seriesId }, { it.seriesOrder }))
-                buildJsonObject {
-                    put("items", buildJsonArray {
-                        rows.forEach { item ->
+                        (action == "list_removed" || it.readingItemId !in trash)
+                }.sortedWith(compareBy({ it.seriesId }, { it.seriesOrder }, { it.readingItemId }))
+                val groups = repository.observeGroups().first().filter { it.ownerActorId == actorId }
+                    .sortedWith(compareBy({ it.sortIndex }, { it.groupId }))
+                val groupId = t("group_id")
+                require(groupId == null || groups.any { it.groupId == groupId }) { "分组不可用" }
+                val membership = groups.associate { it.groupId to repository.observeGroupItemIds(it.groupId).first() }
+                val grouped = membership.values.flatten().toSet()
+                val requestedScope = t("scope")
+                require(requestedScope == null || requestedScope in setOf("directory", "all", "loose"))
+                val itemId = t("item_id")
+                val seriesId = t("series_id")
+                val scope = requestedScope ?: if (groupId != null || seriesId != null || itemId != null || "offset" in a || "limit" in a)
+                    "all" else "directory"
+                require(scope != "directory" || (seriesId == null && itemId == null))
+                require(scope != "loose" || (seriesId == null && groupId == null))
+                val scoped = rows.filter {
+                    (groupId == null || it.readingItemId in membership[groupId].orEmpty()) &&
+                        (seriesId == null || it.seriesId == seriesId) &&
+                        (itemId == null || it.readingItemId == itemId)
+                }
+                if (scope == "directory") {
+                    val folders = buildList {
+                        if (groupId == null) groups.forEach { group ->
                             add(buildJsonObject {
-                                put("item_id", item.readingItemId)
-                                put("source_ref", item.sourceRef)
-                                put("document_version", item.documentVersion)
-                                put("title", item.title)
-                                item.author?.let { put("author", it) }
-                                item.seriesId?.let {
-                                    put("series_id", it)
-                                    put("series_title", titles[it])
-                                    put("order_index", item.seriesOrder)
-                                }
-                                put("shared_trash", item.readingItemId in trash)
-                                put("favorite", item.favorite)
+                                put("kind", "group"); put("group_id", group.groupId); put("name", group.name.nowPreview(120))
+                                put("count", scoped.count { it.readingItemId in membership[group.groupId].orEmpty() })
                             })
                         }
-                    })
+                        scoped.filter { !it.seriesId.isNullOrBlank() }.groupBy { requireNotNull(it.seriesId) }
+                            .forEach { (id, chapters) -> add(buildJsonObject {
+                                put("kind", "series"); put("series_id", id); groupId?.let { put("group_id", it) }
+                                titles[id]?.let { put("name", it.nowPreview(120)) }; put("count", chapters.size)
+                            }) }
+                        val loose = scoped.count { it.seriesId.isNullOrBlank() && it.readingItemId !in grouped }
+                        if (groupId == null && loose > 0) add(buildJsonObject {
+                            put("kind", "loose"); put("scope", "loose"); put("name", "未归组单本"); put("count", loose)
+                        })
+                    }
+                    boundedToolPage("folders", folders, pageValue("offset"), pageValue("limit")) {
+                        put("scope", "directory")
+                        put("item_total", scoped.size)
+                        put("hint", "个人分组与连载可重叠。指定 group_id / series_id 展开，未归组单本用 scope=loose；继续目录须保留 scope=directory。")
+                    }
+                } else {
+                    val itemsInScope = if (scope == "loose") scoped.filter {
+                        it.seriesId.isNullOrBlank() && it.readingItemId !in grouped
+                    } else scoped
+                    boundedToolPage("items", itemsInScope.map { item -> buildJsonObject {
+                        put("item_id", item.readingItemId)
+                        put("source_ref", item.sourceRef)
+                        put("document_version", item.documentVersion)
+                        put("title", item.title.nowPreview(120))
+                        item.author?.let { put("author", it.nowPreview(100)) }
+                        item.seriesId?.let {
+                            put("series_id", it); titles[it]?.let { name -> put("series_title", name.nowPreview(120)) }
+                            put("order_index", item.seriesOrder)
+                        }
+                        put("shared_trash", item.readingItemId in trash)
+                        put("favorite", item.favorite)
+                    } }, pageValue("offset"), pageValue("limit")) { put("scope", scope) }
                 }
             }
             "list_groups" -> {
                 val groups = repository.observeGroups().first().filter { it.ownerActorId == actorId }
-                buildJsonObject {
-                    put("groups", buildJsonArray {
-                        groups.forEach { group ->
-                            add(buildJsonObject {
-                                put("group_id", group.groupId)
-                                put("name", group.name)
-                            })
-                        }
-                    })
-                }
+                    .sortedWith(compareBy({ it.sortIndex }, { it.groupId }))
+                boundedToolPage("groups", groups.map { group -> buildJsonObject {
+                    put("group_id", group.groupId); put("name", group.name.nowPreview(120))
+                } }, pageValue("offset"), pageValue("limit"))
             }
             "sync_imported_sources"->{val s=repository.syncImportedSources();buildJsonObject{put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped)}}
             "import_known_aire_memory"->{val s=repository.importKnownAireMemoryWorks();buildJsonObject{put("discovered",s.discovered);put("imported",s.imported);put("updated",s.updated);put("skipped",s.skipped);put("failed",s.failedPaths.size)}}
@@ -157,31 +191,25 @@ internal fun readingTool(repository:ReadingRepository,home:DaddyHomeRepository,a
                 req("item_id"), pageValue("document_version"), pageValue("offset") ?: 0,
                 pageValue("max_chars") ?: DEFAULT_ORIGINAL_PAGE,
             ).toReadingReceipt()
-            "list_sections"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("sections",buildJsonArray{d.sections.forEach{s->add(buildJsonObject{put("section_id",s.id);s.title?.let{put("title",it)};put("char_count",s.text.length)})}})}}
+            "list_sections"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);val page=boundedToolPage("sections",d.sections.map{s->buildJsonObject{put("section_id",s.id);s.title?.let{put("title",it.nowPreview(120))};put("char_count",s.text.length)}},pageValue("offset"),pageValue("limit"));page.forEach{(key,value)->put(key,value)}}}
             "read_section"->{val d=repository.openDocument(req("item_id"),int("document_version"),markOpened=false);val s=d.sections.firstOrNull{it.id==req("section_id")}?:error("Reading section not found");buildJsonObject{put("item_id",d.item.readingItemId);put("document_version",d.documentVersion);put("section_id",s.id);s.title?.let{put("title",it)};put("text",s.text)}}
             "search" -> {
                 val removed = repository.observeRemovedIds(actorId).first()
                 val shared = repository.observeRemovedIds(me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID).first()
                 val hits = repository.search(req("query")).filterNot {
                     it.item.readingItemId in removed || it.item.readingItemId in shared
-                }.sortedWith(compareBy({ it.item.seriesId }, { it.item.seriesOrder }))
-                buildJsonObject {
-                    put("hits", buildJsonArray {
-                        hits.forEach { hit ->
-                            add(buildJsonObject {
+                }.sortedWith(compareBy({ it.item.seriesId }, { it.item.seriesOrder }, { it.item.readingItemId }, { it.anchorOffset }))
+                boundedToolPage("hits", hits.map { hit -> buildJsonObject {
                                 put("item_id", hit.item.readingItemId)
-                                put("title", hit.item.title)
+                                put("title", hit.item.title.nowPreview(120))
                                 put("document_version", hit.item.documentVersion)
                                 hit.item.seriesId?.takeIf { it.isNotBlank() }?.let { put("series_id", it) }
-                                hit.seriesTitle?.let { put("series_title", it) }
+                                hit.seriesTitle?.let { put("series_title", it.nowPreview(120)) }
                                 hit.item.seriesOrder?.let { put("order_index", it) }
                                 hit.sectionId?.let { put("section_id", it) }
                                 hit.anchorOffset?.let { put("anchor_offset", it) }
-                                hit.excerpt?.let { put("excerpt", it) }
-                            })
-                        }
-                    })
-                }
+                                hit.excerpt?.let { put("excerpt", it.nowPreview(160)) }
+                    } }, pageValue("offset"), pageValue("limit"))
             }
             "shared_progress", "shared_annotations" -> {
                 val item = sharedItem()

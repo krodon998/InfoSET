@@ -90,16 +90,9 @@ internal object PromptCacheKeepAliveProjection {
         val body = JsonObject(stable + mapOf(
             "stream" to JsonPrimitive(false),
             "store" to JsonPrimitive(false),
-            "max_output_tokens" to JsonPrimitive(PromptCacheKeepAlivePolicy.OUTPUT_CAP),
-            "input" to JsonArray(prefix + buildJsonObject {
-                put("role", "user")
-                put("content", buildJsonArray {
-                    add(buildJsonObject {
-                        put("type", "input_text")
-                        put("text", "Reply OK.")
-                    })
-                })
-            }),
+            // Official non-generating prewarm. Do not fabricate a user turn or request output.
+            "prompt_cache_options" to JsonObject(options + ("prewarm" to JsonPrimitive(true))),
+            "input" to JsonArray(prefix),
         ))
         return Projection(identity, body)
     }

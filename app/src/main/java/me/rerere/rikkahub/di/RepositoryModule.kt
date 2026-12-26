@@ -127,6 +127,8 @@ val repositoryModule = module {
             database = get<AppDatabase>(),
             repository = get(),
             snapshots = get(),
+            settings = get(),
+            chats = get(),
         )
     }
 

@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.repository.ReviewChange
 import me.rerere.rikkahub.data.repository.ReviewNote
 import me.rerere.rikkahub.data.repository.ReviewProgress
 import me.rerere.rikkahub.data.repository.StarReview
+import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -88,44 +89,68 @@ class GalaxyReviewStatusTest {
         assertEquals("本轮合并 · 成功 2 · 待确认 0 · 跳过 3", undone.dismiss(setOf("f")).mergeSummary())
     }
 
-    @Test fun differentMentionTimesRequireIndividualSelection() {
+    @Test fun allVisibleCandidatesIncludesDeletionAndDifferentMentionTimes() {
         val atom = MemoryAtom("a", "home", "我喜欢蓝色", occurredAt = 1L, createdAt = 1L, updatedAt = 1L)
         val merge = StarReview(atom, merge = atom.copy(id = "b", occurredAt = 2L))
+        val deletion = StarReview(atom.copy(id = "c"), retireReason = "重复")
         assertTrue(merge.differentMentionTimes)
-        assertFalse(merge.canBulkConfirm)
-        assertTrue(merge.copy(merge = atom.copy(id = "b")).canBulkConfirm)
-        assertTrue(StarReview(atom, tags = listOf("偏好")).canBulkConfirm)
-        assertFalse(StarReview(atom, retireReason = "重复").canBulkConfirm)
+        assertEquals(setOf("a", "c"), reviewBulkIds(listOf(merge, deletion)))
     }
 
-    @Test fun progressUsesNoBodiesEvenForLargeRunningLedgers() {
+    @Test fun draftMoveAndDeleteDoNotRewriteOriginalSourceVersionOrOperation() {
+        val atom = MemoryAtom("a", "home", "真实原话", createdAt = 1L, updatedAt = 2L)
+        val first = MemoryGalaxy("g1", "home", "第一处", null, null, "owner", 1, 1, emptySet())
+        val second = first.copy(id = "g2", name = "第二处", revision = 4)
+        val original = StarReview(atom, move = first)
+        val edited = original.withDraft(ReviewCandidateDraft(move = second, text = "ignored"))
+        assertEquals(first, original.move)
+        assertEquals(second, edited.move)
+        assertEquals(atom, edited.atom)
+        assertEquals(null, edited.retireReason)
+        val delete = StarReview(atom, retireReason = "旧理由")
+        val revised = delete.withDraft(ReviewCandidateDraft(text = "新理由", move = second))
+        assertEquals("旧理由", delete.retireReason)
+        assertEquals("新理由", revised.retireReason)
+        assertEquals(atom, revised.atom)
+        assertEquals(null, revised.move)
+    }
+
+    @Test fun progressReadsOnlyPendingBodiesEvenForLargeRunningLedgers() {
         val ids = List(10_000) { "member-$it" }
         val members = ids.toSet()
         val p = ReviewProgress("run", "g", 1, ids, 0, 16, completed = 625, ledgerIds = ids,
             ledgerCursor = 32, notes = listOf(ReviewNote("pending", 1)))
         assertTrue(reviewMemberIds(members, false, null, false).isEmpty())
-        assertTrue(reviewMemberIds(members, true, p, false).isEmpty())
-        assertTrue(reviewMemberIds(members, true, p.copy(ledgerCursor = ids.size, pendingDecision = true), false).isEmpty())
+        assertEquals(setOf("pending"), reviewMemberIds(members, true, p, false))
+        assertEquals(setOf("pending"), reviewMemberIds(members, true, p.copy(ledgerCursor = ids.size, pendingDecision = true), false))
         assertEquals(members, reviewMemberIds(members, true, null, false))
     }
 
-    @Test fun runningReviewWithThousandsOfPendingPairsDoesNotReadBodies() {
+    @Test fun runningReviewLoadsOnlyPendingPairsNotAllMembers() {
         val members = List(10_000) { "member-$it" }.toSet()
         val p = ReviewProgress("run", "g", 1, members.toList(), 0, 16, completed = 625,
             ledgerIds = members.toList(), ledgerCursor = 32,
             notes = List(5_000) { ReviewNote("note-$it", 1, merge = "moved-$it") },
             changes = listOf(ReviewChange("former", "已合并", "receipt")))
-        assertTrue(reviewMemberIds(members, true, p, false).isEmpty())
-        assertTrue(reviewMemberIds(members, true, p.copy(ledgerCursor = members.size,
-            pendingDecision = true), false).isEmpty())
+        val actualPending = p.notes.flatMap { listOfNotNull(it.id, it.merge) }.toSet()
+        assertEquals(actualPending, reviewMemberIds(members, true, p, false))
+        assertEquals(actualPending, reviewMemberIds(members, true, p.copy(ledgerCursor = members.size,
+            pendingDecision = true), false))
+        assertTrue(reviewMemberIds(members, true, p, false).intersect(members).isEmpty())
         // History is an explicit read; only referenced rows are selected, never all members.
         assertEquals(setOf("former"), reviewMemberIds(members, true, p, true))
     }
 
-    @Test fun runningReviewCannotConfirmUnstablePendingNotes() {
-        val p = ReviewProgress("run", "g", 1, listOf("one", "two"), 0, 16,
-            notes = listOf(ReviewNote("one", 1, merge = "two")))
-        assertTrue(runCatching { p.confirmedNotes(setOf("one"), mapOf("one" to "receipt")) }.isFailure)
+    @Test fun activeReviewAcknowledgesOnlyConfirmedCandidateAndKeepsOtherNotes() {
+        val pending = ReviewNote("other", 2, retireReason = "stale")
+        val p = ReviewProgress("run", "g", 1, listOf("one", "two", "other"), 0, 16,
+            notes = listOf(ReviewNote("one", 1, merge = "two"), pending))
+        val result = p.confirmedNotes(setOf("one"), mapOf("one" to "receipt"))
+        assertEquals(listOf(pending), result.notes)
+        assertEquals(p.completed, result.completed)
+        assertEquals(p.generation, result.generation)
+        assertFalse(result.paused)
+        assertTrue(runCatching { result.confirmedNotes(setOf("one"), mapOf("one" to "duplicate")) }.isFailure)
     }
 
     @Test fun pausedAndCompletedReviewsLoadBothSidesOfEachPendingPair() {

@@ -88,6 +88,7 @@ internal class ResponsesEndpoint(
     val url: String,
     val capabilities: ResponseProviderCapabilities = ResponseProviderCapabilities(),
     val explicitPromptCacheSupported: Boolean = false,
+    val cacheObservationProvider: ProviderSetting.OpenAI? = null,
     // 构建请求时调用，负责请求头和鉴权；可挂起，以便先刷新 token
     val configureRequest: suspend Request.Builder.() -> Unit,
 )
@@ -112,6 +113,7 @@ class ResponseAPI(
         url = "$baseUrl$responsesPath",
         capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
         explicitPromptCacheSupported = baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses",
+        cacheObservationProvider = this.takeIf { baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses" },
         configureRequest = {
             headers(mergeCustomHeaders(params.customHeaders))
             addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
@@ -145,6 +147,8 @@ class ResponseAPI(
         if (!suppressLogging) logRequestBody(TAG, "generateText") { json.encodeToString(requestBody) }
 
         // await() waits for the response headers; reading the body can still block.
+        // Invalidate old evidence before a new real dispatch, including failures and misses.
+        if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
                 if (protectedPayload) throw java.io.IOException("Provider request failed (${response.code})")
@@ -154,7 +158,12 @@ class ResponseAPI(
             val bodyStr = response.body.string()
             if (!suppressLogging) Log.i(TAG, "generateText: $bodyStr")
             val bodyJson = json.parseToJsonElement(bodyStr).jsonObject
-            parseResponseOutput(bodyJson)
+            parseResponseOutput(bodyJson).also { result ->
+                endpoint.cacheObservationProvider?.let { provider ->
+                    runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, result.model,
+                        result.modelEvidenceSource, result.usage, result.finishReason, System.currentTimeMillis()) }
+                }
+            }
         }
     }
 
@@ -182,9 +191,18 @@ class ResponseAPI(
         if (!suppressLogging) logRequestBody(TAG, "streamText") { json.encodeToString(requestBody) }
 
         val decoder = ResponseApiStreamDecoder()
+        var cacheUsage: TokenUsage? = null
+        val cacheObserved = java.util.concurrent.atomic.AtomicBoolean(false)
 
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
+                if (chunk is StreamChunk.Usage) cacheUsage = chunk.usage
+                if (chunk is StreamChunk.Finish && cacheObserved.compareAndSet(false, true)) {
+                    endpoint.cacheObservationProvider?.let { provider ->
+                        runCatching { PromptCacheReadObservations.observe(provider, params, requestBody, chunk.model,
+                            chunk.modelEvidenceSource, cacheUsage, chunk.finishReason, System.currentTimeMillis()) }
+                    }
+                }
                 trySend(chunk).onFailure { e ->
                     Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
                 }
@@ -240,6 +258,7 @@ class ResponseAPI(
             }
         }
 
+        if (endpoint.cacheObservationProvider != null) params.sessionId?.let(PromptCacheReadObservations::clearWindow)
         val eventSource = client.newEventSource(request, listener)
 
         awaitClose {
@@ -248,6 +267,62 @@ class ResponseAPI(
         }
         // trySend 在缓冲满时会静默丢弃 delta，导致回复中间缺字 (#1295)，因此缓冲必须无界
     }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.IO)
+
+    /** Only a recently observed, fully metered developer prefix may be selected for a user-planned
+     * continuation. No chat history is copied or reconstructed in this path. */
+    fun prepareObservedCacheContinuation(
+        provider: ProviderSetting.OpenAI,
+        model: me.rerere.ai.provider.Model,
+        conversationId: String,
+        authorizationVersion: String,
+        taskId: String,
+        dueAtMs: Long,
+        now: Long = System.currentTimeMillis(),
+    ): PendingOfficialCacheRequest? = PromptCacheReadObservations.continuation(
+        provider, model, conversationId, authorizationVersion, taskId, dueAtMs, now,
+    )
+
+    fun stopCacheObservation(conversationId: String) = PromptCacheReadObservations.clearWindow(conversationId)
+
+    /** Called only by the one-shot scheduler after durable reservation and live checks.
+     * Official prewarm is non-generating; suppress all body logs, redirects, and automatic retry. */
+    internal suspend fun dispatchReservedCacheRefresh(
+        planned: PendingOfficialCacheRequest,
+    ): PromptCacheRefreshReceipt = withContext(Dispatchers.IO) {
+        val endpoint = planned.provider.toResponsesEndpoint(planned.params)
+        check(endpoint.explicitPromptCacheSupported && planned.params.customHeaders.isEmpty())
+        val body = planned.projection.freshBody
+        val options = body["prompt_cache_options"]?.jsonObject ?: error("cache options unavailable")
+        check(options["prewarm"]?.jsonPrimitive?.contentOrNull == "true" &&
+            options["mode"]?.jsonPrimitive?.contentOrNull == "explicit" &&
+            options["ttl"]?.jsonPrimitive?.contentOrNull == "30m" && "tools" !in body &&
+            "max_output_tokens" !in body && body["model"]?.jsonPrimitive?.contentOrNull == planned.identity.actualModel)
+        val isolated = client.newBuilder().retryOnConnectionFailure(false)
+            .followRedirects(false).followSslRedirects(false)
+            .authenticator(okhttp3.Authenticator.NONE).proxyAuthenticator(okhttp3.Authenticator.NONE).apply {
+                interceptors().clear()
+                networkInterceptors().clear()
+            }.build()
+        val started = System.nanoTime()
+        val request = Request.Builder()
+            .url(endpoint.url)
+            .apply { endpoint.configureRequest(this) }
+            .post(json.encodeToString(body).toRequestBody("application/json".toMediaType()))
+            .addHeader("Content-Type", "application/json")
+            .build()
+        isolated.newCall(request).await().use { response ->
+            if (!response.isSuccessful) throw java.io.IOException("Cache prewarm HTTP ${response.code}")
+            val payload = json.parseToJsonElement(response.body.string()).jsonObject
+            PromptCacheRefreshReceipt(
+                actualModel = payload["model"]?.jsonPrimitive?.contentOrNull,
+                usage = parseTokenUsage(payload["usage"] as? JsonObject)?.copy(
+                    serviceTier = payload["service_tier"]?.jsonPrimitive?.contentOrNull,
+                ),
+                durationMs = (System.nanoTime() - started) / 1_000_000,
+                completed = payload["status"]?.jsonPrimitive?.contentOrNull == "completed",
+            )
+        }
+    }
 
     internal fun buildRequestBody(
         capabilities: ResponseProviderCapabilities,

@@ -39,6 +39,41 @@ class TaskProfileDispatchTest {
         assertEquals("exact original", mandatory[1].toText())
     }
 
+    @Test fun oauthResponseOmittingOutputCapIsRefusedInsteadOfReportingFakeLimit() {
+        // CODEX_CAPABILITIES has supportsSamplingParams=false, asserted at actual
+        // body serialization by ChatGPTProviderTest.streams without storage and drops unsupported parameters.
+        val provider = ProviderSetting.ChatGPT()
+        assertEquals(OutputCapTransport.OMITTED, provider.outputCapTransport())
+        val params = TextGenerationParams(Model(modelId = "gpt-5.6-sol"), maxTokens = 100)
+        assertThrows(TaskProfileBoundaryException::class.java) {
+            TaskModelProfile(maxOutputTokens = 100).applyRequestLimits(params, provider)
+        }
+        assertThrows(TaskProfileBoundaryException::class.java) {
+            params.enforceOutputTokenCap(provider, 100, requireVerifiedTransport = true)
+        }
+        val relay = ProviderSetting.OpenAI(baseUrl = "https://relay.example/v1")
+        assertEquals(OutputCapTransport.UNVERIFIED_GATEWAY, relay.outputCapTransport())
+        assertThrows(TaskProfileBoundaryException::class.java) {
+            params.enforceOutputTokenCap(relay, 100, requireVerifiedTransport = true)
+        }
+        assertEquals(100, params.enforceOutputTokenCap(relay, 100).maxTokens)
+    }
+
+    @Test fun memoryHardBoundCannotBeExpandedByNestedGeminiConfig() {
+        val google = ProviderSetting.Google(baseUrl = "https://generativelanguage.googleapis.com/v1beta")
+        val params = TextGenerationParams(Model(modelId = "gemini"), maxTokens = 7000, customBody = listOf(
+            CustomBody("generationConfig", buildJsonObject { put("maxOutputTokens", 100_000); put("temperature", 0.2) })))
+        val bounded = params.enforceOutputTokenCap(google, 500, requireVerifiedTransport = true)
+        assertEquals(500, bounded.maxTokens)
+        val config = bounded.customBody.single().value as kotlinx.serialization.json.JsonObject
+        assertFalse("maxOutputTokens" in config)
+        assertTrue("temperature" in config)
+        assertThrows(TaskProfileBoundaryException::class.java) {
+            params.copy(customBody = listOf(CustomBody("generationConfig", JsonPrimitive("bad"))))
+                .enforceOutputTokenCap(google, 500, requireVerifiedTransport = true)
+        }
+    }
+
     @Test fun enforcedOutputDoesNotGetOverwrittenByCustomBodiesAndOnlyOfficialTierIsSent() {
         val model = Model(modelId = "gpt-5.6-sol", maxOutputTokens = 900)
         val params = TextGenerationParams(model, maxTokens = 1000, customBody = listOf(

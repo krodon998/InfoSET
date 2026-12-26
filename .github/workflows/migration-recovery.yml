@@ -48,6 +48,7 @@ jobs:
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             --tests '*ChatCompletionsUsageParsingTest' --tests '*ExplicitResponseCacheTest' --tests '*OfficialOpenAIProcessingTest' --tests '*PromptCacheKeepAlivePolicyTest' --tests '*PromptCacheKeepAliveProjectionTest' --tests '*ResponseApiStreamDecoderTest' --tests '*UsageCostTest' \
+            --tests '*OfficialCacheKeepAliveSchedulerTest' \
             :app:testGithubDebugUnitTest \
             --tests '*MessageFoldPolicyTest' --tests '*EventObjectReadTest' --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
             --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
@@ -83,6 +84,8 @@ jobs:
             --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
             --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*CompressionLeaseTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*RequestPrefixEvidenceTest' --tests '*StableRequestPrefixTest' --tests '*TaskModelProfileTest' --tests '*TaskProfileDispatchTest' --tests '*UsageRecorderTest' --tests '*WakeProjectionTest' \
             --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
+            --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' \
+            --tests '*BoundedToolPageTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
         if: github.ref != 'refs/heads/fix/dot-full-functional-1227'

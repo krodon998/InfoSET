@@ -174,8 +174,11 @@ class RuntimeModelExecutor(
             policy.validate(scoped)
             val effort = routingEngine.limitEffort(configurationOperation, params, usageTag.assistantId, usageTag.memoryStage, taskId)
             val limited = profile?.applyRequestLimits(effort, providerSetting) ?: effort
-            limited.model.requireOfficialProcessingProvider(providerSetting)
-            val effective = policy.textParams(limited, taskId)
+            val bounded = if (configurationOperation == ModelOperation.COMPRESSION)
+                limited.maxTokens?.let { limited.enforceOutputTokenCap(providerSetting, it) } ?: limited
+                else limited
+            bounded.model.requireOfficialProcessingProvider(providerSetting)
+            val effective = policy.textParams(bounded, taskId)
             profile?.checkContextBudget(scoped, effective)
             return scoped to effective
         }
@@ -231,7 +234,7 @@ class RuntimeModelExecutor(
                         if (!done) MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = true)
                     }
                 }
-                val bounded = spending.bounded(effective)
+                val bounded = spending.bounded(effective, providerSetting)
                 runtimeFacts.annotateDispatchedParameters(attempt.id, bounded)
                 val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
                     bounded.maxTokens ?: model.maxOutputTokens ?: 8192, MemoryCostPolicy.forText(providerSetting, bounded))
@@ -274,7 +277,7 @@ class RuntimeModelExecutor(
                     }
                 }
                 return flow {
-                    val bounded = spending.bounded(effective)
+                    val bounded = spending.bounded(effective, providerSetting)
                     runtimeFacts.annotateDispatchedParameters(attempt.id, bounded)
                     val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
                         bounded.maxTokens ?: model.maxOutputTokens ?: 8192, MemoryCostPolicy.forText(providerSetting, bounded))
@@ -346,6 +349,11 @@ class RuntimeModelExecutor(
                 throw e
             } catch (e: Throwable) {
                 finishFailed(prepared.attempt.id, e)
+                if (operation == ModelOperation.COMPRESSION &&
+                    e is me.rerere.rikkahub.data.ai.CompressionUnknownDispatchException) {
+                    routingEngine.failTask(taskId, "compression_unknown_dispatch")
+                    throw e
+                }
                 if (e is MemoryBudgetStop) {
                     routingEngine.failTask(taskId, "memory_budget")
                     throw e

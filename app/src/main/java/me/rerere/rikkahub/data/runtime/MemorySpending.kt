@@ -5,6 +5,7 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
 import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
 import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
@@ -20,15 +21,20 @@ internal data class MemoryPrice(val input: String, val output: String, val cache
     fun valid() = price(input) != null && price(output) != null &&
         (cached.isEmpty() || price(cached)?.let { it <= price(input)!! } == true)
     fun quote(prompt: Int, completion: Int, hits: Int = 0, writes30m: Int = 0, writes12h: Int = 0,
-        flex: Boolean = false): Long {
+        flex: Boolean = false, inputMultiplier: Double = 1.0, outputMultiplier: Double = 1.0,
+        reasoningTokens: Int = 0, reasoningMultiplier: Double = 1.0): Long {
         require(valid() && hits >= 0 && writes30m >= 0 && writes12h >= 0 &&
-            hits.toLong() + writes30m + writes12h <= prompt && completion >= 0)
+            hits.toLong() + writes30m + writes12h <= prompt && completion >= 0 &&
+            reasoningTokens in 0..completion &&
+            listOf(inputMultiplier, outputMultiplier, reasoningMultiplier).all { it.isFinite() && it >= 1.0 })
         val normal = price(input)!!
-        val total = normal * (prompt - hits - writes30m - writes12h).toBigDecimal() +
+        val inputCost = normal * (prompt - hits - writes30m - writes12h).toBigDecimal() +
             (price(cached) ?: normal) * hits.toBigDecimal() +
             normal * BigDecimal("1.25") * writes30m.toBigDecimal() +
-            normal * BigDecimal("2.5") * writes12h.toBigDecimal() +
-            price(output)!! * completion.toBigDecimal()
+            normal * BigDecimal("2.5") * writes12h.toBigDecimal()
+        val outputCost = price(output)!! * ((completion - reasoningTokens).toBigDecimal() +
+            reasoningTokens.toBigDecimal() * BigDecimal.valueOf(reasoningMultiplier))
+        val total = inputCost * BigDecimal.valueOf(inputMultiplier) + outputCost * BigDecimal.valueOf(outputMultiplier)
         return (if (flex) total * BigDecimal("0.5") else total).setScale(0, RoundingMode.CEILING).longValueExact()
     }
 
@@ -42,20 +48,52 @@ internal data class MemoryCostPolicy(
     val explicitWrite: Boolean = false,
     val flexEligible: Boolean = false,
     val unpricedTierRequested: Boolean = false,
+    val textRequest: Boolean = false,
+    val longThreshold: Int? = null,
+    val longInputMultiplier: Double = 1.0,
+    val longOutputMultiplier: Double = 1.0,
+    val reasoningMultiplier: Double = 1.0,
 ) {
+    // 200k is a conservative internal guard, not a claim about any provider's
+    // tariff. Without a configured threshold and multipliers oversized requests
+    // cannot establish an upper bound from the ordinary RMB prices alone.
+    fun unknownLongRate(prompt: Int): Boolean =
+        textRequest && (longThreshold == null && prompt > 200_000 ||
+            longThreshold != null && (longThreshold <= 0 ||
+                !longInputMultiplier.isFinite() || longInputMultiplier < 1.0 ||
+                !longOutputMultiplier.isFinite() || longOutputMultiplier < 1.0)) ||
+            !reasoningMultiplier.isFinite() || reasoningMultiplier < 1.0
+
     fun reserve(price: MemoryPrice, prompt: Int, max: Int): Long? =
-        if (unpricedTierRequested) null
-        else price.quote(prompt, max, writes12h = if (explicitWrite) prompt else 0)
+        if (unpricedTierRequested || unknownLongRate(prompt)) null
+        else runCatching {
+            settle(price, prompt, max, 0, 0, if (explicitWrite) prompt else 0, false, max)
+        }.getOrNull()
+
+    fun settle(price: MemoryPrice, prompt: Int, completion: Int, hits: Int, thirty: Int, twelve: Int,
+        flex: Boolean, reasoning: Int): Long =
+        price.quote(prompt, completion, hits, thirty, twelve, flex,
+            if (longThreshold != null && prompt > longThreshold) longInputMultiplier else 1.0,
+            if (longThreshold != null && prompt > longThreshold) longOutputMultiplier else 1.0,
+            reasoning, reasoningMultiplier)
 
     companion object {
         fun forText(provider: ProviderSetting, params: TextGenerationParams): MemoryCostPolicy {
-            if (!provider.isOfficialOpenAI()) return MemoryCostPolicy()
-            val explicitWrite = provider is ProviderSetting.OpenAI && provider.useResponseApi &&
+            val official = provider.isOfficialOpenAI()
+            val explicitWrite = official && provider is ProviderSetting.OpenAI && provider.useResponseApi &&
                 supportsExplicitResponseCache(params.model.modelId)
             val tier = params.model.officialProcessingTier?.wire ?: params.customBody.lastOrNull { it.key == "service_tier" }
                 ?.value?.let { (it as? JsonPrimitive)?.contentOrNull }
-            return MemoryCostPolicy(true, explicitWrite, params.model.supportsOfficialFlex(),
-                tier != null && tier !in setOf("default", "auto", "flex"))
+            val rates = params.model.effectivePricing()
+            val reasoningPrice = rates.reasoningPerMillion
+            val outputPrice = rates.outputPerMillion
+            val reasoning = if (reasoningPrice != null && outputPrice != null && outputPrice > 0)
+                (reasoningPrice / outputPrice).coerceAtLeast(1.0) else 1.0
+            return MemoryCostPolicy(official, explicitWrite, official && params.model.supportsOfficialFlex(),
+                official && tier != null && tier !in setOf("default", "auto", "flex"),
+                textRequest = true, longThreshold = rates.longContextThreshold,
+                longInputMultiplier = rates.longContextInputMultiplier,
+                longOutputMultiplier = rates.longContextOutputMultiplier, reasoningMultiplier = reasoning)
         }
     }
 }
@@ -143,8 +181,9 @@ internal data class MemorySpending(
                 (hits ?: 0).toLong() + (writeTotal ?: 0) <= prompt
             val verifiedTtl = writes30m != null && writes12h != null && writeTotal != null &&
                 writes30m.toLong() + writes12h == writeTotal.toLong()
-            val unknownRate = policy.official && serviceTier != null &&
-                serviceTier !in setOf("default", "standard", "auto") && !(policy.flexEligible && serviceTier == "flex") ||
+            val unknownRate = prompt?.let(policy::unknownLongRate) == true ||
+                policy.official &&
+                serviceTier !in setOf("default", "standard") && !(policy.flexEligible && serviceTier == "flex") ||
                 !policy.explicitWrite && (writeTotal ?: 0) > 0
             val cacheRead = if (readReported == false) 0 else hits ?: 0
             val thirty = if (verifiedTtl && policy.explicitWrite && writeReported != false) requireNotNull(writes30m) else 0
@@ -155,8 +194,8 @@ internal data class MemorySpending(
             val conservative = (policy.official && (serviceTier == null || serviceTier == "auto")) ||
                 readReported == false || policy.explicitWrite && (!verifiedTtl || writeReported != true)
             val charge = if (valid && !unknownRate) row.price?.let { price ->
-                runCatching { price.quote(requireNotNull(prompt), maxOf(requireNotNull(output), reasoning ?: 0),
-                    cacheRead, thirty, twelve, policy.flexEligible && serviceTier == "flex") }.getOrNull()
+                runCatching { policy.settle(price, requireNotNull(prompt), maxOf(requireNotNull(output), reasoning ?: 0),
+                    cacheRead, thirty, twelve, policy.flexEligible && serviceTier == "flex", reasoning ?: 0) }.getOrNull()
             } else null
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 writes30m = writes30m, writes12h = writes12h, writeTotal = writeTotal, serviceTier = serviceTier,

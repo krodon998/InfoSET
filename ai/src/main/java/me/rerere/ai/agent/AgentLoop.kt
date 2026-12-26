@@ -82,6 +82,7 @@ internal class AgentLoop(
     }
 
     private var repeatedAppend = false
+    private val repeatedReadProgress = RepeatedReadProgress()
 
     suspend fun run() {
         var steps = 0
@@ -93,9 +94,19 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
+                val batchIds = current.getTools().filter { !it.isExecuted }.mapTo(HashSet()) { it.toolCallId }
                 val revoked = executeTools()
                 if (revoked != null) return finish(AgentFinishReason.AwaitingApproval(setOf(revoked)))
                 if (repeatedAppend) return finish(AgentFinishReason.Completed)
+                val actual = checkNotNull(message).getTools().filter { it.toolCallId in batchIds }
+                if (actual.size == batchIds.size && repeatedReadProgress.observe(actual)) {
+                    val latest = checkNotNull(message)
+                    update(latest.copy(parts = latest.parts + UIMessagePart.Notice(
+                        title = "重复读取已暂停",
+                        text = "连续三批查询已实际重新检查，但与此前完全相同，没有新证据。已暂停本轮以避免继续消耗额度；此前读取和操作回执仍保留。可以主动继续，或指定其他查询、范围及下一步操作。",
+                    )))
+                    return finish(AgentFinishReason.StepLimitReached)
+                }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)

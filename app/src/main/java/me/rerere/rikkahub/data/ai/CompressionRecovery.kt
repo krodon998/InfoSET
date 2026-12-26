@@ -95,6 +95,20 @@ internal fun compressionContextRejected(detail: String): Boolean =
         "input is too long", "prompt is too long", "too many input tokens", "request entity too large",
         "context length exceeded", "超出上下文", "上下文长度超限").any { detail.contains(it, true) }
 
+/** A sent request may have completed even if its response was lost. Never replay it automatically. */
+internal class CompressionUnknownDispatchException(detail: String) :
+    IllegalStateException("compression_unknown_dispatch $detail")
+
+/** Recognize status only at the transport-generated prefix, never words in a remote body. */
+internal fun compressionDispatchAmbiguous(error: Throwable): Boolean {
+    val message = error.message.orEmpty()
+    val status = Regex("""^(?:Failed to get response: ([45]\d\d)(?:\s|$)|Provider request failed \(([45]\d\d)\)$)""")
+        .find(message)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toIntOrNull()
+    // 408/409 can conceal an in-flight request. A 5xx can occur after a charge.
+    // A parsed "rate limit" or "context too long" body on its own is not proof of rejection.
+    return status == null || status !in 400..499 || status in setOf(408, 409)
+}
+
 /** Only permit known classifications and numeric HTTP status into durable diagnostic facts. */
 internal fun compressionProviderFailureDetail(error: Throwable): String {
     val detail = error.message.orEmpty()
@@ -226,7 +240,7 @@ internal suspend fun recoverCompression(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (compacting) throw failure
+            if (compacting || failure is CompressionUnknownDispatchException) throw failure
             val consumed = estimate(transcript.substring(offset, end))
             if (failure is CompressionOutputInterrupted) {
                 // A shorter material slice can reduce total generation/reasoning without

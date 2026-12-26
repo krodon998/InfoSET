@@ -44,6 +44,21 @@ class ToolResultProjectionTest {
         assertEquals(listOf("b", "c"), sent.last().getTools().map { it.toolCallId })
     }
 
+    @Test fun exactConversationPageReferencesOnlySurvivingFullBody() {
+        val page = """{"title":"fixture","total":2,"messages":[{"text":"${"x".repeat(70_000)}"}]}"""
+        val read = """{"action":"execute","tool_name":"conversation_read","schema_version":"v1","arguments":{"conversation_id":"fixture","offset":0,"limit":2}}"""
+        val original = reply(call("a", read, page), call("b", read, page))
+        assertEquals(listOf(page, """{"identical_result_to_call":"a"}"""), listOf(original).send().results())
+        assertEquals(listOf(page), listOf(reply(call("b", read, page))).send().results())
+        for (changed in listOf(read.replace("v1", "v2"), read.replace("offset\":0", "offset\":1"))) {
+            assertEquals(listOf(page, page), listOf(reply(call("a", read, page), call("b", changed, page))).send().results())
+        }
+        val denied = call("b", read, page).copy(approvalState = ToolApprovalState.Approved)
+        assertEquals(listOf(page, page), listOf(reply(call("a", read, page), denied)).send().results())
+        val failure = """{"status":"error","message":"${"x".repeat(70_000)}"}"""
+        assertEquals(listOf(failure, failure), listOf(reply(call("a", read, failure), call("b", read, failure))).send().results())
+    }
+
     @Test fun historyBudgetCountsOnlyReferencesWithinAnIndivisibleTurn() {
         val recent = listOf(UIMessage.user("一"), reply(call("a")))
         val current = listOf(UIMessage.user("二"), reply(call("b"), call("c", reordered)))

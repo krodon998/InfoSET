@@ -224,7 +224,7 @@ internal fun reviewIdentity(
 ): ReviewIdentity {
     val legacy = me.rerere.rikkahub.data.ai.memoryStamp(listOf(
         atom.id, atom.updatedAt, atom.statement, atom.sourceKind, atom.sourceRef, atom.sourceExcerpt,
-        atom.occurredAt, atom.topic, atom.tags, atom.state, atom.pinned, atom.relations, atom.negativeFeedbackCount
+        atom.occurredAt, atom.topic, atom.tags, MemoryAtomState.ACTIVE, atom.pinned, atom.relations, atom.negativeFeedbackCount
     ).joinToString("\u0000"))
     val primary = atom.sourceKind?.trim()?.takeIf(String::isNotEmpty)?.let { kind ->
         atom.sourceRef?.trim()?.takeIf(String::isNotEmpty)?.let { kind to it }

@@ -11,6 +11,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.core.CacheWriteTtlUsage
 import org.junit.Assert.assertNull
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelPricing
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
@@ -115,6 +116,45 @@ class UsageRecorderTest {
         testScheduler.advanceUntilIdle()
 
         assertEquals(10, dao.records.single().promptTokens)
+    }
+
+    @Test
+    fun `unpriced official tier persists unknown instead of standard estimate`() = runTest {
+        val priced = params.copy(model = model.copy(pricing = ModelPricing(inputPerMillion = 2.0, outputPerMillion = 4.0)))
+        recorder().wrap(FakeProvider(result = TokenUsage(promptTokens = 100, completionTokens = 10,
+            serviceTier = "priority")), tag).generateText(setting, emptyList(), priced)
+        testScheduler.advanceUntilIdle()
+        assertEquals("priority", dao.records.single().serviceTier)
+        assertEquals(false, dao.records.single().estimatedCostKnown)
+        assertEquals(0L, dao.records.single().estimatedCostMicros) // legacy storage sentinel, not a known zero
+    }
+
+    @Test
+    fun `receipt estimate requires known official tier and uses the per request long context threshold`() {
+        val priced = params.copy(model = model.copy(pricing = ModelPricing(
+            inputPerMillion = 2.0, cachedInputPerMillion = 1.0, outputPerMillion = 4.0,
+            longContextThreshold = 100, longContextInputMultiplier = 2.0, longContextOutputMultiplier = 1.5,
+        )))
+        val receipt = TokenUsage(promptTokens = 100, completionTokens = 10, serviceTier = "default",
+            cacheReadReported = true, cacheWriteReported = true)
+        assertEquals(240L, usageReceiptEstimateMicros(setting, priced, receipt))
+        assertEquals(464L, usageReceiptEstimateMicros(setting, priced, receipt.copy(promptTokens = 101)))
+        assertEquals(240L, usageReceiptEstimateMicros(setting, priced, receipt.copy(serviceTier = "standard")))
+        for (tier in listOf(null, "auto", "priority", "flex", "unknown"))
+            assertNull(usageReceiptEstimateMicros(setting, priced, receipt.copy(serviceTier = tier)))
+    }
+
+    @Test
+    fun `only eligible official flex is discounted and gateway does not inherit promotion`() {
+        val priced = params.copy(model = model.copy(modelId = "gpt-5.6-sol",
+            pricing = ModelPricing(inputPerMillion = 1.0, outputPerMillion = 2.0)))
+        val receipt = TokenUsage(promptTokens = 1, completionTokens = 1, serviceTier = "flex",
+            cacheReadReported = true, cacheWriteReported = true)
+        assertEquals(2L, usageReceiptEstimateMicros(setting, priced, receipt))
+        val compatible = setting.copy(baseUrl = "https://example.net/v1")
+        assertNull(usageReceiptEstimateMicros(compatible, priced, receipt))
+        val promoOnly = priced.copy(model = priced.model.copy(pricing = ModelPricing()))
+        assertNull(usageReceiptEstimateMicros(compatible, promoOnly, receipt.copy(serviceTier = null), 1_796_111_999_999L))
     }
 
     @Test

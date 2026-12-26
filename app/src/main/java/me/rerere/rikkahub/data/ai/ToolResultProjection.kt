@@ -18,6 +18,7 @@ private const val MAX_ANCHORS = 256
 private const val FILE_PREVIEW_CHARS = 4096
 private val readOnlyHistoryTools = setOf(
     "memory_atom_read", "memory_atom_find", "memory_read", "memory_atom_receipt", "mailbox_query",
+    "conversation_search", "conversation_read",
 )
 private val readActions = mapOf(
     "infoset_reading" to setOf("read_original", "read_section", "list_sections", "list_items", "list_groups", "search"),
@@ -178,7 +179,15 @@ private class SelectedResults {
             return preview
         }
         if (first.preview) return tool.replacing(raw, resultReference(first.id, preview = true))
-        if (raw.text.keepReceipt()) return preview
+        // Large exact local conversation-read JSON can be safely referenced only
+        // when it has the precise successful read schema and its first full body
+        // remains in this selected provider context.
+        val readTarget = if (directory) input?.string("tool_name") else tool.toolName
+        val knownConversationPage = readTarget == "conversation_read" && raw.text.asObject()?.let {
+            it.keys == setOf("title", "total", "messages") && it["messages"] is JsonArray &&
+                it["total"] is JsonPrimitive && it.string("title") != null
+        } == true
+        if (raw.text.keepReceipt() && !knownConversationPage) return preview
         return tool.replacing(raw, resultReference(first.id))
     }
 

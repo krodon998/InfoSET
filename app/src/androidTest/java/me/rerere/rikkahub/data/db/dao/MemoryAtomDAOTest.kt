@@ -13,6 +13,8 @@ import me.rerere.rikkahub.data.model.MemoryAccessMode
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,6 +78,14 @@ class MemoryAtomDAOTest {
         assertEquals(1, surfaced.surfaceCount)
         assertEquals(20L, surfaced.lastSurfacedAt)
 
+        val pendingTrace = passiveTrace.copy(id = "provider-pending", destination = "PASSIVE_SURFACE_PENDING")
+        dao.recordAccess(pendingTrace, listOf(passiveCandidate.copy(traceId = pendingTrace.id)), listOf(atom.id))
+        assertEquals(1, dao.getAtom(atom.id)!!.surfaceCount)
+        assertFalse(dao.confirmPassiveUse(pendingTrace.id, emptyMap(), 25))
+        assertTrue(dao.confirmPassiveUse(pendingTrace.id, mapOf(atom.id to 8), 25))
+        assertFalse(dao.confirmPassiveUse(pendingTrace.id, mapOf(atom.id to 8), 26))
+        assertEquals(2, dao.getAtom(atom.id)!!.surfaceCount)
+
         val activeTrace = passiveTrace.copy(
             id = "trace-active",
             createdAt = 30,
@@ -90,7 +100,7 @@ class MemoryAtomDAOTest {
         val recalled = dao.getAtom(atom.id)!!
         assertEquals(1, recalled.recallCount)
         assertEquals(30L, recalled.lastRecalledAt)
-        assertEquals(1, recalled.surfaceCount)
+        assertEquals(2, recalled.surfaceCount)
         assertEquals(1, recalled.positiveFeedbackCount)
         assertEquals("HELPFUL", dao.getTrace(activeTrace.id)!!.feedback)
         assertEquals(MemoryAccessMode.PASSIVE_SURFACE.name, dao.getTrace(passiveTrace.id)!!.mode)

@@ -84,6 +84,9 @@ data class TextGenerationParams(
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
     // Optional routing hint, never a conversation, header or persisted request identifier.
     @kotlinx.serialization.Transient val promptCacheKey: Uuid? = null,
+    // A trusted assembly owner may supply a current permission/source revision. Missing = no
+    // keepalive observation or refresh; never serialize this into requests or backups.
+    @kotlinx.serialization.Transient val promptCacheAuthorizationVersion: String? = null,
 )
 
 @Serializable

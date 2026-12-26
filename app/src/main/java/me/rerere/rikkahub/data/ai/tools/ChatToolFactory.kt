@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.data.vault.vaultDispatch
 import me.rerere.rikkahub.data.repository.DiaryStore
 
@@ -157,7 +158,10 @@ class ChatToolFactory internal constructor(
         database,
         File(context.noBackupFilesDir, "historical-imports")
     )
-    private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels, conversationRepository)
+    private val vectorRecall = MemoryVectorRecall(context, atomicMemoryRepository, runtimeModels, conversationRepository)
+
+    internal suspend fun passiveSemanticRecall(assistant: Assistant, query: String, keys: Set<String>, allowPaid: Boolean) =
+        vectorRecall.passive(assistant, query, keys, allowPaid)
 
     internal suspend fun wakeNotes(actor: Uuid, conversation: Uuid, segment: String): String {
         val live = settingsStore.awaitLoaded()

@@ -1012,6 +1012,12 @@ class MemoryGalaxyService(
             for (atomId in atomIds.distinct()) {
                 val old = atomMembers(library, atomId, rows)
                 val next = old.filterNot { it.galaxyId == row.id }
+                // A classified atom may only lose its last active home via the explicit
+                // galaxy dissolution/removal workflow, not ordinary membership editing.
+                require(old.none { rows[it.galaxyId]?.status == "ACTIVE" } ||
+                    next.any { rows[it.galaxyId]?.status == "ACTIVE" }) {
+                    "Choose another active galaxy before removing the last home"
+                }
                 plan.members(old, normalizeAnchor(next, rows, now))
             }
             commit(library, "UNASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
@@ -1091,6 +1097,9 @@ class MemoryGalaxyService(
                 requested += row.id
             }
             val currentActive = old.filter { rows[it.galaxyId]?.status == "ACTIVE" }.map { it.galaxyId }.toSet()
+            require(currentActive.isEmpty() || requested.isNotEmpty()) {
+                "Choose another active galaxy before removing the last home"
+            }
             val removed = currentActive - requested
             val added = requested - currentActive
             for (id in removed + added) {

@@ -423,6 +423,18 @@ class DynamicPostDAOTest {
             val post = call("post", creation)
             val id = post.value("post_id")
             assertEquals(id, call("post", creation).value("post_id"))
+            val overview = call("manage", """{"action":"list"}""")
+            assertEquals("directory", overview.value("scope"))
+            assertNull(overview["posts"])
+            assertEquals("1", overview.getValue("folders").jsonArray.first {
+                it.jsonObject.value("status") == "PUBLISHED"
+            }.jsonObject.value("count"))
+            val previews = call("manage", """{"action":"list","status":"PUBLISHED","include_body":true}""")
+            val preview = previews.getValue("posts").jsonArray.single().jsonObject
+            assertEquals(id, preview.value("post_id"))
+            assertNull(preview["body"])
+            assertEquals("测试 🪐", preview.value("preview"))
+            assertEquals("测试 🪐", call("manage", """{"action":"read","post_id":"$id"}""").value("body"))
             assertEquals("error", call("post", creation.replace("测试", "冲突")).value("status"))
             val stale = """{"action":"edit_body","body":"覆盖","post_id":"$id","expected_revision":1}"""
             assertEquals("error", call("post", stale).value("status"))

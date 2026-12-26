@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.core.TokenUsage
-import me.rerere.ai.provider.EmbeddingGenerationParams
+import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.ai.memoryStamp
@@ -78,13 +78,12 @@ class MemoryMeter(context: Context) {
         }
     }
 
-    internal suspend fun bounded(params: TextGenerationParams): TextGenerationParams {
+    internal suspend fun bounded(params: TextGenerationParams, provider: ProviderSetting): TextGenerationParams {
         if (!load().limits.enabled) return params
         val max = minOf(params.maxTokens?.takeIf { it > 0 } ?: 8192,
             params.model.maxOutputTokens?.takeIf { it > 0 } ?: 8192)
-        return params.copy(maxTokens = max, customBody = params.customBody.filterNot {
-            it.key.lowercase() in setOf("max_tokens", "max_output_tokens", "max_completion_tokens", "n")
-        })
+        val capped = params.enforceOutputTokenCap(provider, max, requireVerifiedTransport = true)
+        return capped.copy(customBody = capped.customBody.filterNot { it.key.equals("n", ignoreCase = true) })
     }
 
     internal fun textInput(messages: List<UIMessage>, params: TextGenerationParams): Int {

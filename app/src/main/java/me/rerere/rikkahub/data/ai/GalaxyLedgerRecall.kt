@@ -34,6 +34,7 @@ internal class GalaxyLedgerRecall(
     fun sources(
         rows: List<MemoryAtom>, scoped: Set<String>,
         evidence: Map<String, Set<Pair<String, String>>> = emptyMap(),
+        semanticIds: Set<String> = emptySet(),
     ): Map<String, LedgerSource> {
         if (pages.isEmpty() || intent.quiet) return emptyMap()
         return buildMap {
@@ -42,7 +43,7 @@ internal class GalaxyLedgerRecall(
                     pages.none { atom.id in it.first.atomIds }) continue
                 if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
                     atom.sourceRef != AIRE_LEDGER_LOCAL) continue
-                if (intent.relevance(atom) <= 0.0 || intent.personal(atom)) continue
+                if ((intent.relevance(atom) <= 0.0 && atom.id !in semanticIds) || intent.personal(atom)) continue
                 val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: continue
                 val owner = pages.firstOrNull { (galaxy, refs) ->
                     atom.id in galaxy.atomIds && fact.ref in refs
@@ -54,8 +55,9 @@ internal class GalaxyLedgerRecall(
 }
 
 internal fun MemoryRecallCandidate.recallSummary(): String? =
-    galaxyLedger?.let { listOfNotNull(atom.sourceSummary, "星系账本", it).joinToString(" · ") }
-        ?: atom.sourceSummary
+    listOfNotNull(atom.sourceSummary, galaxyLedger?.let { "星系账本 · $it" },
+        semanticScore?.let { "语义向量 " + "%.3f".format(java.util.Locale.ROOT, it) })
+        .joinToString(" · ").takeIf { it.isNotBlank() }
 
 internal fun MemoryRecallCandidate.recallMessage(): String =
     if (galaxyLedger == null) "<memory_atom id=\"${atom.id}\">${atom.statement}</memory_atom>"

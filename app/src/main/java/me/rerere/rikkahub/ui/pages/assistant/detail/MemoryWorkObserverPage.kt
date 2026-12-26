@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -64,8 +66,14 @@ private fun MemoryWorkObserverPage(
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = dismiss) { Icon(HugeIcons.ArrowLeft01, "返回") }
                     Text("工作机旁观", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    // These model requests are already bounded independently by the worker.
+                    // An unfinished provider request cannot legally be rewritten by the observer.
+                    TextButton(onClick = {}, enabled = false) { Text("压缩") }
                 }
                 Text(workflowState, style = MaterialTheme.typography.bodySmall)
+                Text(if (active != null) "当前批次为独立模型请求；没有可现场压缩的工作对话。"
+                    else "没有可压缩的工作对话。", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when {
                     !authorised -> Text("当前记忆范围已关闭或切换，不能查看工作内容。")
                     active == null -> Text(if (workflowActive)
@@ -110,7 +118,7 @@ private fun MemoryWorkObserverPage(
     if (authorised && active != null) detail?.let { row ->
         AlertDialog(onDismissRequest = { detail = null }, title = { Text("实际消息详情") },
             text = {
-                Column(Modifier.heightIn(max = 400.dp)) {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     Text(row.role, style = MaterialTheme.typography.labelSmall)
                     SelectionContainer { Text(row.body + if (row.clipped) "\n…（预览受限）" else "") }
                 }

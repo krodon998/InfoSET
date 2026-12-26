@@ -93,14 +93,9 @@ class UsageRecorder(
         prefix: RequestPrefixEvidence?,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
-        val officialExplicit = providerSetting is ProviderSetting.OpenAI && providerSetting.useResponseApi &&
-            providerSetting.baseUrl.trimEnd('/') == "https://api.openai.com/v1" &&
-            providerSetting.responsesPath == "/responses" && supportsExplicitResponseCache(params.model.modelId)
-        val standardEstimate = usage.estimatedCostMicros(params.model.effectivePricing(), officialExplicitCache = officialExplicit)
-        // Model token estimates use actual provider-reported tier; do not infer a bill.
-        val verifiedFlex = providerSetting.isOfficialOpenAI() &&
-            params.model.supportsOfficialFlex() && usage.serviceTier == "flex"
-        val estimatedCost = if (verifiedFlex) standardEstimate?.div(2) else standardEstimate
+        val officialExplicit = providerSetting.isOfficialOpenAI() && providerSetting is ProviderSetting.OpenAI &&
+            providerSetting.useResponseApi && supportsExplicitResponseCache(params.model.modelId)
+        val estimatedCost = usageReceiptEstimateMicros(providerSetting, params, usage)
         if (providerSetting.isOfficialOpenAI()) {
             Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice")
         }
@@ -213,4 +208,59 @@ class UsageRecorder(
             }
         }
     }
+}
+
+
+/**
+ * Estimate this request, not cumulative message tokens. The configured/advertised
+ * price applies only when the corresponding actual receipt tier is known.
+ * Missing tier or a priority/unsupported tier has no verified multiplier here.
+ * Never infer the temporary official model price from a compatible gateway name.
+ */
+internal fun usageReceiptEstimateMicros(
+    provider: ProviderSetting,
+    params: TextGenerationParams,
+    usage: TokenUsage,
+    nowEpochMillis: Long = System.currentTimeMillis(),
+): Long? {
+    val official = provider.isOfficialOpenAI()
+    val flex = official && usage.serviceTier == "flex" && params.model.supportsOfficialFlex()
+    if (official && usage.serviceTier !in setOf("default", "standard") && !flex) return null
+    if (!official && usage.serviceTier != null && usage.serviceTier !in setOf("default", "standard", "auto")) return null
+
+    // A custom model override can produce a receipt for a differently priced model.
+    val override = (params.model.customBodies + params.customBody).lastOrNull { it.key == "model" }?.value
+    if (override != null &&
+        (override !is kotlinx.serialization.json.JsonPrimitive || !override.isString || override.content != params.model.modelId))
+        return null
+
+    if (usage.promptTokens < 0 || usage.completionTokens < 0 || usage.cachedTokens < 0 ||
+        usage.cacheWriteTokens < 0 || usage.reasoningTokens !in 0..usage.completionTokens ||
+        usage.cachedTokens.toLong() + usage.cacheWriteTokens > usage.promptTokens.toLong()) return null
+
+    val pricing = if (official) params.model.effectivePricing(nowEpochMillis) else params.model.pricing
+    if (listOfNotNull(pricing.inputPerMillion, pricing.cachedInputPerMillion, pricing.cacheWritePerMillion,
+            pricing.outputPerMillion, pricing.reasoningPerMillion).any { !it.isFinite() || it < 0.0 } ||
+        pricing.longContextThreshold?.let { it < 0 } == true ||
+        !pricing.longContextInputMultiplier.isFinite() || pricing.longContextInputMultiplier <= 0.0 ||
+        !pricing.longContextOutputMultiplier.isFinite() || pricing.longContextOutputMultiplier <= 0.0) return null
+
+    val explicit = official && provider is ProviderSetting.OpenAI && provider.useResponseApi &&
+        supportsExplicitResponseCache(params.model.modelId)
+    // A known aggregate cache-write receipt with unknown lifetime may use the existing
+    // upper-bound rate; an omitted aggregate cannot establish a billable write quantity.
+    if (explicit && usage.cacheWriteReported != true) return null
+    if (usage.cacheWriteTtlUsage?.let {
+            it.ttl30mTokens < 0 || it.ttl12hTokens < 0 || it.total != usage.cacheWriteTokens
+        } == true) return null
+    if (usage.cachedTokens > 0 && pricing.cachedInputPerMillion == null) return null
+    if (!explicit && usage.cacheWriteTokens > 0 && pricing.cacheWritePerMillion == null) return null
+    if (usage.cacheReadReported != true &&
+        (pricing.cachedInputPerMillion ?: pricing.inputPerMillion ?: 0.0) > (pricing.inputPerMillion ?: 0.0)) return null
+
+    val standard = runCatching {
+        usage.estimatedCostMicros(pricing, officialExplicitCache = explicit)
+    }.getOrNull()?.takeIf { it >= 0 && it < Long.MAX_VALUE } ?: return null
+    // Round the half-micro result upward instead of silently dropping a billable half unit.
+    return if (flex) standard / 2 + standard % 2 else standard
 }

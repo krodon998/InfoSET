@@ -39,16 +39,16 @@ private suspend fun AtomicMemoryRepository.liveFacts(
 // The remote Markdown body never becomes a system message. Resolve selected references locally again.
 internal suspend fun liveDecision(
     file: MemoryFile?, atoms: AtomicMemoryRepository, memoryId: String, intent: RecallIntent,
-    rows: List<MemoryAtom>? = null,
+    rows: List<MemoryAtom>? = null, capacity: Int = 1320,
 ): String {
     val page = parseLedger(file?.content) ?: return ""
     if (page.refs.isEmpty()) return ""
     val live = atoms.liveFacts(memoryId, intent, rows ?: atoms.getAtoms(memoryId), page.refs.toSet())
-    return page.injection(live.values.associateBy { it.ref })
+    return page.injection(live.values.associateBy { it.ref }, capacity)
 }
 
-private fun LedgerPage.injection(live: Map<String, LedgerFact>): String {
-    var left = 1320
+internal fun LedgerPage.injection(live: Map<String, LedgerFact>, capacity: Int): String {
+    var left = capacity
     return resolve(live).filter {
         if (left < it.cost) false else { left -= it.cost; true }
     }.joinToString("\n") { "- " + it.text }
@@ -62,7 +62,7 @@ internal suspend fun memoryStageContext(
     check(actor.enableMemory)
     val guard = RecallIntent("", archived)
     val prior = if (atoms == null) "" else liveDecision(records.getFile(actor.memoryId, MEMORY_DECISION_PATH),
-        atoms, actor.memoryId, guard, rows)
+        atoms, actor.memoryId, guard, rows, actor.memoryLedgerCapacity.normalized().injectionChars)
     return stagePrompt(records, actor, stage, project, settings, guard, prior)
 }
 
@@ -115,6 +115,7 @@ internal class MemoryDecisions(
             return a
         }
         val actor = checkOwner()
+        val capacity = actor.memoryLedgerCapacity.normalized()
         val settings = store.awaitLoaded()
         val archived = settings.assistants.filter { it.memoryId == library }.flatMap { a ->
             chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
@@ -130,7 +131,7 @@ internal class MemoryDecisions(
         val canonicalPath = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
         val canonicalVersion = records.getFile(library, canonicalPath)?.version
         val injected = parseLedger(previous[MEMORY_DECISION_PATH]?.content)
-            ?.injection(facts.values.associateBy { it.ref }).orEmpty()
+            ?.injection(facts.values.associateBy { it.ref }, capacity.injectionChars).orEmpty()
         val prefix = stagePrompt(records, actor, "长期记忆", "", settings, privacy, injected)
         val identity = memoryStamp(TaskPrompt.LEDGER.text(actor, settings) + "\n" +
             TaskPrompt.DECISION.text(actor, settings) + "\n" + actor.systemPrompt + "\n" + settings.modeInjections
@@ -147,17 +148,20 @@ internal class MemoryDecisions(
             val prior = parseLedger(old?.content)
             check(old == null || prior != null) { "同名文件已被手动修改，保留原件" }
             val key = "$library/$actorId/$path"
-            val basis = memoryStamp("v2\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
+            val aggregate = path == MEMORY_TOTAL_PATH
+            val budget = if (aggregate) capacity.totalChars else if (final) capacity.injectionChars else capacity.galaxyChars
+            val defaultBudget = if (aggregate) 8000 else if (final) 1320 else 3700
+            // Preserve existing paid selections on upgrade when capacities stay at defaults.
+            val basisVersion = if (budget == defaultBudget) "v2" else "v3/$budget"
+            val basis = memoryStamp("$basisVersion\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
             val cached = prior?.submitted(entries, basis, false)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
-            val aggregate = path == MEMORY_TOTAL_PATH
-            val budget = if (aggregate) 8000 else if (final) 1320 else 3700
             val historyKey = "completed/$key"
             val policy = memoryStamp("delta-v1/$identity/$title/$budget")
             val inputKeys = entries.map { memoryStamp(it.ref + it.context) }
-            val selected = cached ?: run {
+            val proposed = cached ?: run {
                 val remembered = prior?.refs.orEmpty().toSet()
                 val history = resume?.load(historyKey)?.takeIf {
                     prior != null && it.basis == "$policy/${prior.basis}" && it.through == it.refs.size
@@ -179,16 +183,17 @@ internal class MemoryDecisions(
                 // Removing only unselected inputs needs no provider work.
                 if (delta != null && ordered.all { it.ref in remembered } && keep.size == remembered.size)
                     ordered else rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
-                    winnerMetadataBudget = if (aggregate) 6500 else 3000,
+                    winnerMetadataBudget = if (aggregate) maxOf(6500, budget) else maxOf(3000, budget * 4 / 5),
                     save = { cursor -> resume?.save(key, cursor) }) { page ->
-                    checkOwner()
+                    check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
                     select(actor, prefix, path, title, page, budget, final, reviewTarget)
                 } ?: return null
             }
+            val selected = fitLedgerFile(title, basis, proposed, budget)
             val document = ledgerDocument(title, basis, selected)
             if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
                     (reviewTarget != null && !sibling))) {
-                checkOwner()
+                check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
                 // The provider may have taken minutes; a move, source revocation,
                 // edit or scope change meanwhile invalidates that selection.
                 // Re-read only the local authoritative material, never spend a

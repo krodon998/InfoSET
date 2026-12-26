@@ -129,6 +129,9 @@ fun ChatSettingsPage(assistantId: String, currentId: String? = null) {
                 }
             }
 
+            currentId?.let { id -> runCatching { Uuid.parse(id) }.getOrNull() }?.let { window ->
+                item { CacheKeepAliveCard(window) }
+            }
             item {
                 CardGroup {
                     item(

@@ -27,7 +27,7 @@ internal data class LedgerFact(val ref: String, val text: String, val context: S
 }
 
 internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = emptySet()): LedgerFact? {
-    if (state != MemoryAtomState.ACTIVE || negativeFeedbackCount > 0 || statement.isBlank()) return null
+    if (state == MemoryAtomState.TOMBSTONED || negativeFeedbackCount > 0 || statement.isBlank()) return null
     val summary = statement.trim().replace(lineBreaks, " ")
     // Never cut the end of a negation or turn a truncated statement into a new claim.
     if (summary.length > 1200) return null
@@ -81,6 +81,22 @@ internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>
     appendLine("---")
     if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
     facts.forEach { appendLine("- " + it.text) }
+}
+
+/** Text capacity is editable, but serialization must still fit the existing file limit.
+ * Drop lower-priority complete facts instead of slicing evidence or UTF-8. */
+internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int): List<LedgerFact> {
+    var left = budget
+    var bytes = ledgerDocument(name, basis, emptyList()).toByteArray().size
+    return facts.filter {
+        val extra = it.ref.length + 1 + "- ${it.text}\n".toByteArray().size
+        if (left < it.cost || bytes + extra > me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES) false
+        else {
+            bytes += extra
+            left -= it.cost
+            true
+        }
+    }
 }
 
 internal fun selectedOrdinals(raw: String, count: Int): List<Int> {

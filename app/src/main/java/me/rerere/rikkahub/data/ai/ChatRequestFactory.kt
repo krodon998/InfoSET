@@ -157,6 +157,7 @@ class ChatRequestFactory(
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
     dynamicPostRepository: DynamicPostRepository,
+    private val memoryMeter: me.rerere.rikkahub.data.runtime.MemoryMeter? = null,
 ) {
     private val consumedOnceSlots = ConcurrentHashMap.newKeySet<String>()
     private val projectionTransformers: List<InputMessageTransformer> = listOf(
@@ -267,7 +268,8 @@ class ChatRequestFactory(
         val decision = if (assistant.enableMemory && recallPrefs.includeSegments && available > 0 &&
             !intent.declinesMemory && !configuration.minimalMode) {
             liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
-                atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null)
+                atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null,
+                assistant.memoryLedgerCapacity.normalized().injectionChars)
         } else ""
         // Only reserve deduplication for a standing summary already active without a recall.
         // buildStep resolves conditional slots again with the actual tools and model.
@@ -285,6 +287,14 @@ class ChatRequestFactory(
             val summary = configuration.effectiveSlots(environment).firstOrNull { it.id == "memory_summary" }
             if (summary != null && summary.contentLimitTokens() != 0) decision else ""
         }
+        val recallScopes = setOfNotNull("assistant:" + assistant.id, projectContext?.projectId?.let { "project:$it" })
+        val semantic = if (recallPrefs.semanticRecall && !intent.short && !intent.quiet &&
+            (wantAtoms && atoms.isNotEmpty() || galaxies.isNotEmpty())) {
+            // Explicit opt-in and a configured RMB budget are required before one
+            // query embedding; never cold-index from a normal chat turn.
+            val allowPaid = runCatching { memoryMeter?.load()?.limits?.enabled == true }.getOrDefault(false)
+            chatToolFactory.passiveSemanticRecall(assistant, cueText, recallScopes, allowPaid)
+        } else emptyMap()
         val passiveSurface = recallQuery?.takeIf {
             (wantAtoms && atoms.isNotEmpty()) || galaxies.isNotEmpty()
         }?.let { cue ->
@@ -305,7 +315,7 @@ class ChatRequestFactory(
                     } else {
                         ":${assistant.recallPolicy.revision}:$atomicBudget"
                     },
-                scopeKeys = setOfNotNull("assistant:" + assistant.id, projectContext?.projectId?.let { "project:$it" }),
+                scopeKeys = recallScopes, semanticHits = semantic, semanticThreshold = recallPrefs.semanticThreshold,
                 topK = recallPrefs.topK ?: Int.MAX_VALUE, threshold = recallPrefs.threshold, weights = recallPrefs.weights,
             )
         }
@@ -526,6 +536,15 @@ class ChatRequestFactory(
                 pendingDelivery = null
                 if (batch != null) sharedStateRepository.delivered(batch)
                 commitStep(message)
+                if (message.interruption == null) turn.passiveSurface?.traceId?.let { trace ->
+                    val actual = message.contextBlocks.filter { it.enabled }.flatMap { it.items }
+                        .filter { it.enabled && !it.providerTarget.isNullOrBlank() &&
+                            it.provenance.sourceType == "memory_atom" &&
+                            it.source in setOf("memory_atom_recall", "galaxy_ledger_recall") }
+                        .associate { it.provenance.sourceId to it.estimatedTokens }
+                    runCatching { atomicMemoryRepository.confirmPassiveUse(trace, actual) }
+                        .onFailure { Log.w(TAG, "Recall use confirmation failed", it) }
+                }
                 // Only a successful response with a committed step earns a durable acknowledgement.
                 if (batch != null) sharedStateRepository.acknowledge(batch, message.id.toString())
             }
@@ -764,6 +783,10 @@ class ChatRequestFactory(
                             // Store a controlled category and HTTP code, not raw request/response bodies.
                             val safeFailure = compressionProviderFailureDetail(failure)
                             callDiagnostics += "call=$call $pass failure=$safeFailure outputLimit=$output"
+                            // Preserve local dispatch boundaries and official Flex's own fail-closed guard.
+                            if (failure is me.rerere.rikkahub.data.runtime.TaskProfileBoundaryException ||
+                                failure is me.rerere.ai.provider.providers.openai.DiscountedProcessingException) throw failure
+                            if (compressionDispatchAmbiguous(failure)) throw CompressionUnknownDispatchException(safeFailure)
                             error(safeFailure)
                         } finally {
                             val finished = System.nanoTime()
@@ -806,6 +829,13 @@ class ChatRequestFactory(
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (failure: Exception) {
+                    // Do not erase a typed stop signal when adding bounded diagnostics.
+                    if (failure is me.rerere.rikkahub.data.runtime.TaskProfileBoundaryException ||
+                        failure is me.rerere.ai.provider.providers.openai.DiscountedProcessingException) throw failure
+                    if (failure is CompressionUnknownDispatchException) {
+                        throw CompressionUnknownDispatchException(
+                            "$diagnostic; calls=${callDiagnostics.joinToString("|").takeLast(1100)}")
+                    }
                     // This detail contains only bounded stage/budget metadata and safe failure codes.
                     val detail = if (failure is IllegalStateException && failure.message.orEmpty().startsWith("compression_")) {
                         failure.message.orEmpty()
@@ -1273,7 +1303,8 @@ class ChatRequestFactory(
                                 contentKind = ContextContentKind.SUMMARY,
                                 source = if (candidate.galaxyLedger == null) "memory_atom_recall" else "galaxy_ledger_recall",
                                 selectionReason = (candidate.galaxyLedger?.let { "星系账本 · $it" } ?: "当前意图匹配") +
-                                    " · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore,
+                                    " · " + recallAuthority(atom.sourceSummary) + " · " + candidate.totalScore +
+                                    (candidate.semanticScore?.let { " · 语义向量 " + "%.3f".format(java.util.Locale.ROOT, it) }.orEmpty()),
                                 provenance = ContextProvenance(
                                     sourceType = "memory_atom",
                                     sourceId = atom.id,
@@ -1487,6 +1518,13 @@ class ChatRequestFactory(
             providerId = turn.providerSetting.id,
             providerName = turn.providerSetting.name,
             contextSegmentId = turn.contextSegmentId,
+            promptCacheAuthorizationVersion = if (selectedTools.isEmpty() && compiled.selectedItems.filter {
+                    it.authority() in setOf(ContextSlotRole.SYSTEM, ContextSlotRole.DEVELOPER)
+                }.all { it.source in setOf("assistant_system_prompt", "shared_state", "resolved_style_profile", "display_settings") }) {
+                chatCacheAuthorizationVersion(turn.settings, assistant, configuration, turn.conversationId,
+                    turn.contextSegmentId, turn.currentSharedState, turn.conversationSystemPrompt,
+                    turn.workspaceCwd, turn.projectContext)
+            } else null,
             contextBlocks = compiled.toSnapshots(projection.mappings),
         )
         // A muted, budget-dropped or transformed-away event remains pending.

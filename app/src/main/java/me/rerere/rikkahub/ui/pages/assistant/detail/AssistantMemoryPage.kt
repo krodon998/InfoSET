@@ -448,7 +448,8 @@ fun AssistantMemoryPage(
                         if (group == "organize") AtomWorkspace(
                             vm.memoryId, visibleMemoryAtoms, memoryGalaxies.filter { it.status == "ACTIVE" },
                             sourceWindow, fromGalaxy, assistant.enableMemory, consolidation.running || stepBusy,
-                            vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
+                            ownerId = assistant.id.toString(),
+                            classify = vm::organizeSelected, openAtom = { atom -> navController.navigate(Screen.AssistantMemory(id, true, "organize/atom/$atom")) }, onDecide = { selectedSection = "decisions" })
                         if (group == "galaxies") GalaxyWorkspace(vm.memoryId, memoryGalaxies,
                             assistant, running = consolidation.running || stepBusy) { galaxy, tab ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/$tab/$galaxy"))
@@ -572,6 +573,37 @@ private fun memoryTitle(group: String?): String = when (group) {
 }
 
 @Composable
+private fun MemoryCapacityEditor(
+    title: String, value: Int, default: Int, range: IntRange, note: String,
+    save: (Int) -> Unit,
+) {
+    var editing by remember { mutableStateOf(false) }
+    var input by remember(value) { mutableStateOf(value.toString()) }
+    CardGroup {
+        item(
+            onClick = { input = value.toString(); editing = true },
+            headlineContent = { Text(title) },
+            supportingContent = { Text(note) },
+            trailingContent = { Text(value.toString()) },
+        )
+    }
+    if (editing) {
+        val valid = if (input.isBlank()) default else input.toIntOrNull()?.takeIf { it in range }
+        SoftwareAlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(title) },
+            text = { TextField(value = input, onValueChange = { input = it }, singleLine = true,
+                supportingText = { Text("范围 ${range.first}–${range.last}；留空恢复默认 $default") },
+                isError = valid == null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
+            confirmButton = { TextButton(enabled = valid != null, onClick = {
+                valid?.let(save); editing = false
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
 private fun MemorySettingsTab(
     assistant: Assistant,
     settings: Settings,
@@ -679,6 +711,25 @@ private fun MemorySettingsTab(
                     atomizationModelEnabled = enabled)) },
                 headlineContent = { Text("原子提取") })
         }
+        if (group == "atom-settings") MemoryCapacityEditor(
+            "自动原子提取启动量（条）", assistant.atomizationInterval, 12, 1..100,
+            "仅自动按消息条数触发时生效；手动提取、夜间续跑不受此下限限制。",
+        ) { onUpdateAssistant(assistant.copy(atomizationInterval = it)) }
+        val capacities = assistant.memoryLedgerCapacity.normalized()
+        if (group == "galaxy-settings") MemoryCapacityEditor(
+            "星系账本容量（字）", capacities.galaxyChars, 3700, 200..12000,
+            "更新星系账本时生效；完整原子与原文仍保留。",
+        ) { onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(galaxyChars = it))) }
+        if (group == "decision-settings") {
+            MemoryCapacityEditor("长期记忆总账本容量（字）", capacities.totalChars, 8000, 200..12000,
+                "下次更新总账本时生效；超出文件安全上限的低优先项保留于原记录。") {
+                onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(totalChars = it)))
+            }
+            MemoryCapacityEditor("常驻记忆注入容量（字）", capacities.injectionChars, 1320, 200..6000,
+                "下一轮叙说立即遵守上限；增加容量须更新决策才会加入新内容。") {
+                onUpdateAssistant(assistant.copy(memoryLedgerCapacity = capacities.copy(injectionChars = it)))
+            }
+        }
         if (group == "base") CardGroup {
             switchItem(
                 checked = assistant.enableMemory,
@@ -758,6 +809,14 @@ private fun MemorySettingsTab(
                 modifier = anchor("ledgers"),
                 headlineContent = { Text(stringResource(R.string.memory_recall_ledgers_control)) },
                 supportingContent = { Text(stringResource(R.string.memory_recall_ledgers_desc)) },
+            )
+            switchItem(
+                checked = assistant.recallPolicy.current.semanticRecall,
+                onCheckedChange = { enabled ->
+                    onRecallEdit { it.change(it.revision, it.current.copy(semanticRecall = enabled)) }
+                },
+                headlineContent = { Text("语义混合召回") },
+                supportingContent = { Text("优先本地已有向量。长查询仅在启用记忆预算时可额外请求一次向量；没有索引或模型则使用字词。") },
             )
             switchItem(
                 checked = assistant.recallPolicy.current.includeArchive,
@@ -845,6 +904,16 @@ private fun MemorySettingsTab(
                     },
                     steps = 19,
                 )
+            }
+            if (assistant.recallPolicy.current.semanticRecall) formItem(
+                headlineContent = { Text("语义准入阈值") },
+                trailingContent = { CardGroupValue("%.2f".format(assistant.recallPolicy.current.semanticThreshold)) },
+            ) {
+                Slider(value = assistant.recallPolicy.current.semanticThreshold.toFloat(), valueRange = 0.65f..1f,
+                    onValueChange = { value ->
+                        onRecallEdit { policy -> policy.change(policy.revision,
+                            policy.current.copy(semanticThreshold = ((value * 100).roundToInt() / 100.0).coerceIn(0.65, 1.0))) }
+                    })
             }
             item(
                 modifier = anchor("budget"),

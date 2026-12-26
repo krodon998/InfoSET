@@ -15,6 +15,22 @@ import org.junit.Test
 class MemoryDecisionPolicyTest {
     private fun atom(id: Int = 0) = MemoryAtom("a$id", "local", "隐喜欢蓝色 $id", createdAt = 1, updatedAt = 2)
 
+    @Test fun editableCapacityLimitsWholeFactsAndActualInjection() {
+        val capacity = me.rerere.rikkahub.data.model.MemoryLedgerCapacity(600, 2000, 300).normalized()
+        val facts = List(12) { i -> LedgerFact(i.toString(16).padStart(32, '0'), "fact $i " + "甲".repeat(190), "") }
+        val chosen = fitLedgerFile("title", "basis", facts, capacity.galaxyChars)
+        assertEquals(2, chosen.size)
+        assertEquals(facts.take(2), chosen)
+        val page = LedgerPage("basis", facts.map { it.ref })
+        val live = facts.associateBy { it.ref }
+        assertEquals("- " + facts.first().text, page.injection(live, capacity.injectionChars))
+        assertEquals(12000, capacity.copy(totalChars = Int.MAX_VALUE).normalized().totalChars)
+        assertEquals(200, capacity.copy(galaxyChars = -2).normalized().galaxyChars)
+        val large = List(500) { i -> LedgerFact(i.toString(16).padStart(32, '0'), "记录$i" + "🪐".repeat(240), "") }
+        val fitted = fitLedgerFile("title", "basis", large, 12000)
+        assertTrue(ledgerDocument("title", "basis", fitted).toByteArray().size <= me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES)
+    }
+
     @Test fun explicitRequesterWinsAndLossOfAccessNeverFallsThroughToAnotherOwner() {
         val a = Assistant(enableMemory = true, useGlobalMemory = true)
         val b = Assistant(enableMemory = true, useGlobalMemory = true)

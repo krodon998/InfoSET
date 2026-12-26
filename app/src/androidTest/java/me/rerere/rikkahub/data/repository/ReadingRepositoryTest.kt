@@ -399,6 +399,16 @@ class ReadingRepositoryTest {
         assertEquals(3, extra.getValue("order_index").jsonPrimitive.int)
         assertEquals(extra, append())
         assertEquals("REQUEST_ID_CONFLICT", call("write_chapter", link, "title" to "三", "body" to "变更", "request_id" to "c")["error_code"]?.jsonPrimitive?.content)
+        val directory = call("list_items")
+        assertEquals("directory", directory["scope"]?.jsonPrimitive?.content)
+        assertNull(directory["items"])
+        assertEquals(sid, directory["folders"]!!.jsonArray.single().jsonObject.getValue("series_id").jsonPrimitive.content)
+        val firstPage = call("list_items", link, "limit" to "2")
+        assertEquals(2, firstPage["items"]!!.jsonArray.size)
+        assertEquals(2, firstPage["next_offset"]!!.jsonPrimitive.int)
+        val lastPage = call("list_items", link, "offset" to "2", "limit" to "2")
+        assertEquals(1, lastPage["items"]!!.jsonArray.size)
+        assertEquals(false, lastPage["has_more"]!!.jsonPrimitive.boolean)
         val rows = call("list_items", link).getValue("items").jsonArray
         assertEquals(listOf(1, 2, 3), rows.map { it.jsonObject.getValue("order_index").jsonPrimitive.int })
         val hits = call("search", "query" to "合成").getValue("hits").jsonArray

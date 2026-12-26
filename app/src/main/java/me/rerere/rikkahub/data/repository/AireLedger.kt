@@ -91,7 +91,7 @@ internal class AireLedger(
             }
             val remote = github.readTextFile(binding.id, relative, revision)
             check(remote.path == AIRE_LEDGER_REMOTE && github.memoryBinding() == binding) { "账本绑定已变化，请重新读取" }
-            if (old != null) check(canPullCanonicalManaged(old, remote,
+            if (old != null) check(canPullCanonicalManaged(old, remote.text,
                 files.getFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)?.version)) {
                 "账本同步区双方可能均有变化，已保留本机基线和远端原文；请先核对"
             }

@@ -67,17 +67,120 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
 )
 
 internal class MemoryVectorRecall(
+    context: android.content.Context,
     private val atoms: AtomicMemoryRepository,
     private val runtime: RuntimeModelExecutor,
     private val archive: ConversationRepository,
 ) {
-    private data class Key(val library: String, val provider: String, val model: String, val atom: String, val text: String)
-    private val vectors = android.util.LruCache<Key, List<Float>>(1024)
-    private val queries = android.util.LruCache<Key, List<Float>>(32)
+    private val index = MemorySemanticIndex(context)
+    private val queries = android.util.LruCache<String, List<Float>>(32)
+    private fun route(step: me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep): String {
+        val provider = step.providerSetting
+        val location = (provider as? me.rerere.ai.provider.ProviderSetting.ApiKey)?.baseUrl.orEmpty()
+        return me.rerere.rikkahub.data.ai.memoryStamp(
+            listOf(provider.id, provider::class.simpleName, location, step.model.id, step.model.modelId,
+                step.model.customBodies).joinToString("\u0000"))
+    }
+
+    private suspend fun focus(assistant: Assistant, query: String): me.rerere.rikkahub.data.ai.RecallIntent {
+        val windows = archive.observeBranchMetadata(assistant.id).first()
+            .mapNotNull { it.join?.archiveId?.toString() }.toSet()
+        return me.rerere.rikkahub.data.ai.RecallIntent(query, windows)
+    }
+
+    private suspend fun rank(
+        assistant: Assistant, query: String, keys: Set<String>, coldIndex: Boolean, allowQuery: Boolean,
+    ): Map<String, SemanticRecallHit> {
+        val library = assistant.memoryId
+        val intent = focus(assistant, query)
+        if (intent.quiet || intent.short || intent.sensitive(query)) return emptyMap()
+        val scopes = atoms.recallScopes(library)
+        val excluded = atoms.excludedSources(library, intent)
+        val edges = atoms.ledgerSourceEdges(library)
+        val eligible = atoms.getAtoms(library).filter { it.id !in excluded &&
+            scopes[it.id]?.let { scope -> scope !in keys } != true && intent.accepts(it) && !intent.personal(it) &&
+            it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
+        if (eligible.isEmpty()) return emptyMap()
+        val task = "memory-vector:" + Uuid.random()
+        if (!coldIndex && (!index.hasAny(library) || !allowQuery && queries.size() == 0)) return emptyMap()
+        var prepared: me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep? = null
+        var sent = false
+        try {
+            val step = runtime.prepareStep(task, ModelOperation.MEMORY_EMBED, "model:0", task,
+                UsageTag(UsageSource.MEMORY, assistant.id, memoryStage = "向量"))
+            prepared = step
+            val lane = route(step)
+            val stamps = eligible.associate { it.id to semanticEvidence(it, edges[it.id].orEmpty(), scopes[it.id]) }
+            var cached = index.rows(library, lane)
+            if (coldIndex) {
+                // A manual vector request may index at most 48 locally relevant candidates.
+                // Already indexed candidates from the entire authorized library then join.
+                val missing = vectorCandidates(query, eligible, intent.excludedWindows).filter {
+                    cached[it.id]?.evidence != stamps[it.id]
+                }
+                for (batch in missing.chunked(24)) {
+                    sent = true
+                    val vectors = step.provider.generateEmbedding(step.providerSetting,
+                        EmbeddingGenerationParams(step.model, batch.map { it.statement.take(4096) })).embeddings
+                    require(vectors.size == batch.size)
+                    index.put(library, batch.zip(vectors).map { (atom, vec) ->
+                        SemanticVector(lane, atom.id, stamps.getValue(atom.id), vec)
+                    })
+                }
+                cached = index.rows(library, lane)
+            }
+            val available = eligible.mapNotNull { atom ->
+                cached[atom.id]?.takeIf { it.evidence == stamps[atom.id] }?.let { atom to it }
+            }
+            val queryKey = me.rerere.rikkahub.data.ai.memoryStamp(library + "/" + lane + "/" +
+                keys.sorted().joinToString(",") + "/" + query)
+            val cue = if (available.isEmpty()) null else queries.get(queryKey) ?: if (!allowQuery) null else {
+                sent = true
+                step.provider.generateEmbedding(step.providerSetting, EmbeddingGenerationParams(step.model, listOf(query)))
+                    .embeddings.single().also { values ->
+                        require(values.isNotEmpty() && values.all(Float::isFinite))
+                        queries.put(queryKey, values)
+                    }
+            }
+            if (sent) runtime.finishSingleStepSucceeded(task, step.attempt.id)
+            else runtime.abandonTask(task, "semantic_cache_only")
+            if (cue == null) return emptyMap()
+            // Re-check authorization and evidence after the actual provider call.
+            val nowScopes = atoms.recallScopes(library)
+            val nowIntent = focus(assistant, query)
+            val nowBlocked = atoms.excludedSources(library, nowIntent)
+            val nowEdges = atoms.ledgerSourceEdges(library)
+            val nowAtoms = atoms.getAtoms(library).associateBy { it.id }
+            return available.mapNotNull { (atom, vector) ->
+                val live = nowAtoms[atom.id] ?: return@mapNotNull null
+                if (live.id in nowBlocked || nowScopes[live.id]?.let { it !in keys } == true ||
+                    !nowIntent.accepts(live) || nowIntent.personal(live) ||
+                    semanticEvidence(live, nowEdges[live.id].orEmpty(), nowScopes[live.id]) != vector.evidence ||
+                    cue.size != vector.values.size) return@mapNotNull null
+                val score = cosine(cue, vector.values)
+                if (!score.isFinite()) null else live.id to SemanticRecallHit(score, vector.evidence)
+            }.toMap()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { runtime.abandonTask(task, "semantic_recall_interrupted") }
+            }
+            throw cancel
+        } catch (failure: Exception) {
+            // One candidate, one request lane: no automatic paid fallback. Local rank
+            // remains available when the embedding endpoint or budget is unavailable.
+            prepared?.let { runCatching { runtime.finishFailed(it.attempt.id, failure) } }
+            runCatching { runtime.abandonTask(task, "semantic_recall_fallback") }
+            return emptyMap()
+        }
+    }
+
+    /** No cold indexing or mandatory paid embedding on normal chat. */
+    suspend fun passive(assistant: Assistant, query: String, keys: Set<String>, allowPaidQuery: Boolean): Map<String, SemanticRecallHit> =
+        kotlinx.coroutines.withTimeoutOrNull(6_000) { rank(assistant, query, keys, false, allowPaidQuery) }.orEmpty()
 
     fun tool(assistant: Assistant, scopeKeys: suspend () -> Set<String>) = Tool(
         name = "memory_vector_recall",
-        description = "Rerank up to 48 locally matched memories with the selected embedding model. Returns up to six matches, stable IDs and sources.",
+        description = "Hybrid memory recall using bounded authorized local matches and already indexed semantic evidence; lexical fallback when embeddings are unavailable.",
         parameters = { InputSchema.Obj(properties = buildJsonObject {
             put("query", buildJsonObject { put("type", "string") })
         }, required = listOf("query")) },
@@ -85,60 +188,40 @@ internal class MemoryVectorRecall(
             val query = args.jsonObject.getValue("query").jsonPrimitive.content.trim()
             require(query.isNotEmpty() && query.length <= 4096)
             val library = assistant.memoryId
-            val scopes = atoms.recallScopes(library)
             val active = scopeKeys()
-            suspend fun focus(): me.rerere.rikkahub.data.ai.RecallIntent {
-                val windows = archive.observeBranchMetadata(assistant.id).first()
-                    .mapNotNull { it.join?.archiveId?.toString() }.toSet()
-                return me.rerere.rikkahub.data.ai.RecallIntent(query, windows)
-            }
-            val intent = focus()
-            val excluded = atoms.excludedSources(library, intent)
-            val records = vectorCandidates(query, atoms.observeAtoms(library).first().filter {
-                it.id !in excluded && scopes[it.id]?.let { scope -> scope !in active } != true
-            }, intent.excludedWindows)
-            val task = "memory-vector:${Uuid.random()}"
-            val result = if (records.isEmpty()) emptyList() else runtime.executeSingleStep(
-                taskId = task, operation = ModelOperation.MEMORY_EMBED, checkpointRef = task,
-                usageTag = UsageTag(UsageSource.MEMORY, assistant.id),
-                request = { step ->
-                    val provider = step.providerSetting
-                    suspend fun embed(texts: List<String>): List<List<Float>> {
-                        val values = step.provider.generateEmbedding(provider, EmbeddingGenerationParams(step.model, texts)).embeddings
-                        require(values.size == texts.size && values.all { row -> row.isNotEmpty() && row.all(Float::isFinite) })
-                        return values
-                    }
-                    val providerKey = provider.id.toString() + "/" + provider::class.simpleName + "/" + step.model.id
-                    val queryKey = Key(library, providerKey, step.model.modelId, "", query)
-                    val cue = queries.get(queryKey) ?: embed(listOf(query)).single().also { queries.put(queryKey, it) }
-                    records.chunked(24).flatMap { batch ->
-                        val keys = batch.map { Key(library, providerKey, step.model.modelId, it.id, it.statement.take(4096)) }
-                        val missing = keys.filter { vectors.get(it) == null }
-                        if (missing.isNotEmpty()) {
-                            missing.zip(embed(missing.map { it.text })).forEach { (key, value) -> vectors.put(key, value) }
-                        }
-                        batch.zip(keys).mapNotNull { (atom, key) ->
-                            vectors.get(key)?.let { vec -> atom to cosine(cue, vec) }
-                        }
-                    }.filter { it.second >= .40 }.sortedByDescending { it.second }
-                },
-            )
+            val semantic = rank(assistant, query, active, true, true)
+            val current = focus(assistant, query)
+            val blocked = atoms.excludedSources(library, current)
+            val scopes = atoms.recallScopes(library)
+            val keysNow = scopeKeys()
+            val edges = atoms.ledgerSourceEdges(library)
+            val ranked = atoms.getAtoms(library).filter {
+                it.id !in blocked && scopes[it.id]?.let { scope -> scope !in keysNow } != true &&
+                    current.accepts(it) && !current.personal(it) &&
+                    it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED
+            }.mapNotNull { atom ->
+                val hit = semantic[atom.id]?.takeIf {
+                    it.evidence == semanticEvidence(atom, edges[atom.id].orEmpty(), scopes[atom.id]) &&
+                        it.similarity >= assistant.recallPolicy.current.semanticThreshold
+                }
+                val lexical = current.relevance(atom)
+                val score = me.rerere.rikkahub.data.ai.hybridRelevance(lexical, hit?.similarity,
+                    assistant.recallPolicy.current.semanticThreshold, current)
+                if (score <= 0) null else Triple(atom, score, hit)
+            }.sortedByDescending { it.second }
             listOf(UIMessagePart.Text(buildJsonArray {
-                val latestScopes = atoms.recallScopes(library)
-                val latestKeys = scopeKeys()
-                val current = focus()
-                val blocked = atoms.excludedSources(library, current)
                 var budget = current.budget
                 val used = mutableMapOf<String, Int>()
                 val seen = mutableListOf<String>()
-                result.forEach { (atom, score) ->
+                ranked.forEach { (atom, score, hit) ->
                     val source = atom.sourceRef.orEmpty().substringBefore('#')
-                    if (seen.size >= current.limit || atom.id in blocked || current.personal(atom) || (used[source] ?: 0) >= current.sourceLimit ||
+                    if (seen.size >= current.limit || (used[source] ?: 0) >= current.sourceLimit ||
                         seen.any { me.rerere.rikkahub.data.ai.sameRecallEvidence(it, atom.statement) }) return@forEach
-                    if (atoms.getAtom(library, atom.id) != atom || latestScopes[atom.id]?.let { it !in latestKeys } == true) return@forEach
                     val item = buildJsonObject {
                         val excerpt = atom.statement.take(if (current.short) 96 else 360).dropLastWhile { it.isHighSurrogate() }
                         put("id", atom.id); put("statement", excerpt); put("score", score); put("source", atom.sourceRef)
+                        put("ranking", if (hit != null) "hybrid" else "lexical")
+                        hit?.let { put("semantic", it.similarity); put("evidence_version", it.evidence) }
                         if (excerpt.length < atom.statement.length) put("truncated", true)
                     }
                     val cost = me.rerere.rikkahub.data.ai.ContextComposer.estimateTextTokens(item.toString()) + 2
