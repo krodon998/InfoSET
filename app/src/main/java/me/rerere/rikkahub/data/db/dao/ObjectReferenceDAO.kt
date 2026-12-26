@@ -35,6 +35,13 @@ interface ObjectReferenceDAO {
         atomIds: List<String>,
     ): List<AtomSourceEdgeCount>
 
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_actor_id = :library " +
+            "AND owner_app_id = 'infoset.memory' AND owner_object_type = 'memory_atom' " +
+            "AND slot_key GLOB 'source_*' ORDER BY owner_object_id, id"
+    )
+    suspend fun libraryAtomSourceEdges(library: String): List<ObjectReferenceEdgeEntity>
+
     @Query("""SELECT EXISTS(SELECT 1 FROM object_reference_edge WHERE
         (source_app_id = :app AND source_object_id = :id) OR (owner_app_id = :app AND owner_object_id = :id))
         OR EXISTS(SELECT 1 FROM object_source_state WHERE source_app_id = :app AND source_object_id = :id)""")

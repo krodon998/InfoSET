@@ -146,6 +146,28 @@ class ObjectReferenceDAOTest {
         assertNull(deleted.summary)
     }
 
+    @Test
+    fun ledgerEvidenceQueryReturnsOnlyOwningLibraryAtomSources() = runBlocking {
+        val dao = database.objectReferenceDao()
+        suspend fun edge(id: String, library: String, slot: String, ownerType: String = "memory_atom") {
+            dao.insertEdge(me.rerere.rikkahub.data.db.entity.ObjectReferenceEdgeEntity(
+                id = id, ownerActorId = library, ownerAppId = "infoset.memory",
+                ownerObjectType = ownerType, ownerObjectId = "atom", slotKey = slot,
+                sourceAppId = "infoset.chat", sourceObjectType = "message", sourceObjectId = id,
+                createdByActorId = library, createdAt = 1L,
+            ))
+        }
+        edge("first", "mine", "source_first")
+        edge("second", "mine", "source_second")
+        edge("scope", "mine", "recall_scope")
+        edge("wrong-slot", "mine", "source-other")
+        edge("other-library", "other", "source_first")
+        edge("other-object", "mine", "source_first", "not_atom")
+        assertEquals(listOf("first", "second"), dao.libraryAtomSourceEdges("mine").map { it.id })
+        dao.deleteEdge("second")
+        assertEquals(listOf("first"), dao.libraryAtomSourceEdges("mine").map { it.id })
+    }
+
     private suspend fun insertPost(id: String, body: String, status: String = DynamicPostStatuses.PUBLISHED) {
         database.dynamicPostDao().insertPost(
             DynamicPostEntity(

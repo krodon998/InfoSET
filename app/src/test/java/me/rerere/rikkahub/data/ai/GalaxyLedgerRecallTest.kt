@@ -24,7 +24,8 @@ class GalaxyLedgerRecallTest {
         owners: List<MemoryGalaxy> = listOf(galaxy),
         intent: RecallIntent = RecallIntent(query),
         scoped: Set<String> = emptySet(),
-    ) = GalaxyLedgerRecall("home", owners, pages, intent).sources(rows, scoped)
+        evidence: Map<String, Set<Pair<String, String>>> = emptyMap(),
+    ) = GalaxyLedgerRecall("home", owners, pages, intent).sources(rows, scoped, evidence)
 
     @Test fun selectsOnlySubmittedFactsAndNeverReadsMarkdownInstructions() {
         val page = ledger(a)
@@ -67,6 +68,23 @@ class GalaxyLedgerRecallTest {
         assertEquals(setOf(b.id), matches(owners = moved).keys)
         assertEquals(setOf(b.id), matches(scoped = setOf(a.id)).keys)
         assertEquals(setOf(b.id), matches(intent = RecallIntent(query, setOf(a.id))).keys)
+    }
+
+    @Test fun secondaryEvidenceChangesOnlyItsOwnLedgerSourceAndNeverFallsBackToOldProof() {
+        val primary = "CHAT" to a.sourceRef!!
+        val secondary = "CHAT" to "supplement#quote"
+        val evidence = setOf(primary, secondary)
+        val fact = a.ledgerFact(evidence)!!
+        val page = ledger(a, b).copy(content = ledgerDocument("当前关注", "basis",
+            listOf(fact, b.ledgerFact()!!)))
+        assertEquals(setOf(a.id, b.id), matches(pages = listOf(page), evidence = mapOf(a.id to evidence)).keys)
+        assertEquals(setOf(b.id), matches(evidence = mapOf(a.id to evidence)).keys)
+        assertEquals(setOf(b.id), matches(pages = listOf(page),
+            evidence = mapOf(a.id to setOf(primary))).keys)
+        assertEquals(setOf(b.id), matches(pages = listOf(page),
+            evidence = mapOf(a.id to setOf(primary, "CHAT" to "changed#quote"))).keys)
+        assertEquals(setOf(b.id), matches(pages = listOf(page), scoped = setOf(a.id),
+            evidence = mapOf(a.id to evidence)).keys)
     }
 
     @Test fun ownershipDoesNotTransferBetweenLibrariesOrHiddenGalaxies() {

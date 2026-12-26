@@ -27,10 +27,11 @@ private suspend fun AtomicMemoryRepository.liveFacts(
     wanted: Set<String>? = null,
 ): Map<String, LedgerFact> {
     val excluded = recallScopes(library).keys + excludedSources(library, intent)
+    val evidence = ledgerSourceEdges(library)
     return (rows ?: getAtoms(library)).asSequence().filter { it.memoryId == library && it.id !in excluded &&
         (it.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE || it.sourceRef == AIRE_LEDGER_LOCAL) }
         .mapNotNull { atom ->
-            val fact = atom.ledgerFact() ?: return@mapNotNull null
+            val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: return@mapNotNull null
             if ((wanted == null || fact.ref in wanted) && !intent.personal(atom)) atom.id to fact else null
         }.toMap()
 }
