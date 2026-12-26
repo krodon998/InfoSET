@@ -117,6 +117,10 @@ class ConversationSessionManager(
     fun getConversationFlow(conversationId: Uuid): StateFlow<Conversation> =
         getOrCreate(conversationId).state
 
+    /** Passive notification observers must not create or extend a session. */
+    internal fun observeExisting(conversationId: Uuid): Flow<Conversation?> =
+        sessions.map { it[conversationId] }.distinctUntilChanged().flatMapLatest { it?.state ?: flowOf(null) }
+
     fun getProcessingStatusFlow(conversationId: Uuid): StateFlow<String?> =
         getOrCreate(conversationId).processingStatus
 

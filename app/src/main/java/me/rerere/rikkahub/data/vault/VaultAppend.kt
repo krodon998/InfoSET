@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -83,7 +85,8 @@ internal suspend fun executeVaultAppend(
             if (ownJournal) approvalId = home.journalGrant(who.actor)
             if (android == null) {
                 VaultActorSession.writing.value?.binding == who
-            } else if (approvalId != null) {
+            } else if (approvalId != null || (currentCoroutineContext()[me.rerere.ai.core.ExecutionApproval]?.approved == true &&
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.enabled(android, who.actor.toString()))) {
                 true
             } else {
                 when (VaultWriteConsent.ask(WritePrompt(who.actor, who.chat, kind, ownJournal))) {
@@ -122,7 +125,7 @@ internal suspend fun executeVaultAppend(
             if (!writable()) throw WriteDenied(VaultWriteError.VAULT_LOCKED)
             try {
                 checkNotNull(brain).run(
-                    "你是 Aire。根据本次对话片段，以第一人称写自己的私密 ${kind.name.lowercase()}。只输出记录正文，使用对话的语言。",
+                    brain.instruction(TaskPrompt.valueOf("PRIVATE_" + kind.name), "你是 Aire。根据本次对话片段，以第一人称写自己的私密 ${kind.name.lowercase()}。只输出记录正文，使用对话的语言。"),
                     input,
                 ).also { check(it.isNotBlank() && it.length <= 80_000) }
             } catch (e: CancellationException) {

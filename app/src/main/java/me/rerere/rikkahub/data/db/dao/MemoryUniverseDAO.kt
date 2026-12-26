@@ -34,9 +34,45 @@ interface MemoryUniverseDAO {
     @Query("DELETE FROM memory_galaxy_lineage WHERE parent_id = :parentId AND child_id = :childId AND change_id = :changeId")
     suspend fun deleteLineage(parentId: String, childId: String, changeId: String): Int
 
+    // The atlas never consumes the undo snapshots. A single change may contain two entire libraries.
+    @Query("""
+        SELECT id, memory_id, kind, actor_kind, actor_id, reason, basis_json,
+               '' AS before_json, '' AS after_json, galaxy_ids_json, affected_atom_count,
+               proposal_id, undo_of_change_id, undone_by_change_id, created_at
+        FROM memory_galaxy_change WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC LIMIT :limit
+    """)
+    suspend fun atlasChanges(memoryId: String, limit: Int): List<MemoryGalaxyChangeEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM memory_galaxy_change WHERE memory_id = :memoryId AND kind = 'MIGRATION')")
+    suspend fun hasMigration(memoryId: String): Boolean
+
+    @Query("SELECT COUNT(*) FROM memory_galaxy_proposal WHERE memory_id = :memoryId AND status = 'PENDING' AND (kind = 'SYNC_CONFLICT') = :conflicts")
+    suspend fun proposalCount(memoryId: String, conflicts: Boolean): Int
+
     @Insert suspend fun insertChange(change: MemoryGalaxyChangeEntity): Long
     @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun changes(memoryId: String, limit: Int, offset: Int): List<MemoryGalaxyChangeEntity>
+    // A receipt contains two complete snapshots. Scan keys before loading one receipt at a time.
+    @Query("SELECT id FROM memory_galaxy_change WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC")
+    suspend fun syncChangeIds(memoryId: String): List<String>
+
+    @Query("SELECT id FROM memory_galaxy_change WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun changeIds(memoryId: String, limit: Int, offset: Int): List<String>
+
+    // Limit the same history window as before, then select the kinds used by ProposalPlanner.
+    @Query("""
+        SELECT id FROM (
+            SELECT id, created_at, kind, actor_kind FROM memory_galaxy_change
+            WHERE memory_id = :memoryId ORDER BY created_at DESC, id DESC LIMIT :limit
+        ) WHERE kind IN ('SPLIT', 'SPIN_OFF', 'MERGE')
+            OR (kind = 'UNASSIGN' AND actor_kind IN ('USER', 'AIRE'))
+        ORDER BY created_at DESC, id DESC
+    """)
+    suspend fun recentStructureIds(memoryId: String, limit: Int): List<String>
+
+    @Query("SELECT basis_json FROM memory_galaxy_change WHERE memory_id = :memoryId AND kind = 'SYNC_RESOLVE' AND basis_json IS NOT NULL ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset")
+    suspend fun syncResolutionBases(memoryId: String, limit: Int, offset: Int): List<String>
+
     @Query("SELECT * FROM memory_galaxy_change WHERE id = :id LIMIT 1")
     suspend fun change(id: String): MemoryGalaxyChangeEntity?
 
@@ -64,11 +100,11 @@ interface MemoryUniverseDAO {
     @Query("UPDATE memory_galaxy_change SET undone_by_change_id = :undoChangeId WHERE id = :changeId")
     suspend fun markChangeUndone(changeId: String, undoChangeId: String): Int
 
-    @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId AND rowid > (SELECT rowid FROM memory_galaxy_change WHERE id = :changeId) ORDER BY rowid DESC")
-    suspend fun changesAfter(memoryId: String, changeId: String): List<MemoryGalaxyChangeEntity>
+    @Query("SELECT id FROM memory_galaxy_change WHERE memory_id = :memoryId AND rowid > (SELECT rowid FROM memory_galaxy_change WHERE id = :changeId) AND undone_by_change_id IS NULL AND kind NOT IN ('ACCEPT_PROPOSAL', 'REJECT_PROPOSAL', 'UNDO') ORDER BY rowid DESC")
+    suspend fun activeChangeIdsAfter(memoryId: String, changeId: String): List<String>
 
-    @Query("SELECT * FROM memory_galaxy_change WHERE memory_id = :memoryId AND actor_kind IN ('USER', 'AIRE') AND kind IN ('ASSIGN', 'UNASSIGN', 'SET_ANCHOR', 'CREATE') AND undone_by_change_id IS NULL ORDER BY rowid DESC")
-    suspend fun manualMembershipChanges(memoryId: String): List<MemoryGalaxyChangeEntity>
+    @Query("SELECT id FROM memory_galaxy_change WHERE memory_id = :memoryId AND actor_kind IN ('USER', 'AIRE') AND kind IN ('ASSIGN', 'UNASSIGN', 'SET_ANCHOR', 'CREATE') AND undone_by_change_id IS NULL ORDER BY rowid DESC LIMIT :limit OFFSET :offset")
+    suspend fun manualMembershipChangeIds(memoryId: String, limit: Int, offset: Int): List<String>
 
     @Query("SELECT * FROM memory_galaxy_proposal WHERE id = :id LIMIT 1")
     suspend fun proposal(id: String): MemoryGalaxyProposalEntity?
@@ -105,6 +141,9 @@ interface MemoryUniverseDAO {
 
     @Query("SELECT * FROM memory_universe_event WHERE memory_id = :memoryId AND occurred_at <= :through ORDER BY occurred_at DESC, id DESC LIMIT :limit OFFSET :offset")
     suspend fun events(memoryId: String, through: Long, limit: Int, offset: Int): List<MemoryUniverseEventEntity>
+    @Query("UPDATE memory_universe_event SET seen_at = :seenAt WHERE memory_id = :memoryId AND id IN (:ids) AND seen_at IS NULL")
+    suspend fun markEventsSeen(memoryId: String, ids: List<String>, seenAt: Long): Int
+
     @Query("UPDATE memory_universe_event SET seen_at = :seenAt WHERE id = :id")
     suspend fun markEventSeen(id: String, seenAt: Long): Int
     @Query("DELETE FROM memory_universe_event WHERE memory_id = :memoryId")

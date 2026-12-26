@@ -30,7 +30,9 @@ internal suspend fun projectMomentReferences(
         ) return@map message
         val refs = message.annotations.filterIsInstance<UIMessageAnnotation.MomentReference>()
             .map { it.postId }.filter { it.isNotBlank() }.distinct()
-        if (refs.isEmpty()) return@map message
+        val letters = message.annotations.filterIsInstance<UIMessageAnnotation.LetterReference>()
+            .map { it.letterId }.filter { it.isNotBlank() }.distinct()
+        if (refs.isEmpty() && letters.isEmpty()) return@map message
         val parts = refs.map { id ->
             quotes.getOrPut(id) {
                 val source = try {
@@ -52,6 +54,11 @@ internal suspend fun projectMomentReferences(
                 )
             }
         }
-        message.copy(parts = parts + message.parts)
+        val letterPointers = letters.map { id ->
+            val ref = ObjectRef(InfoSetObjectTypes.MAILBOX_APP, InfoSetObjectTypes.MAILBOX_LETTER, id)
+            val label = JsonPrimitive(ref.stableKey).toString().replace("]", "\\u005d")
+            UIMessagePart.Text("[quoted: object=$label]\n信件引用（正文未附上；按既有信箱权限按需查询）\n[/quoted]")
+        }
+        message.copy(parts = parts + letterPointers + message.parts)
     }
 }

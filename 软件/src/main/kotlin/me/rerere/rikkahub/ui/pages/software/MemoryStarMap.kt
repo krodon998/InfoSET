@@ -78,6 +78,7 @@ import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.data.repository.MemoryGalaxy
 import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.primaryMemoryGalaxies
+import me.rerere.rikkahub.ui.pages.software.universe.starDepthOpacity
 import me.rerere.rikkahub.ui.pages.software.visual.FadingColumn
 import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -164,7 +165,7 @@ internal fun MemoryStarMap(
                         }
                 }
             }
-            val primaryGalaxies = remember(libraryGalaxies) { primaryMemoryGalaxies(libraryGalaxies) }
+            val primaryGalaxies = remember(libraryGalaxies) { libraryGalaxies.filter { it.status == "ACTIVE" } }
             var focusedId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             val focused = primaryGalaxies.firstOrNull { it.id == focusedId }
             val multiGalaxyOverview = focused == null
@@ -572,6 +573,7 @@ internal fun MemoryStarMap(
                                 tint: Color,
                                 memberCount: Int,
                             ) {
+                                val depthLight = starDepthOpacity(rotatedDepth(origin.x, origin.y, origin.z, yaw, pitch))
                                 val nucleus = projectGalaxyPoint(
                                     origin.x,
                                     origin.y,
@@ -587,8 +589,8 @@ internal fun MemoryStarMap(
                                 drawCircle(
                                     Brush.radialGradient(
                                         listOf(
-                                            tint.copy(alpha = if (multiGalaxyOverview) .20f else .30f),
-                                            tint.copy(alpha = .055f),
+                                            tint.copy(alpha = (if (multiGalaxyOverview) .20f else .30f) * depthLight),
+                                            tint.copy(alpha = .055f * depthLight),
                                             tint.copy(alpha = 0f),
                                         ),
                                         nucleus,
@@ -660,12 +662,12 @@ internal fun MemoryStarMap(
                                     }
                                     drawPath(
                                         path,
-                                        tint.copy(alpha = if (multiGalaxyOverview) .040f else .075f),
+                                        tint.copy(alpha = (if (multiGalaxyOverview) .040f else .075f) * depthLight),
                                         style = Stroke(glow * if (multiGalaxyOverview) .065f else .10f),
                                     )
                                     drawPath(
                                         path,
-                                        tint.copy(alpha = if (multiGalaxyOverview) .15f else .25f),
+                                        tint.copy(alpha = (if (multiGalaxyOverview) .15f else .25f) * depthLight),
                                         style = Stroke(if (multiGalaxyOverview) .66.dp.toPx() else .88.dp.toPx()),
                                     )
                                 }
@@ -710,8 +712,9 @@ internal fun MemoryStarMap(
                                             .48f
                                         }
                                         ).dp.toPx()
+                                    val dustLight = starDepthOpacity(rotatedDepth(world.x, world.y, world.z, yaw, pitch))
                                     drawCircle(
-                                        tint.copy(alpha = if (multiGalaxyOverview) .22f else .38f),
+                                        tint.copy(alpha = (if (multiGalaxyOverview) .22f else .38f) * dustLight * dustLight),
                                         dustRadius,
                                         point,
                                     )
@@ -722,8 +725,8 @@ internal fun MemoryStarMap(
                                 drawCircle(
                                     Brush.radialGradient(
                                         listOf(
-                                            Color.White.copy(alpha = .94f),
-                                            tint.copy(alpha = .84f),
+                                            Color.White.copy(alpha = .94f * depthLight),
+                                            tint.copy(alpha = .84f * depthLight),
                                             tint.copy(alpha = 0f),
                                         ),
                                         center = nucleus - Offset(core * .28f, core * .30f),
@@ -733,7 +736,7 @@ internal fun MemoryStarMap(
                                     nucleus,
                                 )
                                 drawCircle(
-                                    tint.copy(alpha = if (multiGalaxyOverview) .58f else .76f),
+                                    tint.copy(alpha = (if (multiGalaxyOverview) .58f else .76f) * depthLight),
                                     core * 1.45f,
                                     nucleus,
                                     style = Stroke(.7.dp.toPx()),
@@ -828,7 +831,7 @@ internal fun MemoryStarMap(
                                             }
                                             drawPath(
                                                 path,
-                                                p.gold.copy(alpha = .34f),
+                                                p.gold.copy(alpha = .34f * if (star.atom.id == selectedId) 1f else starDepthOpacity(star.depth)),
                                                 style = Stroke(.68.dp.toPx()),
                                             )
                                         }
@@ -866,11 +869,16 @@ internal fun MemoryStarMap(
                                         val weight = style?.weight ?: .5f
                                         val lineColor = if (style?.pinned == true) p.gold else relationColor
                                         val overviewFactor = if (multiGalaxyOverview) .62f else 1f
+                                        val light = if (star.atom.id == selectedId || target.atom.id == selectedId) {
+                                            1f
+                                        } else {
+                                            .5f * (starDepthOpacity(star.depth) + starDepthOpacity(target.depth))
+                                        }
                                         drawLine(
                                             color = lineColor.copy(
                                                 alpha =
                                                 (if (style?.pinned == true) .8f else .08f + .24f * weight) *
-                                                    overviewFactor
+                                                    overviewFactor * light
                                             ),
                                             start = star.center,
                                             end = target.center,
@@ -891,9 +899,10 @@ internal fun MemoryStarMap(
                                     ).toFloat().coerceIn(0f, 1.5f)
                                 val activation = star.atom.activation.toFloat().coerceIn(0f, 1f)
                                 val importance = (star.atom.importance ?: .5).toFloat().coerceIn(0f, 1f)
+                                val depthOpacity = if (selectedStar) 1f else starDepthOpacity(star.depth)
                                 val alpha = (
                                     .18f + activation * .38f + activity * .10f + importance * .20f
-                                    ).coerceIn(.20f, .94f)
+                                    ).coerceIn(.20f, .94f) * depthOpacity
                                 val color = if (star.atom.pinned || selectedStar) {
                                     p.gold
                                 } else if (star.galaxyId != null) {
@@ -912,13 +921,13 @@ internal fun MemoryStarMap(
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         listOf(
-                                            color.copy(alpha = if (selectedStar) {
+                                            color.copy(alpha = (if (selectedStar) {
                                                 .34f
                                             } else if (multiGalaxyOverview) {
                                                 .13f
                                             } else {
                                                 .19f
-                                            }),
+                                            }) * depthOpacity * depthOpacity),
                                             color.copy(alpha = 0f),
                                         ),
                                         center = star.center,
@@ -1744,7 +1753,8 @@ private fun hash01(value: String, salt: Int): Float {
 internal fun memoryPrimaryGalaxyByAtom(galaxies: List<MemoryGalaxy>): Map<String, String> =
     buildMap {
         val canonical = primaryMemoryGalaxies(galaxies)
-        val ordered = canonical.ifEmpty { galaxies.sortedWith(compareBy({ it.createdAt }, { it.id })) }
+        val ordered = (canonical + galaxies.filter { it.status == "ACTIVE" }
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))).distinctBy { it.id }
         ordered.forEach { galaxy ->
             galaxy.atomIds.forEach { atomId -> putIfAbsent(atomId, galaxy.id) }
         }

@@ -55,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -85,9 +86,10 @@ import java.util.Locale
  * The letter page is where the user unseals by hand (long-press the seal, or the 拆封 button).
  */
 
-data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null)
+data class EnvelopeUi(val id: String, val title: String?, val summary: String?, val at: Long, val days: Long? = null,
+    val writtenAt: Long = at, val favorite: Boolean = false, val sent: Boolean = false)
 
-enum class MailboxTab { Ready, Upcoming, Archive }
+enum class MailboxTab { Ready, Upcoming, Archive, Favorites }
 
 class MailboxStrings(
     val title: String,
@@ -124,13 +126,16 @@ fun MailboxScreen(
     onSelectSent: (Boolean) -> Unit = {},
     onMenu: (() -> Unit)? = null,
     onWrite: (() -> Unit)? = null,
+    favorites: List<EnvelopeUi> = emptyList(),
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
     val inboxList = rememberLazyListState()
+    var limit by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(10) }
     val upcomingList = rememberLazyListState()
     val archiveList = rememberLazyListState()
+    val favoriteList = rememberLazyListState()
     Box(
         Modifier.fillMaxSize().background(
             paper.ground
@@ -149,21 +154,14 @@ fun MailboxScreen(
                         sending -> "发件箱"
                         tab == MailboxTab.Upcoming -> "未到的信件"
                         tab == MailboxTab.Archive -> "已拆信件"
+                        tab == MailboxTab.Favorites -> "收藏的信件"
                         else -> strings.title
                     }
-                    PlateTitle(pageTitle, if (sending) "Outbox" else "Letters", Modifier.fillMaxWidth(), compact = true)
+                    val notice = internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }
+                    PlateTitle(pageTitle, if (sending) "Outbox" else "Letters",
+                        Modifier.fillMaxWidth().semantics { if (notice != null) stateDescription = notice }, compact = true)
                 }
                 onSearch?.let { MailIconButton(Glyph.Search, "搜索", it) }
-            }
-            internalNotice?.takeIf { !sending && tab == MailboxTab.Ready }?.let {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Ornament(Modifier.size(7.dp)) { drawCircle(p.gold) }
-                    IText(it, t.bodySmall.copy(color = p.ink))
-                }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (sending && sentPane != null) {
@@ -174,12 +172,14 @@ fun MailboxScreen(
                             MailboxTab.Ready -> inboxList
                             MailboxTab.Upcoming -> upcomingList
                             MailboxTab.Archive -> archiveList
+                            MailboxTab.Favorites -> favoriteList
                         }
-                        val entries = remember(tab, ready, upcoming, archive) {
+                        val entries = remember(tab, ready, upcoming, archive, favorites, limit) {
                             when (tab) {
                                 MailboxTab.Ready -> ready + archive
-                                MailboxTab.Upcoming -> upcoming
+                                MailboxTab.Upcoming -> upcoming.take(limit)
                                 MailboxTab.Archive -> archive
+                                MailboxTab.Favorites -> favorites
                             }
                         }
                         val readyIds = remember(ready) { ready.mapTo(hashSetOf()) { it.id } }
@@ -202,6 +202,7 @@ fun MailboxScreen(
                                             MailboxTab.Ready -> strings.emptyReady
                                             MailboxTab.Upcoming -> strings.emptyUpcoming
                                             MailboxTab.Archive -> strings.emptyArchive
+                                            MailboxTab.Favorites -> "还没有收藏的信件。\n打开信件，点右上角菜单里的「收藏」。"
                                         },
                                         t.body.copy(color = p.ink2, textAlign = TextAlign.Center),
                                         Modifier.padding(horizontal = 40.dp),
@@ -223,9 +224,13 @@ fun MailboxScreen(
                             ) {
                                 itemsIndexed(entries, key = { _, e -> tab.name + e.id }) { i, e ->
                                     when {
-                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, first = i == 0, last =
+                                        tab == MailboxTab.Upcoming -> SealedOnAxis(e, now, strings, illustrated = i < 3, first = i == 0, last =
                                             i == entries.lastIndex)
-                                        e.id in readyIds -> EnvelopeCard(
+                                        e.sent -> EnvelopeCard(
+                                            e, i, SealTone.Sealed, "寄于 " + dateFmt.format(Date(e.writtenAt)),
+                                            onClick = { onOpen(e.id) }
+                                        )
+                                        tab == MailboxTab.Ready && e.id in readyIds -> EnvelopeCard(
                                             e,
                                             i,
                                             SealTone.Ready,
@@ -236,10 +241,17 @@ fun MailboxScreen(
                                             e,
                                             i,
                                             SealTone.Broken,
-                                            "拆于 " + dateFmt.format(Date(e.at)),
+                                            if (tab == MailboxTab.Archive || tab == MailboxTab.Favorites)
+                                                "拆于 " + dateFmt.format(Date(e.at)) else "",
                                             onClick = { onOpen(e.id) }
                                         )
                                     }
+                                }
+                                if(tab==MailboxTab.Upcoming && upcoming.size>limit) item("future-more") {
+                                    QuietAction("继续展开 · ${minOf(10,upcoming.size-limit)} 封",onClick={limit+=10})
+                                }
+                                if(tab==MailboxTab.Upcoming && limit>10) item("future-fold") {
+                                    QuietAction("收起到最近十封",onClick={limit=10})
                                 }
                             }
                         }
@@ -399,23 +411,25 @@ internal fun EnvelopeCard(
                 )
             }
             e.summary?.takeIf { it.isNotBlank() }?.let { IText(it, t.bodySmall, maxLines = 2) }
-            if (ready) {
-                IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
+            if (foot.isNotBlank() || e.favorite) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    if (e.favorite) stateDescription = "已收藏"
+                }) {
+                if (e.favorite) GlyphIcon(Glyph.Star, p.accent, size = 15.dp, filled = true)
+                if (foot.isNotBlank()) IText(foot, t.label, color = if (ready) p.accent else p.ink2)
             }
-            IText(foot, t.label, color = if (ready) p.accent else p.ink2)
         }
     }
 }
 
 /** A sealed letter on the arrival axis. Only date and countdown are visible. */
 @Composable
-private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boolean, last: Boolean) {
+private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, illustrated: Boolean, first: Boolean, last: Boolean) {
     val p = Infoset.palette
     val t = Infoset.type
-    val paper = archivePaper(p)
     val days = e.days ?: ((e.at - now) / 86_400_000L).coerceAtLeast(1)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 120.dp).drawBehind {
+        Modifier.fillMaxWidth().heightIn(min = if (illustrated) 120.dp else 72.dp).drawBehind {
             val x = 14.dp.toPx()
             drawLine(
                 p.line,
@@ -426,16 +440,18 @@ private fun SealedOnAxis(e: EnvelopeUi, now: Long, s: MailboxStrings, first: Boo
             val remaining = (e.at - now).coerceAtLeast(0L) / 86400000f
             val approach = 1f / (1f + remaining)
             drawCircle(p.base, 10.dp.toPx(), Offset(x, 30.dp.toPx()))
-            transitDisc(Offset(x, 30.dp.toPx()), 7.5.dp.toPx(), approach, p.accent)
+            if (illustrated) transitDisc(Offset(x, 30.dp.toPx()), 7.5.dp.toPx(), approach, p.accent)
+            else drawCircle(p.accent.copy(.66f), 3.dp.toPx(), Offset(x, 30.dp.toPx()))
         }.semantics(mergeDescendants = true) { },
     ) {
         Spacer(Modifier.width(30.dp))
         Column(Modifier.weight(1f).padding(top = 14.dp, end = 10.dp)) {
             IText(s.daysUntil(days), t.countdown)
             IText(dateFmt.format(Date(e.at)), t.mono, color = p.ink2)
-            IText(s.locked, t.bodySmall)
+            if (illustrated) IText(s.locked, t.bodySmall)
         }
-        Box(Modifier.weight(1f).aspectRatio(1.72f).padding(top = 4.dp)) {
+        if (illustrated) Box(Modifier.weight(1f).aspectRatio(1.72f).padding(top = 4.dp)) {
+            val paper = archivePaper(p)
             Ornament(Modifier.fillMaxSize()) {
                 envelope(
                     Rect(0f, 0f, size.width, size.height),
@@ -459,6 +475,8 @@ data class LetterUi(
     val signature: String?,
     val writtenAt: Long,
     val openedAt: Long?,
+    val showWrittenAt: Boolean = true,
+    val detailLines: List<String> = emptyList(),
 )
 
 enum class LetterPhase { Sealed, Unsealing, Open }
@@ -476,10 +494,13 @@ fun LetterScreen(
     loaded: Boolean,
     unavailable: String,
     onUnseal: () -> Unit,
+    actions: @Composable () -> Unit = {},
     onBack: () -> Unit,
     list: LazyListState,
     statusInset: Dp,
     bottomInset: Dp,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -512,8 +533,11 @@ fun LetterScreen(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onUnseal()
     }
-    Box(Modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
+    val reading = loaded && letter != null && phase == LetterPhase.Open && seq.value >= 1f
+    Box(modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
         Column(Modifier.fillMaxSize()) {
+            // Once open, the paper scrolls behind the floating controls instead of reserving a fixed bar.
+            if (!reading) {
             Spacer(Modifier.height(statusInset))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -531,14 +555,20 @@ fun LetterScreen(
                     t.title,
                     Modifier.semantics { heading() },
                 )
+                Spacer(Modifier.weight(1f))
+                if (phase == LetterPhase.Open) actions()
+            }
             }
             when {
                 !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Mono("正在取信…") }
                 letter == null -> Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
-                ) { IText(unavailable, t.body.copy(color = p.ink2)) }
-                phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f)
+                ) {
+                    if (onRetry != null) QuietAction(unavailable, onRetry)
+                    else IText(unavailable, t.body.copy(color = p.ink2))
+                }
+                phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f, topInset = statusInset + 62.dp)
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val boxH = maxHeight
                     val s = seq.value * 2300f
@@ -634,21 +664,34 @@ fun LetterScreen(
                 }
             }
         }
+        if (reading) {
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .padding(top = statusInset + 6.dp, start = 12.dp, end = 12.dp)
+                    .testTag("letter.reader.controls"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundBack(onBack, "返回信箱", alwaysGlass = true)
+                Spacer(Modifier.weight(1f))
+                actions()
+            }
+        }
     }
 }
 
 @Composable
-private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, develop: Float) {
+private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, develop: Float, topInset: Dp = 0.dp) {
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
     val paragraphs =
         remember(letter.body) { letter.body.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
     FadingColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().testTag("letter.reader.body"),
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 32.dp + bottomInset),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp + topInset, bottom = 32.dp + bottomInset),
+        fadeBottom = bottomInset + 20.dp,
     ) {
         item(key = "sheet") {
             Column(
@@ -675,12 +718,15 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
                     .padding(start = 40.dp, end = 26.dp, top = 30.dp, bottom = 34.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                Mono(dateFmt.format(Date(letter.writtenAt)), color = p.ink2)
+                if (letter.showWrittenAt) Mono(dateFmt.format(Date(letter.writtenAt)), color = p.ink2)
                 IText(
                     letter.title,
                     t.section.copy(fontSize = t.section.fontSize * 1.1f, color = paper.ink),
                     Modifier.semantics { heading() }
                 )
+                letter.detailLines.forEach { line ->
+                    IText(line, t.label.copy(color = paper.ink.copy(alpha = .72f)))
+                }
                 letter.salutation?.takeIf { it.isNotBlank() }?.let {
                     IText(
                         it,

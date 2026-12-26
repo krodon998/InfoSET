@@ -89,6 +89,7 @@ data class MemoryRecallCandidate(
     val filteredReason: MemoryRecallFilterReason? = null,
     val injected: Boolean = false,
     val tokenCost: Int = 0,
+    val galaxyLedger: String? = null,
 )
 
 data class MemoryRecallResult(

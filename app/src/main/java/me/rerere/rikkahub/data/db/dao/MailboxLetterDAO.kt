@@ -23,11 +23,13 @@ data class UpcomingLetterProjection(
 
 data class ReadyLetterProjection(
     val id: String,
+    @ColumnInfo("written_at") val writtenAt: Long,
     @ColumnInfo("unlock_at") val unlockAt: Long,
 )
 
 data class ArchivedLetterProjection(
     val id: String,
+    @ColumnInfo("written_at") val writtenAt: Long,
     val title: String,
     val summary: String?,
     @ColumnInfo("unlock_at") val unlockAt: Long,
@@ -50,8 +52,30 @@ data class LetterReferenceAvailability(
 @kotlinx.serialization.Serializable
 data class HistoricalLetterMetadata(val title: String, val writtenAt: Long, val unlockAt: Long, val sourceRef: String?)
 
+data class ImportedLetterLocation(val id: String, val sourceRef: String?)
+
+data class SentHeading(val id: String, val title: String)
+
+data class SentLetterCard(val id: String, val title: String, @ColumnInfo("written_at") val writtenAt: Long)
+
 @Dao
 interface MailboxLetterDAO {
+    @Query("SELECT id, title FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC")
+    fun observeManagementSent(): Flow<List<SentHeading>>
+
+    @Query("""SELECT id, source_ref AS sourceRef FROM mailbox_letters WHERE source = 'historical_letter'
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref, '$.collection') END = :collection""")
+    suspend fun historicalLocations(collection: String): List<ImportedLetterLocation>
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND source = 'historical_letter'
+        AND CAST(body AS BLOB) = :bytes)""")
+    suspend fun matchesRawLetter(id: String, bytes: ByteArray): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND source = 'import'
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.sourceObjectId') = :objectId
+          AND json_extract(source_ref,'$.contentHash') = :hash AND json_extract(source_ref,'$.documentVersion') = :version END)""")
+    suspend fun matchesManualLetter(id: String, objectId: String, hash: String, version: Int): Boolean
+
     @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id OR
         (source = :source AND unlock_at = :unlockAt AND :hash IS NOT NULL AND
          CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash))""")
@@ -62,6 +86,12 @@ interface MailboxLetterDAO {
         WHERE source = 'monthly_life_letters' AND unlock_at = :unlockAt
         AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash)""")
     suspend fun hasMonthlyVersion(unlockAt: Long, hash: String): Boolean
+
+    /** Fail closed if a historical locator survived a corrupt restore with different body bytes. */
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters
+        WHERE source = 'monthly_life_letters' AND unlock_at = :unlockAt AND body = :body
+        AND CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.contentHash') END = :hash)""")
+    suspend fun matchesMonthlyBody(unlockAt: Long, hash: String, body: String): Boolean
 
     /** Compatibility entry for callers of MonthlyLifeLettersImporter(dao). The app and
      * GitHub tool use HistoricalImportService for their encrypted rollback receipts. */
@@ -96,6 +126,13 @@ interface MailboxLetterDAO {
     suspend fun matchesHistorical(id: String, title: String, body: String, written: Long, unlock: Long,
         signature: String?, salutation: String?, summary: String?, author: String): Boolean
 
+    @Query("""SELECT EXISTS(SELECT 1 FROM mailbox_letters WHERE id = :id AND opened_at IS NULL AND
+        title = :title AND summary IS :summary AND salutation IS :salutation AND body = :body AND
+        signature IS :signature AND unlock_at = :unlockAt AND written_at = :writtenAt AND
+        source = :source AND source_ref IS :ref)""")
+    suspend fun unchangedSealed(id: String, title: String, summary: String?, salutation: String?,
+        body: String, signature: String?, unlockAt: Long, writtenAt: Long, source: String, ref: String?): Boolean
+
     // Compare inside SQLite. An unopened letter's body never leaves this DAO.
     @Query("""DELETE FROM mailbox_letters WHERE id = :id AND opened_at IS NULL AND
         title = :title AND summary IS :summary AND salutation IS :salutation AND body = :body AND
@@ -121,7 +158,7 @@ interface MailboxLetterDAO {
     fun observeUpcoming(now: Long): Flow<List<UpcomingLetterProjection>>
 
     @Query(
-        "SELECT id, unlock_at FROM mailbox_letters " +
+        "SELECT id, written_at, unlock_at FROM mailbox_letters " +
             "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
     )
     fun observeReady(now: Long): Flow<List<ReadyLetterProjection>>
@@ -134,7 +171,7 @@ interface MailboxLetterDAO {
     suspend fun getUnopenedReceived(): List<UpcomingLetterProjection>
 
     @Query(
-        "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
+        "SELECT id, title, summary, written_at, unlock_at, opened_at FROM mailbox_letters " +
             "WHERE source NOT IN ('user_sent','mailbox_draft') AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
     )
     fun observeArchived(now: Long = System.currentTimeMillis()): Flow<List<ArchivedLetterProjection>>
@@ -225,6 +262,13 @@ interface MailboxLetterDAO {
         ORDER BY written_at DESC, id""")
     fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
 
+    @Query("""SELECT id, title, written_at FROM mailbox_letters
+        WHERE source = 'user_sent' AND
+        (source_ref = :recipientId OR CASE WHEN json_valid(source_ref) THEN
+         json_extract(source_ref,'$.recipientId') END = :recipientId)
+        ORDER BY written_at DESC, id""")
+    fun observeSentCardsTo(recipientId: String): Flow<List<SentLetterCard>>
+
     @Query("""SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id AND
         (:recipientId IS NULL OR source_ref = :recipientId OR
          CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.recipientId') END = :recipientId)""")
@@ -253,6 +297,10 @@ interface MailboxLetterDAO {
         CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId
         LIMIT 1""")
     suspend fun getDraftOwned(id: String, authorId: String): MailboxLetterEntity?
+
+    @Query("""DELETE FROM mailbox_letters WHERE id = :id AND source = 'mailbox_draft' AND
+        CASE WHEN json_valid(source_ref) THEN json_extract(source_ref,'$.mailboxEnvelope.authorId') END = :authorId""")
+    suspend fun purgeOwnedDraft(id: String, authorId: String): Int
 
     // Source registry is an actor-scoped projection; even sent/locked bodies never leave SQL.
     @Query("""SELECT source_ref FROM mailbox_letters WHERE source_ref IS NOT NULL AND

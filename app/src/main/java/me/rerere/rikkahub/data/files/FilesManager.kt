@@ -212,12 +212,22 @@ class FilesManager(
             ?.takeIf { it.startsWith("file:") }
             ?.let { runCatching { Uri.parse(it).toFile() }.getOrNull() }
             ?.let { FileUtils.getRelativePathInFilesDir(context.filesDir, it) }
+        // A chat crop, wallpaper and historical avatar can all have the same filename prefix.
+        // Undo the old inference without deleting or moving the user's chat files.
+        repository.listByFolder(FileFolders.AVATARS).first()
+            .filter { it.relativePath.startsWith(FileFolders.UPLOAD + "/") && it.relativePath != activePath }
+            .forEach { repository.update(it.copy(folder = FileFolders.UPLOAD)) }
         repository.listByFolder(FileFolders.UPLOAD).first()
-            .filter { entity ->
-                entity.mimeType.startsWith("image/") &&
-                    (entity.displayName.startsWith("crop_output_") || entity.relativePath == activePath)
-            }
+            .filter { entity -> entity.mimeType.startsWith("image/") && entity.relativePath == activePath }
             .forEach { entity -> repository.update(entity.copy(folder = FileFolders.AVATARS)) }
+    }
+
+    suspend fun forgetProfileImage(id: Long) = withContext(Dispatchers.IO) {
+        val row = repository.getById(id) ?: return@withContext
+        if (row.folder != FileFolders.AVATARS) return@withContext
+        val root = File(context.filesDir,FileFolders.AVATARS).canonicalFile
+        if (getFile(row).canonicalFile.parentFile == root) delete(id)
+        else repository.update(row.copy(folder = FileFolders.UPLOAD))
     }
 
     suspend fun markAvatarUsed(id: Long) = withContext(Dispatchers.IO) {

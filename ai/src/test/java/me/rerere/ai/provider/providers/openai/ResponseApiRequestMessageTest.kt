@@ -43,6 +43,43 @@ import org.junit.Test
  */
 class ResponseApiRequestMessageTest {
 
+    @Test fun explicitPrefixKeySurvivesSeparateTaskSessions() {
+        val options = resolveResponseProviderCapabilities("api.openai.com")
+        val key = kotlin.uuid.Uuid.random()
+        for (task in listOf("one", "two")) {
+            val params = createReasoningParams().copy(sessionId = task, promptCacheKey = key)
+            val body = api.buildRequestBody(options, listOf(UIMessage.user("data")), params, false)
+            assertEquals(key.toString(), body.getValue("prompt_cache_key").jsonPrimitive.content)
+            assertFalse("session_id" in body)
+            assertEquals(task, params.sessionId)
+        }
+    }
+
+    @Test fun sessionKeyAndSharedTranscriptSurviveChangesToCurrentEvidence() {
+        val options = resolveResponseProviderCapabilities("api.openai.com")
+        val params = createReasoningParams().copy(sessionId = "fixture-window")
+        fun render(cue: String) = api.buildRequestBody(options, listOf(
+            UIMessage.user("identity").copy(isSynthetic = true, developerInstruction = true),
+            UIMessage.user("first"), UIMessage.assistant("answer"),
+            UIMessage.user(cue).copy(isSynthetic = true),
+            UIMessage.user("state-$cue").copy(isSynthetic = true), UIMessage.user("ask-$cue"),
+        ), params, false)
+        val a = render("a")
+        val b = render("b")
+        for (request in listOf(a, b)) {
+            assertEquals("fixture-window", request.getValue("prompt_cache_key").jsonPrimitive.content)
+            val input = request.getValue("input").jsonArray
+            assertEquals(listOf("developer", "user", "assistant", "user", "user", "user"),
+                input.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+        }
+        val left = a.getValue("input").jsonArray
+        val right = b.getValue("input").jsonArray
+        assertEquals(left.take(3), right.take(3))
+        assertEquals(listOf("b", "state-b", "ask-b"), right.takeLast(3).map {
+            it.jsonObject.getValue("content").jsonPrimitive.content
+        })
+    }
+
     @Test fun developerAndEvidenceHaveDistinctWireRoles() {
         val body = api.buildMessages(listOf(
             UIMessage.user("rule").copy(isSynthetic = true, developerInstruction = true),

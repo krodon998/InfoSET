@@ -4,8 +4,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.key
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
@@ -191,7 +190,7 @@ internal fun MomentSharedStateEditor(authorLabel: String) {
                         }
                     }
                 }
-                if (loading) IText("正在读取当前状态…", Infoset.type.bodySmall)
+                if (loading) me.rerere.ui.toast.QuietLoading("读取当前状态")
                 if (failed) IText("状态没有保存，请重试。", Infoset.type.bodySmall)
             }
         },
@@ -251,7 +250,7 @@ private fun SharedStateHistoryDialog(
         title = { IText(title, Infoset.type.title) },
         text = {
             when {
-                visibleRows == null -> IText("正在读取…", Infoset.type.bodySmall)
+                visibleRows == null -> me.rerere.ui.toast.QuietLoading("读取状态历史")
                 visibleRows.isEmpty() -> IText("还没有可查看的状态历史。", Infoset.type.bodySmall)
                 else -> FadingColumn(Modifier.heightIn(max = 440.dp)) {
                     items(visibleRows, key = { it.id }) { row ->
@@ -265,7 +264,7 @@ private fun SharedStateHistoryDialog(
 }
 
 @Composable
-private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
+private fun SharedStateHistoryRow(row: SharedStateEventEntity, delivery: String? = null) {
     val ended = row.endedAt ?: row.expectedEndAt
     Column(Modifier.fillMaxWidth()) {
         IText(
@@ -275,6 +274,7 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
             },
             Infoset.type.body,
         )
+        if (delivery != null) IText(delivery, Infoset.type.bodySmall)
         IText(
             sharedStateHistoryTime(row.startedAt) + " → " + sharedStateHistoryTime(ended),
             Infoset.type.bodySmall,
@@ -284,6 +284,16 @@ private fun SharedStateHistoryRow(row: SharedStateEventEntity) {
 
 private fun sharedStateHistoryTime(value: Long): String =
     java.text.SimpleDateFormat("MM.dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(value))
+
+// Draw against the taller column's measured bounds. A spacer measured from the other
+// column's intrinsic text height can end mid-group with narrow screens or large fonts.
+@Composable
+private fun Modifier.stateDivider(): Modifier {
+    val color = Infoset.palette.accent.copy(alpha = .6f)
+    return fillMaxWidth().drawBehind {
+        drawLine(color, Offset(center.x, 0f), Offset(center.x, size.height), 1.dp.toPx())
+    }
+}
 
 @Composable
 internal fun MomentSharedStateSummary(
@@ -329,8 +339,8 @@ internal fun MomentSharedStateSummary(
             .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.stateDivider(),
+            horizontalArrangement = Arrangement.spacedBy(29.dp),
         ) {
             SharedStateSummaryActor(
                 label = assistantLabel.ifBlank { "你" },
@@ -338,9 +348,6 @@ internal fun MomentSharedStateSummary(
                 mood = aireMood,
                 moment = aireMoment,
                 modifier = Modifier.weight(1f),
-            )
-            androidx.compose.foundation.layout.Box(
-                Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)),
             )
             SharedStateSummaryActor(
                 label = userLabel.ifBlank { "我" },
@@ -359,6 +366,9 @@ internal fun MomentSharedStateSummary(
         val assistantRows by remember(repo, assistantId) {
             repo.observeHistory(assistantId, limit = Int.MAX_VALUE)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val receipts by remember(repo, assistantId) {
+            repo.observeNotices(assistantId)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
         val partnerRows = remember(assistantRows) { assistantRows.filter { it.visibleToPartner } }
         SharedStateOverviewDialog(
             assistantMood = aireMood,
@@ -366,6 +376,7 @@ internal fun MomentSharedStateSummary(
             repo = repo,
             authorLabel = userLabel.ifBlank { "我" },
             assistantLabel = assistantLabel,
+            delivery = remember(receipts) { receipts.associate { it.eventId to it.status } },
             userRows = userRows,
             assistantRows = partnerRows,
             activeMood = userMood,
@@ -383,6 +394,7 @@ private fun SharedStateOverviewDialog(
     repo: SharedStateRepository,
     authorLabel: String,
     assistantLabel: String,
+    delivery: Map<String, String>,
     userRows: List<SharedStateEventEntity>,
     assistantRows: List<SharedStateEventEntity>,
     activeMood: SharedStateEventEntity?,
@@ -466,7 +478,7 @@ private fun SharedStateOverviewDialog(
     }
     val today = stateDate(now, zone)
     val overviewScroll = rememberScrollState()
-    val calendarScroll = rememberScrollState()
+    val calendarScroll = key(calendar) { rememberScrollState() }
     val dayScroll = key(selectedDay) { rememberScrollState() }
     val scroll = when {
         selectedDay != null -> dayScroll
@@ -483,9 +495,11 @@ private fun SharedStateOverviewDialog(
     }
     SoftwareAlertDialog(
         containerColor = Infoset.palette.paper,
-        onDismissRequest = { back() },
+        onDismissRequest = { if (!saving) onDismiss() },
         title = { Mono(if (calendar) "ARCHIVE   /   记录" else "NOW   /   此刻", micro = true) },
         text = {
+            // Outside tap always closes. System Back follows day → calendar → overview.
+            BackHandler(enabled = calendar) { back() }
             Column(
                 Modifier.heightIn(max = 520.dp).fadingScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -588,9 +602,8 @@ private fun SharedStateOverviewDialog(
                         }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf("你 · $assistantLabel" to assistantRows, "我 · $authorLabel" to userRows).forEachIndexed { index, (label, rows) ->
-                            if (index == 1) Box(Modifier.width(1.dp).fillMaxHeight().background(Infoset.palette.accent.copy(alpha = .6f)))
+                    Row(Modifier.stateDivider(), horizontalArrangement = Arrangement.spacedBy(25.dp)) {
+                        listOf("你 · $assistantLabel" to assistantRows, "我 · $authorLabel" to userRows).forEach { (label, rows) ->
                             val recent = remember(rows, now, selectedDay, zone) {
                                 rows.filter { stateInRange(it.startedAt, now, selectedDay, zone) }.groupBy { it.startedAt }
                             }
@@ -599,7 +612,17 @@ private fun SharedStateOverviewDialog(
                                 if (recent.isEmpty()) IText("暂无历史", Infoset.type.bodySmall)
                                 recent.forEach { (_, batch) ->
                                     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        batch.forEach { SharedStateHistoryRow(it) }
+                                        batch.forEach { row ->
+                                            val label = when (delivery[row.id]) {
+                                                "ACKNOWLEDGED", "DELIVERED" -> "已送达 $assistantLabel"
+                                                "PENDING" -> if (row.endedAt == null && row.expectedEndAt > now &&
+                                                    row.visibleToPartner && row.affectsContext
+                                                ) "待送达 $assistantLabel" else "提醒已失效"
+                                                "RETRACTED" -> "提醒已失效"
+                                                else -> null
+                                            }
+                                            SharedStateHistoryRow(row, label)
+                                        }
                                     }
                                 }
                             }

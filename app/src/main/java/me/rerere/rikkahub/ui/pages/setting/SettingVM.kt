@@ -27,8 +27,26 @@ class SettingVM(
                 ?: Settings(init = true, providers = emptyList()),
         )
 
+    // Survive rotations while the system document picker owns the screen, without saving a large bundle.
+    internal var pendingPresetExport: me.rerere.rikkahub.data.ai.PresetDocument? = null
+
     val launchCount: StateFlow<Int> = settingsStore.launchCountFlow
         .stateIn(viewModelScope, SharingStarted.Lazily, 0)
+
+    internal fun updateConfirmed(fn: (Settings) -> Settings, completed: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            try {
+                settingsStore.update(fn)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                completed(false)
+                diagnosticCenter.report(error, title = "设置保存失败")
+                return@launch
+            }
+            completed(true)
+        }
+    }
 
     fun updateSettings(fn: (Settings) -> Settings) {
         viewModelScope.launch {

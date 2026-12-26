@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.db.dao
 
+import me.rerere.rikkahub.data.model.recallVotes
+import me.rerere.rikkahub.data.model.encodeVotes
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
@@ -15,14 +17,30 @@ import me.rerere.rikkahub.data.model.MemoryAccessMode
 
 @Dao
 interface MemoryAtomDAO {
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' ORDER BY pinned DESC, updated_at DESC, id")
+    fun observeVisibleAtoms(memoryId: String): Flow<List<MemoryAtomEntity>>
+
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND (:after IS NULL OR id > :after) ORDER BY id LIMIT 128")
+    suspend fun eventFactsPage(memoryId: String, after: String?): List<MemoryAtomEntity>
+
+
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     fun observeAtoms(memoryId: String): Flow<List<MemoryAtomEntity>>
 
     @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId ORDER BY pinned DESC, updated_at DESC, id")
     suspend fun getAtoms(memoryId: String): List<MemoryAtomEntity>
 
+    @Query(
+        "SELECT id FROM memory_atom WHERE memory_id = :memoryId AND source_kind IS NOT 'MARKDOWN' " +
+            "ORDER BY pinned DESC, updated_at DESC, id"
+    )
+    suspend fun syncAtomIds(memoryId: String): List<String>
+
     @Query("SELECT EXISTS(SELECT 1 FROM memory_atom WHERE source_kind = 'CHAT' AND source_ref IN (:refs))")
     suspend fun referencesArchiveBatch(refs: List<String>): Boolean
+
+    @Query("SELECT * FROM memory_atom WHERE memory_id = :memoryId AND state != 'TOMBSTONED' AND id IN (:ids)")
+    suspend fun visibleAtomsById(memoryId: String, ids: List<String>): List<MemoryAtomEntity>
 
     @Query("SELECT * FROM memory_atom WHERE id = :id")
     suspend fun getAtom(id: String): MemoryAtomEntity?
@@ -303,13 +321,34 @@ interface MemoryAtomDAO {
     suspend fun recordFeedback(traceId: String, feedback: String) {
         val previous = getTraceFeedback(traceId)
         if (previous == feedback) return
-        val atomIds = getInjectedAtomIds(traceId)
-        if (atomIds.isNotEmpty()) {
-            if (previous == "HELPFUL") decrementPositiveFeedback(atomIds)
-            if (previous == "NOT_HELPFUL") decrementNegativeFeedback(atomIds)
-            if (feedback == "HELPFUL") incrementPositiveFeedback(atomIds) else incrementNegativeFeedback(atomIds)
+        val ids = getInjectedAtomIds(traceId)
+        val prior = previous.recallVotes(ids)
+        val plus = ids.filter { prior[it] == "HELPFUL" }
+        val minus = ids.filter { prior[it] != null && prior[it] != "HELPFUL" }
+        if (plus.isNotEmpty()) decrementPositiveFeedback(plus)
+        if (minus.isNotEmpty()) decrementNegativeFeedback(minus)
+        if (ids.isNotEmpty()) {
+            if (feedback == "HELPFUL") incrementPositiveFeedback(ids) else incrementNegativeFeedback(ids)
         }
         updateTraceFeedback(traceId, feedback)
+    }
+
+    @Transaction
+    suspend fun markOffTopic(traceId: String, atomId: String, vote: String): String? {
+        require(vote == "无关" || vote == "过度召回")
+        val ids = getInjectedAtomIds(traceId)
+        if (atomId !in ids) return null
+        val prior = getTraceFeedback(traceId).recallVotes(ids).toMutableMap()
+        val old = prior[atomId]
+        if (old == vote) {
+            prior.remove(atomId)
+            decrementNegativeFeedback(listOf(atomId))
+        } else {
+            if (old == "HELPFUL") decrementPositiveFeedback(listOf(atomId))
+            if (old == null || old == "HELPFUL") incrementNegativeFeedback(listOf(atomId))
+            prior[atomId] = vote
+        }
+        return prior.encodeVotes().also { updateTraceFeedback(traceId, it) }
     }
 }
 

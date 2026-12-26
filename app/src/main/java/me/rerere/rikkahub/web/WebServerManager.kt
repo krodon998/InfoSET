@@ -4,9 +4,8 @@ import android.content.Context
 import android.util.Log
 import io.ktor.server.cio.CIOApplicationEngine
 import io.ktor.server.engine.EmbeddedServer
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +30,7 @@ data class WebServerState(
     val serviceName: String = DEFAULT_SERVICE_NAME,
     val localhostOnly: Boolean = false,
     val hostname: String? = null,
-    val address: String? = null,
+    val lanUrls: List<String> = emptyList(),
     val error: String? = null
 )
 
@@ -83,16 +82,17 @@ class WebServerManager(
                 _state.value = baseState.copy(isRunning = true)
                 // 仅局域网模式注册 mDNS
                 if (!localhostOnly) {
+                    refreshAddresses()
                     runCatching {
                         nsdRegistrar.register(
                             port = port,
                             serviceName = serviceName,
                             onRegistered = { info ->
-                                _state.value = _state.value.copy(
-                                    serviceName = info.serviceName,
-                                    hostname = info.hostname,
-                                    address = info.address.hostAddress
-                                )
+                                _state.update { current ->
+                                    if (current.isRunning && !current.localhostOnly && current.port == port)
+                                        current.copy(serviceName = info.serviceName, hostname = info.hostname)
+                                    else current
+                                }
                             }
                         )
                     }.onFailure {
@@ -107,13 +107,25 @@ class WebServerManager(
         }
     }
 
+    fun refreshAddresses() {
+        val before = _state.value
+        if (!before.isRunning || before.localhostOnly) return
+        appScope.launch(Dispatchers.IO) {
+            val urls = webLanUrls(readWebLinks(), before.port, before.localhostOnly)
+            _state.update {
+                if (it.isRunning && !it.localhostOnly && it.port == before.port) it.copy(lanUrls = urls) else it
+            }
+        }
+    }
+
     fun reportError(message: String) {
         _state.value = _state.value.copy(isRunning = false, isLoading = false, error = message)
     }
 
     fun stop() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post { ForegroundProjection.stop() }
         _state.value =
-            _state.value.copy(isRunning = false, isLoading = true, hostname = null, address = null, error = null)
+            _state.value.copy(isRunning = false, isLoading = true, hostname = null, lanUrls = emptyList(), error = null)
         appScope.launch {
             try {
                 Log.i(TAG, "Stopping web server")

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -152,13 +153,15 @@ private fun ToastContent(
                 .padding(
                     start = if (colors.icon != null) 14.dp else 20.dp,
                     end = 20.dp,
-                    top = 12.dp,
-                    bottom = 12.dp,
+                    top = 8.dp,
+                    bottom = 8.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (colors.icon != null) {
+            if (item.progress) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = colors.content, strokeWidth = 2.dp)
+            } else if (colors.icon != null) {
                 Icon(
                     imageVector = colors.icon,
                     contentDescription = null,
@@ -166,10 +169,10 @@ private fun ToastContent(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Text(
+            if (item.message.isNotEmpty()) Text(
                 text = item.message,
                 style = MaterialTheme.typography.bodyMedium,
-                maxLines = 5,
+                maxLines = if (item.routine) 2 else 5,
                 overflow = TextOverflow.Ellipsis,
             )
         }

@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.reading
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,11 +53,25 @@ internal data class ReaderChoice(val range: ReaderRange, val top: Float, val bot
 
 internal fun leafText(source: String, size: Float, line: Float, paragraph: Float): AnnotatedString =
     buildAnnotatedString {
-        append(source)
+        // Replace surplus separators with zero-width characters at the minimum only.
+        // This keeps UTF-16 offsets identical for pagination, gestures, highlights and source quotes.
+        val display = if (paragraph > 0f) source else buildString(source.length) {
+            var blank = true
+            for (ch in source) {
+                append(if (blank && ch == '\n') '\u200b' else ch)
+                if (ch == '\n') blank = true else if (!ch.isWhitespace()) blank = false
+            }
+        }
+        append(display)
         // Vary the leading of each paragraph's final line without inserting characters.
         var from = 0
-        for (i in source.indices) if (source[i] == '\n') {
-            if (from < i)
+        for (i in display.indices) if (display[i] == '\n') {
+            // Compact blank paragraphs only in layout. Quotes, anchors and source indices stay intact.
+            if (paragraph < 1f && (from until i).all { display[it].isWhitespace() }) {
+                val height = maxOf(1f, size * line * paragraph)
+                addStyle(SpanStyle(fontSize = maxOf(1f, size * paragraph).sp), from, i + 1)
+                addStyle(ParagraphStyle(lineHeight = height.sp), from, i + 1)
+            } else if (from < i)
                 addStyle(
                     ParagraphStyle(lineHeight = (size * line + paragraph * 5f).sp),
                     from,
@@ -136,6 +153,7 @@ internal fun AnnotatableLeaf(
         selection?.range?.takeIf {
             it.section == leaf.section && it.start >= leaf.start && it.end <= leaf.end
         }
+    val activeRange by rememberUpdatedState(selected)
     val latestSelect by rememberUpdatedState(select)
     val latestTap by rememberUpdatedState(tap)
     val latestShow by rememberUpdatedState(show)
@@ -171,12 +189,12 @@ internal fun AnnotatableLeaf(
                                 drawPath(measured.getPathForRange(a, b), c.accent, alpha = .3f)
                                 drawCircle(
                                     c.accent,
-                                    3.8.dp.toPx(),
+                                    5.2.dp.toPx(),
                                     measured.getBoundingBox(a).topLeft,
                                 )
                                 drawCircle(
                                     c.accent,
-                                    3.8.dp.toPx(),
+                                    5.2.dp.toPx(),
                                     measured.getBoundingBox(b - 1).bottomRight,
                                 )
                             }
@@ -184,12 +202,37 @@ internal fun AnnotatableLeaf(
                     }
                     drawContent()
                 }
+                .pointerInput(leaf,section.id) {
+                    awaitEachGesture {
+                        val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                        val current=activeRange ?: return@awaitEachGesture
+                        val result=layout ?: return@awaitEachGesture
+                        val left=result.getBoundingBox(current.start-leaf.start)
+                        val right=result.getBoundingBox(current.end-leaf.start-1)
+                        val a=(left.topLeft-down.position).getDistance()
+                        val b=(right.bottomRight-down.position).getDistance()
+                        if(minOf(a,b)>24.dp.toPx()) return@awaitEachGesture
+                        val leading=a<=b
+                        val handle=if(leading) left.topLeft else right.bottomRight
+                        val y=if(leading) left.center.y else right.center.y
+                        down.consume()
+                        while(true) {
+                            val point=awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id==down.id } ?: break
+                            point.consume()
+                            if(!point.pressed) break
+                            val delta=point.position-down.position
+                            val raw=result.getOffsetForPosition(Offset(handle.x,y)+delta)+leaf.start
+                            choose(if(leading) leaf.boundary(section.text,minOf(raw,current.end-1),current.end-1)
+                                else leaf.boundary(section.text,current.start,maxOf(current.start,raw-1)))
+                        }
+                    }
+                }
                 .pointerInput(leaf, section.id) {
                     var first = leaf.start
                     detectDragGesturesAfterLongPress(
                         onDragStart = { at ->
                             first = (layout?.getOffsetForPosition(at) ?: 0) + leaf.start
-                            choose(leaf.sentence(section.text, first))
+                            choose(leaf.boundary(section.text,first,first))
                         }
                     ) { change, _ ->
                         val index =
@@ -315,7 +358,7 @@ internal fun MarginNote(
     partner: String,
     submit: (String) -> Unit,
 ) {
-    var note by remember(thread?.annotationId, partner) { mutableStateOf("") }
+    var note by androidx.compose.runtime.saveable.rememberSaveable(thread?.annotationId, partner) { mutableStateOf("") }
     val focus = remember { FocusRequester() }
     Column(
         Modifier.fillMaxWidth()

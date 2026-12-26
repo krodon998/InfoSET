@@ -10,6 +10,7 @@ import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -72,11 +73,13 @@ import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+// Both legacy arrays and the newer envelope are present in migrated databases.
+private const val ATOM_SELECTED_PATH = """(CASE json_type(messages) WHEN 'array' THEN '$[' ELSE '$.messages[' END || select_index || ']')"""
+
 private class ImportedHistoryPagingSource(
     private val dao: MessageNodeDAO,
     private val database: AppDatabase,
     private val args: Array<Any>,
-    private val pageSize: Int,
 ) : PagingSource<Int, MessageNode>() {
     private val invalidationScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
@@ -114,9 +117,13 @@ private class ImportedHistoryPagingSource(
     override fun getRefreshKey(state: androidx.paging.PagingState<Int, MessageNode>): Int? {
         val anchor = state.anchorPosition ?: return null
         val page = state.closestPageToPosition(anchor) ?: return null
-        // A short oldest page has prevKey = 0 on its neighbour. Adding 64 skips the
-        // visible message (e.g. page [8..71] in a 200-row timeline). load() records the exact offset.
-        return page.itemsBefore.coerceAtLeast(0)
+        return TimelinePaging.refreshKey(
+            firstLoaded = state.pages.first().itemsBefore,
+            anchor = anchor,
+            pageStart = page.itemsBefore,
+            pageSize = page.data.size,
+            terminal = page.nextKey == null,
+        )
     }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, MessageNode> {
@@ -125,22 +132,16 @@ private class ImportedHistoryPagingSource(
             val count = dao.importedReaderCount(
                 androidx.sqlite.db.SimpleSQLiteQuery(IMPORTED_HISTORY_COUNT_SQL, args)
             )
+            val preceding = if (params is LoadParams.Prepend) {
+                TimelinePaging.olderRange(requireNotNull(params.key).coerceIn(0, count), params.loadSize)
+            } else null
             val offset = when (params) {
-                is LoadParams.Refresh -> (params.key ?: (count - params.loadSize).coerceAtLeast(0))
-                    .coerceIn(0, count.coerceAtLeast(0))
-                is LoadParams.Prepend -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
-                is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count.coerceAtLeast(0))
+                is LoadParams.Refresh -> TimelinePaging.refreshStart(count, params.key, params.loadSize)
+                is LoadParams.Prepend -> checkNotNull(preceding).first
+                is LoadParams.Append -> requireNotNull(params.key).coerceIn(0, count)
             }
             attemptedOffset = offset
-            // Pages are anchored from the newest end: e.g. 200 rows become
-            // [0..7], [8..71], [72..135], [136..199]. The oldest prepend
-            // must load only the short remainder; loading a full page at offset 0
-            // would overlap [8..71], so Paging never exposes the true first rows.
-            val loadSize = if (params is LoadParams.Prepend && offset == 0) {
-                (count % pageSize).takeIf { it > 0 } ?: minOf(pageSize, count)
-            } else {
-                params.loadSize
-            }
+            val loadSize = preceding?.count() ?: params.loadSize
             val pageArgs = arrayOf<Any>(*args, loadSize, offset)
             val rows = dao.importedReaderRows(
                 androidx.sqlite.db.SimpleSQLiteQuery(
@@ -160,7 +161,7 @@ private class ImportedHistoryPagingSource(
             val nextOffset = offset + nodes.size
             LoadResult.Page(
                 data = nodes,
-                prevKey = if (offset <= 0) null else (offset - pageSize).coerceAtLeast(0),
+                prevKey = offset.takeIf { it > 0 },
                 nextKey = if (nodes.isEmpty() || nextOffset >= count) null else nextOffset,
                 itemsBefore = offset,
                 itemsAfter = (count - nextOffset).coerceAtLeast(0),
@@ -212,6 +213,16 @@ class ConversationRepository(
             }
     }
 
+    internal fun hiddenArchive(owner: Uuid, window: String?) =
+        messageNodeDAO.hiddenCandidates(owner.toString(), window).map { rows ->
+            rows.mapNotNull { row ->
+                val node = row.toMessageNode(false, sourceConversationId = Uuid.parse(row.conversationId))
+                val message = node.currentMessage
+                node.takeIf { !message.isPermanentlyDeleted &&
+                    (message.isHiddenFromTimeline || message.hiddenSegments.isNotEmpty()) }
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+
     fun observeBranchMetadata(assistantId: Uuid) =
         conversationDAO.observeBranchConfigs(assistantId.toString()).map { rows ->
             rows.map { row ->
@@ -225,7 +236,7 @@ class ConversationRepository(
     fun observeBranchSwitches(assistantId: Uuid, current: Uuid) =
         observeBranchMetadata(assistantId).map { branchSwitches(current, it) }
 
-    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = ""): BranchJoin =
+    suspend fun joinBranches(assistantId: Uuid, mainId: Uuid, sideId: Uuid, actor: String, note: String = "", label: String = ""): BranchJoin =
         database.withTransaction {
             val rows = observeBranchMetadata(assistantId).first()
             val side = rows.firstOrNull { it.id == sideId } ?: error("找不到旁支")
@@ -262,7 +273,8 @@ class ConversationRepository(
                 System.currentTimeMillis(),
                 summary,
                 topicNode?.id,
-                topicNode?.currentMessage?.id
+                topicNode?.currentMessage?.id,
+                label.trim().take(64),
             )
             val config = (archive.config ?: ConversationConfig()).copy(branchJoin = join)
             conversationDAO.setBranchConfig(sideId.toString(), JsonInstant.encodeToString(config))
@@ -355,6 +367,9 @@ class ConversationRepository(
             conversationSummaryToConversation(entity)
         }
     }
+
+    internal fun atomizationSizes(ids: List<String>) =
+        conversationDAO.observeWindowSizes(ids).map { rows -> rows.associate { it.windowId to it.total } }
 
     internal suspend fun atomizationWindows(assistantId: Uuid, offset: Int) =
         loadConversationPage(conversationDAO.atomizationWindows(assistantId.toString()), offset, 10)
@@ -527,6 +542,72 @@ class ConversationRepository(
             }
         }
 
+    internal suspend fun atomHeader(id: Uuid): Conversation? =
+        conversationDAO.getConversationById(id.toString())?.let { conversationEntityToConversation(it, emptyList()) }
+
+    /** Resolve selected message identities and load only requested turns in the same read snapshot.
+     * The block is synchronous so neither a cursor nor the transaction crosses a model call. */
+    internal suspend fun <T> withAtomMessages(
+        id: Uuid, block: (Conversation, List<String>, (Int) -> UIMessage) -> T,
+    ): T? = database.withTransaction {
+        val header = atomHeader(id) ?: return@withTransaction null
+        val sql = database.openHelper.readableDatabase
+        val window = id.toString()
+        fun selected(node: String, useJson: Boolean): UIMessage? {
+            val expression = if (useJson) "json_extract(messages, $ATOM_SELECTED_PATH)" else "messages"
+            val args = arrayOf(window, node)
+            fun read(chunk: Boolean): String {
+                // A single selected turn can exceed CursorWindow. Fetch its UTF-8 bytes in slices
+                // before decoding, without skipping the rest of the page or splitting a code point.
+                val payload = if (chunk) "substr(CAST($expression AS BLOB), ?, 262144)" else expression
+                val query = "SELECT select_index, $payload FROM message_node WHERE conversation_id = ? AND id = ?"
+                if (!chunk) return sql.query(query, args).use { c ->
+                    check(c.moveToFirst())
+                    c.getString(1)
+                }
+                val bytes = java.io.ByteArrayOutputStream()
+                do {
+                    val part = sql.query(query, arrayOf<Any>(bytes.size() + 1, window, node)).use { c ->
+                        check(c.moveToFirst())
+                        c.getBlob(1)
+                    }
+                    bytes.write(part)
+                } while (part.size == 262144)
+                return bytes.toString("UTF-8")
+            }
+            val raw = try { read(false) } catch (_: SQLiteBlobTooBigException) { read(true) }
+            val message = if (useJson) JsonInstant.decodeFromString<UIMessage>(raw) else {
+                val versions = decodeMessageNodePayload(raw).messages
+                if (versions.isEmpty()) return null
+                sql.query("SELECT select_index FROM message_node WHERE conversation_id = ? AND id = ?", args).use { c ->
+                    check(c.moveToFirst())
+                    versions[c.getInt(0)]
+                }
+            }
+            return message.sealPrivateVaultParts()
+        }
+
+        val useJson = try {
+            sql.query("SELECT json_type('[]')").use { it.moveToFirst() }
+        } catch (_: android.database.sqlite.SQLiteException) { false }
+        val projection = if (useJson) "json_extract(messages, $ATOM_SELECTED_PATH || '.id')" else "NULL"
+        val nodes = arrayListOf<String>()
+        val keys = arrayListOf<String>()
+        sql.query("SELECT id, $projection FROM message_node WHERE conversation_id = ? ORDER BY node_index",
+            arrayOf(window)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val node = cursor.getString(0)
+                val key = if (cursor.isNull(1)) selected(node, false)?.id?.toString() ?: continue
+                    else cursor.getString(1)
+                nodes += node
+                keys += key
+            }
+        }
+        block(header, keys) { index ->
+            requireNotNull(selected(nodes[index], useJson)).also { check(it.id.toString() == keys[index]) }
+        }
+    }
+
     suspend fun getConversationById(uuid: Uuid): Conversation? {
         val entity = conversationDAO.getConversationById(uuid.toString())
         return if (entity != null) {
@@ -577,6 +658,19 @@ class ConversationRepository(
                 ).forEach { put(AtomicMemoryRepository.chatSourceRef(window, it.messageId), it.clock) }
             }
         }
+    }
+
+    suspend fun readerTitle(window: String) = conversationDAO.getConversationById(window)?.title
+
+    suspend fun exactNode(window: String, nodeId: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        messageNodeDAO.exactNode(window, nodeId)?.toMessageNode(false)
+    }
+
+    suspend fun sourceNode(window: String, ref: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val target = Uuid.parse(ref)
+        messageNodeDAO.sourceCandidates(window, target.toString()).asSequence()
+            .map { it.toMessageNode(false) }
+            .firstOrNull { it.id == target || it.messages.any { m -> m.id == target } }
     }
 
     suspend fun readerOffset(window: String, node: String) = messageNodeDAO.readerOffset(window, node)
@@ -654,7 +748,6 @@ class ConversationRepository(
                 dao = messageNodeDAO,
                 database = database,
                 args = args,
-                pageSize = pageSize,
             )
         }.flow
     }
@@ -980,7 +1073,7 @@ class ConversationRepository(
 
     private suspend fun reclaimUnreferencedChatFiles(urls: Collection<String>): Int {
         val orphaned = mutableListOf<String>()
-        for (url in urls.distinct()) {
+        for (url in urls.distinct().filter { it.startsWith("file:") }) {
             if (!hasFileReference(url)) orphaned += url
         }
         return filesManager.deleteChatFiles(orphaned.map(android.net.Uri::parse))
@@ -1084,18 +1177,17 @@ class ConversationRepository(
             "window_restore",
         ) == null) { "Window removal batch has already been restored" }
 
-        val snapshots = mutableListOf<Pair<java.util.UUID, me.rerere.rikkahub.data.archive.RemovedWindow>>()
+        val snapshotIds = linkedSetOf<java.util.UUID>()
         val urls = linkedSetOf<String>()
         for (record in records) {
             val windowId = requireNotNull(record.targetRef)
             require(!existsConversationById(Uuid.parse(windowId))) { "Window has been restored: $windowId" }
             val snapshotId = store.member(owner.toString(), batch, windowId)
-            val snapshot = store.read(snapshotId)
-            require(snapshot.conversation.assistantId == owner && snapshot.conversation.id.toString() == windowId)
-            snapshots += snapshotId to snapshot
-            urls += snapshot.conversation.files.map { it.toString() }
+            urls += store.attachments(snapshotId, owner.toString(), windowId)
+            snapshotIds += snapshotId
         }
-        snapshots.forEach { (id, _) -> store.discard(id) }
+        // Keep restored data available until all checks succeed. Serialize the irreversible tail.
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
         val reclaimed = reclaimUnreferencedChatFiles(urls)
         database.daddyHomeDao().upsertAuditEvent(
             me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
@@ -1111,7 +1203,9 @@ class ConversationRepository(
                 occurredAt = System.currentTimeMillis(),
             )
         )
-        return records.size to reclaimed
+        snapshotIds.forEach { store.discardWindow(it) }
+        records.size to reclaimed
+        }
     }
 
     internal suspend fun changeArchivePatch(
@@ -1483,6 +1577,9 @@ class ConversationRepository(
             }
         }
 
+    internal fun archivedRemovals(owner: Uuid) =
+        database.daddyHomeDao().archivedRemovalReceipts(owner.toString(), DADDY_ACTOR_ID)
+
     internal suspend fun removedWindows(owner: Uuid, batch: java.util.UUID) =
         database.daddyHomeDao().removedWindows(owner.toString(), DADDY_ACTOR_ID, batch.toString())
 
@@ -1492,27 +1589,40 @@ class ConversationRepository(
         batch: java.util.UUID,
         store: me.rerere.rikkahub.data.archive.WindowRemovalStore,
         executionSource: String,
-    ) = database.withTransaction {
-        val current = requireNotNull(getConversationById(id))
-        require(current.assistantId == owner)
+    ) {
         val key = id.toString()
-        val saved = me.rerere.rikkahub.data.archive.RemovedWindow(
-            current.copy(messageNodes = current.messageNodes.map { it.copy(isFavorite = false) }),
-            favoriteDAO.favoritesInWindow(key),
-        )
+        // Snapshot the exact persisted rows. Never skip unreadable pages when making an undo copy.
+        val (row, nodes, favorites) = database.withTransaction {
+            val entity = requireNotNull(conversationDAO.getConversationById(key))
+            require(entity.assistantId == owner.toString())
+            Triple(entity, messageNodeDAO.getNodesOfConversation(key), favoriteDAO.favoritesInWindow(key))
+        }
+        val current = conversationEntityToConversation(row, nodes.map { it.toMessageNode(false) })
+        require(current.assistantId == owner && current.messageNodes.size == nodes.size)
         val operation = store.member(owner.toString(), batch, key)
-        store.write(operation, saved)
-        check(store.read(operation) == saved)
-        messageFtsManager.deleteConversation(key)
-        favoriteDAO.deleteNodeFavoritesOfConversation(key)
-        conversationDAO.delete(conversationToConversationEntity(current))
-        // Reversible deletion keeps the managed attachments available to the snapshot and other chats.
-        database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
-            id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "window_remove",
-            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = executionSource,
-            sourceRef = owner.toString(), targetRef = key, result = "SUCCEEDED",
-            detail = batch.toString(), occurredAt = System.currentTimeMillis(),
-        ))
+        val saved = me.rerere.rikkahub.data.archive.RemovedWindow(current, favorites)
+        // Keep compression, keystore operations and the mandatory restore check out of Room.
+        store.writeVerified(operation, saved)
+        database.withTransaction {
+            check(row == conversationDAO.getConversationById(key) &&
+                nodes == messageNodeDAO.getNodesOfConversation(key) &&
+                favorites == favoriteDAO.favoritesInWindow(key)) { "窗口已变化，请重新选择" }
+            if (executionSource == "ARCHIVE_UI") {
+                val join = requireNotNull(current.config?.branchJoin)
+                require(join.archiveId == id && join.mainId != id)
+                require(observeBranchMetadata(owner).first().none { it.join?.mainId == id })
+            }
+            messageFtsManager.deleteConversation(key)
+            favoriteDAO.deleteNodeFavoritesOfConversation(key)
+            conversationDAO.delete(row)
+            // Reversible deletion keeps the managed attachments available to the snapshot and other chats.
+            database.daddyHomeDao().upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
+                id = operation.toString(), actorId = DADDY_ACTOR_ID, action = "window_remove",
+                capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = executionSource,
+                sourceRef = owner.toString(), targetRef = key, result = "SUCCEEDED",
+                detail = batch.toString(), occurredAt = System.currentTimeMillis(),
+            ))
+        }
     }
 
     internal suspend fun restoreSelectedWindows(
@@ -1544,7 +1654,9 @@ class ConversationRepository(
         }
         audit.upsertAuditEvent(me.rerere.rikkahub.data.db.entity.ActorAuditEventEntity(
             id = java.util.UUID.randomUUID().toString(), actorId = DADDY_ACTOR_ID, action = "window_restore",
-            capability = DaddyCapability.ARCHIVE_PURGE.name, executionSource = "CHAT_TOOL", sourceRef = owner.toString(),
+            capability = DaddyCapability.ARCHIVE_PURGE.name,
+            executionSource = if (records.all { it.executionSource == "ARCHIVE_UI" }) "ARCHIVE_UI" else "CHAT_TOOL",
+            sourceRef = owner.toString(),
             targetRef = owner.toString(), result = "SUCCEEDED", detail = batch.toString(), occurredAt = System.currentTimeMillis(),
         ))
         records.size
@@ -1737,11 +1849,16 @@ class ConversationRepository(
     /**
      * 只更新会话持有的配置（含注入绑定和工作目录），不重写消息节点。
      */
+    internal fun observeProjectContext(id: Uuid, actor: Uuid) =
+        conversationDAO.observeConfigForActor(id.toString(), actor.toString()).map { value ->
+            value?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        }
+
     internal suspend fun projectContext(id: Uuid, actor: Uuid) =
         conversationDAO.configForActor(
             id.toString(),
             actor.toString()
-        )?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
+        )?.takeIf { it.isNotBlank() }?.let { JsonInstant.decodeFromString<ConversationConfig>(it).projectContext }
 
     suspend fun conversationContextMode(id: Uuid, actor: Uuid): ConversationContextMode =
         conversationDAO.configForActor(id.toString(), actor.toString())

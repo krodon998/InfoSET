@@ -1,5 +1,8 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.Serializable
 import me.rerere.ai.core.MessageRole
 import me.rerere.rikkahub.data.model.InjectionPosition
@@ -11,6 +14,7 @@ enum class ContextSlotSourceType {
     CORE_BOND,
     USER_PROFILE,
     STYLE_PROFILE,
+    ADULT_PERMISSION,
     MODE_INJECTION,
     WORLDBOOK,
     CUSTOM_PROMPT,
@@ -79,6 +83,8 @@ data class ContextSlotScope(
     val once: Boolean = false,
 )
 
+// A clock default can match during encoding and change during decoding. Persist it
+// even when defaults are skipped. Keep the constructor fallback for old snapshots.
 @Serializable
 data class ContextSlot(
     val id: String = UUID.randomUUID().toString(),
@@ -99,7 +105,7 @@ data class ContextSlot(
     val dropPriority: Int = 500,
     val cachePolicy: ContextCachePolicy = ContextCachePolicy.FOLLOW_PROVIDER,
     val activationCondition: ContextActivationCondition = ContextActivationCondition(),
-    val createdAt: Long = System.currentTimeMillis(),
+    @EncodeDefault val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
     val managedBy: ContextSlotManager = ContextSlotManager.USER,
     /** Dynamic slots may expose generated content while keeping the body read-only. */
@@ -124,7 +130,7 @@ data class ContextPreset(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val slots: List<ContextPresetSlotState>,
-    val createdAt: Long = System.currentTimeMillis(),
+    @EncodeDefault val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt,
 )
 
@@ -141,7 +147,7 @@ data class ContextConfigurationSnapshot(
 data class ContextConfigurationChange(
     val id: String = UUID.randomUUID().toString(),
     val actor: String,
-    val timestamp: Long = System.currentTimeMillis(),
+    @EncodeDefault val timestamp: Long = System.currentTimeMillis(),
     val before: ContextConfigurationSnapshot,
     val after: ContextConfigurationSnapshot,
     val changedSlots: List<String>,
@@ -194,6 +200,12 @@ fun ContextConfiguration.withRequiredDefaults(): ContextConfiguration {
                 updatedAt = stored.updatedAt,
                 version = stored.version,
             )
+        } else if (stored.managedBy == ContextSlotManager.SYSTEM && stored.sourceType == default.sourceType &&
+            stored.version == 1 && stored.insertionPoint == ContextInsertionPoint.SYSTEM_END &&
+            default.id in setOf("retrieved_memory", "runtime_state")) {
+            // Older built-ins used SYSTEM_END for their implicit position. Preserve edits,
+            // including an explicitly re-selected prefix, as well as budgets and switches.
+            stored.copy(insertionPoint = default.insertionPoint)
         } else {
             stored
         }
@@ -275,10 +287,11 @@ fun ContextConfiguration.rollbackLast(actor: String = "user"): ContextConfigurat
     )
 }
 
-fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
+/** The editor also needs slots outside the current environment, with the same overrides as assembly. */
+internal fun ContextConfiguration.previewSlots(): List<ContextSlot> {
     val preset = presets.find { it.id == activePresetId }
     val overrides = preset?.slots.orEmpty().associateBy(ContextPresetSlotState::slotId)
-    return withRequiredDefaults().slots.map { slot ->
+    return slots.map { slot ->
         if (slot.locked) return@map slot
         val override = overrides[slot.id]
         if (override == null) slot else slot.copy(
@@ -288,7 +301,33 @@ fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): Lis
             maxTokens = override.maxTokens,
             scope = override.scopeOverride ?: slot.scope,
         )
-    }.filter { slot -> slot.scope.matches(environment) && slot.activationCondition.matches(environment) }
+    }
+}
+
+fun ContextConfiguration.resolvedSlots(environment: ContextSlotEnvironment): List<ContextSlot> =
+    withRequiredDefaults().previewSlots().filter { slot ->
+        slot.scope.matches(environment) && slot.activationCondition.matches(environment)
+    }
+
+/** Keep preset controls separate from base controls. Content and labels remain shared. */
+internal fun ContextConfiguration.applySlotEdits(edited: List<ContextSlot>): ContextConfiguration {
+    val active = presets.find { it.id == activePresetId } ?: return copy(slots = edited)
+    val originals = slots.associateBy { it.id }
+    val prior = active.slots.associateBy { it.slotId }.toMutableMap()
+    val displayed = previewSlots().associateBy { it.id }
+    val base = edited.map { slot ->
+        val old = originals[slot.id] ?: return@map slot
+        if (old.locked || slot == displayed[slot.id]) return@map old
+        prior[slot.id] = ContextPresetSlotState(
+            slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
+            slot.scope.takeIf { it != old.scope || prior[slot.id]?.scopeOverride != null },
+        )
+        slot.copy(enabled = old.enabled, order = old.order, tokenBudget = old.tokenBudget,
+            maxTokens = old.maxTokens, scope = old.scope)
+    }
+    return copy(slots = base, presets = presets.map {
+        if (it.id == active.id) it.copy(slots = prior.values.toList(), updatedAt = System.currentTimeMillis()) else it
+    })
 }
 
 fun ContextConfiguration.effectiveSlots(environment: ContextSlotEnvironment): List<ContextSlot> {
@@ -361,13 +400,17 @@ fun defaultContextSlots(now: Long = 0L): List<ContextSlot> = listOf(
     systemSlot("core_bond", "Core Bond", ContextSlotSourceType.CORE_BOND, 10, editable = true, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("user_profile", "User Profile", ContextSlotSourceType.USER_PROFILE, 20, editable = false, now = now),
     systemSlot("style_profile", "Style Profile", ContextSlotSourceType.STYLE_PROFILE, 30, editable = false, now = now),
+    systemSlot(PERMISSION_SLOT, "Adult Permission Core", ContextSlotSourceType.ADULT_PERMISSION, 32,
+        editable = false, now = now).copy(role = ContextSlotRole.DEVELOPER),
     systemSlot("project_context", "Project Context", ContextSlotSourceType.PROJECT_CONTEXT, 40, editable = false, now = now),
     systemSlot("memory_summary", "Memory Summary", ContextSlotSourceType.MEMORY_SUMMARY, 50, editable = false, now = now),
-    systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now),
+    systemSlot("retrieved_memory", "Retrieved Memory / Archive Raw", ContextSlotSourceType.RETRIEVED_MEMORY, 60, editable = false, now = now)
+        .copy(insertionPoint = ContextInsertionPoint.AFTER_RECENT),
     systemSlot("checkpoint", "Checkpoint", ContextSlotSourceType.CHECKPOINT, 70, editable = false, now = now),
     systemSlot("recent_raw", "Recent Raw", ContextSlotSourceType.RECENT_RAW, 80, editable = false, now = now),
     systemSlot("tool_contract", "Tool Contract", ContextSlotSourceType.TOOL_CONTRACT, 90, editable = false, now = now),
-    systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now),
+    systemSlot("runtime_state", "Runtime State", ContextSlotSourceType.RUNTIME_STATE, 100, editable = false, now = now)
+        .copy(insertionPoint = ContextInsertionPoint.BEFORE_CURRENT_USER),
     systemSlot(
         "current_user_message",
         "Current User Message",
@@ -406,6 +449,7 @@ fun ContextSlotSourceType.defaultLayerKind(): ContextLayerKind = when (this) {
     ContextSlotSourceType.CORE_BOND -> ContextLayerKind.CORE_BOND
     ContextSlotSourceType.USER_PROFILE -> ContextLayerKind.USER_PROFILE
     ContextSlotSourceType.STYLE_PROFILE -> ContextLayerKind.STYLE_PROFILE
+    ContextSlotSourceType.ADULT_PERMISSION -> ContextLayerKind.ADULT_PERMISSION
     ContextSlotSourceType.MODE_INJECTION, ContextSlotSourceType.WORLDBOOK,
     ContextSlotSourceType.CUSTOM_PROMPT -> ContextLayerKind.CUSTOM_PROMPT
     ContextSlotSourceType.PROJECT_CONTEXT -> ContextLayerKind.PROJECT_CONTEXT

@@ -652,7 +652,9 @@ private fun ColumnScope.ModelList(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    ProviderQuotaText(
+                    if (providerSetting is ProviderSetting.Account) {
+                        SubscriptionUsageButton(listOf(providerSetting))
+                    } else ProviderQuotaText(
                         providerSetting = providerSetting,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,

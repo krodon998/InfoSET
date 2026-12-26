@@ -2,6 +2,8 @@ package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.Refresh01
@@ -10,6 +12,24 @@ import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Cancel01
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
+import androidx.compose.animation.core.*
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +42,13 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.tools.*
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
+import me.rerere.rikkahub.data.datastore.enabledModelCandidates
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog
 import org.koin.compose.koinInject
@@ -30,16 +56,38 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 @Composable
-internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -> Unit, update: (Assistant) -> Unit) {
+internal fun AtomQueueSettings(
+    actor: Assistant,
+    section: String,
+    navigate: () -> Unit,
+    settings: Settings,
+    update: (Assistant) -> Unit,
+) {
+    val extractModels = remember(settings) {
+        val op = ModelOperation.MEMORY_EXTRACT
+        val order = settings.effectiveModelPool(op)?.priority.orEmpty()
+        settings.enabledModelCandidates(op).sortedBy { order.indexOf(it.ref).takeIf { n -> n >= 0 } ?: Int.MAX_VALUE }
+    }
     val context = LocalContext.current.applicationContext
     val archive = koinInject<ConversationRepository>()
+    val mainWindow by produceState<kotlin.uuid.Uuid?>(null, actor.id, archive) {
+        value = null
+        archive.observeBranchMetadata(actor.id).collect { rows ->
+            val trusted = context.readStringPreference("infoset.primaryConversationIdV2.${actor.id}")
+                ?.let { runCatching { kotlin.uuid.Uuid.parse(it) }.getOrNull() }
+            value = narrationMain(actor.id, trusted, rows)
+        }
+    }
     val service = koinInject<AtomMergeService>()
+    val atomStore = koinInject<AtomicMemoryRepository>()
     val scope = rememberCoroutineScope()
     val tab = if (section == "grants") "工具授权与记录" else "窗口与审阅"
     var history by rememberSaveable(actor.id, actor.memoryId, section) { mutableStateOf(false) }
     val listScroll = rememberScrollState()
     var page by rememberSaveable(actor.id, actor.memoryId, section) { mutableIntStateOf(0) }
     var selected by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf<String?>(null) }
+    var pendingOnly by rememberSaveable(actor.id, actor.memoryId, tab) { mutableStateOf(false) }
+    var digestOpen by remember(selected) { mutableStateOf(false) }
     val reviewScroll = key(selected) { rememberScrollState() }
     val historyScroll = key(selected) { rememberScrollState() }
     var retry by remember { mutableIntStateOf(0) }
@@ -47,6 +95,11 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
     var note by remember(tab, selected) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val revision by AtomQueue.revision.collectAsState()
+    val work by remember(context) {
+        WorkManager.getInstance(context).getWorkInfosByTagFlow("infoset.atom.progress")
+    }.collectAsState(initial = emptyList())
+    val running = remember(work) { work.filter { it.state == WorkInfo.State.RUNNING }.flatMap { it.tags }.toSet() }
+    val queued = remember(work) { work.filterNot { it.state.isFinished }.flatMap { it.tags }.toSet() }
     fun runAction(action: suspend () -> String) {
         if (busy) return
         busy = true
@@ -62,55 +115,68 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
             }
         }
     }
-    if (section.isEmpty()) Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("从窗口提取记忆", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Switch(
-                actor.atomizationEnabled,
-                { update(actor.copy(atomizationEnabled = it)) },
-                enabled = actor.enableMemory
-            )
-        }
-        if (actor.atomizationEnabled && actor.enableMemory) {
-            var interval by remember(
-                actor.atomizationInterval
-            ) { mutableFloatStateOf(actor.atomizationInterval.toFloat()) }
-            val triggers = listOf("interval", "close", "daily", "manual")
-            val index = triggers.indexOf(actor.atomizationTrigger).coerceAtLeast(0)
-            TextButton({ update(actor.copy(atomizationTrigger = triggers[(index + 1) % triggers.size])) }) {
-                Text("触发时机   ·   " + listOf("每 " + interval.roundToInt() + " 条及关闭或生成摘要时",
-                    "关闭窗口或生成摘要时", "有更新后约 24 小时", "仅手动")[index] + "   ›")
+    @Composable
+    fun IdleDream(id: String) {
+        val linked = actor.autoConsolidateMemory && actor.atomizationTrigger == "idle_main" && actor.atomizationWindow == id
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("主时间线 · 每晚一次做梦", style = MaterialTheme.typography.titleSmall)
+                Text("有新增才开始；回到应用后不开始下一步。保留断点，分批提取、整理、决策与同步。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (index == 0) Slider(
-                interval, { interval = it }, valueRange = 1f..100f, steps = 98,
-                onValueChangeFinished = { update(actor.copy(atomizationInterval = interval.roundToInt())) }
-            )
-            if (actor.atomizationWindow == null) {
-                Text("自动范围 · 全部有新消息的窗口。旧窗口可单独提取。", style = MaterialTheme.typography.bodySmall)
-            } else {
-                TextButton({ update(actor.copy(atomizationWindow = null)) }) { Text("当前仅整理指定窗口 · 恢复全部") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("自动保存高置信度的新记忆，冲突留给我审阅", Modifier.weight(1f))
-                Switch(actor.autoCommitAtoms, { update(actor.copy(autoCommitAtoms = it)) })
-            }
-        }
-        if (actor.atomizationEnabled) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("记忆模型辅助提取")
-                    Text("开启后把新增对话发给记忆模型，挑选双方的原话。关闭时只用本机规则。", style = MaterialTheme.typography.bodySmall)
+            SetGlassSwitch(linked, { on ->
+                val previous = actor.atomizationWindow
+                update(actor.copy(atomizationTrigger = if (on) "idle_main" else "manual",
+                    atomizationWindow = if (on) id else null, autoConsolidateMemory = on || actor.autoConsolidateMemory))
+                if (previous != null && (!on || previous != id)) {
+                    WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$previous")
                 }
-                Switch(actor.atomizationModelEnabled, { update(actor.copy(atomizationModelEnabled = it)) })
-            }
-            Text("按内容标记偏好、约定和共同经历。助手原话与冲突项需审阅。", style = MaterialTheme.typography.bodySmall)
+                if (on) AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
+            })
         }
-        FilledTonalButton(navigate, Modifier.align(Alignment.CenterHorizontally)) { Text("窗口与审阅  ›") }
+        if (linked) {
+            var hour by remember(id) { mutableIntStateOf(NightDreamSchedule.startHour(context, id)) }
+            var choosing by remember(id) { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { choosing = true }) { Text("夜间开始 %02d:00 · 06:00 前".format(hour)) }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    (20..23).forEach { value ->
+                        DropdownMenuItem(text = { Text("%02d:00".format(value)) }, onClick = {
+                            try {
+                                NightDreamSchedule.setStartHour(context, id, value)
+                                hour = value
+                                AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
+                            } catch (_: Exception) {
+                                note = "夜间时段保存失败，未替换原设置。"
+                            }
+                            choosing = false
+                        })
+                    }
+                }
+            }
+            Text("实际执行由 Android 调度，不保证准点；未完成的原文与断点保留。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
-    if (section.isEmpty()) return
+    if (section == "dream") {
+        androidx.activity.compose.BackHandler { navigate() }
+        Surface(Modifier.fillMaxSize().testTag("memory.dream.settings")) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ navigate() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
+                    Text("做梦设置", style = MaterialTheme.typography.titleLarge)
+                }
+                mainWindow?.let { IdleDream(it.toString()) } ?: Text("暂无主时间线")
+                DreamReceipts(actor.memoryId, actor, emptyList(), showHistory = false)
+                MemoryNotice(note) { note = "" }
+            }
+        }
+        return
+    }
     fun back() {
         when {
             history -> history = false
+            selected != null && pendingOnly -> pendingOnly = false
             selected != null -> selected = null
             else -> navigate()
         }
@@ -122,11 +188,27 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                 IconButton({ back() }) { Icon(HugeIcons.ArrowLeft01, "返回") }
                 Text(when {
                     history -> "提交记录"
-                    selected != null -> "窗口记忆"
+                    selected != null && pendingOnly -> "待审原子"
+                    selected != null -> "原子记忆工厂"
                     section == "windows" -> "最近窗口"
                     else -> tab
                 }, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (selected != null && !history) IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
+                if (selected != null && !history) {
+                    IconButton({ digestOpen = true }) {
+                        val ink = LocalContentColor.current
+                        androidx.compose.foundation.Canvas(Modifier.size(22.dp).semantics { contentDescription = "前情摘要" }) {
+                            drawRoundRect(ink, Offset(size.width * .09f, size.height * .04f),
+                                size = androidx.compose.ui.geometry.Size(size.width * .82f, size.height * .92f),
+                                cornerRadius = CornerRadius(4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
+                            repeat(3) { n ->
+                                val y = (.29f + .20f * n) * size.height
+                                drawLine(ink, Offset(size.width * .26f, y),
+                                    Offset(size.width * (if (n == 2) .54f else .74f), y), 1.4.dp.toPx())
+                            }
+                        }
+                    }
+                    IconButton({ history = true }) { Icon(HugeIcons.Clock01, "提交记录") }
+                }
             }
             val scroll = when {
                 history -> historyScroll
@@ -134,24 +216,40 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                 else -> listScroll
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll),
+            val reviewing = selected != null && !history
+            Column(Modifier.fillMaxWidth().weight(1f).then(if (reviewing) Modifier else Modifier.verticalScroll(scroll)),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.primary)
+                MemoryNotice(note) { note = "" }
                 if (tab == "工具授权与记录") {
-                    val book by produceState(GrantBook(), busy, tab) {
-                        value =
-                            withContext(Dispatchers.IO) { ToolGrants.read(context) }
+                    val ledger = remember(context) { ToolGrants.ledger(context) }
+                    val changes by ledger.revision.collectAsState()
+                    var readFailed by remember(ledger, changes, retry) { mutableStateOf(false) }
+                    val book by produceState<GrantBook?>(null, changes, retry) {
+                        value = try {
+                            withContext(Dispatchers.IO) { ledger.read() }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            readFailed = true
+                            null
+                        }
                     }
-                    val grants = book.keys.filter { it.actor == actor.id.toString() }
-                    if (grants.isEmpty()) Text("这个助手还没有可撤销的工具授权。")
+                    val grants = book?.keys.orEmpty().filter { it.actor == actor.id.toString() }
+                    when {
+                        readFailed -> TextButton(onClick = { retry++ }) { Text("授权记录暂不可用，点此重试") }
+                        book == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        grants.isEmpty() -> Text("这个助手还没有可撤销的工具授权。")
+                    }
                     grants.forEach { grant ->
                         val target = grant.target
                         Text(
-                            "${target.tool} · ${target.action}\n${target.scope} · ${grant.project ?: "无项目"}\n${grant.library}"
+                            "${target.tool} · ${target.action}\n${target.label}\n" +
+                                "项目 · ${grant.project ?: "无项目"}\n记忆库 · ${grant.library}" +
+                                (grant.session?.let { "\n会话 · $it" } ?: "")
                         )
                         TextButton({
                             runAction {
-                                ToolGrants.record(context, grant, "撤销")
+                                ledger.recordAll(listOf(grant to "撤销"))
                                 "已撤销"
                             }
                         }, enabled = !busy) {
@@ -160,7 +258,7 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                     }
                     HorizontalDivider()
                     Text("最近的授权与使用", style = MaterialTheme.typography.titleSmall)
-                    book.audit.filter {
+                    book?.audit.orEmpty().filter {
                         it.startsWith(
                             "${actor.id}|"
                         )
@@ -190,30 +288,64 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                     if (loadFailed) {
                         TextButton({ retry++ }) { Text("窗口读取失败，点击重试") }
                     } else if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val modelOn = actor.atomizationEnabled && actor.atomizationModelEnabled
                     val enabled = !busy && actor.enableMemory && actor.atomizationEnabled
-                    if (!enabled && !busy) Text("打开记忆和窗口提取后可以开始整理。")
+                    val canExtract = enabled && modelOn && extractModels.isNotEmpty()
+                    if (!actor.enableMemory) Text("请先开启记忆")
+                    else if (selected == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text("模型处理", style = MaterialTheme.typography.titleSmall)
+                            Text(if (extractModels.isEmpty()) "请在忆脉处理里选择可用的提取模型"
+                                else "提取 · " + extractModels.joinToString("、") { it.model.displayName },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        SetGlassSwitch(modelOn, { on ->
+                            if (!on) actor.atomizationWindow?.let {
+                                WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$it")
+                            }
+                            update(actor.copy(atomizationEnabled = true, atomizationModelEnabled = on,
+                                atomizationTrigger = "manual", atomizationWindow = null))
+                        }, enabled = !busy)
+                    }
+                    if (selected != null && !history && !pendingOnly && actor.enableMemory && (!modelOn || extractModels.isEmpty())) {
+                        Text(if (!modelOn) "返回窗口列表开启模型处理" else "请在忆脉处理里选择可用的提取模型")
+                    }
                     result?.let { (list, cursors) ->
+                        val ids = list.items.map { it.id.toString() }
+                        val totals by remember(ids) { archive.atomizationSizes(ids) }.collectAsState(initial = emptyMap())
+                        fun progress(id: String, cursor: AtomCursor): String {
+                            val key = "atomize/$id"
+                            val range = work.firstOrNull { key in it.tags && it.state == WorkInfo.State.RUNNING }
+                                ?.progress?.getString("reading")
+                            return when {
+                                range != null && key in running -> range
+                                cursor.paused -> cursor.status
+                                key in running -> range ?: "进行中"
+                                key in queued && cursor.status.contains("重试") -> "等待自动重试"
+                                key in queued -> "等待开始"
+                                cursor.status == "已排队" || cursor.status == "提取中" -> "等待继续"
+                                else -> cursor.status
+                            }
+                        }
+                        fun count(id: String, cursor: AtomCursor): String {
+                            val n = totals[id] ?: 0
+                            return if (cursor.position > n) "原文已变 · $n 条" else "${cursor.position}/$n 条"
+                        }
                         if (selected == null) {
-                            val waiting = cursors.values.sumOf { it.pending.size }
-                            Text(
-                                if (list.items.isEmpty()) "这里还没有窗口"
-                                else "本页 ${list.items.size} 个窗口   ·   待审 $waiting 条",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                             list.items.forEachIndexed { number, window ->
                                 val id = window.id.toString()
                                 val cursor = cursors.getValue(id)
-                                val shape = CutCornerShape(topEnd = 14.dp, bottomStart = 7.dp)
+                                val shape = RoundedCornerShape(20.dp)
                                 Surface(
-                                    onClick = { selected = id },
+                                    onClick = { selected = id; pendingOnly = false },
                                     color = MaterialTheme.colorScheme.surfaceContainer, shape = shape,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running)
                                 ) {
                                     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                                        Text((page + number + 1).toString().padStart(2, '0') + "    " + window.title.ifBlank { actor.name.ifBlank { "Aire" } },
+                                        Text((page + number + 1).toString().padStart(2, '0') + "    " + (if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
                                             color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
-                                        Text("${cursor.status}   ·   待审 ${cursor.pending.size}   ·   已读 ${cursor.position} 条",
+                                        Text("${progress(id, cursor)}   ·   待审 ${cursor.pending.size}   ·   已读 ${count(id, cursor)}",
                                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
@@ -237,44 +369,140 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                 }
                                 "已更新"
                             }
-                            HorizontalDivider()
-                            Text(window.title.ifBlank { actor.name.ifBlank { "Aire" } }, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${cursor.status} · 处理到第 ${cursor.position} 条 · 跳过 ${cursor.skipped} · 待审 ${cursor.pending.size}"
-                            )
+                            val colors = MaterialTheme.colorScheme
+                            val still = systemReducedMotion()
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().runningLight(!cursor.paused && "atomize/$id" in running), shape = RoundedCornerShape(22.dp),
+                                color = colors.surfaceContainerHigh.copy(alpha = .76f),
+                                border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+                                    Color.White.copy(alpha = .38f), colors.outlineVariant.copy(alpha = .42f),
+                                    colors.primary.copy(alpha = .16f),
+                                ))),
+                            ) {
+                                Column(Modifier.background(Brush.horizontalGradient(listOf(
+                                    colors.primary.copy(alpha = .07f), colors.surface.copy(alpha = .05f)
+                                ))).padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text((if (window.id == mainWindow) "主时间线" else window.title.ifBlank { actor.name.ifBlank { "Aire" } }),
+                                            Modifier.weight(1f).padding(end = 10.dp), maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                                        if (!history && cursor.pending.isNotEmpty()) TextButton({ pendingOnly = !pendingOnly }) {
+                                            Text(if (pendingOnly) "窗口进度" else "待审 " + cursor.pending.size + "  ›")
+                                        }
+                                    }
+                                    Text("${progress(id, cursor)} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(buildString {
+                                        append("已完成 ${cursor.batchNumber} 批")
+                                        if (cursor.batchEnd > cursor.position) append(" · 本批至第 ${cursor.batchEnd} 条")
+                                        if (cursor.offset > 0) append(" · 长消息已读 ${cursor.offset} 字")
+                                    }, style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                                }
+                            }
+                            LaunchedEffect(id, cursor.pending.size) {
+                                if (cursor.pending.isEmpty()) pendingOnly = false
+                            }
                             var approved by remember(id) { mutableStateOf(emptySet<AtomCandidate>()) }
                             // Unchanged choices survive history navigation. Changed facts need fresh approval.
                             LaunchedEffect(id, cursor.pending) {
                                 approved = approved.intersect(cursor.pending.toSet())
                             }
                             if (!history) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically) {
-                            if (actor.atomizationTrigger != "manual") TextButton({
-                                update(actor.copy(atomizationWindow = if (actor.atomizationWindow == id) null else id))
-                            }, enabled = !busy && actor.enableMemory && actor.atomizationEnabled) {
-                                Text(when (actor.atomizationWindow) {
-                                    id -> "自动 · 本窗"
-                                    null -> "自动 · 全部"
-                                    else -> "自动 · 其他窗口"
-                                })
+                            if (digestOpen) SoftwareAlertDialog(onDismissRequest = { digestOpen = false },
+                                title = { Text("前情摘要 · 已读 ${cursor.position} 条") },
+                                text = {
+                                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        if (cursor.localPasses > 0) Text("其中 ${cursor.localPasses} 批有片段改用本机提取",
+                                            style = MaterialTheme.typography.labelSmall)
+                                        Text(cursor.digest.ifBlank { "还没有生成摘要" })
+                                    }
+                                },
+                                confirmButton = { TextButton({ digestOpen = false }) { Text("完成") } })
+                            if (!pendingOnly) {
+                            var batchOpen by rememberSaveable(id) { mutableStateOf(false) }
+                            if (batchOpen) {
+                                var raw by rememberSaveable(id) { mutableStateOf(cursor.windowLimit.toString()) }
+                                val limit = raw.toIntOrNull()?.takeIf { it in 1..300 }
+                                SoftwareAlertDialog(onDismissRequest = { batchOpen = false },
+                                    title = { Text("每批原文条数") },
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(value = raw, onValueChange = { value ->
+                                                if (value.length <= 3 && value.all { it in '0'..'9' }) raw = value
+                                            }, singleLine = true, label = { Text("1 至 300 条") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                isError = limit == null, modifier = Modifier.fillMaxWidth().testTag("memory.batch.input"))
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                                listOf(50, 100, 300).forEach { n ->
+                                                    FilterChip(limit == n, { raw = n.toString() }, { Text("$n") })
+                                                }
+                                            }
+                                            Text("仅应用于这个窗口的下一批，已读进度保留。",
+                                                style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton({
+                                            if (limit != null) {
+                                                batchOpen = false
+                                                change { it.copy(windowLimit = limit) }
+                                            }
+                                        }, enabled = limit != null && !busy && "atomize/$id" !in queued) { Text("保存") }
+                                    }, dismissButton = { TextButton({ batchOpen = false }) { Text("取消") } })
                             }
-                            IconButton({
-                                change { it.copy(paused = !it.paused, status = if (it.paused) "已恢复" else "已暂停") }
-                            }, enabled = !busy) { Icon(if (cursor.paused) HugeIcons.Play else HugeIcons.Pause, if (cursor.paused) "恢复" else "暂停") }
-                            IconButton({
-                                runAction {
-                                    AtomQueue.enqueue(context, window.id, true)
-                                    "已排队"
+                            var reset by remember(id) { mutableStateOf(false) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                TextButton({ batchOpen = true }, modifier = Modifier.testTag("memory.batch.size"),
+                                    enabled = !busy && "atomize/$id" !in queued) { Text("每批 ${cursor.windowLimit} 条") }
+                                val active = "atomize/$id" in queued && (!cursor.paused || "atomize/$id" in running)
+                                FilledTonalIconButton({
+                                    runAction {
+                                        AtomQueue.lock.withLock {
+                                            val latest = AtomQueue.read(context, actor, id)
+                                            if (active) {
+                                                WorkManager.getInstance(context).cancelUniqueWork("atomize/$id")
+                                                WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, status = "已暂停"))
+                                            } else {
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "等待开始"))
+                                                AtomQueue.enqueue(context, window.id, true)
+                                            }
+                                        }
+                                        ""
+                                    }
+                                }, enabled = !busy && (active || canExtract)) {
+                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play,
+                                        if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
-                            }, enabled = enabled && !cursor.paused) { Icon(HugeIcons.Refresh01, "提取新消息") }
+                                IconButton({ reset = true }, enabled = canExtract && !active && "atomize/$id" !in queued &&
+                                    cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {
+                                    Icon(HugeIcons.Refresh01, "从头重读", Modifier.size(21.dp))
+                                }
+                            }
+                            if (cursor.writing.isEmpty() && "atomize/$id" !in queued) {
+                                if (reset) SoftwareAlertDialog(onDismissRequest = { reset = false },
+                                    title = { Text("重新整理这个窗口？") },
+                                    text = { Text("将清空本窗待审候选，保留已保存的记忆和撤销记录。") },
+                                    confirmButton = { TextButton(onClick = {
+                                        reset = false
+                                        runAction {
+                                            AtomQueue.lock.withLock {
+                                                check(AtomQueue.read(context, actor, id) == cursor)
+                                                AtomQueue.save(context, actor, id, AtomCursor(windowLimit = cursor.windowLimit, receipts = cursor.receipts))
+                                            }
+                                            AtomQueue.enqueue(context, window.id, true)
+                                            "已重新排队"
+                                        }
+                                    }) { Text("重读") } },
+                                    dismissButton = { TextButton({ reset = false }) { Text("取消") } })
                             }
                             if (cursor.status == "处理失败") cursor.failures.lastOrNull()?.let {
                                 Text("上次提取失败 · " + it.substringAfterLast('·').trim(), color = MaterialTheme.colorScheme.error)
                             }
-                            if (cursor.position > 0 && cursor.pending.isEmpty() && cursor.writing.isEmpty()) {
-                                TextButton({ change { it.copy(position = 0, anchor = null, status = "待重新提取") } },
-                                    enabled = !busy) { Text("从头重读此窗口 · 保留已有记忆") }
                             }
                             if (cursor.writing.isNotEmpty()) {
                                 FilledTonalButton({
@@ -282,67 +510,115 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                                         check(state.batchKey != null)
                                         AtomQueue.finish(context, actor, id, state, archive, service)
                                     }
-                                }, enabled = enabled && !cursor.paused) {
+                                }, enabled = enabled) {
                                     Text("继续回填 ${cursor.writing.size} 条")
                                 }
                             } else if (cursor.pending.isNotEmpty()) {
-                                val choices = cursor.pending.take(200)
-                                val batch = choices.filter { it in approved }
-                                TextButton({
-                                    approved = if (batch.isEmpty()) choices.filterNot { it.conflict }.toSet() else emptySet()
-                                }, enabled = !busy) {
-                                    Text(if (batch.isEmpty()) "全选无冲突项" else "取消全选 · ${batch.size} 条")
-                                }
+                                val choices = cursor.pending
+                                Text("待审 ${choices.size}", style = MaterialTheme.typography.titleSmall)
+                                val selectedRows = cursor.pending.filter { it in approved }
+                                val batch = selectedRows.take(200)
                                 val updates = batch.filter { it.action == "update" }.map { it.target }
-                                val unique = updates.size == updates.distinct().size
-                                if (!unique) Text("同一条记忆有多个更新，请先跳过不保留的版本。")
-                                choices.forEach { item ->
-                                    val action = when (item.action) {
-                                        "create" -> "新增"
-                                        "update" -> "更新"
-                                        else -> "合并来源"
+                                val unique = updates.all { target -> batch.count { it.target == target } == 1 }
+                                if (!unique) Text("同一条记忆有多个更新，请只选择一个版本。")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton({
+                                        approved = if (selectedRows.size == cursor.pending.size) emptySet() else cursor.pending.toSet()
+                                    }, enabled = !busy) { Text(if (selectedRows.size == cursor.pending.size) "取消全选" else "全选") }
+                                    Button({
+                                        change {
+                                            val fingerprint =
+                                                atomDigest(kotlinx.serialization.json.Json.encodeToString(batch))
+                                            val ready = it.copy(
+                                                writing = batch,
+                                                batchKey = "review/$id/$fingerprint",
+                                                pending = it.pending - batch.toSet()
+                                            )
+                                            AtomQueue.finish(context, actor, id, ready, archive, service)
+                                        }
+                                    }, enabled = enabled && unique && batch.isNotEmpty()) {
+                                        Text("提交 ${batch.size} / ${selectedRows.size}")
                                     }
-                                    HorizontalDivider()
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(item in approved, { select ->
-                                            approved = if (select) approved + item else approved - item
-                                        }, enabled = !busy)
-                                        Text((if (item.conflict) "冲突 · " else "") + action + " · " + item.fact,
-                                            modifier = Modifier.weight(1f))
-                                        IconButton({
-                                            change { it.copy(pending = it.pending - item, skipped = it.skipped + 1) }
-                                        }, enabled = !busy) { Icon(HugeIcons.Cancel01, "跳过这条") }
-                                    }
-                                    var editing by remember(item) { mutableStateOf(false) }
-                                    TextButton({ editing = true }, enabled = !busy) {
-                                        Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
-                                    }
-                                    if (editing) {
-                                        var tags by remember { mutableStateOf(item.tags.joinToString("，")) }
-                                        SoftwareAlertDialog(onDismissRequest = { editing = false },
-                                            title = { Text("审阅标签") },
-                                            text = { TextField(tags, { tags = it }, label = { Text("用逗号分隔") }) },
-                                            confirmButton = { TextButton({
-                                                val updated = item.copy(tags = tags.split(',', '，').map { it.trim().removePrefix("#") }.filter { it.isNotEmpty() }.distinct())
-                                                change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
-                                                editing = false
-                                            }) { Text("保存") } })
-                                    }
-                                    item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
                                 }
-                                Button({
-                                    change {
-                                        val fingerprint =
-                                            atomDigest(kotlinx.serialization.json.Json.encodeToString(batch))
-                                        val ready = it.copy(
-                                            writing = batch,
-                                            batchKey = "review/$id/$fingerprint",
-                                            pending = it.pending - batch.toSet()
-                                        )
-                                        AtomQueue.finish(context, actor, id, ready, archive, service)
+                                val appeared = remember(id) { mutableSetOf<AtomCandidate>() }
+                                androidx.compose.foundation.lazy.LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    state = key(id) { androidx.compose.foundation.lazy.rememberLazyListState() },
+                                ) {
+                                    items(choices.size) { index ->
+                                        val item = choices[index]
+                                        val appear = remember(id, item, still) {
+                                            androidx.compose.animation.core.MutableTransitionState(
+                                                still || item in appeared || index > 7
+                                            ).apply { targetState = true }
+                                        }
+                                        SideEffect { if (index <= 7) appeared.add(item) }
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visibleState = appear,
+                                            enter = androidx.compose.animation.fadeIn(
+                                                androidx.compose.animation.core.tween(220, index.coerceAtMost(7) * 28)
+                                            ) + androidx.compose.animation.slideInVertically(
+                                                androidx.compose.animation.core.tween(260, index.coerceAtMost(7) * 28)
+                                            ) { it / 6 },
+                                        ) {
+                                            Column {
+                                                val action = when (item.action) {
+                                                    "create" -> "新增"
+                                                    "update" -> "更新"
+                                                    else -> "合并来源"
+                                                }
+                                                HorizontalDivider(color = colors.outlineVariant.copy(alpha = .48f))
+                                                Row(Modifier.fillMaxWidth().background(
+                                                    if (item in approved) colors.primary.copy(alpha = .065f) else Color.Transparent,
+                                                    RoundedCornerShape(16.dp),
+                                                ).clickable(enabled = !busy) { approved = if (item in approved) approved - item else approved + item }, verticalAlignment = Alignment.CenterVertically) {
+                                                    Checkbox(item in approved, onCheckedChange = null, enabled = !busy)
+                                                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                                                        item.ledgerId?.let { ledgerId ->
+                                                            val reference by produceState<String?>(null, actor.memoryId, ledgerId) {
+                                                                val old = atomStore.getAtom(actor.memoryId, ledgerId)
+                                                                value = if (old?.sourceRef == AIRE_LEDGER_LOCAL &&
+                                                                    old.state == me.rerere.rikkahub.data.model.MemoryAtomState.ACTIVE) {
+                                                                    "账本 · " + old.topic.orEmpty() + "\n" + old.statement
+                                                                } else "账本已更新，请跳过这条并重新核对"
+                                                            }
+                                                            Text(reference ?: "读取账本…", color = colors.onSurfaceVariant,
+                                                                style = MaterialTheme.typography.bodySmall)
+                                                        }
+                                                        val label = if (item.ledgerId != null) {
+                                                            val day = item.evidenceAt?.let {
+                                                                java.text.SimpleDateFormat("yyyy.MM.dd", java.util.Locale.ROOT)
+                                                                    .format(java.util.Date(it)) + " · "
+                                                            }.orEmpty()
+                                                            day + "另存原话，保留账本"
+                                                        } else if (item.conflict) "冲突 · $action" else action
+                                                        Text(label,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (item.conflict) colors.error else colors.primary)
+                                                        Text(item.fact, style = MaterialTheme.typography.bodyMedium)
+                                                        item.sourceExcerpt?.takeIf { it.isNotBlank() && it !in item.fact }?.let { evidence ->
+                                                            Text("原话 · ${item.evidence.size} 段", Modifier.padding(top = 6.dp),
+                                                                style = MaterialTheme.typography.labelSmall, color = colors.primary)
+                                                            Text(evidence, Modifier.testTag("memory.candidate.evidence"),
+                                                                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                                        }
+                                                    }
+                                                }
+                                                var editing by remember(item) { mutableStateOf(false) }
+                                                if (editing) {
+                                                    InlineAtomTags(item.tags, cancel = { editing = false }) { tags ->
+                                                        val updated = item.copy(tags = tags)
+                                                        change { state -> state.copy(pending = state.pending.map { if (it == item) updated else it }) }
+                                                        editing = false
+                                                    }
+                                                } else TextButton({ editing = true }, enabled = !busy) {
+                                                    Text(item.tags.joinToString("  ") { "#$it" }.ifBlank { "添加标签" } + "  ›")
+                                                }
+                                                item.target?.let { Text("对应记忆 · $it", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                        }
                                     }
-                                }, modifier = Modifier.fillMaxWidth(), enabled = enabled && unique && batch.isNotEmpty()) {
-                                    Text("批准并提交 · ${batch.size} 条")
                                 }
                             }
                             } else {
@@ -379,5 +655,25 @@ internal fun AtomQueueSettings(actor: Assistant, section: String, navigate: () -
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Modifier.runningLight(active: Boolean): Modifier {
+    if (!active) return this
+    val ink = MaterialTheme.colorScheme.primary
+    val phase = if (systemReducedMotion()) null else rememberInfiniteTransition(label = "reading").animateFloat(
+        -.35f, 1.35f, infiniteRepeatable(tween(1900, easing = LinearEasing)), label = "light")
+    return drawWithContent {
+        drawContent()
+        val x = (phase?.value ?: .5f) * size.width
+        val glow = Brush.linearGradient(
+            listOf(ink.copy(alpha = .26f), ink, Color.White.copy(alpha = .95f), ink, ink.copy(alpha = .26f)),
+            Offset(x - size.width * .30f, 0f), Offset(x + size.width * .30f, size.height))
+        val inset = 1.3.dp.toPx()
+        drawRoundRect(glow, topLeft = Offset(inset, inset),
+            size = androidx.compose.ui.geometry.Size((size.width - 2 * inset).coerceAtLeast(0f),
+                (size.height - 2 * inset).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(20.dp.toPx()), style = Stroke(inset * 1.7f))
     }
 }

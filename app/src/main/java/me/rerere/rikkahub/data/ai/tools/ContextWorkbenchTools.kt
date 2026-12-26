@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
+
+import me.rerere.rikkahub.data.datastore.promptView
+import me.rerere.rikkahub.data.datastore.saveContextFor
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +26,10 @@ import me.rerere.rikkahub.data.ai.ContextCachePolicy
 import me.rerere.rikkahub.data.ai.ContextInsertionPoint
 import me.rerere.rikkahub.data.ai.ContextPreset
 import me.rerere.rikkahub.data.ai.ContextPresetSlotState
+import me.rerere.rikkahub.data.ai.PresetProblem
+import me.rerere.rikkahub.data.ai.editPreset
+import me.rerere.rikkahub.data.ai.presetDocument
+import me.rerere.rikkahub.data.ai.previewSlots
 import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.ai.ContextSlotManager
 import me.rerere.rikkahub.data.ai.ContextSlotRole
@@ -50,15 +59,18 @@ fun buildContextWorkbenchTools(
             Inspect and maintain InfoSET Runtime Context Slots. Changes are versioned, immediately
             visible to the next request, and can be rolled back. Locked system slots cannot be
             disabled, moved, deleted, or overwritten. Use list before editing.
+            Use preset_id and the listed version for rename_preset (also name), delete_preset or export_preset_md.
+            Approved Markdown export includes the selected preset's slot configuration and full static prompts, excluding live context.
+            Deleting the active preset restores the base configuration.
         """.trimIndent().replace("\n", " "),
-        needsApproval = { it.jsonObject.text("action") in setOf("delete", "export_slots", "import_slots") },
+        needsApproval = { it.jsonObject.text("action") in setOf("delete", "export_slots", "import_slots", "delete_preset", "export_preset_md") },
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("list", "export_slots", "import_slots", "inspect_compiled", "update", "create", "delete", "save_preset", "activate_preset", "rollback", "reload"))
+                    put("action", enumSchema("list", "export_slots", "import_slots", "inspect_compiled", "update", "create", "delete", "save_preset", "activate_preset", "rename_preset", "export_preset_md", "delete_preset", "rollback", "reload"))
                     put("slot_ids", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","string") }) })
                     put("slots", buildJsonObject { put("type","array"); put("items",buildJsonObject { put("type","object") }) })
-                    put("version", integerSchema("Expected current configuration version for import."))
+                    put("version", integerSchema("Expected configuration version for import, preset rename, export or deletion."))
                     put("slot_id", stringSchema("Slot id for update."))
                     put("name", stringSchema("Slot or preset name."))
                     put("content", stringSchema("Editable prompt body."))
@@ -74,22 +86,32 @@ fun buildContextWorkbenchTools(
                     put("scope_value", stringSchema("Stable id required by scoped kinds except global/once."))
                     put("activation_kind", enumSchema(*ContextActivationKind.entries.map { it.name }.toTypedArray()))
                     put("activation_value", stringSchema("Optional activation target."))
-                    put("preset_id", stringSchema("Preset id to activate; empty is not accepted."))
+                    put("preset_id", stringSchema("Stable preset id from list."))
                     put("reason", stringSchema("Short reason recorded in configuration history."))
                 },
                 required = listOf("action"),
             )
         },
         execute = { args ->
+            suspend fun updateOwned(edit: (me.rerere.rikkahub.data.datastore.Settings) -> me.rerere.rikkahub.data.datastore.Settings) {
+                settingsStore.update { live ->
+                    val current = live.promptView(assistant.id)
+                    val next = edit(current).contextConfiguration
+                    require(next.adultPermissionEnabled() == current.contextConfiguration.adultPermissionEnabled()) {
+                        "共用授权需在权限设置中修改"
+                    }
+                    live.saveContextFor(assistant.id, next)
+                }
+            }
             val obj = args.jsonObject
             val action = obj.text("action") ?: error("action is required")
-            if (action !in setOf("list", "inspect_compiled", "export_slots")) {
+            if (action !in setOf("list", "inspect_compiled", "export_slots", "export_preset_md")) {
                 check(home.hasCapability(DaddyCapability.CONTEXT_TUNE)) { "Context tuning capability is not granted" }
                 check(home.hasCapability(DaddyCapability.SETTINGS_WRITE)) { "Settings write capability is not granted" }
             }
             when (action) {
                 "list" -> {
-                    val config = settingsStore.awaitLoaded().contextConfiguration
+                    val config = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                     buildJsonObject {
                         put("status", "listed")
                         put("version", config.version)
@@ -112,7 +134,7 @@ fun buildContextWorkbenchTools(
 
                 "export_slots" -> {
                     home.requireCapability(DaddyCapability.CONTEXT_TUNE)
-                    val current = settingsStore.awaitLoaded().contextConfiguration
+                    val current = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                     val ids = obj.getValue("slot_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
                     val slots = current.slots.filter { it.id in ids && it.editable && !it.locked &&
                         it.sourceType == me.rerere.rikkahub.data.ai.ContextSlotSourceType.CUSTOM_PROMPT }
@@ -125,7 +147,7 @@ fun buildContextWorkbenchTools(
                 "import_slots" -> {
                     val slots = obj.getValue("slots").jsonArray.map { Json.decodeFromJsonElement(ContextSlot.serializer(), it) }
                     val version = requireNotNull(obj.integer("version"))
-                    settingsStore.update { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
+                    updateOwned { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
                         slots, version, assistant.name.ifBlank { "Aire" })) }
                     ok("imported")
                 }
@@ -149,7 +171,7 @@ fun buildContextWorkbenchTools(
                 }
                 "delete" -> {
                     val id = obj.text("slot_id") ?: error("slot_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         settings.copy(contextConfiguration = settings.contextConfiguration.changed(
                             actor = assistant.name.ifBlank { "Aire" },
                             reason = obj.text("reason") ?: "删除自定义插槽",
@@ -160,7 +182,7 @@ fun buildContextWorkbenchTools(
                 }
                 "update" -> {
                     val id = obj.text("slot_id") ?: error("slot_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val original = current.slots.find { it.id == id } ?: error("Slot not found: $id")
                         check(!original.locked) { "Slot is locked" }
@@ -198,7 +220,7 @@ fun buildContextWorkbenchTools(
                     val name = obj.text("name") ?: error("name is required")
                     val content = obj.textPreserveBlank("content") ?: error("content is required")
                     var createdId = ""
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val slot = ContextSlot(
                             name = name.take(120),
@@ -226,15 +248,65 @@ fun buildContextWorkbenchTools(
                     ok("created", createdId)
                 }
 
+                "rename_preset", "delete_preset", "export_preset_md" -> {
+                    home.requireCapability(DaddyCapability.CONTEXT_TUNE)
+                    try {
+                        val id = obj.text("preset_id") ?: throw PresetProblem("PRESET_NOT_FOUND")
+                        val expected = obj.integer("version") ?: throw PresetProblem("VERSION_REQUIRED")
+                        if (action == "export_preset_md") {
+                            val config = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
+                            val file = config.presetDocument(id, expected)
+                            buildJsonObject {
+                                put("status", "preset_exported")
+                                put("id", id)
+                                put("version", config.version)
+                                put("filename", file.fileName)
+                                put("mime_type", "text/markdown")
+                                put("markdown", file.markdown)
+                            }.asToolResult()
+                        } else {
+                            val name = if (action == "rename_preset") {
+                                obj.text("name") ?: throw PresetProblem("INVALID_NAME")
+                            } else null
+                            updateOwned { settings ->
+                                settings.copy(contextConfiguration = settings.contextConfiguration.editPreset(
+                                    id, expected, assistant.name.ifBlank { "Aire" }, name, obj.text("reason"),
+                                ))
+                            }
+                            val saved = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
+                            val found = saved.presets.singleOrNull { it.id == id }
+                            if (if (name == null) found != null || saved.activePresetId == id else found?.name != name) {
+                                throw PresetProblem("WRITE_UNCONFIRMED")
+                            }
+                            buildJsonObject {
+                                put("status", if (name == null) "preset_deleted" else "preset_renamed")
+                                put("id", id)
+                                put("version", saved.version)
+                                found?.let { put("name", it.name) }
+                                saved.activePresetId?.let { put("active_preset_id", it) }
+                            }.asToolResult()
+                        }
+                    } catch (failure: PresetProblem) {
+                        buildJsonObject {
+                            put("status", "error")
+                            put("code", failure.code)
+                            put("next_step", "list")
+                        }.asToolResult()
+                    }
+                }
+
                 "save_preset" -> {
                     val name = obj.text("name") ?: error("name is required")
                     var presetId = ""
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
+                        check(current.presets.size < 100) { "已达 100 个预设上限" }
+                        val base = current.slots.associateBy { it.id }
                         val preset = ContextPreset(
                             name = name.take(80),
-                            slots = current.slots.map { slot ->
-                                ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens)
+                            slots = current.previewSlots().map { slot ->
+                                ContextPresetSlotState(slot.id, slot.enabled, slot.order, slot.tokenBudget, slot.maxTokens,
+                                    slot.scope.takeIf { it != base[slot.id]?.scope })
                             },
                         )
                         presetId = preset.id
@@ -252,7 +324,7 @@ fun buildContextWorkbenchTools(
 
                 "activate_preset" -> {
                     val id = obj.text("preset_id") ?: error("preset_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val preset = current.presets.find { it.id == id } ?: error("Preset not found: $id")
                         settings.copy(
@@ -268,14 +340,14 @@ fun buildContextWorkbenchTools(
                 }
 
                 "rollback" -> {
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         settings.copy(contextConfiguration = settings.contextConfiguration.rollbackLast(assistant.name.ifBlank { "Aire" }))
                     }
                     ok("rolled_back")
                 }
 
                 "reload" -> {
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         settings.copy(contextConfiguration = current.changed(
                             actor = assistant.name.ifBlank { "Aire" },

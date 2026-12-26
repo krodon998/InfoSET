@@ -116,6 +116,8 @@ class UsageRecorderTest {
 }
 
 private class FakeUsageRecordDAO : UsageRecordDAO {
+    override fun observeCache(assistant: String, since: Long) =
+        kotlinx.coroutines.flow.flowOf(me.rerere.rikkahub.data.db.dao.CacheUsage(0, 0, 0, 0))
     val records = mutableListOf<UsageRecordEntity>()
 
     override suspend fun insert(record: UsageRecordEntity): Long {

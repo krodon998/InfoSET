@@ -199,7 +199,7 @@ internal fun HomeLifeHub(
             onOpenActivity = onOpenActivity,
         )
         when {
-            projection.loading && recent.isEmpty() -> IText("正在读取最近的生活痕迹…", Infoset.type.bodySmall)
+            projection.loading && recent.isEmpty() -> me.rerere.ui.toast.QuietLoading("读取近期记录")
             recent.isEmpty() -> IText("这里还没有最近记录。", Infoset.type.bodySmall)
             else -> recent.forEach { item ->
                 Annotation(

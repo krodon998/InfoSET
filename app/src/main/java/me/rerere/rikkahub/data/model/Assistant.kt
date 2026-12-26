@@ -10,6 +10,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
 import me.rerere.rikkahub.data.datastore.AutonomousActivityPolicy
+import me.rerere.rikkahub.data.datastore.ModelRoutingPolicy
 import me.rerere.rikkahub.utils.SimpleCache
 import java.util.concurrent.TimeUnit
 import kotlin.uuid.Uuid
@@ -71,6 +72,14 @@ data class Assistant(
     val styleProfileOverride: StyleProfileOverride? = null,
     val autonomousActivityOverride: AutonomousActivityPolicy? = null,
     val recallPolicy: RecallPolicy = RecallPolicy(),
+    val promptBook: PromptBook = PromptBook(),
+    /** Optional task route overrides. Memory processing and private vault keep their dedicated policies. */
+    val taskRouting: ModelRoutingPolicy = ModelRoutingPolicy(),
+    /** A work-only Agent. Existing installations have no implicitly enabled secretary. */
+    val isSecretary: Boolean = false,
+    val secretaryEnabled: Boolean = true,
+    /** Explicit read-only home capabilities; the delegator's live authorization still applies. */
+    val secretaryLocalReads: Set<String> = emptySet(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000
@@ -79,13 +88,8 @@ val SUPPORTED_CONTEXT_TOKEN_BUDGET_OVERRIDES = listOf(32_000, 48_000, 64_000)
 fun Assistant.effectiveContextTokenBudget(): Int =
     contextTokenBudgetOverride ?: contextTokenBudget
 
-internal fun Assistant.contextBudgetFor(model: me.rerere.ai.provider.Model): Int {
-    val target = effectiveContextTokenBudget()
-    val window = model.contextLength.takeIf { it > 0 } ?: return target
-    val reply = (maxTokens ?: model.maxOutputTokens)?.takeIf { it > 0 }
-        ?: minOf(4096, window / 8)
-    return minOf(target, (window - reply).coerceAtLeast(1))
-}
+internal fun Assistant.contextBudgetFor(model: me.rerere.ai.provider.Model): Int =
+    availableContextTokens(effectiveContextTokenBudget(), model.contextLength, maxTokens ?: model.maxOutputTokens)
 
 fun Assistant.withContextTokenBudgetOverride(value: Int?): Assistant {
     require(value == null || value in 1_000..16_000_000)

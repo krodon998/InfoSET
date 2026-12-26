@@ -42,6 +42,8 @@ internal fun CompressionTimeline(
     onConfirm: (String, Int) -> Unit,
     reduceMotion: Boolean = false,
     estimatedLoad: Float? = null,
+    tokenLabel: String? = null,
+    defaultKeep: Int? = null,
     messages: @Composable (PaddingValues) -> Unit,
 ) {
     val env = Infoset.env
@@ -55,17 +57,20 @@ internal fun CompressionTimeline(
     val lens = updateTransition(editing, label = "Compression preview")
     val fade =
         lens.animateFloat(
-            transitionSpec = { if (still) snap() else if (targetState) tween(160) else tween(275) },
+            transitionSpec = { if (still) snap() else if (targetState) tween(225) else tween(275) },
             label = "Lens",
         ) {
             if (it) 1f else 0f
         }
-    val active = task != null || lens.currentState || editing
+    val active = task != null || lens.currentState || editing || lens.isRunning
     val sources =
         remember(field, task?.token, still) {
-            task?.takeIf { !still && it.success == null }?.let { InkRegistry(it.sources) }
+            task?.takeIf { !still && it.success != false }?.let { InkRegistry(it.sources) }
         }
-    val page = if (active && !still) rememberGraphicsLayer() else null
+    val orbits = remember(field) { CheckpointOrbits() }
+    LaunchedEffect(orbits, active) { if (active) orbits.clear() }
+    val reading = orbits.selected?.takeUnless { active }
+    val page = if ((active || reading != null) && !still) rememberGraphicsLayer() else null
     var origin by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val top = insets.calculateTopPadding()
@@ -73,8 +78,29 @@ internal fun CompressionTimeline(
     BoxWithConstraints(
         Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
     ) {
-        CompositionLocalProvider(LocalInkRegistry provides sources) {
-            Box(Modifier.fillMaxSize().gravityPage(field, page)) { messages(insets) }
+        CompositionLocalProvider(
+            LocalInkRegistry provides sources,
+            LocalCheckpointOrbits provides orbits,
+            LocalArrivingCheckpoint provides task?.checkpointId,
+            LocalCheckpointEnabled provides !active,
+        ) {
+            val behind =
+                if (reading == null) Modifier
+                else
+                    Modifier.clearAndSetSemantics {}
+                        .graphicsLayer {
+                            val amount = if (still) 1f else window(reading.flight.value, .04f, .44f)
+                            alpha = 1f - .41f * amount
+                            val blur = 3.25.dp.toPx() * amount
+                            if (!still && blur > .01f)
+                                renderEffect = BlurEffect(blur, blur, TileMode.Clamp)
+                        }
+            Box(Modifier.fillMaxSize().then(behind).gravityPage(field, page)) { messages(insets) }
+        }
+        if (reading != null) {
+            key(reading) {
+                CheckpointReadingLayer(orbits, reading, origin, top, bottom, still, page)
+            }
         }
         if (!active) return@BoxWithConstraints
         val space = (maxHeight - top - bottom).coerceAtLeast(0.dp)
@@ -83,9 +109,12 @@ internal fun CompressionTimeline(
         var menuHeight by remember(field) { mutableStateOf(92.dp) }
         val free = (space - menuHeight - gap).coerceAtLeast(0.dp)
         val peak = minOf(space * .445f, maxOf(free * .5f, minOf(76.dp, space * .38f)))
-        val midpoint = if (editing) minOf(peak, free * .5f) else peak
+        val previewing = task == null
+        val midpoint = if (previewing) minOf(peak, free * .5f) else peak
+        val automatic = task?.automatic == true
         val baseRadius =
-            minOf(maxWidth * .207f, space * .199f, 121.dp, if (editing) free * .304f else 121.dp)
+            minOf(maxWidth * .207f, space * .199f, 121.dp, if (previewing) free * .304f else 121.dp) *
+                if (automatic) .44f else 1f
         val labels = MaterialTheme.colorScheme
         val keep =
             animateFloatAsState(
@@ -109,6 +138,7 @@ internal fun CompressionTimeline(
         GravityLens(
             field,
             task,
+            orbits,
             at,
             radius,
             bounds,
@@ -144,6 +174,8 @@ internal fun CompressionTimeline(
                     { fraction = it },
                     onDismiss,
                     onConfirm,
+                    tokenLabel,
+                    defaultKeep,
                 )
             }
         }
@@ -154,6 +186,7 @@ internal fun CompressionTimeline(
 private fun GravityLens(
     field: GravityField,
     event: CompressionEvent?,
+    orbits: CheckpointOrbits,
     pole: Offset,
     radius: Float,
     bounds: Rect,
@@ -175,6 +208,8 @@ private fun GravityLens(
     val done by rememberUpdatedState(finished)
     val active = event != null
     val outcome = event?.success
+    val automatic = event?.automatic == true
+    var docking by remember(field, event?.token) { mutableFloatStateOf(0f) }
     var beat by
         remember(field, event?.token) { mutableStateOf(gravityBeat(0f, null, 0f, load.value)) }
     var elapsed by remember(field, event?.token) { mutableFloatStateOf(0f) }
@@ -226,13 +261,14 @@ private fun GravityLens(
             seconds += step
             if (active) elapsed = base + dt
             val frame = gravityBeat(elapsed, outcome, dt, load.value)
+            if (outcome == true && event.checkpointId != null) docking = window(dt, 1.02f, 2.04f)
             beat = frame
             val speed =
                 if (active)
                     1.32f + frame.mass * 1.94f + (1f - frame.core) * 7.9f * (1f - frame.lift)
                 else .35f + frame.mass * .37f
             if (!held) angle += step * speed
-            val stretch = frame.weight * (if (active) 1f else fade.value)
+            val stretch = frame.weight * (if (active) 1f else fade.value.coerceIn(0f, 1f))
             field.well =
                 if (stretch > .002f && r > 1f)
                     GravityWell(
@@ -254,7 +290,11 @@ private fun GravityLens(
         }
     Canvas(
         Modifier.fillMaxSize()
-            .graphicsLayer { alpha = if (still) 1f else if (active) beat.opacity else fade.value }
+            .graphicsLayer {
+                val anchored =
+                    docking > 0f && orbits.landing(event?.checkpointId, origin, bounds) != null
+                alpha = if (still || anchored) 1f else if (active) beat.opacity else fade.value.coerceIn(0f, 1f)
+            }
             .then(
                 if (active)
                     Modifier.semantics {
@@ -268,7 +308,7 @@ private fun GravityLens(
         val p = if (still) gravityBeat(0f, null, 0f, load.value) else beat
         val at = pole - Offset(0f, radius * p.altitude(if (still) 0f else seconds))
         clipRect(bounds.left, bounds.top, bounds.right, bounds.bottom) {
-            val contrast = if (active) .33f else .17f
+            val contrast = if (automatic) .065f else if (active) .33f else .17f
             drawRect(
                 Brush.verticalGradient(
                     0f to Color.Transparent,
@@ -278,12 +318,26 @@ private fun GravityLens(
                     startY = bounds.top,
                     endY = bounds.bottom,
                 ),
-                alpha = contrast,
+                alpha = contrast * (1f - docking),
             )
-            halo(at, radius * (2.14f + 1.56f * p.mass), ground, .95f)
+            halo(at, radius * (2.14f + 1.56f * p.mass), ground, .95f * (1f - docking))
             if (active && !still && sources != null)
                 inkStreams(sources, origin, bounds, at, radius, p.flow, p.mass, p.intake, tint)
-            formStar(pole, at, radius, p, angle, tint, longitude, pitch, keep.value, press.value)
+            val landing = orbits.landing(event?.checkpointId, origin, bounds)
+            formStar(
+                pole,
+                at,
+                radius,
+                p,
+                angle,
+                tint,
+                longitude,
+                pitch,
+                keep.value,
+                press.value,
+                landing,
+                docking,
+            )
         }
     }
     if (handle != null) {

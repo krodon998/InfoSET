@@ -35,6 +35,7 @@ enum class UsageSource {
     MEMORY,
     OCR,
     BACKGROUND,
+    SECRETARY,
 }
 
 /** 记录用量时附带的归属信息 */
@@ -43,6 +44,8 @@ data class UsageTag(
     val assistantId: Uuid? = null,
     val conversationId: Uuid? = null,
     val runtimeAttemptId: String? = null,
+    val memoryStage: String? = null,
+    val memoryTask: String? = null,
 )
 
 /**

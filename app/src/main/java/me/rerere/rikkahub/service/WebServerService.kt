@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.WEB_SERVER_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.utils.NotificationUtil
 import me.rerere.rikkahub.web.WebServerManager
 import org.koin.android.ext.android.inject
 
@@ -120,8 +121,8 @@ class WebServerService : Service() {
                 when {
                     state.isRunning -> {
                         wasRunning = true
-                        val host = if (state.localhostOnly) "localhost" else (state.address ?: "localhost")
-                        val url = "http://$host:${state.port}"
+                        val url = if (state.localhostOnly) "仅本机 · http://127.0.0.1:${state.port}/"
+                            else state.lanUrls.firstOrNull() ?: "在 Web 服务器中查看连接方式"
                         updateNotification(buildRunningNotification(url))
                     }
 
@@ -147,8 +148,7 @@ class WebServerService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
 
-    private fun buildStartingNotification() = NotificationCompat.Builder(this, WEB_SERVER_NOTIFICATION_CHANNEL_ID)
-        .setSmallIcon(R.drawable.ic_stat_infoset)
+    private fun buildStartingNotification() = NotificationUtil.appBuilder(this, WEB_SERVER_NOTIFICATION_CHANNEL_ID)
         .setContentTitle(getString(R.string.notification_channel_web_server))
         .setContentText(getString(R.string.notification_web_server_starting))
         .setContentIntent(buildLaunchPendingIntent())
@@ -166,8 +166,7 @@ class WebServerService : Service() {
             stopIntent,
             PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, WEB_SERVER_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_infoset)
+        return NotificationUtil.appBuilder(this, WEB_SERVER_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_web_server_running))
             .setContentText(url)
             .setContentIntent(buildLaunchPendingIntent())

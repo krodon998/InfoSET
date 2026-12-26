@@ -1,48 +1,20 @@
 package me.rerere.rikkahub.ui.components.message
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.ArrowUp01
-import me.rerere.hugeicons.stroke.Package01
+import me.rerere.hugeicons.stroke.Delete01
+import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.components.ai.CheckpointMarker
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 
-/**
- * 压缩检查点：分隔线上方的消息仍可查看，但不再发送给模型，由这里的摘要代替。
- * 默认折叠，避免长摘要打断历史消息的阅读。
- */
 @Composable
 fun ChatMessageContextCheckpoint(
     message: UIMessage,
@@ -50,86 +22,49 @@ fun ChatMessageContextCheckpoint(
     onDelete: () -> Unit,
     onMultiSelect: () -> Unit,
     modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.small)
+    CheckpointMarker(
+        id = message.id.toString(),
+        label = stringResource(R.string.chat_page_compress_checkpoint_title),
+        modifier = modifier,
+        onMultiSelect = onMultiSelect,
+    ) { close ->
+        Column(
+            Modifier.fillMaxWidth()
                 .combinedClickable(
-                    onClick = { expanded = !expanded },
-                    onLongClick = onMultiSelect,
-                )
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    interactionSource = null,
+                    indication = null,
+                    onClick = {},
+                    onLongClick = {
+                        close()
+                        onMultiSelect()
+                    },
+                ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HorizontalDivider(modifier = Modifier.weight(1f))
-            Icon(
-                imageVector = HugeIcons.Package01,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.chat_page_compress_checkpoint_title),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Icon(
-                imageVector = if (expanded) HugeIcons.ArrowUp01 else HugeIcons.ArrowDown01,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            HorizontalDivider(modifier = Modifier.weight(1f))
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(onClick = {}, onLongClick = onMultiSelect),
-                shape = RoundedCornerShape(26.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = .79f),
-                border = BorderStroke(.8.dp, Brush.linearGradient(listOf(
-                    MaterialTheme.colorScheme.primary.copy(.52f),
-                    MaterialTheme.colorScheme.outline.copy(.18f),
-                    MaterialTheme.colorScheme.tertiary.copy(.38f),
-                ))),
-            ) {
-                Column(
-                    modifier = Modifier.padding(start = 18.dp, top = 16.dp, end = 18.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.chat_page_compress_checkpoint_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    MarkdownBlock(content = message.toText())
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+            MarkdownBlock(content = message.toText())
+            if (!readOnly) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    IconButton(
+                        onClick = {
+                            close()
+                            onEdit()
+                        }
                     ) {
-                        TextButton(onClick = onEdit) {
-                            Text(stringResource(R.string.edit))
+                        Icon(HugeIcons.Edit01, stringResource(R.string.edit), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    IconButton(
+                        onClick = {
+                            close()
+                            onDelete()
                         }
-                        TextButton(onClick = onDelete) {
-                            Text(
-                                text = stringResource(R.string.delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                    ) {
+                        Icon(
+                            HugeIcons.Delete01,
+                            stringResource(R.string.delete),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }

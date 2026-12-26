@@ -73,12 +73,9 @@ class MemoryUniverseViewModel(
             .createFlow("memory_universe_event")
             .conflate()
             .mapLatest {
-                universeDao.events(
-                    memoryId = memoryId,
-                    through = Long.MAX_VALUE,
-                    limit = Int.MAX_VALUE,
-                    offset = 0,
-                )
+                val now = System.currentTimeMillis()
+                universeDao.events(memoryId, now, 200, 0)
+                    .takeWhile { it.occurredAt >= now - 10L * 86_400_000L }
             }
 
     private val changes =
@@ -86,11 +83,7 @@ class MemoryUniverseViewModel(
             .createFlow("memory_galaxy_change")
             .conflate()
             .mapLatest {
-                universeDao.changes(
-                    memoryId = memoryId,
-                    limit = RECENT_CHANGE_LIMIT,
-                    offset = 0,
-                )
+                universeDao.atlasChanges(memoryId, RECENT_CHANGE_LIMIT)
             }
 
     private val proposals =
@@ -98,7 +91,7 @@ class MemoryUniverseViewModel(
             .createFlow("memory_galaxy_proposal")
             .conflate()
             .mapLatest {
-                universeDao.proposalsForAnalysis(memoryId)
+                universeDao.proposalsByStatus(memoryId, "PENDING")
             }
 
     private val lineage =
@@ -148,13 +141,13 @@ class MemoryUniverseViewModel(
         LatestNebulaState.observe(memoryId)
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
                 initialValue = LatestNebulaState.latest(memoryId),
             )
 
     val snapshot: StateFlow<UniverseSnapshot> =
         combine(
-            atoms.observeAtoms(memoryId),
+            atoms.observeVisibleAtoms(memoryId),
             topology,
             events,
             p9DetailInputs,
@@ -193,7 +186,7 @@ class MemoryUniverseViewModel(
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
                 initialValue = UniverseSnapshot.empty(memoryId),
             )
 
@@ -211,9 +204,18 @@ class MemoryUniverseViewModel(
             }
             .stateIn(
                 scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000),
+                started = SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0),
                 initialValue = ArchiveUiState.empty(memoryId),
             )
+
+    fun markEventsSeen(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ids.filter(String::isNotBlank).distinct().chunked(180).forEach {
+                universeDao.markEventsSeen(memoryId, it, System.currentTimeMillis())
+            }
+        }
+    }
 
     fun markSeen(
         eventId: String,

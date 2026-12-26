@@ -114,6 +114,19 @@ class MemoryGalaxyDAOTest {
     }
 
     @Test
+    fun visibleMembershipCountExcludesTombstonesWithoutRemovingMembership() = runBlocking<Unit> {
+        val live = atoms.create("memory-a", "Current fact")
+        val removed = atoms.create("memory-a", "Removed fact")
+        service.create("memory-a", UniverseActor.User, "Example", id = "g-count")
+        service.assign("memory-a", UniverseActor.User, listOf(live.id, removed.id), "g-count")
+        val dao = database.memoryGalaxyDao()
+        assertEquals(2, dao.observeVisibleMembershipCounts("memory-a").first().single().atomCount)
+        atoms.upsert(removed.copy(state = me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED))
+        assertEquals(1, dao.observeVisibleMembershipCounts("memory-a").first().single().atomCount)
+        assertEquals(2, dao.getMembershipsForGalaxy("g-count").size)
+    }
+
+    @Test
     fun membershipCannotCrossMemoryLibraries() = runBlocking<Unit> {
         val atom = atoms.create("memory-a", "A-side memory")
         service.create("memory-b", UniverseActor.User, "Foreign", id = "g-foreign")

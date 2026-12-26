@@ -18,6 +18,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
@@ -182,6 +184,38 @@ class SoftwareVisualSettingsTest {
         }
     }
 
+    @Test fun ledgerRecallSearchRevealsIndependentSwitch() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val store = GlobalContext.get().get<SettingsStore>()
+        val before = runBlocking { store.awaitLoaded() }.assistants.associate { it.id to it.recallPolicy }
+        val intent = Intent(context, RouteActivity::class.java).setAction(Intent.ACTION_VIEW)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ActivityScenario.launch<RouteActivity>(intent).use {
+                openSoftwareSetting("召回星系账本条目", "memory.recall.ledgers")
+                val row = hasTestTag("memory.recall.ledgers")
+                waitFor(row)
+                compose.waitForIdle()
+                val wasOn = compose.onAllNodes(row and isOn()).fetchSemanticsNodes().isNotEmpty()
+                compose.onNode(row).assertIsDisplayed().assertIsEnabled().performClick()
+                waitFor(row and (if (wasOn) isOff() else isOn()))
+                val changed = runBlocking { store.awaitLoaded() }.assistants.single {
+                    it.id in before && it.recallPolicy != before[it.id]
+                }
+                val previous = before.getValue(changed.id).current
+                org.junit.Assert.assertEquals(previous.copy(includeGalaxyLedgers = !wasOn), changed.recallPolicy.current)
+            }
+        } finally {
+            runBlocking {
+                store.update { settings ->
+                    settings.copy(assistants = settings.assistants.map { assistant ->
+                        assistant.copy(recallPolicy = before[assistant.id] ?: assistant.recallPolicy)
+                    })
+                }
+            }
+        }
+    }
+
     @Test fun hundredModelPickerKeepsSaveVisibleAndPersistsTheLastCandidate() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val store = GlobalContext.get().get<SettingsStore>()
@@ -209,11 +243,11 @@ class SoftwareVisualSettingsTest {
                     compose.onNode(matcher).performClick()
                 }
                 openSoftwareSetting(context.getString(R.string.setting_model_routing_title), "models.routing")
-                open(hasText("Chat"))
+                open(hasText("叙说") and hasClickAction())
                 val save = hasText(context.getString(R.string.setting_model_routing_save))
                 waitFor(save)
                 compose.onNode(save).assertIsDisplayed()
-                val list = hasTestTag("routing.candidates")
+                val list = hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates"))
                 compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
                 open(hasText(models.last().displayName))
                 compose.onNode(save).assertIsDisplayed().performClick()
@@ -226,10 +260,11 @@ class SoftwareVisualSettingsTest {
                             }
                     }
                 }
-                open(hasText("Chat"))
-                waitFor(list)
-                compose.onNode(list).performScrollToKey("candidate:${provider.id}:${models.last().id}")
-                compose.onNode(hasText(models.last().displayName)).assertIsOn()
+                open(hasText("叙说") and hasClickAction())
+                waitFor(hasTestTag("routing.picker"))
+                val chosen = hasTestTag("selected:${provider.id}:${models.last().id}")
+                waitFor(chosen)
+                compose.onNode(chosen).assertIsOn()
                 compose.onNode(save).assertIsDisplayed()
             }
         } finally {
@@ -237,6 +272,7 @@ class SoftwareVisualSettingsTest {
                 store.update {
                     it.copy(
                         providers = initial.providers,
+                        chatModelId = initial.chatModelId,
                         modelRoutingPolicy = initial.modelRoutingPolicy
                     )
                 }
@@ -341,9 +377,9 @@ class SoftwareVisualSettingsTest {
             open(hasText("打开 Infoset 软件"))
             open(hasTestTag("software.axis.chat"))
             open(hasContentDescription("聊天设置"))
-            waitFor(hasText("所有窗口"))
+            waitFor(hasText("窗口与档案"))
             captureJourneyWindow("chat-settings.png")
-            visit("所有窗口", "chat-settings-search")
+            visit("窗口与档案", "chat-settings-search")
             visit("收藏的消息", "chat-settings-favorites")
             visit("仪表盘", "chat-settings-stats")
             open(hasText("Aire 与智能"))

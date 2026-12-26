@@ -80,37 +80,10 @@ internal class ChangeInspectorReadModel(
         require(page >= 0)
         require(pageSize in 1..PAGE_SIZE)
 
-        val wantedStart = page * pageSize
-        val wantedEndExclusive = wantedStart + pageSize
-        val wantedWithSentinel = wantedEndExclusive + 1
-        val matched = ArrayList<InspectorChangeItem>(wantedWithSentinel)
-        var sourcePage = 0
-
-        while (matched.size < wantedWithSentinel) {
-            val batch =
-                service.history(
-                    library = library,
-                    galaxyId = galaxyId,
-                    atomId = atomId,
-                    page = sourcePage,
-                    pageSize = SOURCE_PAGE_SIZE,
-                )
-            if (batch.isEmpty()) break
-            batch.asSequence()
-                .map(::toItem)
-                .filter { it.matches(filter) }
-                .forEach { item ->
-                    if (matched.size < wantedWithSentinel) matched += item
-                }
-            if (batch.size < SOURCE_PAGE_SIZE) break
-            sourcePage += 1
-        }
-
-        return InspectorChangePage(
-            page = page,
-            items = matched.drop(wantedStart).take(pageSize),
-            hasMore = matched.size > wantedEndExclusive,
-        )
+        val items = service.readHistory(
+            library, galaxyId, atomId, skip = page.toLong() * pageSize, limit = pageSize + 1,
+        ) { change -> toItem(change).takeIf { it.matches(filter) } }
+        return InspectorChangePage(page = page, items = items.take(pageSize), hasMore = items.size > pageSize)
     }
 
     suspend fun loadById(
@@ -281,7 +254,6 @@ internal class ChangeInspectorReadModel(
 
     private companion object {
         const val PAGE_SIZE = 20
-        const val SOURCE_PAGE_SIZE = 100
 
         val NON_UNDOABLE_KINDS =
             setOf(

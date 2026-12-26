@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.data.model
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.partIndexOf
+import me.rerere.ai.ui.withStablePartIds
 import me.rerere.ai.ui.isPermanentlyDeleted
 import kotlin.uuid.Uuid
 
@@ -35,7 +39,7 @@ internal fun Conversation.fork(
     val targetNode = messageNodes[nodeIndex]
     val targetMessage = targetNode.messages.first { it.id == messageId }
     val targetPartIndex = throughPartId?.let { partId ->
-        targetMessage.parts.indexOfFirst { it.partId == partId }.takeIf { it >= 0 } ?: return null
+        targetMessage.partIndexOf(partId) ?: return null
     }
     val forkNodeId = Uuid.random()
     val childId = Uuid.random()
@@ -52,10 +56,11 @@ internal fun Conversation.fork(
                 val retained = targetMessage.copy(
                     parts = targetMessage.parts.take(targetPartIndex + 1).map { it.mapLocalFileUrls(copyFile) },
                 )
-                val retainedPartIds = retained.parts.mapNotNullTo(HashSet()) { it.partId }
+                val stable = retained.withStablePartIds()
+                val retainedPartIds = stable.parts.mapNotNullTo(HashSet()) { it.partId }
                 node.copy(
                     id = forkNodeId,
-                    messages = listOf(retained),
+                    messages = listOf(stable),
                     selectIndex = 0,
                     reactions = node.reactions.filter {
                         it.messageId == retained.id && it.partId?.let(retainedPartIds::contains) != false
@@ -76,5 +81,31 @@ internal fun Conversation.fork(
         config = config?.copy(branchJoin = null, forkOrigin = ConversationForkOrigin(id, targetNode.id, if (anchorIndex < 0) childId else forkNodeId, if (beforeMessage) null else throughPartId)),
         workspaceCwd = workspaceCwd,
         folderId = folderId,
+    )
+}
+
+/** The selected user turn is a slot to replace. An assistant turn is retained as context. */
+internal fun Conversation.forkForSend(
+    messageId: Uuid,
+    throughPartId: Uuid?,
+    input: UIMessage,
+    copyFile: (String) -> String,
+): Conversation? {
+    require(input.role == MessageRole.USER)
+    val target = getMessageNodeByMessageId(messageId)?.currentMessage ?: return null
+    if (target.id != messageId || target.isPermanentlyDeleted || target.isHiddenFromTimeline) return null
+    val replace = target.role == MessageRole.USER
+    val fork = fork(messageId, emptySet(), throughPartId, beforeMessage = replace,
+        newTitle = "未命名分支", copyFile = copyFile) ?: return null
+    val user = input.withStablePartIds().toMessageNode()
+    val config = fork.config ?: return null
+    val origin = config.forkOrigin ?: return null
+    return fork.copy(
+        messageNodes = fork.messageNodes + user,
+        config = config.copy(forkOrigin = origin.copy(
+            childNode = if (replace) user.id else origin.childNode,
+            partId = if (replace) null else origin.partId,
+            waitForReply = true,
+        )),
     )
 }

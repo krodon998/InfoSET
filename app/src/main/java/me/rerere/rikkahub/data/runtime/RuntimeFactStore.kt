@@ -186,6 +186,22 @@ class RuntimeFactStore(
         )
     }
 
+    /** Read the actual prepared provider projection, never re-run recall or consume one-shot slots. */
+    internal suspend fun latestChatProjection(conversation: kotlin.uuid.Uuid, owner: kotlin.uuid.Uuid): List<ContextBlockSnapshot> =
+        withContext(Dispatchers.IO) {
+            writableDb().query(
+                """SELECT context_blocks_json FROM runtime_model_attempt_fact
+                   WHERE conversation_id = ? AND operation = 'CHAT'
+                   AND EXISTS (SELECT 1 FROM conversationentity c
+                               WHERE c.id = runtime_model_attempt_fact.conversation_id AND c.assistant_id = ?)
+                   AND context_blocks_json IS NOT NULL AND context_blocks_json <> '[]'
+                   ORDER BY started_at DESC, sequence DESC, rowid DESC LIMIT 1""".trimIndent(),
+                arrayOf(conversation.toString(), owner.toString()),
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.str(0).decodeBlocks() else emptyList()
+            }
+        }
+
     suspend fun recentTaskCostSummaries(
         since: Long,
         limit: Int = 20,

@@ -371,4 +371,27 @@ class VaultActorSessionTest {
         assertEquals(draft, gcm.doFinal(bytes("ciphertext")).decodeToString())
         assertFalse(env.toString().contains(draft))
     }
+
+    @Test fun localJournalSurvivesReopenWithoutRemoteAndIsActorScoped() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val other = binding.copy(actor = Uuid.random())
+        try {
+            for (kind in VaultRecordKind.entries) {
+                val request = java.util.UUID.randomUUID()
+                val target = DeviceJournal.append(app, binding, kind, request, draft) { true }
+                assertEquals(target, DeviceJournal.append(app, binding, kind, request, "retry") { true })
+                assertEquals(draft, DeviceJournal.reader(app, binding, target).read(target).plaintext)
+                assertFalse(DeviceJournal.metadata(app, binding, target).inspect().toString().contains(draft))
+                assertTrue(runCatching { DeviceJournal.reader(app, other, target).read(target) }.isFailure)
+            }
+            assertEquals(3, DeviceJournal.list(app, binding, 10).size)
+            assertTrue(DeviceJournal.list(app, other, 10).isEmpty())
+            assertTrue(runCatching {
+                DeviceJournal.append(app, binding, VaultRecordKind.INTENT, java.util.UUID.randomUUID(), draft) { false }
+            }.isFailure)
+            assertEquals(3, DeviceJournal.list(app, binding, 10).size)
+        } finally {
+            java.io.File(app.noBackupFilesDir, "private-journal-v1/${binding.actor}").deleteRecursively()
+        }
+    }
 }

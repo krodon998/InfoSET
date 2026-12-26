@@ -13,4 +13,5 @@ data class ProjectContext(
     val retrievalScope: String = "",
     val styleOverride: StyleProfileOverride? = null,
     val taskStyleOverride: StyleProfileOverride? = null,
+    val adultFiction: Boolean = false,
 )

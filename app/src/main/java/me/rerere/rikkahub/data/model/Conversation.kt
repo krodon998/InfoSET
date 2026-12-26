@@ -21,6 +21,19 @@ import me.rerere.rikkahub.data.datastore.Settings
 import java.time.Instant
 import kotlin.uuid.Uuid
 
+// Keep reasoning, receipts, attachments and edited versions in the archive. Whitespace
+// in an otherwise empty provider frame is not an assistant answer.
+private fun UIMessage.isEmptyRuntimeSeed(): Boolean =
+    role == MessageRole.ASSISTANT && runtimeTaskId != null && !isContextCheckpoint &&
+        !isPermanentlyDeleted && annotations.isEmpty() && translation.isNullOrBlank() &&
+        inlineUiState.isEmpty() && parts.all { part ->
+            when (part) {
+                is UIMessagePart.Text -> part.text.isBlank()
+                is UIMessagePart.Reasoning -> part.reasoning.isBlank()
+                else -> false
+            }
+        }
+
 @Serializable
 data class Conversation(
     val id: Uuid = Uuid.random(),
@@ -122,41 +135,30 @@ data class Conversation(
      * 这类空助手版本只用于生成中的状态回滚，不应作为一条真实聊天消息留在时间线。
      * 已有正文/工具/通知的部分回复一律保留；重新生成时也只移除本次空分支，不碰旧分支。
      */
-    fun removeEmptyRuntimeReply(runtimeTaskId: String): Conversation {
+    fun removeEmptyRuntimeReply(runtimeTaskId: String): Conversation = pruneRuntimeSeeds(runtimeTaskId)
+
+    /** Opening a window can reveal several consecutive empty retries. Stop at the first real version. */
+    fun removeStaleEmptyRuntimeReplies(): Conversation = pruneRuntimeSeeds(null)
+
+    private fun pruneRuntimeSeeds(task: String?): Conversation {
+        fun disposable(message: UIMessage) =
+            (task == null || message.runtimeTaskId == task) && message.isEmptyRuntimeSeed()
+
         var changed = false
         val nodes = messageNodes.mapNotNull { node ->
-            val current = node.currentMessage
-            if (current.role != MessageRole.ASSISTANT ||
-                current.runtimeTaskId != runtimeTaskId ||
-                current.parts.isNotEmpty()
-            ) {
-                return@mapNotNull node
-            }
+            if (!disposable(node.currentMessage)) return@mapNotNull node
             changed = true
-            val messages = node.messages.filterNot { it.id == current.id }
-            if (messages.isEmpty()) null
-            else node.copy(
-                messages = messages,
-                selectIndex = (node.selectIndex - 1).coerceIn(messages.indices),
-            )
+            var first = node.selectIndex
+            var end = first + 1
+            while (first > 0 && disposable(node.messages[first - 1])) first--
+            if (first == 0) {
+                while (end < node.messages.size && disposable(node.messages[end])) end++
+            }
+            val kept = node.messages.take(first) + node.messages.drop(end)
+            if (kept.isEmpty()) null
+            else node.copy(messages = kept, selectIndex = (first - 1).coerceAtLeast(0))
         }
         return if (changed) copy(messageNodes = nodes) else this
-    }
-
-    /**
-     * Clean up content-free Runtime reply artifacts persisted by older builds.
-     * Only selected empty assistant branches are removed; old non-empty branches and partial replies stay intact.
-     */
-    fun removeStaleEmptyRuntimeReplies(): Conversation {
-        val taskIds = messageNodes.asSequence()
-            .map { it.currentMessage }
-            .filter { it.role == MessageRole.ASSISTANT && it.parts.isEmpty() }
-            .mapNotNull { it.runtimeTaskId }
-            .distinct()
-            .toList()
-        var current = this
-        taskIds.forEach { taskId -> current = current.removeEmptyRuntimeReply(taskId) }
-        return current
     }
 
     companion object {
@@ -270,7 +272,14 @@ internal fun UIMessage.forGeneration(
     approvedMessage: Uuid?,
     resumedTask: String?,
     conversationId: Uuid? = null,
+    retryableTool: String? = null,
 ): UIMessage? {
+    // An interrupted reasoning preview can be inspected locally, but cannot be used
+    // as an empty assistant answer (or continued as the next turn's seed).
+    if (role == MessageRole.ASSISTANT && runtimeTaskId != null && !isContextCheckpoint &&
+        (interruption != null || isEmptyRuntimeSeed()) &&
+        parts.all { it is UIMessagePart.Reasoning || (it is UIMessagePart.Text && it.text.isBlank()) }
+    ) return null
     val tools = getTools()
     val open = tools.filterNot { it.isExecuted }
     if (open.isEmpty()) return this
@@ -293,10 +302,15 @@ internal fun UIMessage.forGeneration(
                     setOf(TurnPhase.APPLYING_RESULT, TurnPhase.BUILDING_TOOL_CALL, TurnPhase.AWAITING_APPROVAL))
         }
     } else emptyList()
-    val resume = eligible.none { it.isPending } && eligible.any { it.canResumeExecution }
+    // The runtime can wake one explicitly retryable read. Keep Auto so the agent still
+    // checks the live permission and the target policy before actually dispatching it.
+    val safeRead = recovering && open.size == 1 && eligible.singleOrNull()?.let {
+        it.toolName == retryableTool && it.approvalState == me.rerere.ai.ui.ToolApprovalState.Auto
+    } == true
+    val resume = safeRead || (eligible.none { it.isPending } && eligible.any { it.canResumeExecution })
     val safe = parts.filterNot { part ->
         part is UIMessagePart.Tool && !part.isExecuted &&
-            (!resume || part !in eligible || (!explicit && !part.canResumeExecution))
+            (!resume || part !in eligible || (!explicit && !safeRead && !part.canResumeExecution))
     }
     return when {
         safe.isEmpty() -> null

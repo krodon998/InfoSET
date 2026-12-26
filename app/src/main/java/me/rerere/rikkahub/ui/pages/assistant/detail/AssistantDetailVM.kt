@@ -10,8 +10,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.room.withTransaction
+import me.rerere.rikkahub.data.ai.isMemoryProjection
+import me.rerere.rikkahub.data.db.AppDatabase
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -92,48 +95,31 @@ class AssistantDetailVM internal constructor(
             settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
         )
 
-    val memories = assistant
-        .flatMapLatest { currentAssistant ->
-            memoryRepository.getFilesFlow(memoryIdOf(currentAssistant))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = emptyList()
-        )
+    private val libraries = assistant.map { memoryIdOf(it) }.distinctUntilChanged()
 
-    val memoryAtoms = assistant
-        .flatMapLatest { currentAssistant ->
-            atomicMemoryRepository.observeAtoms(memoryIdOf(currentAssistant))
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.Eagerly,
-            initialValue = emptyList()
-        )
-
-    init {
-        viewModelScope.launch(Dispatchers.IO) {
-            assistant.flatMapLatest { currentAssistant ->
-                memoryRepository.getFilesFlow(memoryIdOf(currentAssistant)).map { files -> currentAssistant to files }
+    // Current writes maintain their own projections. Reconcile old imports once per entry,
+    // loading only one source body at a time, never re-importing on each ledger update.
+    internal suspend fun reconcileLegacyFiles(database: AppDatabase, library: String) = withContext(Dispatchers.IO) {
+        try {
+            val files = database.memoryDao()
+            for (path in files.syncFilePaths(library)) {
+                if (isMemoryProjection(path)) continue
+                database.withTransaction {
+                    // A file may have been edited or removed since the path scan.
+                    val row = files.getFile(library, path) ?: return@withTransaction
+                    atomicMemoryRepository.syncMarkdownFile(library, MemoryFile(row.path, row.content, row.updatedAt))
+                }
             }
-                .catch { error ->
-                    if (error is CancellationException) throw error
-                    diagnosticCenter.report(error, title = "记忆来源同步失败")
-                }
-                .collectLatest { (currentAssistant, files) ->
-                    try {
-                        if (files.isNotEmpty()) {
-                            atomicMemoryRepository.importMarkdownFiles(memoryIdOf(currentAssistant), files)
-                        }
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (error: Throwable) {
-                        diagnosticCenter.report(error, title = "记忆原子导入失败")
-                    }
-                }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diagnosticCenter.report(error, title = "记忆原子导入失败")
         }
     }
+
+    val memoryAtoms = libraries.flatMapLatest { library ->
+        atomicMemoryRepository.observeVisibleAtoms(library)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), emptyList())
 
     val memoryConsolidation: StateFlow<MemoryConsolidationStatus> = assistant
         .flatMapLatest { currentAssistant ->
@@ -239,6 +225,18 @@ class AssistantDetailVM internal constructor(
         }
     }
 
+    /** Continuous text edits must not rewrite model/effort changed in the same page. */
+    internal fun editPromptText(systemPrompt: String? = null, sharedState: String? = null) {
+        updateSettings { settings ->
+            settings.copy(assistants = settings.assistants.map { current ->
+                if (current.id != assistantId) current else current.copy(
+                    systemPrompt = systemPrompt ?: current.systemPrompt,
+                    currentSharedState = sharedState ?: current.currentSharedState,
+                )
+            })
+        }
+    }
+
     fun update(assistant: Assistant) {
         viewModelScope.launch {
             try {
@@ -247,7 +245,7 @@ class AssistantDetailVM internal constructor(
                     settings.copy(assistants = settings.assistants.map {
                         if (it.id == assistant.id) {
                             replaced = it
-                            assistant.copy(recallPolicy = it.recallPolicy)
+                            assistant.copy(recallPolicy = it.recallPolicy, promptBook = it.promptBook, taskRouting = it.taskRouting)
                         } else {
                             it
                         }
@@ -276,8 +274,51 @@ class AssistantDetailVM internal constructor(
     val memoryId: String get() = memoryIdOf(assistant.value)
 
     /** 整理所有待整理的对话，并把整个记忆库清理一遍 */
+    fun organizeSelected(ids: Set<String>) {
+        if (ids.isNotEmpty()) memoryConsolidationScheduler.organize(memoryId, driftOnly = true, selectedAtoms = ids, requestedBy = assistantId)
+    }
+
+    fun organizeDrifters() {
+        runCatching { memoryConsolidationScheduler.organize(memoryId, driftOnly = true, requestedBy = assistantId) }
+            .onFailure { diagnosticCenter.report(it, title = "漂流星整理启动失败") }
+    }
+
+    internal data class StepState(val library: String, val running: Boolean, val message: String)
+    private val _step = MutableStateFlow<StepState?>(null)
+    internal val step = _step.asStateFlow()
+
+    internal fun updateLedger(galaxyId: String?) = runMemoryStep("星系账本") { library ->
+        memoryConsolidationScheduler.refreshLedger(library, assistantId, galaxyId)
+    }
+
+    internal fun decideMemory() = runMemoryStep("记忆决策") { library ->
+        memoryConsolidationScheduler.decideMemory(library, assistantId)
+    }
+
+    internal fun consumeStep(state: StepState) {
+        if (!state.running) _step.compareAndSet(state, null)
+    }
+
+    private fun runMemoryStep(label: String, task: suspend (String) -> Int) {
+        if (_step.value?.running == true || memoryConsolidation.value.running || !assistant.value.enableMemory) return
+        val library = memoryId
+        _step.value = StepState(library, true, "正在更新$label")
+        viewModelScope.launch {
+            try {
+                val count = kotlinx.coroutines.withContext(Dispatchers.IO) { task(library) }
+                _step.value = StepState(library, false, "$label · 已更新 $count 条")
+            } catch (e: CancellationException) {
+                _step.value = null
+                throw e
+            } catch (e: Exception) {
+                diagnosticCenter.report(e, title = "$label 更新失败")
+                _step.value = StepState(library, false, "$label 更新失败，请检查模型与授权后重试")
+            }
+        }
+    }
+
     fun organizeMemory() {
-        runCatching { memoryConsolidationScheduler.organize(memoryId) }
+        runCatching { memoryConsolidationScheduler.organize(memoryId, requestedBy = assistantId) }
             .onFailure { diagnosticCenter.report(it, title = "记忆整理启动失败") }
     }
 

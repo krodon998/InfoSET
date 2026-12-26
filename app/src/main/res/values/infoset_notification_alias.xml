@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Brand the OAuth module's system notification without coupling its standalone UI to the app. -->
+    <item type="drawable" name="oauth_ic_notification">@drawable/ic_stat_infoset</item>
+</resources>

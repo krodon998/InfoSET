@@ -12,6 +12,12 @@ import me.rerere.ai.ui.AssistantMessageBreakMode
 import me.rerere.asr.ASRProviderSetting
 import me.rerere.mediagen.provider.MediaGenerationProviderSetting
 import me.rerere.rikkahub.data.ai.ContextConfiguration
+import me.rerere.rikkahub.data.ai.ContextPreset
+import me.rerere.rikkahub.data.ai.ContextPresetSlotState
+import me.rerere.rikkahub.data.ai.ContextSlotEnvironment
+import me.rerere.rikkahub.data.ai.applySlotEdits
+import me.rerere.rikkahub.data.ai.previewSlots
+import me.rerere.rikkahub.data.ai.resolvedSlots
 import me.rerere.rikkahub.data.ai.ContextSlot
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.memory.universe.analyzer.PreviousProposalSnapshot
@@ -32,6 +38,21 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class SettingsFieldsTest {
+    @Test fun compressionSettingsPersistIndependentOfFastModelAndLegacyAutomaticMode() {
+        val baseline = emptyPreferences().toSettings()
+        val changed = baseline.copy(enableAutoCompress = false, enableProactiveCompress = false,
+            autoCompressHeadroomTokens = 12_000, compressKeepRecentMessages = 17,
+            compressionOutputTokens = 24_000, compressionSummaryTargetTokens = 1_024)
+        val restored = mutablePreferencesOf().apply { putSettings(changed) }.toSettings()
+        assertEquals(false, restored.enableAutoCompress)
+        assertEquals(false, restored.enableProactiveCompress)
+        assertEquals(12_000, restored.autoCompressHeadroomTokens)
+        assertEquals(17, restored.compressKeepRecentMessages)
+        assertEquals(24_000, restored.compressionOutputTokens)
+        assertEquals(1_024, restored.compressionSummaryTargetTokens)
+        assertEquals(baseline.fastModelReasoningLevel, restored.fastModelReasoningLevel)
+    }
+
     @Test
     fun bubbleMaterialSurvivesReloadIndependentlyOfReplyModeAndInputBackground() {
         val old = mutablePreferencesOf(SettingsStore.DISPLAY_SETTING to """{"bubbleOpacity":0.5}""").toSettings()
@@ -113,12 +134,83 @@ class SettingsFieldsTest {
         assertEquals(inherited, restored.autonomousActivityPolicy)
     }
 
+    @Test
+    fun assistantContextEditsPersistIndependentlyAndLegacySettingsStillInherit() {
+        val first = Assistant(id = id(20))
+        val second = Assistant(id = id(21))
+        val shared = ContextConfiguration(slots = listOf(ContextSlot(id = "shared", content = "shared")))
+        val firstLayout = shared.copy(slots = listOf(ContextSlot(id = "first", content = "first only")))
+        val secondLayout = shared.copy(slots = listOf(ContextSlot(id = "second", content = "second only")))
+        val old = Settings(assistantId = first.id, assistants = listOf(first, second), contextConfiguration = shared)
+        val prefs = mutablePreferencesOf().apply { putSettings(old) }
+        // Existing installations have no scoped setting; keep following the original global layout.
+        prefs.remove(SettingsStore.ASSISTANT_CONTEXTS)
+        val inherited = prefs.toSettings()
+        assertEquals(shared, inherited.contextFor(first.id))
+        assertEquals(shared, inherited.contextFor(second.id))
+
+        val firstEdit = inherited.saveContextFor(first.id, firstLayout)
+        prefs.putSettings(firstEdit, persisted = inherited)
+        val restored = prefs.toSettings()
+        assertEquals(shared, restored.contextConfiguration)
+        assertEquals(firstLayout, restored.contextFor(first.id))
+        assertEquals(shared, restored.contextFor(second.id))
+
+        val secondEdit = restored.saveContextFor(second.id, secondLayout)
+        prefs.putSettings(secondEdit, persisted = restored)
+        val reopened = prefs.toSettings()
+        assertEquals(shared, reopened.contextConfiguration)
+        assertEquals(firstLayout, reopened.contextFor(first.id))
+        assertEquals(secondLayout, reopened.contextFor(second.id))
+        assertEquals(secondEdit, reopened)
+    }
+
+    @Test
+    fun activePresetRoundTripsAndMatchesRequestWithoutOverwritingBaseControls() {
+        val base = ContextSlot(id = "preset-test", order = 50, enabled = false, tokenBudget = 60)
+        val preset = ContextPreset(name = "命名预设", slots = listOf(
+            ContextPresetSlotState(base.id, enabled = true, order = 10, tokenBudget = 800),
+        ))
+        val draft = ContextConfiguration(slots = listOf(base), presets = listOf(preset), activePresetId = preset.id)
+        val edit = draft.previewSlots().single().copy(order = 20, maxTokens = 300)
+        val saved = SAMPLE.copy(contextConfiguration = draft.applySlotEdits(listOf(edit)))
+        val restored = mutablePreferencesOf().apply { putSettings(saved) }.toSettings().contextConfiguration
+        assertEquals(preset.id, restored.activePresetId)
+        assertEquals("命名预设", restored.presets.single().name)
+        assertEquals(base, restored.slots.single { it.id == base.id })
+        val environment = ContextSlotEnvironment("a", "c", null, emptySet(), "p", "m", emptySet(), false)
+        assertEquals(edit, restored.resolvedSlots(environment).single { it.id == base.id })
+    }
+
     // 这里的 key 名和取值就是用户盘上的格式，改动它们等于丢掉已有的设置
+    @Test fun selectedVaultProviderAndModelSurvivePreferences() {
+        val model = me.rerere.ai.provider.Model(modelId = "local-fixture")
+        val host = ProviderSetting.OpenAI(baseUrl = "http://localhost:1234/v1", models = listOf(model))
+        val pin = checkNotNull(me.rerere.rikkahub.data.vault.vaultChoice(host, model).pin)
+        val original = SAMPLE.copy(providers = listOf(host), vaultModelPin = pin)
+        val restored = mutablePreferencesOf().apply { putSettings(original) }.toSettings()
+        assertEquals(pin, restored.vaultModelPin)
+        val provider = restored.providers.single { it.id == host.id }
+        assertEquals(pin, me.rerere.rikkahub.data.vault.vaultChoice(provider, provider.models.single()).pin)
+    }
+
+    @Test
+    fun legacyChatSelectionDoesNotAuthorizePrivateGeneration() {
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        val key = androidx.datastore.preferences.core.stringPreferencesKey("vault_model_pin")
+        preferences.remove(key)
+        val restored = preferences.toSettings()
+        assertEquals("", restored.vaultModelPin)
+        assertEquals(SAMPLE.chatModelId, restored.chatModelId)
+        assertEquals(SAMPLE.copy(vaultModelPin = ""), restored)
+    }
+
     @Test
     fun `stored format stays compatible with existing data`() {
         val stored = mutablePreferencesOf().apply { putSettings(SAMPLE) }.asMap().mapKeys { it.key.name }
 
         assertEquals(STORED_KEYS, stored.keys)
+        assertEquals("private-model-fixture", stored["vault_model_pin"])
         assertEquals(false, stored["dynamic_color"])
         assertEquals(9090, stored["web_server_port"])
         assertEquals(1.5f, stored["default_tts_playback_speed"])
@@ -137,6 +229,7 @@ class SettingsFieldsTest {
     fun `missing keys read as first launch values`() {
         val settings = emptyPreferences().toSettings()
 
+        assertEquals("", settings.vaultModelPin)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.chatModelId)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.fastModelId)
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.translateModeId)
@@ -153,6 +246,7 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, Long>(), settings.memoryUniverseCalibrationSummaryReadAt)
         assertEquals(true, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
+        assertEquals(emptyMap<String, ContextConfiguration>(), settings.assistantContexts)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
@@ -245,10 +339,14 @@ private val SAMPLE = Settings(
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
+    assistantContexts = mapOf(id(20).toString() to ContextConfiguration(
+        slots = listOf(ContextSlot(id = "scoped", content = "assistant-specific fixture")),
+    )),
     displaySetting = DisplaySetting(userNickname = "me"),
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
+    vaultModelPin = "private-model-fixture",
     fastModelId = id(2),
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
@@ -330,6 +428,7 @@ private val STORED_KEYS = setOf(
     "habitat_setting",
     "favorite_models",
     "chat_model",
+    "vault_model_pin",
     "fast_model",
     "fast_model_reasoning_level",
     "memory_model",
@@ -377,5 +476,6 @@ private val STORED_KEYS = setOf(
     "autonomous_activity_policy",
     "style_profile",
     "context_configuration",
+    "assistant_contexts",
     "sponsor_alert_dismissed_at",
 )

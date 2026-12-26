@@ -15,6 +15,46 @@ import org.junit.Test
 import kotlin.uuid.Uuid
 
 class ConversationForkTest {
+    @Test fun draftReplacesUserTurnAndKeepsAssistantTurn() {
+        val prefix = UIMessage.assistant("前文")
+        val old = UIMessage.user("daddy！测试一下分支！")
+        val after = UIMessage.assistant("原回复")
+        val input = UIMessage.user("测试分支-2！")
+        val source = Conversation(assistantId = Uuid.random(), config = ConversationConfig(), messageNodes = emptyList())
+            .updateCurrentMessages(listOf(prefix, old, after))
+        val child = requireNotNull(source.forkForSend(old.id, null, input) { it })
+        assertEquals(listOf(prefix.id, input.id), child.currentMessages.map { it.id })
+        assertEquals(source.messageNodes[1].id, child.config?.forkOrigin?.parentNode)
+        assertEquals(child.messageNodes.last().id, child.config?.forkOrigin?.childNode)
+        val continuation = requireNotNull(source.forkForSend(after.id, null, input) { it })
+        assertEquals(listOf(prefix.id, old.id, after.id, input.id), continuation.currentMessages.map { it.id })
+        assertEquals(continuation.messageNodes[2].id, continuation.config?.forkOrigin?.childNode)
+        assertEquals(listOf(prefix.id, old.id, after.id), source.currentMessages.map { it.id })
+        assertNull(source.forkForSend(Uuid.random(), null, input) { it })
+    }
+
+    @Test fun bothSwitchEndpointsBindThePressedMessageAndDiscardOnlyItsTail() {
+        val before = UIMessage.assistant("上一条")
+        val pressed = UIMessage.user("在吗")
+        val after = UIMessage.assistant("后续")
+        val source = Conversation(assistantId = Uuid.random(), config = ConversationConfig(), messageNodes = emptyList())
+            .updateCurrentMessages(listOf(before, pressed, after))
+        val child = requireNotNull(source.fork(pressed.id, emptySet()) { it })
+        val origin = requireNotNull(child.config?.forkOrigin)
+        assertEquals(source.messageNodes[1].id, origin.parentNode)
+        assertEquals(child.messageNodes[1].id, origin.childNode)
+        assertEquals(pressed.id, child.currentMessages.last().id)
+        val rows = listOf(BranchMetadata(source.id, "主线", null), BranchMetadata(child.id, "分支", origin))
+        assertEquals(setOf(origin.parentNode), branchSwitches(source.id, rows).keys)
+        assertEquals(setOf(origin.childNode), branchSwitches(child.id, rows).keys)
+        val old = UIMessage(role = MessageRole.USER, parts = listOf(UIMessagePart.Text("A"), UIMessagePart.Text("B")))
+        val part = requireNotNull(old.partIdAt(0))
+        val legacy = source.copy(messageNodes = listOf(old.toMessageNode()))
+        val exact = requireNotNull(legacy.fork(old.id, emptySet(), part) { it })
+        assertEquals(1, exact.currentMessages.single().parts.size)
+        assertEquals(part, exact.currentMessages.single().partIdAt(0))
+    }
+
     @Test
     fun `alternate reply starts before the selected message including at the beginning`() {
         val first = UIMessage.assistant("先前的回复")

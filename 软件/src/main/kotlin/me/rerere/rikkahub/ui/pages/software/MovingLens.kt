@@ -26,17 +26,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -44,6 +43,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import me.rerere.rikkahub.data.datastore.GlassLab
@@ -146,6 +147,8 @@ internal fun GlassTabTrack(
 ) {
     val shape = RoundedCornerShape(50)
     val live = backdrop != null
+    // Sample the finished rail at the moving lens, never the page or the lens itself.
+    val railInk = if (live) rememberHazeState() else null
     val lab = draft ?: if (live) LocalSettings.current.displaySetting.glassLab else null
     val optics = lab?.resolve(GlassSurface.Lens)
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
@@ -163,6 +166,7 @@ internal fun GlassTabTrack(
         ) {
             Box(
                 Modifier.fillMaxWidth()
+                    .then(if (railInk != null) Modifier.hazeSource(railInk) else Modifier)
                     .hairlineGlass(
                         shape,
                         palette,
@@ -192,6 +196,18 @@ internal fun GlassTabTrack(
             }
             BoxWithConstraints(Modifier.matchParentSize().padding(horizontal = pad)) {
                 val stride = constraints.maxWidth.toFloat() / count
+                val refraction = if (railInk != null && optics != null) {
+                    Modifier.clearLensCentre(optics.rim).chatSurfaceGlass(
+                        railInk,
+                        palette.sheet,
+                        shape,
+                        GlassSurface.Lens,
+                        optics,
+                        lensPressed = travel.finger.floatValue.isFinite(),
+                    )
+                } else {
+                    Modifier
+                }
                 Box(
                     Modifier.fillMaxWidth(1f / count).fillMaxHeight()
                         .offset {
@@ -224,17 +240,37 @@ internal fun GlassTabTrack(
                                 1f to Color.White.copy(alpha = .95f),
                             )
                             val luminance = optics?.light ?: .78f
-                            val edge = Stroke(1.9.dp.toPx())
-                            val r = androidx.compose.ui.geometry.CornerRadius(size.minDimension * .5f)
+                            val edge = Stroke(if (live) 1.2.dp.toPx() else 1.9.dp.toPx())
+                            val r = CornerRadius(size.minDimension * .5f)
+                            val glint = Brush.radialGradient(
+                                listOf(Color.White, palette.glow.copy(alpha = .48f), Color.Transparent),
+                                center = Offset.Zero,
+                                radius = (size.width * .32f).coerceAtLeast(1f),
+                            )
+                            val band = clearInset((optics?.rim ?: 6f).dp.toPx(), size.minDimension)
+                            val bevel = Stroke(minOf(4.2.dp.toPx(), 2f * band))
                             onDrawWithContent {
                                 drawContent()
-                                val held = travel.pressure.value.coerceIn(0f, 1f)
-                                // The rail already supplies the backdrop. Keep the lens aperture clear.
                                 drawRoundRect(rim, cornerRadius = r, style = edge, alpha = luminance)
+                                val held = travel.pressure.value.coerceIn(0f, 1f)
                                 val sweep = glassDrift(travel.position.value, travel.trailing.value, direction)
-                                lensHighlights(size.width * (.5f + .18f * sweep), (.62f + .38f * held) * luminance)
+                                val x = size.width * (.5f + .18f * sweep)
+                                val shine = (.62f + .38f * held) * luminance
+                                if (live) {
+                                    // Move the light along the curved boundary without tinting the aperture.
+                                    translate(x, 0f) {
+                                        drawRoundRect(glint, Offset(-x, 0f), size, r, alpha = shine, style = bevel)
+                                    }
+                                    val opposite = size.width - x
+                                    translate(opposite, size.height) {
+                                        drawRoundRect(glint, Offset(-opposite, -size.height), size, r, alpha = shine * .82f, style = bevel)
+                                    }
+                                } else {
+                                    lensHighlights(x, shine)
+                                }
                             }
                         }
+                        .then(refraction)
                 )
             }
         }

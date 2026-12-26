@@ -1,6 +1,21 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Offset
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +61,12 @@ import kotlin.uuid.Uuid
 /** Unsent drafts stay with their route, in memory, for the lifetime of the chat host. */
 internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
     private val drafts = mutableMapOf<Uuid, ChatInputState>()
+    private val readingPositions = mutableMapOf<Pair<Uuid, Boolean>, ReadingPosition>()
+
+    // The host outlives a transient NavDisplay destination during axis navigation.
+    fun positionFor(id: Uuid, unified: Boolean): ReadingPosition =
+        readingPositions.getOrPut(id to unified) { ReadingPosition() }
+
     private var keyboardTarget: Uuid? = null
     // The destination ViewModel owns the live input. Keep it only if a share replaces its route.
     private var currentInput: Pair<Uuid, java.lang.ref.WeakReference<ChatInputState>>? = null
@@ -76,6 +97,9 @@ internal class ChatBranchUi(
     val openActions: (String) -> Unit,
     val joined: List<me.rerere.rikkahub.data.model.BranchMetadata> = emptyList(),
     val archivedInto: Uuid? = null,
+    val slidingFrom: Uuid? = null,
+    val aligning: Boolean = false,
+    val awaitingLayout: Boolean = false,
     val switch: (Uuid, BranchEndpoint) -> Unit,
 )
 
@@ -87,12 +111,21 @@ internal fun ChatBranchFrame(
     role: MessageRole,
     bubbleOpacity: Float,
     showControl: Boolean,
+    inMovingBranch: Boolean = true,
+    draft: ForkPreview? = null,
     content: @Composable () -> Unit,
 ) {
     val ui = LocalChatBranchUi.current
     val branch = ui.switches[nodeId]?.takeIf { showControl }
     val user = role == MessageRole.USER
-    val row = Modifier.fillMaxWidth().graphicsLayer { translationX = size.width * ui.slide() * if (user) 1f else -1f }
+    val row = Modifier.fillMaxWidth().graphicsLayer { translationX = if (inMovingBranch) size.width * ui.slide() * (if (user) 1f else -1f) else 0f }
+    if (draft != null) {
+        Column(row.testTag("chat.branch.draft").padding(horizontal = 16.dp)) {
+            if (!user) content()
+            BranchDraft(draft, bubbleOpacity)
+        }
+        return
+    }
     if (branch == null) {
         Column(row.testTag("chat.node.$nodeId").padding(horizontal = 16.dp)) { content() }
         return
@@ -142,6 +175,50 @@ internal fun ChatBranchFrame(
             label.place(labelX.coerceIn(0, width - label.width), 0)
             ghost.place(if (user) width - inset else inset - ghost.width, bubbleTop)
             button.place(if (user) width - hit else 0, bubbleTop)
+        }
+    }
+}
+
+internal class ForkPreview(val owner: Uuid, val message: Uuid, val input: ChatInputState,
+    val sending: Boolean, val cancel: () -> Unit)
+internal val LocalForkPreview = staticCompositionLocalOf<ForkPreview?> { null }
+
+@Composable
+private fun BranchDraft(draft: ForkPreview, opacity: Float) {
+    val settings = LocalSettings.current.displaySetting
+    val accent = MaterialTheme.colorScheme.primary
+    val motion = rememberInfiniteTransition(label = "branch")
+    val phase = motion.animateFloat(0f, 6.2831855f,
+        infiniteRepeatable(tween(1650, easing = LinearEasing)), label = "orbit")
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.align(Alignment.End).clickable(enabled = !draft.sending, role = Role.Button, onClick = draft.cancel)
+            .padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Canvas(Modifier.size(22.dp)) {
+                val r = size.width * .40f
+                drawCircle(accent.copy(alpha = .32f), r, style = Stroke(1.dp.toPx()))
+                drawCircle(accent, r * .53f)
+                drawCircle(accent, r * .23f, center + Offset(kotlin.math.cos(phase.value) * r, kotlin.math.sin(phase.value) * r))
+            }
+            Text(if (draft.sending) "正在生成分支…" else "即将产生分支…  ×",
+                color = accent, style = MaterialTheme.typography.labelMedium)
+        }
+        Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(draft.input.textContent.text.toString().ifBlank { if (draft.sending) "发送中…" else "…" },
+                Modifier.weight(1f, fill = false).widthIn(max = 320.dp).animateContentSize()
+                    .background(branchBubbleFill(MessageRole.USER, opacity), chatBubbleShape(MessageRole.USER, restingBubbleCorner()))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyLarge)
+            if (settings.showUserAvatar) UIAvatar(name = settings.userNickname, value = settings.userAvatar,
+                modifier = Modifier.size(28.dp), loading = false)
+        }
+        Canvas(Modifier.size(54.dp, 32.dp).background(branchBubbleFill(MessageRole.ASSISTANT, opacity),
+            chatBubbleShape(MessageRole.ASSISTANT, restingBubbleCorner()))) {
+            repeat(3) { i ->
+                val pulse = (1f + kotlin.math.sin(phase.value * 2f - i * 1.2f)) / 2f
+                drawCircle(accent.copy(alpha = .36f + .58f * pulse), 3.dp.toPx(),
+                    Offset(size.width * (.30f + .20f * i), center.y + (1f - 2f * pulse) * 2.dp.toPx()))
+            }
         }
     }
 }

@@ -306,7 +306,8 @@ class RikkaHubApp : Application() {
 
     private fun extractBuiltinSkills() {
         get<AppScope>().launch(Dispatchers.IO) {
-            get<SkillManager>().ensureBuiltinSkillsExtracted()
+            get<SettingsStore>().awaitLoaded()
+            get<SkillManager>().pruneOrphanedEnabledSkills()
         }
     }
 

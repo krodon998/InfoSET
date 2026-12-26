@@ -28,6 +28,7 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -52,15 +53,45 @@ fun ReadingBookPage(
     val context = LocalContext.current
     val partner = LocalSettings.current.getCurrentAssistant().id.toString()
     val style = readerStyle(repository)
-    key(itemId, documentVersion) {
+    var activeId by androidx.compose.runtime.saveable.rememberSaveable(itemId) { mutableStateOf(itemId) }
+    var landing by androidx.compose.runtime.saveable.rememberSaveable(itemId) {
+        mutableStateOf(ChapterLanding.Entry)
+    }
+    val chapterId = activeId
+    var row by remember(repository, chapterId) { mutableStateOf<ReadingItemEntity?>(null) }
+    var unavailable by remember(repository, chapterId) { mutableStateOf(false) }
+    LaunchedEffect(repository, chapterId) {
+        try {
+            repository.observeItem(chapterId).collect {
+                row = it
+                unavailable = it == null
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            unavailable = true
+        }
+    }
+    val chapter = row
+    if (chapter == null || unavailable) {
+        Box(Modifier.fillMaxSize().background(style.ink.paper), contentAlignment = Alignment.Center) {
+            if (unavailable) {
+                TextButton(onClick = { nav.popBackStack() }) { Text("章节不可用，返回") }
+            } else CircularProgressIndicator(color = style.ink.accent)
+        }
+        return
+    }
+    val entry = landing == ChapterLanding.Entry
+    val activeVersion = documentVersion.takeIf { entry } ?: chapter.documentVersion
+    key(chapterId, activeVersion) {
         var document by remember { mutableStateOf<ReadingDocument?>(null) }
         var failed by remember { mutableStateOf(false) }
         var pdfFile by remember { mutableStateOf<File?>(null) }
         var noImage by remember { mutableStateOf(false) }
-        LaunchedEffect(itemId, documentVersion) {
+        LaunchedEffect(chapterId, activeVersion) {
             val opened =
                 try {
-                    repository.openDocument(itemId, documentVersion)
+                    repository.openDocument(chapterId, activeVersion)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (e: Exception) {
@@ -72,7 +103,7 @@ fun ReadingBookPage(
                 var file: File? = null
                 try {
                     withContext(Dispatchers.IO) {
-                        val bytes = repository.pdfBytes(itemId, opened.documentVersion)
+                        val bytes = repository.pdfBytes(chapterId, opened.documentVersion)
                         val cache = File.createTempFile("book-", ".pdf", context.cacheDir)
                         file = cache
                         cache.writeBytes(bytes)
@@ -95,7 +126,7 @@ fun ReadingBookPage(
         ) {
             val opened = document
             if (failed)
-                TextButton(onClick = { nav.popBackStack() }) { Text("无法打开这本书，返回书架", color = c.ink) }
+                TextButton(onClick = { nav.popBackStack() }) { Text("无法打开这本书，返回", color = c.ink) }
             else if (opened == null) CircularProgressIndicator(color = c.accent)
             else
                 CompositionLocalProvider(
@@ -103,13 +134,18 @@ fun ReadingBookPage(
                     LocalPdfFailure provides noImage,
                 ) {
                     ReaderPaper(
-                        opened,
+                        opened.copy(item = chapter),
                         repository,
                         style,
                         partner,
-                        initialSectionId,
-                        initialOffset,
+                        initialSectionId.takeIf { entry },
+                        initialOffset.takeIf { entry },
                         onOpenSettings,
+                        landing = landing,
+                        openChapter = { target, position ->
+                            landing = position
+                            activeId = target
+                        },
                         back = { nav.popBackStack() },
                         markOf = { id ->
                             ReaderMark.decode(context.readStringPreference("reading.effect.$id"))

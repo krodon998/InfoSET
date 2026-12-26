@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 import me.rerere.ai.ui.ContextProvenanceSnapshot
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.activeApprovalTools
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Copy01
@@ -297,18 +298,47 @@ internal fun ChatMessageCopySheet(
                 details.contextSegmentId?.let { MessageDetailRow("Context segment", it) }
                 if (details.stepCount > 1) MessageDetailRow("模型请求次数", details.stepCount.toString())
                 details.durationMillis?.let { MessageDetailRow("模型生成耗时", "%.3fs".format(Locale.US, it / 1000.0)) }
+                message.turnTiming?.let { timing ->
+                    Text("本轮耗时", style = MaterialTheme.typography.titleMedium)
+                    fun time(us: Long, count: Int) =
+                        "%.2f ms · %d 次".format(Locale.US, us / 1000.0, count)
+                    MessageDetailRow("等待首个响应", time(timing.modelWaitUs, timing.modelAttempts))
+                    MessageDetailRow("上下文编译", time(timing.compileUs, timing.compilations))
+                    if (timing.projectionReuses > 0) MessageDetailRow("复用已编译上下文", "${timing.projectionReuses} 次")
+                    MessageDetailRow("工具注册与发现", time(timing.discoveryUs, timing.discoveries))
+                    val awaiting = timing.awaitingSinceMs != null && message.activeApprovalTools().isNotEmpty()
+                    if (timing.approvalBatches > 0 || awaiting) {
+                        val waiting = if (awaiting) " · 仍在等待" else ""
+                        MessageDetailRow("审批等待", "${timing.approvalMs} ms$waiting")
+                    }
+                    MessageDetailRow("工具执行", time(timing.executeUs, timing.executions))
+                    if (timing.networkRequests > 0) {
+                        MessageDetailRow("其中 GitHub / MCP 请求累计", time(timing.networkUs, timing.networkRequests))
+                    }
+                }
                 details.lastUsage?.let { usage ->
                     MessageDetailRow("本次输入", usage.promptTokens.toString())
                     MessageDetailRow("本次输出", usage.completionTokens.toString())
-                    MessageDetailRow("缓存读取", usage.cachedTokens.toString())
-                    MessageDetailRow("未缓存输入", (usage.promptTokens - usage.cachedTokens).coerceAtLeast(0).toString())
-                    MessageDetailRow("缓存写入", usage.cacheWriteTokens.toString())
+                    val cache = usage.cacheUsage()
+                    MessageDetailRow("本次缓存命中率", cache?.hitRate ?: "—")
+                    if (cache != null) {
+                        MessageDetailRow("缓存读取", cache.read.toString())
+                        MessageDetailRow("缓存写入", cache.written.toString())
+                        MessageDetailRow("普通输入", cache.ordinary.toString())
+                    }
                     MessageDetailRow("推理 Token", usage.reasoningTokens.toString())
                 }
                 if (details.stepCount > 1) {
                     details.totalUsage?.let { usage ->
                         MessageDetailRow("累计输入", usage.promptTokens.toString())
                         MessageDetailRow("累计输出", usage.completionTokens.toString())
+                        val cache = usage.cacheUsage()
+                        MessageDetailRow("累计缓存命中率", cache?.hitRate ?: "—")
+                        if (cache != null) {
+                            MessageDetailRow("累计缓存读取", cache.read.toString())
+                            MessageDetailRow("累计缓存写入", cache.written.toString())
+                            MessageDetailRow("累计普通输入", cache.ordinary.toString())
+                        }
                     }
                 }
                 details.estimatedCostMicros?.let {

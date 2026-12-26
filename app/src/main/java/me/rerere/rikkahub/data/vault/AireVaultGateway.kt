@@ -2,7 +2,6 @@ package me.rerere.rikkahub.data.vault
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -13,9 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
-import me.rerere.oauth.CustomTabsOAuthAuthorizationLauncher
 import me.rerere.oauth.OAuthHttpClient
-import me.rerere.oauth.OAuthLoopbackCallbackServer
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,22 +20,20 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.minutes
 
-// The browser handles owner consent. The app receives a short-lived single-entry grant.
+// Native consent, ephemeral per-scope grants.
 internal object AireVaultGateway {
     private const val BASE = "https://dqlwhpuiyuabghyzkvoz.supabase.co/functions/v1/aire-private-vault/native"
-    private const val CONSENT = "https://aire-private-vault-personal-20261028.icika.chatgpt.site/oauth/authorize"
+    private const val CONSENT = "$BASE/authorize"
     private const val READ = "$BASE/read"
     private const val ARCHIVE = "$BASE/archive"
     private const val DELETE = "$BASE/delete"
     private const val LIST = "$BASE/list"
-    private const val CALLBACK = "http://127.0.0.1:52135/infoset/vault"
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(25, TimeUnit.SECONDS).build()
     private val oauth = OAuthHttpClient(http)
-    private val callback =
-        OAuthLoopbackCallbackServer(port = 52135, callbackPath = "/infoset/vault", redirectHost = "127.0.0.1")
+    // Registration binding only. Native consent returns the 303 directly to this client.
+    private const val REDIRECT = "http://127.0.0.1:52135/infoset/vault"
 
     // No credential or decrypted record is restored by backups or persisted to disk.
     private class Grant(
@@ -140,7 +135,7 @@ internal object AireVaultGateway {
     }
 
     suspend fun authorize(context: Context, entryHint: PrivateVaultRef? = null): VaultReadingGrant {
-        val token = authorizeScope(context, "read", READ, entryHint)
+        val token = authorizeScope(context, "read", READ, entryHint ?: chooseRecord(context))
         return Grant(
             PrivateVaultRef(UUID.fromString(token.string("entry_id"))),
             expiry(token),
@@ -167,7 +162,7 @@ internal object AireVaultGateway {
 
     suspend fun authorizeMetadata(context: Context): VaultMetadataGrant {
         val url = "$BASE/metadata"
-        val token = authorizeScope(context, "organize", url)
+        val token = authorizeScope(context, "organize", url, chooseRecord(context))
         val bearer = token.string("access_token")
         return object : VaultMetadataGrant {
             override val ref = PrivateVaultRef(UUID.fromString(token.string("entry_id")))
@@ -198,6 +193,13 @@ internal object AireVaultGateway {
         }
     }
 
+    private suspend fun chooseRecord(context: Context): PrivateVaultRef {
+        val entries = authorizeList(context).list()
+        if (entries.isEmpty()) throw VaultReturnIssue("私库目录暂无可选择的记录。")
+        val choice = VaultConsentActivity.ask(context, "pick", entries.map { it.title ?: it.sourceTag })
+        return entries.getOrNull(choice.index ?: -1)?.ref ?: throw VaultReturnIssue("已取消选择。")
+    }
+
     private fun expiry(token: JsonObject): Long {
         val seconds = token.getValue("expires_in").jsonPrimitive.long
         check(seconds in 1L..3600L)
@@ -210,47 +212,74 @@ internal object AireVaultGateway {
         resource: String,
         entryHint: PrivateVaultRef? = null,
     ): JsonObject {
+        val state = oauth.generateState()
+        val pkce = oauth.generatePkce()
         val client = oauth.registerClient("$BASE/register", OAuthHttpClient.ClientRegistrationRequest(
             clientName = "InfoSET Private Vault",
-            redirectUris = listOf(CALLBACK),
+            redirectUris = listOf(REDIRECT),
             grantTypes = listOf("authorization_code"),
             scope = scope,
         ))
-        val state = oauth.generateState()
-        val pkce = oauth.generatePkce()
-        val session = callback.openSession(context, state)
-        try {
-            check(session.redirectUri == CALLBACK)
-            val url = oauth.buildAuthorizationUrl(OAuthHttpClient.AuthorizationRequest(
-                authorizationEndpoint = CONSENT,
-                clientId = client.clientId,
-                redirectUri = CALLBACK,
-                pkce = pkce,
-                state = state,
-                scope = scope,
-                resources = listOf(resource),
-                additionalParameters = if (scope != "archive") {
-                    entryHint?.let { mapOf("entry_hint" to it.id.toString()) }.orEmpty()
-                } else {
-                    emptyMap()
-                },
-            ))
-            withContext(Dispatchers.Main) { CustomTabsOAuthAuthorizationLauncher.launch(context, url) }
-            val response = checkNotNull(session.awaitCallback(5.minutes))
-            check(response.state == state && response.error == null)
-            val form = FormBody.Builder().add("grant_type", "authorization_code")
-                .add("code", checkNotNull(response.code)).add("code_verifier", pkce.verifier)
-                .add("redirect_uri", CALLBACK).add("client_id", client.clientId).add("resource", resource).build()
-            val token = requestJson(Request.Builder().url("$BASE/token").post(form).build())
-            check(token.string("scope") == scope && token.string("token_type").equals("bearer", true))
-            return token
-        } finally {
-            withContext(NonCancellable) { session.close() }
+        val consent = VaultForm(client.clientId, REDIRECT, scope, resource,
+            state, pkce.challenge, entryHint?.id)
+        val choice = VaultConsentActivity.ask(context, scope)
+        val approved = choice.secret != null
+        val body = FormBody.Builder().apply {
+            consent.fields(approved, choice.secret.orEmpty()).forEach { (key, value) -> add(key, value) }
+        }.build()
+        val expectedCode = try {
+            withContext(Dispatchers.IO) {
+                if (!approved) throw VaultReturnIssue("本次授权已拒绝。")
+                val post = Request.Builder().url(CONSENT).post(body).build()
+                http.newCall(post).execute().use { reply ->
+                    if (!reply.isSuccessful)
+                        throw VaultReturnIssue("私库原生授权失败（HTTP ${reply.code}）。")
+                    val result = Json.parseToJsonElement(reply.body.string()).jsonObject
+                    consent.nativeAuthorizationCode(
+                        returnedState = result.string("state"),
+                        returnedIssuer = result.string("iss"),
+                        code = result.string("code"),
+                        issuer = BASE,
+                    )
+                }
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (issue: VaultReturnIssue) {
+            throw issue
+        } catch (_: Exception) {
+            throw VaultReturnIssue(if (approved) "私库授权码响应校验失败，请重新申请。" else "授权已取消。")
         }
+        val form = FormBody.Builder().add("grant_type", "authorization_code")
+            .add("code", expectedCode).add("code_verifier", pkce.verifier)
+            .add("redirect_uri", REDIRECT).add("client_id", client.clientId).add("resource", resource).build()
+        val token = try {
+            requestJson(Request.Builder().url("$BASE/token").post(form).build())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            throw VaultReturnIssue("已通过授权码校验，换取授权失败，请重新申请。")
+        }
+        check(token.string("access_token").isNotBlank())
+        check(token.string("scope") == scope && token.string("token_type").equals("bearer", true))
+        check(consent.accepts(token["entry_id"]?.jsonPrimitive?.contentOrNull))
+        return token
     }
+
+    suspend fun transfer(secret: String, request: JsonObject): JsonObject =
+        requestJson(Request.Builder().url("$BASE/transfer").header("x-aire-token", secret)
+            .post(request.toString().toRequestBody("application/json".toMediaType())).build())
 
     private suspend fun requestJson(request: Request): JsonObject = withContext(Dispatchers.IO) {
         http.newCall(request).execute().use {
+            if (!it.isSuccessful && request.url.encodedPath.endsWith("/native/transfer")) {
+                throw MigrationIssue(when (it.code) {
+                    401,403 -> "旧库未接受访问令牌，请核对 AIRE_ACCESS_TOKEN"
+                    409 -> "旧库已变化或版本不一致，请重新核对目录"
+                    429 -> "旧库请求频繁，请稍后续接"
+                    else -> "旧库返回 HTTP ${it.code}，请稍后续接"
+                })
+            }
             check(it.isSuccessful)
             Json.parseToJsonElement(it.body.string()).jsonObject
         }
@@ -258,3 +287,5 @@ internal object AireVaultGateway {
 
     private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.also { check(it.isString) }.content
 }
+
+internal class VaultReturnIssue(val hint: String) : IllegalStateException()

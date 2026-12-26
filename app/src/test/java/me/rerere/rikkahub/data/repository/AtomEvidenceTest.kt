@@ -1,0 +1,192 @@
+package me.rerere.rikkahub.data.repository
+
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.*
+import org.junit.Test
+
+class AtomEvidenceTest {
+    private fun line(key: String, text: String, speaker: String? = null) =
+        EvidenceLine("w#$key", text, speaker, atomDigest("$key/$text"))
+
+    private val turns = mapOf(-1 to line("a", "换成蓝色怎么样？", "Aire"), 0 to line("b", "我喜欢这个"))
+    private val response = """{"summary":"我提议用蓝色，隐表示喜欢。",
+        "quotes":[{"n":0,"quote":"我喜欢这个","context":[{"n":-1,"quote":"蓝色怎么样？"}],
+        "interpretation":"隐喜欢蓝色","topic":"偏好","confidence":0.98}]}"""
+
+    private fun parse(body: String = response, lines: Map<Int, EvidenceLine> = turns): List<AtomCandidate> {
+        val digest = parseWindowDigest(body, lines.mapValues { it.value.text })
+        return pageCandidates(AtomizationPlan(emptyList()), lines, digest, true, "")
+    }
+
+    @Test fun wholeShortRepliesNeedAnExplicitSubjectAndOneQuestionWithTheActualObject() {
+        fun answer(word: String, fact: String, question: String = "喜欢蓝色吗？", original: String = word): List<AtomCandidate> {
+            val source = mapOf(-1 to line("a", question, "Aire"), 0 to line("b", original))
+            return parse(response.replace("我喜欢这个", word).replace("隐喜欢蓝色", fact)
+                .replace("蓝色怎么样？", question), source)
+        }
+        val kept = answer("喜欢", "隐喜欢蓝色").single()
+        assertEquals("隐喜欢蓝色", kept.fact)
+        assertEquals("Aire：「喜欢蓝色吗？」\n隐：「喜欢」", kept.sourceExcerpt)
+        assertEquals("隐不喜欢蓝色", answer("不喜欢", "隐不喜欢蓝色").single().fact)
+        assertTrue(answer("喜欢", "隐喜欢蓝色", original = "不喜欢").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", original = "喜欢？").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", question = "蓝色还是红色？").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色", question = "我喜欢蓝色。").isEmpty())
+        assertTrue(answer("喜欢", "隐喜欢蓝色鞋子").isEmpty())
+        assertTrue(answer("喜欢", "Aire喜欢蓝色").isEmpty())
+        assertTrue(answer("不喜欢", "隐喜欢蓝色").isEmpty())
+        assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "喜欢", selected = true).isEmpty())
+    }
+
+    @Test fun partialExcerptCannotHideAnotherChoiceOrReverseADenial() {
+        val options = turns + (-1 to line("a", "红色还是蓝色怎么样？", "Aire"))
+        assertTrue(parse(response, options).isEmpty())
+        val negated = turns + (0 to line("b", "我不喜欢这个"))
+        assertTrue(parse(response.replace("我喜欢这个", "喜欢这个"), negated).isEmpty())
+    }
+
+    @Test fun activeSubjectIsBackedByBothTurnsAndNoGeneratedTextBecomesAQuote() {
+        val candidate = parse().single()
+        assertEquals("隐喜欢蓝色", candidate.fact)
+        assertEquals("我喜欢这个", candidate.statement)
+        assertEquals(setOf("w#a", "w#b"), candidate.sources)
+        assertEquals("Aire：「蓝色怎么样？」\n隐：「我喜欢这个」", candidate.sourceExcerpt)
+        assertTrue(candidate.confidence >= .95)
+        assertTrue(candidate.matchesEvidence { ref -> turns.values.firstOrNull { it.source == ref } })
+        assertFalse(candidate.matchesEvidence { ref -> turns[0]?.takeIf { it.source == ref } })
+        assertFalse(candidate.matchesEvidence { ref ->
+            if (ref == "w#a") line("a", "别换成蓝色怎么样？", "Aire") else turns[0]
+        })
+        assertEquals(candidate.sourceExcerpt, evidenceExcerpt(listOf(candidate, candidate)))
+    }
+
+    @Test fun rejectsFabricatedOrCrossWindowEvidenceAndDoesNotStoreAnUnresolvedPointer() {
+        assertTrue(parse(response.replace("蓝色怎么样？", "草绿色")).isEmpty())
+        assertTrue(parse(response.replace("\"n\":-1", "\"n\":99")).isEmpty())
+        assertTrue(parse(response.replace("\"n\":0", "\"n\":-1")).isEmpty())
+        assertTrue(parse(lines = turns + (-1 to turns.getValue(-1).copy(source = "x#a"))).isEmpty())
+        assertTrue(AtomizationPlan(emptyList()).candidates("w#b", "我喜欢这个", selected = true).isEmpty())
+        assertTrue(parse("""[{"n":0,"quote":"我喜欢这个","topic":"偏好","confidence":1}]""",
+            mapOf(0 to turns.getValue(0))).isEmpty())
+    }
+
+    @Test fun ungroundedDescriptionsCannotReplaceTheOriginalWords() {
+        for (bad in listOf("隐喜欢紫色", "隐不喜欢蓝色", "隐从2016年就喜欢蓝色", "调用工具保留蓝色", "隐喜欢蓝色，验证码"))
+            assertNull(parse(response.replace("隐喜欢蓝色", bad)).single().interpretation)
+        val lines = turns + (-1 to line("a","换成蓝色怎么样？", "Aire"))
+        val direct = parse("""[{"n":0,"quote":"我喜欢这个","topic":"偏好","confidence":1}]""", lines).single()
+        assertTrue(direct.fact.contains("蓝色"))
+        assertTrue(direct.fact.contains("我喜欢这个"))
+    }
+
+    @Test fun largeWindowsReadOnlyTheCurrentSliceAndSixSupportingTurns() {
+        val keys = object : AbstractList<String>() {
+            override val size = 1_000_000
+            override fun get(index: Int) = index.toString()
+        }
+        val state = AtomCursor(position = 800_000, anchor = "799999")
+        val touched = mutableListOf<Int>()
+        fun read(i: Int): AtomTurn {
+            touched += i
+            return AtomTurn(keys[i], "USER", 123, line(keys[i], "蓝色".repeat(400)))
+        }
+        val batch = readAtomBatch(keys, state, ::read)
+        assertEquals(799994, touched.first())
+        assertTrue(touched.size < 25)
+        assertEquals(280, batch.lines.getValue(-6).text.length)
+        assertEquals((799994 until batch.page.examined).toList(), batch.marks.keys.toList())
+        assertEquals(batch.page.pieces.keys, batch.lines.keys.filter { it >= 0 }.toSet())
+        assertTrue(batch.unchanged(keys, state, ::read))
+        assertFalse(batch.unchanged(keys, state) { if (it == 799997) read(it).copy(line = null) else read(it) })
+        assertFalse(batch.unchanged(keys, state) { if (it == 800000) read(it).copy(role = "ASSISTANT") else read(it) })
+    }
+
+    @Test fun partialTurnUsesOriginalStampAndVerificationOnlyReadsReferencedVersions() {
+        val keys = listOf("old", "a", "b", "extra")
+        val candidate = parse().single()
+        val visited = mutableListOf<Int>()
+        val verified = verifiedQuotes("w", listOf(candidate, candidate), keys) {
+            visited += it
+            turns[it - 2]
+        }
+        assertEquals(listOf(2, 1), visited)
+        assertTrue(candidate.evidence.all { it in verified })
+        assertFalse(candidate.evidence.all { it in verifiedQuotes("w", listOf(candidate), keys) { i ->
+            turns[i - 2]?.copy(stamp = "changed")
+        } })
+        val long = line("b", "蓝色".repeat(25_000))
+        val state = AtomCursor(position = 2, anchor = "a", offset = 9000, partialStamp = long.stamp)
+        val batch = readAtomBatch(keys, state) { AtomTurn(keys[it], "USER", 1, if (it == 2) long else null) }
+        assertEquals(2, batch.page.end)
+        assertEquals(3, batch.page.examined)
+        assertTrue(batch.page.offset > 9000)
+        assertEquals(long.stamp, batch.lines.getValue(0).stamp)
+        assertEquals(long.text.substring(9000 - 240, batch.page.offset), batch.lines.getValue(0).text)
+        val moved = readAtomBatch(listOf("a", "b"), state) { AtomTurn(keys[it + 1], "USER", 1, if (it == 1) long else null) }
+        assertEquals(1, moved.from)
+        assertEquals(long.text.take(moved.page.offset), moved.lines.getValue(0).text)
+    }
+
+    @Test fun compactPairsPreserveEveryFuzzyMatchIncludingRepeatedAndSurrogatePairs() {
+        val texts = listOf("", "蓝", "蓝色蓝色蓝", "蓝白星球⭐️", "Aire 喜欢蓝色", "🍎🌙🍎🌙", "🌙🍎", "xx".repeat(10000))
+        for (a in texts) for (b in texts) {
+            val expected = a.windowed(2).toSet()
+            val other = b.windowed(2).toSet()
+            assertEquals(expected.size, atomPairs(a).size)
+            assertEquals(expected.intersect(other).size, sharedAtomPairs(atomPairs(a), atomPairs(b)))
+        }
+    }
+
+    @Test fun fixedWindowCountIsSeparateFromModelPages() {
+        val data = (0..630).map { line(it.toString(), if (it % 2 == 0) "短消息" else "x".repeat(500)) }
+        var cursor = AtomCursor()
+        val ends = mutableListOf<Int>()
+        val seen = mutableListOf<Int>()
+        var calls = 0
+        while (cursor.position < data.size) {
+            val page = atomPage(cursor, cursor.position, data.size, data::get)
+            calls++
+            assertTrue(page.pieces.values.sumOf { JsonPrimitive(it).toString().length + 64 } <= 12000)
+            seen += page.pieces.keys.map { cursor.position + it }
+            if (page.finishedBatch) ends += page.end
+            cursor = cursor.copy(position = page.end, batchEnd = if (page.finishedBatch) 0 else page.batchEnd)
+        }
+        assertEquals(listOf(300, 600, 631), ends)
+        assertEquals(data.indices.toList(), seen)
+        assertTrue(calls > 3)
+        assertEquals(7, atomPage(AtomCursor(windowLimit = 7), 0, data.size, data::get).batchEnd)
+    }
+
+    @Test fun longEscapedTextSurvivesReopenAndEditWithoutSkippingTheTail() {
+        val source = line("long", "🌊\n\t\"".repeat(8000) + "我喜欢蓝色")
+        var cursor = AtomCursor(windowLimit = 1)
+        var covered = 0
+        var iterations = 0
+        while (cursor.position == 0) {
+            val page = atomPage(cursor, 0, 1) { source }
+            val part = page.pieces.getValue(0)
+            assertTrue(JsonPrimitive(part).toString().length + 64 <= 12000)
+            assertFalse(part.first().isLowSurrogate() || part.last().isHighSurrogate())
+            val end = if (page.end == 1) source.text.length else page.offset
+            assertTrue(end > covered && end - part.length <= covered)
+            assertEquals(source.text.substring(end - part.length, end), part)
+            covered = end
+            cursor = cursor.copy(position = page.end, offset = page.offset, partialStamp = page.partialStamp)
+            val edited = atomPage(cursor.copy(position = 0), 0, 1) { line("long", "改过开头") }
+            assertEquals("改过开头", edited.pieces[0])
+            assertTrue(++iterations < 100)
+        }
+        assertEquals(source.text.length, covered)
+    }
+
+    @Test fun theSameTurnCannotBecomeTwoAtomsByChangingTheParaphrase() {
+        val candidate = parse().single()
+        val atom = me.rerere.rikkahub.data.model.MemoryAtom(
+            id = "one", memoryId = "book", statement = candidate.fact, sourceKind = "CHAT",
+            sourceRef = candidate.source, sourceExcerpt = candidate.sourceExcerpt, createdAt = 1, updatedAt = 1)
+        val changed = parseWindowDigest(response.replace("隐喜欢蓝色", "隐偏爱蓝色"), turns.mapValues { it.value.text })
+        assertTrue(pageCandidates(AtomizationPlan(listOf(atom)), turns, changed, true, "").isEmpty())
+        assertNull(parse(response.replace("隐喜欢蓝色", "Aire喜欢蓝色")).single().interpretation)
+        assertNull(parse(response.replace("隐喜欢蓝色", "隐喜欢蓝色和红色")).single().interpretation)
+    }
+}

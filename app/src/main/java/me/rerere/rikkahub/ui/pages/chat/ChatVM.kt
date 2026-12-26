@@ -28,6 +28,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.UiPatches
+import me.rerere.rikkahub.data.ai.intelligent.uiPatches
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
@@ -421,6 +425,24 @@ class ChatVM(
         )
     }
 
+    private val uiWrites = Mutex()
+
+    internal suspend fun archivedUi(window: Uuid): UiPatches =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.getConversation(window)?.uiPatches().orEmpty()
+        }
+
+    internal fun interact(action: UiAction, done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = try {
+                uiWrites.withLock { chatService.interact(action) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) { false }
+            done(ok)
+        }
+    }
+
     suspend fun correctTextPart(messageId: Uuid, index: Int, expected: UIMessagePart.Text, replacement: String): Boolean =
         chatService.correctTextPart(_conversationId, messageId, index, expected, replacement)
 
@@ -445,12 +467,24 @@ class ChatVM(
         }
     }
 
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = chatService.prepareBranch(id, owner, node)
+
+    suspend fun sendFork(
+        source: Uuid, messageId: Uuid, through: Uuid?, content: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation? {
+        if (content.isEmptyInputMessage()) return null
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            chatService.sendBranchMessage(source, messageId, through, content, annotations, answer)
+        }
+    }
+
     suspend fun forkMessage(
         message: UIMessage,
         throughPartId: Uuid? = null,
         conversationId: Uuid = _conversationId,
     ): Conversation {
-        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = true)
+        return chatService.forkConversationAtMessage(conversationId, message.id, throughPartId, beforeMessage = false)
     }
 
     suspend fun forkEditedMessage(
@@ -465,13 +499,19 @@ class ChatVM(
         )
     }
 
+    internal val archiveNotice = MutableStateFlow<Pair<Uuid, Uuid>?>(null)
+
     fun setBubbleHidden(source: Uuid, message: Uuid, key: String, hide: Boolean) {
-        viewModelScope.launch { chatService.setBubbleHidden(source, message, key, hide) }
+        viewModelScope.launch {
+            chatService.setBubbleHidden(source, message, key, hide)
+            if (hide) archiveNotice.value = source to message
+        }
     }
 
     fun hideMessage(message: UIMessage, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.hideMessage(conversationId, message.id)
+            archiveNotice.value = conversationId to message.id
         }
     }
 
@@ -484,6 +524,7 @@ class ChatVM(
     fun hideMessages(messages: List<UIMessage>, conversationId: Uuid = _conversationId) {
         viewModelScope.launch {
             chatService.setMessagesHidden(conversationId, messages.map { it.id }, hidden = true)
+            messages.firstOrNull()?.let { archiveNotice.value = conversationId to it.id }
         }
     }
 

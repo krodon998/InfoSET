@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -358,6 +360,48 @@ class MemoryUniverseP6Test {
         assertTrue(requireNotNull(createAudit.detail).contains("conversation-p6"))
         assertTrue(!requireNotNull(createAudit.detail).contains("durable consolidation fact"))
         assertEquals("updated durable consolidation fact", requireNotNull(atoms.getAtom(library, atomId)).statement)
+    }
+
+    @Test
+    fun consolidationBindsMultipleEvidenceTurnsAndRevocationScrubsDependentSummary() = runBlocking<Unit> {
+        val primary = "turn-a"
+        val context = "turn-b"
+        val correction = "turn-c"
+        val foreign = "other-actor"
+        val ids = listOf(primary, context, correction, foreign)
+        val refs = ids.associateWith { AtomicMemoryRepository.chatSourceRef("window", it) }
+        val tool = buildMemoryConsolidationAtomTools(
+            atoms, library, refs, ids.associateWith { if (it == foreign) "other" else "owner" }, db
+        ).single { it.name == "memory_atom_consolidate" }
+        val output = tool.execute(buildJsonObject {
+            put("source_message_id", primary)
+            put("source_message_ids", JsonArray(listOf(JsonPrimitive(context))))
+            put("statement", "A plan described across two messages")
+        }).single() as UIMessagePart.Text
+        val id = Json.parseToJsonElement(output.text).jsonObject.getValue("atom_id").jsonPrimitive.content
+        assertEquals(setOf(refs.getValue(primary), refs.getValue(context)),
+            atoms.sourcesOf(library, id).map { it.second }.toSet())
+        val before = atoms.getAtom(library, id)
+        assertTrue(runCatching { tool.execute(buildJsonObject {
+            put("atom_id", id)
+            put("source_message_id", primary)
+            put("source_message_ids", JsonArray(listOf(JsonPrimitive(foreign))))
+            put("statement", "Invalid mixed actor")
+        }) }.isFailure)
+        assertEquals(before, atoms.getAtom(library, id))
+        tool.execute(buildJsonObject {
+            put("atom_id", id)
+            put("source_message_id", correction)
+            put("statement", "Updated plan across the evidence")
+        })
+        assertEquals(setOf(refs.getValue(primary), refs.getValue(context), refs.getValue(correction)),
+            atoms.sourcesOf(library, id).map { it.second }.toSet())
+        atoms.invalidateChatMessage("window", context)
+        val revoked = requireNotNull(atoms.getAtom(library, id))
+        assertEquals(MemoryAtomState.TOMBSTONED, revoked.state)
+        assertTrue(!revoked.statement.contains("Updated plan"))
+        assertEquals(setOf(refs.getValue(primary), refs.getValue(correction)),
+            atoms.sourcesOf(library, id).map { it.second }.toSet())
     }
 
     @Test

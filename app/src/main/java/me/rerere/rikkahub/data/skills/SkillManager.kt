@@ -40,12 +40,11 @@ class SkillManager(
         if (builtinExtracted) return
         synchronized(builtinLock) {
             if (builtinExtracted) return
-            runCatching {
+            builtinExtracted = runCatching {
                 BuiltinSkills.extractIfNeeded(context, getBuiltinSkillsDir())
             }.onFailure {
                 Log.w(TAG, "ensureBuiltinSkillsExtracted: Failed to extract builtin skills", it)
-            }
-            builtinExtracted = true
+            }.isSuccess
         }
     }
 
@@ -92,7 +91,16 @@ class SkillManager(
 
     // 跳过隐藏目录，如原子写入残留的 .<name>.staging.N.tmp
     private fun skillDirsIn(root: File): List<File> =
-        root.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }.orEmpty()
+        root.listFiles()?.filter {
+            it.isDirectory && !it.name.startsWith(".") && SkillPaths.resolveSkillDir(root, it.name) != null
+        }.orEmpty()
+
+    @Synchronized
+    fun createSkill(name: String, content: String): SkillMetadata? {
+        val dir = resolveSkillDir(name) ?: return null
+        if (dir.exists() || findSkill(name) != null || SkillFrontmatterParser.extractBody(content).isBlank()) return null
+        return saveSkill(name, content)
+    }
 
     fun saveSkill(name: String, content: String): SkillMetadata? {
         // 通过原子写入(staging + rename)落盘，避免直接 mkdirs 失败时
@@ -138,6 +146,7 @@ class SkillManager(
      */
     suspend fun pruneOrphanedEnabledSkills(): List<SkillMetadata> = withContext(Dispatchers.IO) {
         val skills = listSkills()
+        if (!builtinExtracted) return@withContext skills
         val existing = skills.mapTo(HashSet()) { it.name }
         settingsStore.update { settings ->
             var changed = false
@@ -158,12 +167,17 @@ class SkillManager(
     fun saveSkillFile(skillName: String, relativePath: String, content: String): Boolean {
         val skillDir = resolveSkillDir(skillName) ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
+        if (relativePath == "SKILL.md" && SkillValidator.validate(content).getOrNull() != skillName) return false
         val parent = target.parentFile ?: return false
         // 先写同目录临时文件再 rename 覆盖，避免写到一半失败时损坏原文件；
         // IO 异常（如 mkdirs 失败导致 FileNotFoundException）转为返回 false，不向调用方抛出
-        val tempFile = parent.resolve(".${target.name}.tmp")
-        return try {
+        val tempFile = try {
             if (!parent.exists() && !parent.mkdirs()) return false
+            File.createTempFile(".skill-edit-", ".tmp", parent)
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        return try {
             tempFile.writeText(content)
             tempFile.renameTo(target)
         } catch (e: Exception) {
@@ -174,6 +188,7 @@ class SkillManager(
         }
     }
 
+    @Synchronized
     fun saveSkillFileBytesAtomically(skillName: String, files: Map<String, ByteArray>): Boolean {
         val skillMd = files["SKILL.md"] ?: return false
         // 目录名必须和 SKILL.md 的 name 一致，否则之后按名字找不到目录
@@ -228,7 +243,7 @@ class SkillManager(
     fun deleteSkillFile(skillName: String, relativePath: String): Boolean {
         val skillDir = resolveSkillDir(skillName) ?: return false
         val target = SkillPaths.resolveSkillFile(skillDir, relativePath) ?: return false
-        return target.delete()
+        return relativePath != "SKILL.md" && target.delete()
     }
 
     private fun resolveSkillDir(skillName: String): File? {
@@ -247,11 +262,13 @@ class SkillManager(
 
     /** 解析技能目录；无法识别时为 [InvalidSkillException]，读文件失败时为 IO 异常 */
     private fun parseSkillDir(skillDir: File, builtin: Boolean): Result<SkillMetadata> = runCatching {
-        val skillFile = skillDir.resolve("SKILL.md")
+        val skillFile = SkillPaths.resolveSkillFile(skillDir, "SKILL.md")
+            ?: throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
         if (!skillFile.isFile) throw InvalidSkillException(InvalidSkillReason.MissingSkillMd)
         val frontmatter = SkillFrontmatterParser.parse(skillFile.readText())
         val name = frontmatter["name"]?.takeIf { it.isNotBlank() }
             ?: throw InvalidSkillException(InvalidSkillReason.MissingName)
+        if (name != skillDir.name) throw InvalidSkillException(InvalidSkillReason.DirectoryMismatch)
         val description = frontmatter["description"]?.takeIf { it.isNotBlank() }
             ?: throw InvalidSkillException(InvalidSkillReason.MissingDescription)
         SkillMetadata(
@@ -271,6 +288,7 @@ data class InvalidSkillDir(
 )
 
 enum class InvalidSkillReason {
+    DirectoryMismatch,
     MissingSkillMd,
     MissingName,
     MissingDescription,

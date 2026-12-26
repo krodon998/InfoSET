@@ -10,6 +10,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BookLiftTest {
+    @Test fun spineCanReachEveryTitleBeyondTwelve() {
+        for (n in listOf(13, 31, 121)) {
+            assertEquals((0 until n).toSet(), (0 until n).map { shelfSlot(it, n) }.toSet())
+            assertEquals(n - 1, shelfSlot(-1, n))
+        }
+    }
+
     private val source = Rect(16f, 370f, 93f, 476f)
 
     @Test
@@ -80,6 +87,25 @@ class BookLiftTest {
     }
 
     @Test
+    fun backFromReaderRestoresOpenDetailWithoutReplayingOldBounds() = runBlocking {
+        val lift = BookLift(this, true)
+        lift.take("one", source, spine = true, series = "novel:test")
+        lift.settle(true)
+        val restored = BookLift(this, false)
+        restored.restoreSelection(lift.savedSelection())
+        assertEquals("one", restored.id)
+        assertEquals("novel:test", restored.seriesId)
+        assertTrue(restored.fromSpine)
+        assertEquals(1f, restored.progress, 0f)
+        assertEquals(Rect.Zero, restored.source)
+        restored.trackChapter("two")
+        assertEquals("two", restored.id)
+        restored.settle(false)
+        assertTrue(restored.savedSelection().isEmpty())
+        assertNull(restored.id)
+    }
+
+    @Test
     fun quietModeAndReorderKeepTheSameItem() = runBlocking {
         val lift = BookLift(this, true)
         lift.take("A", source)
@@ -135,10 +161,12 @@ class BookLiftTest {
     }
 
     @Test
-    fun sameSeriesKeepsItsClothAndVolumesHaveIndependentCrests() {
+    fun sameSeriesKeepsItsCoverAndStandaloneVolumesHaveIndependentCrests() {
         val volumes = (0..80).map { VolumeStock("volume" + it, "First edition") }
         assertEquals(1, volumes.map { it.dye }.distinct().size)
-        assertEquals(8, volumes.map { it.scene }.distinct().size)
+        assertEquals(1, volumes.map { it.scene }.distinct().size)
+        assertEquals(1, volumes.map { it.phase }.distinct().size)
+        assertEquals(8, (0..80).map { VolumeStock("volume" + it, null).scene }.distinct().size)
         assertEquals(VolumeStock("second", null).scene, VolumeStock("second", null).scene)
     }
 }

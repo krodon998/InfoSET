@@ -26,6 +26,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +141,10 @@ fun HabitatScreen(
     onOpenAutonomousActivity: (() -> Unit)? = null,
     onOpenMaintenance: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    taskCount: Int = 0,
+    onTasks: (() -> Unit)? = null,
+    onCollect: (() -> Unit)? = null,
+    wakeNotesContent: @Composable () -> Unit = {},
 ) {
     val day = Infoset.palette
     val t = Infoset.type
@@ -207,7 +214,20 @@ fun HabitatScreen(
                     )
                 }
             }
-            item(key = "atelier") { AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal) }
+            item(key = "atelier") {
+                Column {
+                    AtelierFloor(traces, activitySummaries, onOpenTrace, onOpenJournal)
+                    Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
+                        if(onTasks!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("待办 · $taskCount",taskCount>0,onTasks)
+                        if(onCollect!=null) me.rerere.rikkahub.ui.pages.software.OrbitChip("＋ 物件",false,onCollect)
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp)) { wakeNotesContent() }
+                    roomObjects.filter { it.visible && it.containerKey=="WORKBENCH" }.sortedBy { it.slot }.forEach { item ->
+                        Annotation(category="工作台 · "+(item.slot+1),title=item.label,
+                            sub=item.aireNote?.take(50),onClick={onOpenObject(item)})
+                    }
+                }
+            }
             item(key = "stair1") { Stair(day, flip = false) }
             item(key = "collection") { CollectionFloor(roomObjects, compactObjectLabels, onOpenObject) }
             item(key = "stair2") {
@@ -519,7 +539,7 @@ private fun CollectionFloor(
     val bySlot = remember(displayed) { displayed.associateBy { it.slot } }
     val recent = remember(objects) { objects.sortedByDescending { it.acquiredAt }.take(3) }
     val tucked = remember(objects) {
-        objects.filterNot { it in displayed }.sortedByDescending { it.favorite }.take(6)
+        objects.filterNot { it in displayed || (it.visible && it.containerKey=="WORKBENCH") }.sortedByDescending { it.favorite }
     }
     Column(Modifier.fillMaxWidth()) {
         FloorLabel("B0", "收藏室", "COLLECTION · 带回来的东西")
@@ -639,7 +659,8 @@ private fun CollectionFloor(
         }
         if (tucked.isNotEmpty()) {
             Mono("STORAGE · 收纳与归档", micro = true, color = p.ink3)
-            tucked.forEach { item ->
+            var shown by rememberSaveable { mutableIntStateOf(6) }
+            tucked.take(shown).forEach { item ->
                 Annotation(
                     category = collectionContainerLabel(item.containerKey),
                     title = item.sourceTitle ?: item.label,
@@ -647,6 +668,7 @@ private fun CollectionFloor(
                     onClick = { onOpen(item) },
                 )
             }
+            if(tucked.size>shown) QuietAction("再看 ${minOf(6,tucked.size-shown)} 件", onClick={shown+=6})
         }
     }
 }

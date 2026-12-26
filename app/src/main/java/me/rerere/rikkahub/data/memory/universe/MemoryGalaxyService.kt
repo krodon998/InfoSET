@@ -139,9 +139,19 @@ class MemoryGalaxyService(
         page: Int = 0,
         pageSize: Int = 50,
     ): List<MemoryGalaxyChangeEntity> =
+        readHistory(library, galaxyId, atomId, page.toLong() * pageSize, pageSize) { it }
+
+    internal suspend fun <T : Any> readHistory(
+        library: String,
+        galaxyId: String?,
+        atomId: String?,
+        skip: Long,
+        limit: Int,
+        project: (MemoryGalaxyChangeEntity) -> T?,
+    ): List<T> =
         database.withTransaction {
-            require(page >= 0)
-            require(pageSize in 1..100)
+            require(skip >= 0)
+            require(limit in 1..100)
             val galaxyIds =
                 galaxyId?.let { reference ->
                     when (val resolution = resolveReference(library, reference)) {
@@ -154,13 +164,14 @@ class MemoryGalaxyService(
                 val atom = atomDao.getAtom(atomId) ?: throw NotFound(atomId)
                 if (atom.memoryId != library) throw CrossLibrary(atomId, library, atom.memoryId)
             }
-            val targetCount = (page + 1) * pageSize
-            val matched = mutableListOf<MemoryGalaxyChangeEntity>()
+            val matched = ArrayList<T>(limit)
+            var remaining = skip
             var offset = 0
-            while (matched.size < targetCount) {
-                val batch = universeDao.changes(library, limit = 200, offset = offset)
-                if (batch.isEmpty()) break
-                for (change in batch) {
+            while (matched.size < limit) {
+                val ids = universeDao.changeIds(library, limit = 128, offset = offset)
+                if (ids.isEmpty()) break
+                for (id in ids) {
+                    val change = universeDao.change(id) ?: continue
                     val matchesGalaxy =
                         galaxyIds == null ||
                             runCatching {
@@ -173,14 +184,21 @@ class MemoryGalaxyService(
                             runCatching {
                                 val before = codec.decode(change.beforeJson)
                                 val after = codec.decode(change.afterJson)
-                                (before.memberships + after.memberships).any { it.atomId == atomId }
+                                before.memberships.any { it.atomId == atomId } || after.memberships.any { it.atomId == atomId }
                             }.getOrDefault(false)
-                    if (matchesAtom) matched += change
+                    if (!matchesAtom) continue
+                    val item = project(change) ?: continue
+                    if (remaining > 0) {
+                        remaining--
+                        continue
+                    }
+                    matched += item
+                    if (matched.size == limit) break
                 }
-                offset += batch.size
-                if (batch.size < 200) break
+                offset += ids.size
+                if (ids.size < 128) break
             }
-            matched.drop(page * pageSize).take(pageSize)
+            matched
         }
 
     suspend fun pendingProposals(library: String): List<MemoryGalaxyProposalEntity> =
@@ -272,7 +290,7 @@ class MemoryGalaxyService(
             if (library in bootstrappedLibraries) return
             try {
                 database.withTransaction {
-                    val before = captureLibrarySnapshot(library)
+                    val before = if (universeDao.hasMigration(library)) null else captureLibrarySnapshot(library)
                     val now = clock()
                     var createdAny = false
                     for (spec in PRIMARY_MEMORY_GALAXIES) {
@@ -303,7 +321,7 @@ class MemoryGalaxyService(
                             )
                         createdAny = createdAny || inserted != -1L
                     }
-                    if (universeDao.firstChangeOfKind(library, "MIGRATION") == null) {
+                    if (before != null) {
                         val after = captureLibrarySnapshot(library)
                         val seedIds =
                             PRIMARY_MEMORY_GALAXIES.mapNotNull { spec ->
@@ -769,6 +787,27 @@ class MemoryGalaxyService(
             commit(library, "ARCHIVE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
         }
 
+    /** Explicit user removal detaches every membership; other ACTIVE memberships survive
+     * with their anchor normalized. The ordinary receipt retains exact edges for restoration. */
+    internal suspend fun archiveAndDetach(
+        library: String, galaxyId: String, expectedRevision: Int, reason: String,
+    ): ChangeReceipt = transact {
+        val actor = UniverseActor.User
+        val value = checked(library, actor, GalaxyOperation.ARCHIVE, galaxyId, expectedRevision, visibleStatuses)
+        direct(value)
+        val row = value.row
+        val now = clock()
+        val plan = Mutation()
+        plan.rows[row.id] = row.copy(status = "ARCHIVED", archivedAt = now, manualHoldUntil = now + HOLD_MS)
+        val rows = allRows(library)
+        for (member in galaxyDao.getMembershipsForGalaxy(row.id)) {
+            val before = atomMembers(library, member.atomId, rows)
+            val remaining = before.filterNot { it.galaxyId == row.id }
+            plan.members(before, normalizeAnchor(remaining, rows + plan.rows, now))
+        }
+        commit(library, "ARCHIVE", actor, reason, plan, row.id, value.resolution.resolvedFrom)
+    }
+
     suspend fun restore(
         library: String,
         actor: UniverseActor,
@@ -886,21 +925,16 @@ class MemoryGalaxyService(
             if (actor is UniverseActor.Auto && anchor) throw ActorNotAllowed(actor.kind, GalaxyOperation.SET_ANCHOR)
             val row = value.row
             val rows = allRows(library)
-            val history =
-                if (actor is UniverseActor.Auto) {
-                    universeDao.manualMembershipChanges(library).mapNotNull { change ->
-                        runCatching { codec.decode(change.beforeJson) to codec.decode(change.afterJson) }.getOrNull()
-                    }
-                } else {
-                    emptyList()
-                }
+            val removed = if (actor is UniverseActor.Auto) {
+                manuallyRemoved(library, row.id, atomIds)
+            } else emptySet()
             val now = clock()
             val plan = Mutation()
             for (atomId in atomIds.distinct()) {
                 val old = atomMembers(library, atomId, rows)
                 val existing = old.firstOrNull { it.galaxyId == row.id }
                 if (actor is UniverseActor.Auto) {
-                    if (existing != null || manuallyRemoved(history, row.id, atomId)) continue
+                    if (existing != null || atomId in removed) continue
                 }
                 if (anchor) checkExplicitAnchor(actor, old, rows, row.id)
                 val added =
@@ -925,17 +959,39 @@ class MemoryGalaxyService(
             )
         }
 
-    private fun manuallyRemoved(
-        history: List<Pair<GalaxyChangeSnapshot, GalaxyChangeSnapshot>>,
+    // For each atom only its newest effective manual transition matters. Never hold a
+    // list of decoded snapshots while checking a whole batch of automatic assignments.
+    private suspend fun manuallyRemoved(
+        library: String,
         galaxyId: String,
-        atomId: String,
-    ): Boolean {
-        for ((before, after) in history) {
-            val old = before.memberships.any { it.galaxyId == galaxyId && it.atomId == atomId }
-            val next = after.memberships.any { it.galaxyId == galaxyId && it.atomId == atomId }
-            if (old != next) return old && !next
+        atomIds: Collection<String>,
+    ): Set<String> {
+        val pending = atomIds.toMutableSet()
+        val removed = mutableSetOf<String>()
+        fun members(snapshot: String): Set<String> =
+            codec.decode(snapshot).memberships.asSequence()
+                .filter { it.galaxyId == galaxyId && it.atomId in pending }
+                .map { it.atomId }.toSet()
+
+        var offset = 0
+        while (pending.isNotEmpty()) {
+            val ids = universeDao.manualMembershipChangeIds(library, limit = 128, offset = offset)
+            for (id in ids) {
+                val row = universeDao.change(id) ?: continue
+                val (before, after) = runCatching {
+                    members(row.beforeJson) to members(row.afterJson)
+                }.getOrNull() ?: continue
+                for (atom in before) if (atom !in after) {
+                    removed += atom
+                    pending -= atom
+                }
+                for (atom in after) if (atom !in before) pending -= atom
+                if (pending.isEmpty()) break
+            }
+            if (ids.size < 128) break
+            offset += ids.size
         }
-        return false
+        return removed
     }
 
     suspend fun unassign(
@@ -960,6 +1016,55 @@ class MemoryGalaxyService(
             }
             commit(library, "UNASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
         }
+
+    /**
+     * A classified atom cannot fall through to drift during an ordinary move.
+     * Validate both endpoints and snapshot both in a single reversible change;
+     * preserve every unrelated membership and the existing anchor preference.
+     */
+    internal suspend fun transferMemberships(
+        library: String,
+        actor: UniverseActor,
+        atomIds: Collection<String>,
+        sourceId: String,
+        targetId: String,
+        sourceRevision: Int,
+        targetRevision: Int,
+        reason: String,
+    ): ChangeReceipt = transact {
+        requireHuman(actor, GalaxyOperation.SET_MEMBERSHIPS)
+        requireReason(actor, reason)
+        require(atomIds.isNotEmpty())
+        val source = checked(library, actor, GalaxyOperation.UNASSIGN, sourceId, sourceRevision)
+        val target = checked(library, actor, GalaxyOperation.ASSIGN, targetId, targetRevision)
+        direct(source)
+        direct(target)
+        val from = source.row
+        val to = target.row
+        require(from.id != to.id && from.id == sourceId && to.id == targetId) {
+            "Transfer requires distinct current galaxy IDs"
+        }
+        check(from.lockLevel != "FIXED" && to.lockLevel != "FIXED")
+        check(!hasPendingSyncConflict(library, from.id) && !hasPendingSyncConflict(library, to.id))
+        val rows = allRows(library)
+        val now = clock()
+        val plan = Mutation()
+        for (atomId in atomIds.distinct()) {
+            val old = atomMembers(library, atomId, rows)
+            val removed = old.singleOrNull { it.galaxyId == from.id }
+                ?: error("Atom is no longer in its transfer source")
+            val already = old.firstOrNull { it.galaxyId == to.id }
+            val next = old.filterNot { it.galaxyId == from.id } +
+                listOfNotNull(if (already == null) membership(actor, to.id, atomId, now) else null)
+            // If another membership was the anchor, keep it. Otherwise move that
+            // anchor together with its atom, rather than promoting an unrelated one.
+            plan.members(old, normalizeAnchor(next, rows, now, to.id.takeIf { removed.role == "ANCHOR" }))
+        }
+        commit(library, "UNASSIGN", actor, reason, plan, from.id, basis = buildJsonObject {
+            put("mode", "transfer")
+            put("targetGalaxyId", to.id)
+        })
+    }
 
     suspend fun setMemberships(
         library: String,
@@ -1979,14 +2084,9 @@ class MemoryGalaxyService(
             var offset = 0
             var resolved: GalaxySyncConflictChoice? = null
             while (resolved == null) {
-                val batch = universeDao.changes(library, limit = 200, offset = offset)
-                if (batch.isEmpty()) break
-                for (change in batch) {
-                    if (change.kind != "SYNC_RESOLVE") continue
-                    val basis =
-                        runCatching {
-                            change.basisJson?.let { json.parseToJsonElement(it).jsonObject }
-                        }.getOrNull() ?: continue
+                val batch = universeDao.syncResolutionBases(library, limit = 32, offset = offset)
+                for (raw in batch) {
+                    val basis = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: continue
                     if (basis["sync_remote_hash"]?.jsonPrimitive?.contentOrNull != remoteHash) continue
                     if (basis["sync_conflict_galaxy_id"]?.jsonPrimitive?.contentOrNull != galaxyId) continue
                     val choice = basis["sync_choice"]?.jsonPrimitive?.contentOrNull ?: continue
@@ -1994,7 +2094,7 @@ class MemoryGalaxyService(
                     if (resolved != null) break
                 }
                 offset += batch.size
-                if (batch.size < 200) break
+                if (batch.size < 32) break
             }
             resolved
         }
@@ -2205,9 +2305,9 @@ class MemoryGalaxyService(
         var offset = 0
         var latest: GalaxyChangeSnapshot? = null
         while (true) {
-            val batch = universeDao.changes(library, limit = 200, offset = offset)
-            if (batch.isEmpty()) break
-            for (change in batch) {
+            val batch = universeDao.changeIds(library, limit = 128, offset = offset)
+            for (id in batch) {
+                val change = universeDao.change(id) ?: continue
                 val basis =
                     runCatching {
                         change.basisJson?.let { json.parseToJsonElement(it).jsonObject }
@@ -2220,7 +2320,7 @@ class MemoryGalaxyService(
                 latest = runCatching { codec.decode(change.afterJson) }.getOrNull()
                 if (latest != null) break
             }
-            if (latest != null || batch.size < 200) break
+            if (latest != null || batch.size < 128) break
             offset += batch.size
         }
         val desired = latest?.lineage?.filter { it.parentId == galaxyId || it.childId == galaxyId } ?: return
@@ -2698,9 +2798,8 @@ class MemoryGalaxyService(
         galaxyIds: Set<String>,
         atomIds: Set<String>,
     ): List<String> =
-        universeDao.changesAfter(library, change.id).filter { later ->
-            if (later.kind in setOf("ACCEPT_PROPOSAL", "REJECT_PROPOSAL", "UNDO")) return@filter false
-            if (later.undoneByChangeId != null) return@filter false
+        universeDao.activeChangeIdsAfter(library, change.id).filter { id ->
+            val later = universeDao.change(id) ?: throw NotFound(id)
             val snapshots =
                 runCatching {
                     codec.decode(later.beforeJson) to codec.decode(later.afterJson)
@@ -2710,12 +2809,8 @@ class MemoryGalaxyService(
             }
             val ids = runCatching { json.decodeFromString<List<String>>(later.galaxyIdsJson) }.getOrDefault(emptyList())
             ids.any { it in galaxyIds } ||
-                runCatching {
-                    changedAtoms(codec.decode(later.beforeJson), codec.decode(later.afterJson))
-                        .any { it in atomIds }
-                }.getOrDefault(false)
-        }.map { it.id }
-
+                (snapshots != null && changedAtoms(snapshots.first, snapshots.second).any { it in atomIds })
+        }
 
     private suspend fun captureLibrarySnapshot(library: String): GalaxyChangeSnapshot {
         val rows = galaxyDao.getGalaxies(library)

@@ -255,6 +255,8 @@ class ConversationSession(
         activeRequestModel.value = null
         replyMessageId.value = null
         generationStartedAt.value = null
+        approvalContext = null
+        turnControl = null
     }
 
     // 失败和取消也必须保存已收到的内容，且保存完成前不能释放生成任务。
@@ -298,6 +300,28 @@ class ConversationSession(
     // 生成任务（内聚在 session 中）
     private val _generationJob = MutableStateFlow<Job?>(null)
     private val activeJobs = mutableSetOf<Job>()
+    // Proactive compression is independent of the interactive turn slot.
+    @Volatile private var backgroundCompression: Job? = null
+
+    internal fun hasBackgroundCompression(): Boolean = backgroundCompression != null
+
+    @Synchronized
+    internal fun cancelBackgroundCompression() { backgroundCompression?.cancel() }
+
+    @Synchronized
+    internal fun setBackgroundCompression(job: Job) {
+        check(backgroundCompression == null)
+        backgroundCompression = job
+        activeJobs.add(job)
+        job.invokeOnCompletion {
+            synchronized(this) {
+                activeJobs.remove(job)
+                if (backgroundCompression === job) backgroundCompression = null
+                if (refCount.get() <= 0) scheduleIdleCheck()
+            }
+        }
+        job.start()
+    }
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
 
@@ -317,8 +341,11 @@ class ConversationSession(
     var autoCompressedReplyId: Uuid? = null
 
     val isInUse: Boolean
-        get() = refCount.get() > 0 || _generationJob.value != null ||
-            inbox.state.value.items.isNotEmpty()
+        get() = refCount.get() > 0 || _generationJob.value != null || hasBackgroundCompression() ||
+            inbox.state.value.items.isNotEmpty() ||
+            // A real approval may outlive the screen (e.g. return from Android permissions).
+            // Evicting the session here discards the already compiled prompt and tool registry.
+            (approvalContext != null && state.value.isAwaitingToolApproval)
 
     // 空闲检查任务
     private var idleCheckJob: Job? = null
@@ -408,6 +435,9 @@ class ConversationSession(
 /** Serialize approval saves without cancelling earlier decisions; stopping cancels the whole chain. */
 /** 会话任务槽里的任务类型 */
 enum class SessionActivity {
+    /** 仅保存分泡，不发起模型调用。 */
+    SavingBubble,
+
     /** 生成回复：发送、重新生成、审批后继续 */
     Generating,
 

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.model
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,6 +28,7 @@ class StyleProfileTest {
         val text = StyleProfileResolver.resolve(StyleProfile(verbosity = 0.85f)).asContextText()
 
         assertTrue(text.contains("verbosity=0.85"))
+        assertFalse(text.contains("source="))
         assertTrue(text.contains("must not alter facts, permissions, memory, or tool decisions"))
     }
 

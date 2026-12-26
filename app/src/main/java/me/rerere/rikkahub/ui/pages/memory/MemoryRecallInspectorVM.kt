@@ -27,6 +27,7 @@ data class RecallInspectionCandidate(
     val filteredReason: String?,
     val injected: Boolean,
     val tokenCost: Int,
+    val atomId: String = "",
 )
 
 data class RecallInspection(
@@ -66,6 +67,7 @@ class MemoryRecallInspectorVM(
                     memoryId = memoryId,
                     query = query,
                     tokenBudget = tokenBudget,
+                    intent = me.rerere.rikkahub.data.ai.RecallIntent(query),
                 ).toInspection()
             } finally {
                 _running.value = false
@@ -79,11 +81,21 @@ class MemoryRecallInspectorVM(
         }
     }
 
+    fun markOffTopic(atomId: String, vote: String) {
+        val current = _inspection.value ?: return
+        if (current.mode == MemoryAccessMode.SIMULATION || current.candidates.none { it.injected && it.atomId == atomId }) return
+        viewModelScope.launch {
+            val saved = repository.markOffTopic(current.traceId, atomId, vote) ?: return@launch
+            val latest = _inspection.value ?: return@launch
+            if (latest.traceId == current.traceId) _inspection.value = latest.copy(feedback = saved)
+        }
+    }
+
     fun feedback(feedback: MemoryRecallFeedback) {
         val selected = _inspection.value?.takeIf { it.canFeedback } ?: return
         viewModelScope.launch {
             repository.recordFeedback(selected.traceId, feedback)
-            _inspection.value = _inspection.value?.copy(feedback = feedback.name)
+            if (_inspection.value?.traceId == selected.traceId) _inspection.value = selected.copy(feedback = feedback.name)
         }
     }
 }
@@ -118,6 +130,7 @@ private fun MemoryRecallTraceEntity.toInspection(
 
 private fun MemoryRecallCandidate.toInspectionCandidate() = RecallInspectionCandidate(
     rank = rank,
+    atomId = atom.id,
     statement = atom.statement,
     sourceSummary = atom.sourceSummary,
     totalScore = totalScore,
@@ -133,6 +146,7 @@ private fun MemoryRecallCandidate.toInspectionCandidate() = RecallInspectionCand
 
 private fun MemoryRecallCandidateEntity.toInspectionCandidate() = RecallInspectionCandidate(
     rank = rank,
+    atomId = atomId,
     statement = statement,
     sourceSummary = sourceSummary,
     totalScore = totalScore,

@@ -3,13 +3,31 @@ package me.rerere.rikkahub.data.ai.tools
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.VAULT_APPEND
+import me.rerere.ai.core.VAULT_INTENT
+import me.rerere.ai.core.validIntentArguments
 import me.rerere.ai.core.VaultWriteError
 import me.rerere.ai.core.validAppendArguments
+
+internal fun validSharedStateTarget(args: JsonObject): Boolean {
+    if ((args["action"] as? JsonPrimitive)?.content?.trim() == "read_partner") {
+        return args.size == 1 && args["action"] == JsonPrimitive("read_partner")
+    }
+    return args.keys.none { it.lowercase().replace("_", "") in setOf("actor", "actorid", "target", "targetid", "partnerid", "assistantid") }
+}
 
 // Validate without coercion. Preserve the original JSON (including nested MCP parameters).
 internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?): String? {
     if (name == VAULT_APPEND && (args == null || !validAppendArguments(args))) {
         return VaultWriteError.INVALID_ARGUMENT.json()
+    }
+    if (name == VAULT_INTENT && (args == null || !validIntentArguments(args))) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
+    }
+    if (name == "infoset_shared_state" && args != null && !validSharedStateTarget(args)) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
+    }
+    if (name == "infoset_diary" && args != null && !validDiaryRecycleArguments(args)) {
+        return """{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""
     }
     val spec = schema as? InputSchema.Obj
     val key = when {
@@ -27,6 +45,26 @@ internal fun argumentError(name: String, schema: InputSchema?, args: JsonObject?
         put("field", key)
         put("reason", "请按 describe 返回的参数定义补全或更正该字段。")
     }.toString()
+}
+
+// Reject incomplete or mixed deletion requests before asking for a decision.
+internal fun validDiaryRecycleArguments(args: JsonObject): Boolean {
+    fun uuid(key: String): Boolean {
+        val value = (args[key] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return false
+        return runCatching { java.util.UUID.fromString(value).toString().equals(value, ignoreCase = true) }.getOrDefault(false)
+    }
+    return when ((args["action"] as? JsonPrimitive)?.content) {
+        "delete", "restore" -> {
+            val restoring = args["action"] == JsonPrimitive("restore")
+            val fields = setOf("action", "segmentId", "version")
+            val version = (args["version"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull ?: return false
+            args.keys == (if (restoring) fields + "receipt" else fields) &&
+                version > 0 && uuid("segmentId") && (!restoring || uuid("receipt"))
+        }
+        "trash" -> args.keys.all { it in setOf("action", "day", "segmentId", "offset") } &&
+            ("segmentId" !in args || uuid("segmentId"))
+        else -> "receipt" !in args
+    }
 }
 
 private fun matchesRule(value: JsonElement, rule: JsonObject): Boolean {

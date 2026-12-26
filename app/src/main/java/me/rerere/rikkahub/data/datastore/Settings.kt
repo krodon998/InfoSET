@@ -54,6 +54,10 @@ data class Settings(
     val networkSetting: NetworkSetting = NetworkSetting(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
+    // Pin the explicit provider, model and endpoint. Never inherit the current chat selection.
+    val vaultModelPin: String = "",
+    /** Private-model reasoning is independent of ordinary Agent/task routing. */
+    val vaultModelEffort: EffortRange? = null,
     val fastModelId: Uuid = Uuid.random(),
     val fastModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     // 记忆整理用的模型，没设置时用快速模型
@@ -76,6 +80,13 @@ data class Settings(
     val autoCompressThreshold: Float = 0.8f,
     // 经济阈值：即使模型窗口很大，原始热历史达到此值也生成检查点
     val autoCompressTokenThreshold: Int = 70_000,
+    // Speculative checkpointing has its own job and never claims the conversational slot.
+    val enableProactiveCompress: Boolean = true,
+    val autoCompressHeadroomTokens: Int = 8_000,
+    val compressKeepRecentMessages: Int = 6,
+    /** Output is a hard dispatch ceiling; the summary target is a soft content budget. */
+    val compressionOutputTokens: Int = 8_192,
+    val compressionSummaryTargetTokens: Int = 1_600,
     val ocrModelId: Uuid = Uuid.random(),
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
@@ -117,6 +128,7 @@ data class Settings(
     val memoryUniverseV2: Boolean = true,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
+    val assistantContexts: Map<String, ContextConfiguration> = emptyMap(),
     val sponsorAlertDismissedAt: Int = 0,
     val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),
     val windowOrder: Map<String, List<String>> = emptyMap(),
@@ -186,7 +198,7 @@ data class AutonomousActivityPolicy(
     /** Local wall-clock active window; end <= start means the window crosses midnight. */
     val activeStartMinutes: Int = 8 * 60,
     val activeEndMinutes: Int = 23 * 60,
-    /** Completed autonomous activities. Choosing to rest does not consume this budget. */
+    /** Completed autonomous activities and a separate cap on model wake opportunities. Rest does not count as a completed action. */
     val maxActivitiesPerDay: Int = 4,
     val allowedKinds: Set<AutonomousActivityKind> = AutonomousActivityKind.entries.toSet(),
 )
@@ -494,7 +506,9 @@ data class DisplaySetting(
     val enableLiveUpdateNotification: Boolean = false,
     val enableFloatingChatWindow: Boolean = false,
     val codeBlockAutoWrap: Boolean = false,
-    val codeBlockAutoCollapse: Boolean = false,
+    // Earlier builds serialized the old code-only default even when untouched.
+    @SerialName("collapseLongText")
+    val codeBlockAutoCollapse: Boolean = true,
     val showLineNumbers: Boolean = false,
     val ttsOnlyReadQuoted: Boolean = false,
     val ttsOnlyReadOutsideBrackets: Boolean = false,

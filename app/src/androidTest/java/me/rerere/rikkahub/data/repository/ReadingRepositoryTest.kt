@@ -2,9 +2,18 @@ package me.rerere.rikkahub.data.repository
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
+import kotlinx.serialization.json.*
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.readingTool
+import me.rerere.rikkahub.data.db.entity.ReadingSeriesMemberEntity
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import me.rerere.rikkahub.data.db.entity.ReadingItemEntity
 import kotlinx.coroutines.runBlocking
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.entity.ReadingSeriesStates
@@ -31,12 +40,380 @@ class ReadingRepositoryTest {
     @After
     fun tearDown() { db.close() }
 
+    @Test fun newBookAndEditsAreSearchableWithoutOpeningOrSyncing() = runBlocking {
+        val title = "书架章节衔接验收"
+        val a = reading.writeChapter("writer", "search1", null, title, "引子", "潮起", "Aire")
+        val series = requireNotNull(a.seriesId)
+        assertEquals(a.readingItemId, reading.search(title).single().item.readingItemId)
+        val b = reading.writeChapter("writer", "search2", series, null, "初稿标题", "待替换原文", "Aire")
+        assertEquals(2, reading.search(title).size)
+        val metadata = reading.observeSeriesActivity().first().single()
+        assertEquals(2, metadata.chapterCount)
+        reading.setFavorite(a.readingItemId, true, now = metadata.latestAt + 60_000)
+        assertEquals(metadata, reading.observeSeriesActivity().first().single())
+        val text = "# 潮声\n\n窗前🌙沉入夜色"
+        reading.reviseChapter("writer", series, b.readingItemId, 1, "修订章名", text)
+        assertTrue(reading.search("待替换原文").isEmpty())
+        assertTrue(reading.search("初稿标题").isEmpty())
+        assertEquals(b.readingItemId, reading.search("修订章名").single().item.readingItemId)
+        val match = reading.search("沉入夜色").single()
+        assertEquals(title, match.seriesTitle)
+        assertEquals(2, match.item.documentVersion)
+        assertEquals(b.readingItemId, match.item.readingItemId)
+        assertEquals(text.indexOf("沉入夜色"), match.anchorOffset)
+        assertNotNull(match.sectionId)
+        reading.createSeries("writer", "改名后的书", series)
+        assertTrue(reading.search(title).isEmpty())
+        assertEquals(2, reading.search("改名后的书").size)
+        assertTrue(reading.allItems().all { it.lastOpenedAt == null })
+        reading.shelveWriting("writer", series, b.readingItemId, true)
+        assertEquals(1, reading.observeSeriesActivity().first().single().chapterCount)
+        reading.shelveWriting("writer", series, b.readingItemId, false)
+        assertEquals(2, reading.observeSeriesActivity().first().single().chapterCount)
+    }
+
+    @Test fun readingAnOpenSeriesSeesEveryCommittedChapterChange() = runBlocking {
+        val a = reading.writeChapter("writer", "live1", null, "书架章节衔接验收", "第一章", "起", "Aire")
+        val series = requireNotNull(a.seriesId)
+        val changes = Channel<List<ReadingItemEntity>>(Channel.UNLIMITED)
+        val watching = launch {
+            reading.observeBookChapters(series).collect { changes.send(it) }
+        }
+        suspend fun next(vararg ids: String): List<ReadingItemEntity> {
+            val rows = withTimeout(10_000L) { changes.receive() }
+            assertEquals(ids.toList(), rows.map { it.readingItemId })
+            return rows
+        }
+        try {
+            val one = a.readingItemId
+            next(one)
+            val b = reading.writeChapter("writer", "live2", series, null, "第二章", "承", "Aire")
+            val two = b.readingItemId
+            next(one, two)
+            val text = "# 第二章改稿\n\n" + "一行，二行。🌙\n".repeat(500)
+            reading.reviseChapter("writer", series, two, 1, "第二章改稿", text)
+            val revision = next(one, two).last()
+            assertEquals(2, revision.documentVersion)
+            assertEquals("第二章改稿", revision.title)
+            assertEquals(text, reading.editableText(revision))
+            assertEquals("承", reading.editableText(b))
+            reading.arrangeChapters("writer", series, listOf(two, one))
+            next(two, one)
+            assertEquals(listOf(two, one), ReadingRepository(context, db).bookChapters(a).map { it.readingItemId })
+            reading.arrangeChapters("writer", series, listOf(one, two))
+            next(one, two)
+            reading.shelveWriting("writer", series, two, true)
+            next(one)
+            reading.shelveWriting("writer", series, two, false)
+            next(one, two)
+            reading.shelveWriting("writer", series, null, true)
+            next()
+            reading.shelveWriting("writer", series, null, false)
+            assertEquals(text, reading.editableText(next(one, two).last()))
+        } finally {
+            watching.cancel()
+        }
+    }
+
+    @Test fun authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages() = runBlocking {
+        val first = reading.writeChapter("writer", "text1", null, "书架章节衔接验收", "序", "普通正文", "Aire")
+        val series = requireNotNull(first.seriesId)
+        val prefix = "\uFEFF---\r\nseries_id: literal\r\n---\r\n# 第二章\r\n"
+        val tail = "\r\n## 末尾\n　**原文**，𠮷🌙 e\u0301  \r\n\t"
+        val text = prefix.padEnd(MAX_CHAPTER_UNITS - tail.length, '文') + tail
+        suspend fun write() = reading.writeChapter("writer", "text2", series, null, "第二章", text, "Aire")
+        val chapter = write()
+        assertEquals(chapter, write())
+        val id = chapter.readingItemId
+        val source = chapter.sourceObjectId
+        assertEquals(1, db.sourceMigrationDao().versionCount(source))
+        assertEquals(series, chapter.seriesId)
+        assertArrayEquals(text.toByteArray(), db.sourceMigrationDao().getVersion(source, 1)?.bytes)
+        val front = reading.readOriginal(id)
+        assertEquals(1, front.version)
+        assertEquals(text.length, front.totalLength)
+        assertEquals(sourceSha256(text.toByteArray()), front.contentSha256)
+        val next = requireNotNull(front.nextOffset)
+        assertTrue(runCatching { reading.readOriginal(id, offset = next) }.isFailure)
+        val revised = "\t# 改稿\r\n\r\n" + "　两位成年人的虚构故事，🌙。\r\n".repeat(5000) + "\n收尾  \n"
+        val edited = reading.reviseChapter("writer", series, id, 1, null, revised)
+        assertEquals(2, edited.documentVersion)
+        assertEquals(id, edited.readingItemId)
+        val reopened = ReadingRepository(context, db)
+        val previous = StringBuilder(front.text)
+        var offset = front.nextOffset
+        while (offset != null) {
+            val part = reopened.readOriginal(id, front.version, offset, MAX_ORIGINAL_PAGE)
+            assertEquals(front.contentSha256, part.contentSha256)
+            previous.append(part.text)
+            offset = part.nextOffset
+        }
+        assertEquals(text, previous.toString())
+        for ((version, body) in listOf(1 to text, 2 to revised)) {
+            val document = reopened.openDocument(id, version, markOpened = false)
+            assertEquals(body, document.sections.joinToString("") { it.text })
+            assertArrayEquals(body.toByteArray(), db.sourceMigrationDao().getVersion(source, version)?.bytes)
+        }
+        assertEquals(2, reopened.readOriginal(id).version)
+        assertNull(reopened.getItem(id)?.lastOpenedAt)
+        assertTrue(runCatching { reopened.readOriginal(id, 77) }.isFailure)
+        assertTrue(runCatching { reopened.readOriginal("missing") }.isFailure)
+        assertTrue(runCatching { reopened.reviseChapter("writer", series, id, 1, null, text) }.isFailure)
+        assertTrue(runCatching { reopened.reviseChapter("writer", series, id, 2, null, text + "超") }.isFailure)
+        assertTrue(runCatching { reopened.editBook(chapter, "旧稿", "Aire", text, emptySet(), emptySet()) }.isFailure)
+        assertEquals(2, db.sourceMigrationDao().versionCount(source))
+        assertEquals(revised, reopened.editableText(edited))
+    }
+
+    @Test fun appendedChapterRetainsBothCollectionsAndSharedBookFavorite() = runBlocking {
+        val a = reading.writeChapter("writer", "favorite1", null, "测试书", "第一章", "开头", "Aire")
+        val sid = requireNotNull(a.seriesId)
+        val owner = INFOSET_USER_ACTOR_ID
+        val mine = reading.createGroup(owner, "我的")
+        val partner = reading.createGroup("writer", "对方的")
+        reading.addToGroup(owner, mine.groupId, a.readingItemId)
+        reading.addToGroup("writer", partner.groupId, a.readingItemId)
+        reading.setFavorite(a.readingItemId, true)
+        reading.saveProgress(owner, a.readingItemId, 1, "section", 1, .5f)
+        val b = reading.writeChapter("writer", "favorite2", sid, null, "第二章", "继续", "Aire")
+        val rows = reading.allItems()
+        assertEquals(1, readingShelfCards(rows, mapOf(sid to "测试书")).size)
+        assertTrue(readingShelfCards(rows, emptyMap()).single().favorite)
+        assertEquals(listOf(a.readingItemId), reading.groupMembers(mine.groupId).map { it.readingItemId })
+        assertEquals(listOf(a.readingItemId), reading.groupMembers(partner.groupId).map { it.readingItemId })
+        reading.setFavorite(b.readingItemId, false)
+        assertTrue(reading.allItems().none { it.favorite })
+        reading.setFavorite(b.readingItemId, true)
+        assertTrue(reading.allItems().all { it.favorite })
+        assertEquals(1, reading.progress(owner, a.readingItemId, 1)?.anchorOffset)
+        assertEquals(a.sourceRef, reading.getItem(a.readingItemId)?.sourceRef)
+        assertEquals(b.sourceRef, reading.getItem(b.readingItemId)?.sourceRef)
+    }
+
+    @Test fun sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds() = runBlocking {
+        val title = "书架章节衔接验收"
+        val a = reading.writeChapter("writer", "trash1", null, title, "第一章", "开头", "Aire")
+        val series = requireNotNull(a.seriesId)
+        val b = reading.writeChapter("writer", "trash2", series, null, "第二章", "初稿", "Aire")
+        reading.reviseChapter("writer", series, b.readingItemId, 1, null, "第二稿")
+        reading.setFavorite(b.readingItemId, true)
+        reading.setShelfRemoved("writer", listOf(a.readingItemId), true)
+        assertTrue(reading.listSharedRemoved("writer").items.isEmpty())
+        assertEquals(1, reading.shelveWriting("writer", series, b.readingItemId, true))
+        val chapter = reading.listSharedRemoved("writer").items.single()
+        assertEquals(title, chapter.seriesTitle)
+        assertEquals(1, chapter.orderIndex)
+        assertEquals(2, chapter.documentVersion)
+        assertTrue(chapter.favorite && chapter.authoredByMe)
+        assertEquals(b.readingItemId, chapter.itemId)
+        assertEquals("removed_reading", db.sourceMigrationDao().getObject(b.sourceObjectId)?.targetKind)
+        assertFalse(reading.listSharedRemoved("other").items.single().authoredByMe)
+        assertTrue(runCatching { reading.shelveWriting("other", series, null, false) }.isFailure)
+        assertTrue(runCatching { reading.shelveWriting("writer", series, "gone", false) }.isFailure)
+        assertTrue(runCatching {
+            reading.setShelfRemoved(INFOSET_USER_ACTOR_ID, listOf(chapter.itemId, "gone"), false)
+        }.isFailure)
+        assertEquals(chapter, reading.listSharedRemoved("writer").items.single())
+        assertEquals(1, reading.shelveWriting("writer", requireNotNull(chapter.seriesId), chapter.itemId, false))
+        assertTrue(reading.listSharedRemoved("writer").items.isEmpty())
+        assertEquals("reading", db.sourceMigrationDao().getObject(b.sourceObjectId)?.targetKind)
+
+        val ids = listOf(b.readingItemId, a.readingItemId)
+        reading.arrangeChapters("writer", series, ids)
+        assertEquals(2, reading.shelveWriting("writer", series, null, true))
+        assertEquals(0, reading.shelveWriting("writer", series, null, true))
+        val reopened = ReadingRepository(context, db)
+        val page = reopened.listSharedRemoved("writer", limit = 1)
+        val next = reopened.listSharedRemoved("writer", requireNotNull(page.nextOffset), 1)
+        assertNull(next.nextOffset)
+        assertEquals(ids, (page.items + next.items).map { it.itemId })
+        assertEquals(ids.toSet(), reopened.observeRemovedIds(INFOSET_USER_ACTOR_ID).first())
+        val found = requireNotNull(page.items.single().seriesId)
+        assertEquals(2, reopened.shelveWriting("writer", found, null, false))
+        assertEquals(0, reopened.shelveWriting("writer", found, null, false))
+        assertTrue(reopened.listSharedRemoved("writer").items.isEmpty())
+        val restored = reopened.bookChapters(a)
+        assertEquals(ids, restored.map { it.readingItemId })
+        assertEquals("第二稿", reopened.editableText(restored.first()))
+        assertTrue(restored.first().favorite)
+        assertEquals(setOf(a.readingItemId), reopened.observeRemovedIds("writer").first())
+
+        // A damaged membership must not turn an entire-book request into partial success.
+        db.readingDao().removeImportMember(series, b.readingItemId)
+        assertTrue(runCatching { reopened.shelveWriting("writer", series, null, true) }.isFailure)
+        assertTrue(reopened.listSharedRemoved("writer").items.isEmpty())
+    }
+
+    @Test fun authoredBooksKeepVersionsOrderAndOwnership() = runBlocking {
+        suspend fun first() = reading.writeChapter("writer", "key1", null, "书", "第一章", "初稿", "Aire")
+        val a = first()
+        val series = requireNotNull(a.seriesId)
+        assertEquals(a, first())
+        val b = reading.writeChapter("writer", "key2", series, null, "第二章", "续写", "Aire")
+        val ids = listOf(b.readingItemId, a.readingItemId)
+        assertTrue(runCatching { reading.arrangeChapters("other", series, ids) }.isFailure)
+        assertTrue(runCatching { reading.arrangeChapters("writer", series, ids.take(1)) }.isFailure)
+        reading.arrangeChapters("writer", series, ids)
+        assertEquals(ids, reading.bookChapters(a).map { it.readingItemId })
+        val edited = reading.reviseChapter("writer", series, a.readingItemId, 1, "新版", "第二稿")
+        assertEquals(2, edited.documentVersion)
+        assertEquals("初稿", reading.editableText(a))
+        assertTrue(runCatching { reading.reviseChapter("writer", series, a.readingItemId, 1, null, "覆盖") }.isFailure)
+        assertEquals(1, reading.shelveWriting("writer", series, b.readingItemId, true))
+        assertEquals(1, reading.bookChapters(a).size)
+        reading.shelveWriting("writer", series, null, true)
+        assertTrue(reading.bookChapters(a).isEmpty())
+        reading.shelveWriting("writer", series, null, false)
+        assertEquals(ids, reading.bookChapters(a).map { it.readingItemId })
+    }
+
+    @Test fun mixedContinuationIsVerifiedBeforeCleanupAndSurvivesReopen() = runBlocking {
+        db.close()
+        val file = "mixed-" + java.util.UUID.randomUUID()
+        fun open() = Room.databaseBuilder(context, AppDatabase::class.java, file).allowMainThreadQueries().build()
+        db = open()
+        reading = ReadingRepository(context, db)
+        try {
+            val sid = "life:synthetic-volume"
+            val title = "合成连载"
+            val nine = (1..9).map { index ->
+                import("part$index", "迁入/$title/part$index.md", "# 测试 $index\n合成")
+                reading.materializeSourceObject("part$index", seriesIdOverride = sid, seriesTitleOverride = title,
+                    seriesOrderOverride = index)
+            }
+            val body = "🌙" + "测".repeat(9000)
+            suspend fun root() = reading.writeChapter("writer", "root", null, title, "测试续章", body, "Aire")
+            val last = root()
+            val id = last.readingItemId
+            val dao = db.readingDao()
+            val overlay = "test-overlay"
+            val plan = ContinuationRepair(id, sid, overlay, 9002, sourceSha256(body.toByteArray()))
+            val store = ReadingSeriesStore(db)
+            reading.setFavorite(id, true)
+            reading.saveProgress("reader", id, 1, "p", 4, .5f)
+            reading.addAnnotation("reader", id, 1, "p", 2, 3, "测", "注")
+            dao.upsertSeries(checkNotNull(dao.getSeries(plan.root)).copy(seriesId = overlay))
+            val first = nine.first().readingItemId
+            dao.upsertSeriesMember(ReadingSeriesMemberEntity(overlay, first, 0))
+            dao.assignChapter(first, overlay, 0)
+            val before = dao.allItems()
+            assertTrue(runCatching { store.repairKnownContinuation(plan.copy(sha256 = "wrong")) }.isFailure)
+            assertTrue(runCatching { store.repairKnownContinuation(plan.copy(units = 10)) }.isFailure)
+            dao.upsertSeriesMember(ReadingSeriesMemberEntity(overlay, "unrelated", 1))
+            assertTrue(runCatching { store.repairKnownContinuation(plan) }.isFailure)
+            dao.removeImportMember(overlay, "unrelated")
+            assertEquals(before, dao.allItems())
+            // Fail after the first nine assignments. The old directory must survive the rollback.
+            dao.removeImportMember(plan.root, id)
+            assertTrue(runCatching { store.repairKnownContinuation(plan) }.isFailure)
+            assertEquals(before, dao.allItems())
+            assertEquals(first, dao.seriesMembers(overlay).single().readingItemId)
+            dao.upsertSeriesMember(ReadingSeriesMemberEntity(plan.root, id, 0))
+            assertTrue(store.repairKnownContinuation(plan))
+            assertFalse(store.repairKnownContinuation(plan))
+            assertEquals(sid, root().seriesId)
+            assertEquals(sid, reading.addToSeries("writer", sid, id).seriesId)
+            val ids = nine.map { it.readingItemId } + id
+            assertEquals(ids, reading.bookChapters(last).map { it.readingItemId })
+            assertTrue(runCatching { reading.shelveWriting("writer", sid, first, true) }.isFailure)
+            assertTrue(runCatching { reading.reviseChapter("writer", sid, first, 1, "改", null) }.isFailure)
+            assertTrue(runCatching { reading.shelveWriting("writer", sid, null, true) }.isFailure)
+            reading.shelveWriting("writer", sid, id, true)
+            assertTrue(reading.listSharedRemoved("writer").items.single().authoredByMe)
+            reading.shelveWriting("writer", sid, id, false)
+            reading.arrangeChapters("writer", sid, ids.reversed())
+            reading.syncImportedSources()
+            assertEquals(ids.reversed(), reading.bookChapters(nine.first()).map { it.readingItemId })
+            reading.arrangeChapters("writer", sid, ids)
+            class Undo : Exception()
+            try {
+                db.withTransaction {
+                    suspend fun append() = reading.writeChapter("writer", "extra", sid, null, "临时", "测试", "Aire")
+                    val extra = append()
+                    assertEquals(11, extra.seriesOrder)
+                    assertEquals(extra, append())
+                    assertEquals(11, dao.countSeriesItems(sid))
+                    throw Undo()
+                }
+            } catch (_: Undo) { }
+            assertNull(db.sourceMigrationDao().getObject(authoredSource("writer", "extra", "reading", "测试").objectId))
+            db.close()
+            db = open()
+            val reopened = ReadingRepository(context, db)
+            reopened.recoverSeries()
+            val titles = reopened.observeSeries().first().associate { it.seriesId to it.title }
+            assertEquals(mapOf(sid to title), titles)
+            val card = readingShelfCards(reopened.allItems(), titles).single()
+            val chapters = reopened.bookChapters(card)
+            assertEquals(ids, chapters.map { it.readingItemId })
+            assertEquals((1..10).toList(), chapters.map { it.seriesOrder })
+            assertEquals(nine.map { it.sourceRef }, chapters.take(9).map { it.sourceRef })
+            assertEquals("测试续章", chapters.last().title)
+            assertEquals(last.sourceRef, chapters.last().sourceRef)
+            assertTrue(chapters.last().favorite)
+            assertEquals(4, reopened.progress("reader", id, 1)?.anchorOffset)
+            assertEquals(1, db.readingDao().annotations(id, 1).size)
+            val original = reopened.readOriginal(id, maxChars = 10000)
+            assertEquals(9002, original.totalLength)
+            assertEquals(body, original.text)
+            assertEquals(plan.sha256, original.contentSha256)
+            val hits = reopened.search(title)
+            assertEquals(10, hits.size)
+            assertTrue(hits.all { it.item.seriesId == sid })
+        } finally {
+            db.close()
+            context.deleteDatabase(file)
+        }
+        Unit
+    }
+
+    @Test fun readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries() = runBlocking {
+        val home = DaddyHomeRepository(db.daddyHomeDao())
+        val tool = readingTool(reading, home, "writer")
+        suspend fun call(action: String, vararg fields: Pair<String, String>): JsonObject {
+            val request = buildJsonObject { put("action", action); fields.forEach { put(it.first, it.second) } }
+            val part = tool.execute(request).single() as UIMessagePart.Text
+            return Json.parseToJsonElement(part.text).jsonObject
+        }
+        assertEquals("CAPABILITY_REQUIRED", call("list_items")["error_code"]?.jsonPrimitive?.content)
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        val sid = "life:test"
+        import("chapter", "书架/合成.md", "测试")
+        val chapter = reading.materializeSourceObject("chapter", seriesIdOverride = sid,
+            seriesTitleOverride = "合成", seriesOrderOverride = 1)
+        val item = call("new_book", "series_title" to "合成", "title" to "二", "body" to "test", "request_id" to "b")
+        val id = item.getValue("item_id").jsonPrimitive.content
+        assertEquals("INVALID_ARGUMENT", call("create_series", "series_title" to "空书")["error_code"]?.jsonPrimitive?.content)
+        assertTrue(runCatching { reading.createSeries("writer", "bad", "bad", itemIds = listOf(id, "missing")) }.isFailure)
+        assertNull(db.readingDao().getSeries("bad"))
+        assertEquals(item["series_id"]?.jsonPrimitive?.content, reading.getItem(id)?.seriesId)
+        val made = call("create_series", "series_title" to "单章", "item_id" to id)
+        assertEquals(id, made.getValue("item_ids").jsonArray.single().jsonPrimitive.content)
+        val link = "series_id" to sid
+        val moved = call("add_to_series", link, "item_id" to id)
+        assertEquals(2, moved.getValue("order_index").jsonPrimitive.int)
+        assertEquals(moved, call("add_to_series", link, "item_id" to id))
+        assertEquals("NOT_AUTHOR", call("remove_chapter", link, "item_id" to chapter.readingItemId)["error_code"]?.jsonPrimitive?.content)
+        suspend fun append() = call("write_chapter", link, "title" to "三", "body" to "下一章", "request_id" to "c")
+        val extra = append()
+        assertEquals(3, extra.getValue("order_index").jsonPrimitive.int)
+        assertEquals(extra, append())
+        assertEquals("REQUEST_ID_CONFLICT", call("write_chapter", link, "title" to "三", "body" to "变更", "request_id" to "c")["error_code"]?.jsonPrimitive?.content)
+        val rows = call("list_items", link).getValue("items").jsonArray
+        assertEquals(listOf(1, 2, 3), rows.map { it.jsonObject.getValue("order_index").jsonPrimitive.int })
+        val hits = call("search", "query" to "合成").getValue("hits").jsonArray
+        assertEquals(3, hits.size)
+        assertTrue(hits.all { it.jsonObject["series_id"]?.jsonPrimitive?.content == sid })
+        assertEquals(1, reading.observeSeries().first().size)
+    }
+
     private suspend fun import(
         objectId: String,
         path: String,
         text: String,
         commit: String = "commit-1",
         allowRelocation: Boolean = false,
+        target: String = "reading",
     ): SourceImportResult {
         val bytes = text.toByteArray()
         return SourceMigrationStore(db).importSnapshot(
@@ -49,7 +426,7 @@ class ReadingRepositoryTest {
                 blobSha = "blob-" + commit,
                 bytes = bytes,
                 sourceKind = sourceKindForPath(path),
-                targetKind = "reading",
+                targetKind = target,
                 identityKind = SourceIdentityKinds.SIDECAR,
                 expectedContentSha256 = sourceSha256(bytes),
             ),
@@ -79,6 +456,7 @@ class ReadingRepositoryTest {
         val item = reading.materializeSourceObject("txt-work")
         val sections = reading.openDocument(item.readingItemId).sections
 
+        assertEquals(raw, reading.readOriginal(item.readingItemId).text)
         assertEquals(listOf("text:0", "text:1"), sections.map { it.id })
         assertEquals(listOf("第一段\n仍在同一段", "第二段"), sections.map { it.text })
         assertArrayEquals(raw.toByteArray(), db.sourceMigrationDao().getVersion("txt-work", 1)?.bytes)
@@ -119,6 +497,19 @@ class ReadingRepositoryTest {
     }
 
     @Test
+    fun repairTwoImportedVolumesOnceAndNeverIncludeIndexes() = runBlocking {
+        import("teacher", "迁入/坏学生和好老师/默认关系.md", "# 合成甲", target = "document")
+        import("rebel", "迁入/反叛篇/记忆校验.md", "# 合成乙", target = "document")
+        import("readme", "迁入/反叛篇/README.md", "# 目录", target = "document")
+        repeat(2) { reading.recoverSeries() }
+        assertEquals(setOf("aire-memory:rebellion", "aire-memory:bad-student-good-teacher"),
+            reading.allItems().map { it.seriesId }.toSet())
+        assertEquals(2, reading.allItems().size)
+        assertEquals("reading", db.sourceMigrationDao().getObject("teacher")?.targetKind)
+        assertEquals("document", db.sourceMigrationDao().getObject("readme")?.targetKind)
+    }
+
+    @Test
     fun knownSeriesAutoGroupAsPermanentOngoing() = runBlocking {
         import("rebellion-1", "档案馆/成人创作/隐秘许可/反叛篇/人工总闸失效以后.md", "# 人工总闸失效以后\n正文一")
         import("rebellion-2", "档案馆/成人创作/隐秘许可/反叛篇/裁判官上线以后.md", "# 裁判官上线以后\n正文二", commit = "commit-2")
@@ -131,6 +522,30 @@ class ReadingRepositoryTest {
         assertEquals(listOf(0, 1), items.map { it.seriesOrder })
         assertEquals(ReadingSeriesStates.ONGOING, series.status)
         assertEquals("反叛篇", series.title)
+    }
+
+    @Test
+    fun shelfDeleteAndRestoreKeepIdentityAndChapterOrder() = runBlocking {
+        import("b", "隐秘许可/反叛篇/裁判官上线以后.md", "# 合成四", target = "document")
+        import("a", "隐秘许可/反叛篇/静默日.md", "# 合成一", target = "document")
+        import("c", "隐秘许可/另一本.md", "# 独立", target = "document")
+        reading.recoverSeries()
+        val first = reading.allItems().single { it.sourceObjectId == "a" }
+        assertNull(reading.allItems().single { it.sourceObjectId == "c" }.seriesId)
+        assertEquals(listOf("a", "b"), reading.bookChapters(first).map { it.sourceObjectId })
+        val owner = INFOSET_USER_ACTOR_ID
+        val folder = reading.createGroup(owner, "临时")
+        reading.addToGroup(owner, folder.groupId, first.readingItemId)
+        reading.renameGroup(owner, folder.groupId, "待看")
+        assertEquals("待看", reading.observeGroups().first().single().name)
+        reading.deleteGroup(owner, folder.groupId, removeBooks = true)
+        reading.recoverSeries()
+        assertEquals("removed_reading", db.sourceMigrationDao().getObject("a")?.targetKind)
+        assertEquals(listOf("b"), reading.bookChapters(first).map { it.sourceObjectId })
+        reading.setShelfRemoved(owner, listOf(first.readingItemId), false)
+        assertEquals("reading", db.sourceMigrationDao().getObject("a")?.targetKind)
+        assertEquals(first.readingItemId, reading.bookChapters(first).first().readingItemId)
+        assertEquals(3, reading.allItems().size)
     }
 
     @Test

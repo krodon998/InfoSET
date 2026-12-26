@@ -31,6 +31,7 @@ data class ConversationConfig(
     val builtInSearch: Boolean = false, // 模型内置搜索，覆盖模型自身的开关
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
+    // Legacy snapshot for backup compatibility. Runtime always reads Assistant.enabledSkills.
     val enabledSkills: Set<String> = emptySet(),
     // 单个窗口可覆盖上下文策略：默认沿用忆脉流动上下文；UNLIMITED 只放开当前窗口。
     val contextMode: ConversationContextMode = ConversationContextMode.FLOWING,
@@ -76,7 +77,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     enableWebSearch = config.enableWebSearch,
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
-    enabledSkills = config.enabledSkills,
+    // Skills belong to the assistant. Old snapshots remain readable but cannot re-enable revoked skills.
     styleProfileOverride = config.styleProfileOverride,
 )
 
@@ -139,7 +140,10 @@ fun Settings.getStoredAssistantOf(conversation: Conversation): Assistant =
 
 /** 会话所属的助手（会话视角）。 */
 fun Settings.getAssistantOf(conversation: Conversation): Assistant {
-    val assistant = getStoredAssistantOf(conversation).withConversation(conversation)
+    // A single activity window follows the current owner settings, not a stale snapshot.
+    val assistant = getStoredAssistantOf(conversation).let {
+        if (conversation.id == activityConversationId(conversation.assistantId)) it else it.withConversation(conversation)
+    }
     if (conversation.config == null) return assistant
     // 助手自身的失效引用在读取设置时已清理，会话上固定的这份在这里滤掉
     return assistant.copy(
@@ -153,6 +157,7 @@ fun Settings.getAssistantOf(conversation: Conversation): Assistant {
 /** 会话使用的聊天模型；会话开始后内置搜索以会话上固定的开关为准。 */
 fun Settings.getChatModelOf(conversation: Conversation): Model? {
     val assistantModel = findModelById(getStoredAssistantOf(conversation).chatModelId ?: chatModelId)
+    if (conversation.id == activityConversationId(conversation.assistantId)) return assistantModel
     val config = conversation.config ?: return assistantModel
     // 固定的模型被删除后退回助手当前的模型，内置搜索也跟随该模型自身的开关
     val model = findModelById(config.chatModelId) ?: return assistantModel

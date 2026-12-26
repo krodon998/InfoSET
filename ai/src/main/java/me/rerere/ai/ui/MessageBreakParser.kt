@@ -20,7 +20,6 @@ enum class AssistantMessageBreakMode {
 object MessageBreakConfig {
     const val TAG = "<message_break/>"
     const val DEFAULT_MAX_SEGMENTS = 3
-    const val AUTO_MAX_SEGMENTS = 12
     const val REPLY_EXCERPT_MAX_GRAPHEMES = 25
     const val REPLY_ELLIPSIS_COUNTS_TOWARD_LIMIT = true
 }

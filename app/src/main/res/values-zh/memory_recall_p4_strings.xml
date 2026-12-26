@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="memory_access_simulation">模拟</string>
-    <string name="memory_recall_simulation_notice">模拟，不计入统计</string>
+    <string name="memory_recall_inspector_selection_desc">查看候选来源、评分、筛选原因和反馈，或模拟原子召回。</string>
+    <string name="memory_recall_simulate_atoms">模拟原子召回</string>
+    <string name="memory_recall_simulation_notice">仅模拟原子召回，不计入统计。</string>
+    <string name="memory_recall_recent_selections">最近的召回筛选记录</string>
+    <string name="memory_recall_selection">筛选结果</string>
+    <string name="memory_recall_selection_empty">本次未选中任何条目。</string>
+    <string name="memory_recall_shortlisted">已入选</string>
+    <string name="memory_recall_selection_notice">聊天时还会去重并按预算取舍。在「上下文编排」中查看对应会话上次实际发送的内容。</string>
     <string name="memory_recall_legacy_inspector_notice">旧版测试召回（当时计入了统计）</string>
 </resources>

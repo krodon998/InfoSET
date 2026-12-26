@@ -64,6 +64,8 @@ import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.UsageSource
+import me.rerere.rikkahub.data.ai.cachePercentage
+import me.rerere.rikkahub.data.ai.reportedCacheRate
 import me.rerere.rikkahub.data.db.dao.SourceUsage
 import me.rerere.rikkahub.data.runtime.RuntimeFactStore
 import me.rerere.rikkahub.data.runtime.RuntimeTaskCostSummary
@@ -539,13 +541,11 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
                 icon = HugeIcons.PercentCircle,
                 label = stringResource(R.string.stats_page_cache_hit_rate),
-                value = if (totals.promptTokens > 0) {
-                    "%.1f%%".format(totals.cachedTokens * 100.0 / totals.promptTokens)
-                } else {
-                    "-"
-                },
+                value = cachePercentage(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens),
             )
         }
+        Text("其中推理 token（供应商报告）：" + if (totals.reasoningTokens > 0) formatTokens(totals.reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -582,7 +582,9 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
                     ?: stringResource(R.string.stats_page_usage_period_total),
                 promptTokens = selected?.promptTokens ?: usage.totals.promptTokens,
                 cachedTokens = selected?.cachedTokens ?: usage.totals.cachedTokens,
+                cacheWriteTokens = selected?.cacheWriteTokens ?: usage.totals.cacheWriteTokens,
                 completionTokens = selected?.completionTokens ?: usage.totals.completionTokens,
+                reasoningTokens = selected?.reasoningTokens ?: usage.totals.reasoningTokens,
             )
             UsageColumnChart(
                 points = usage.points,
@@ -595,7 +597,14 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, completionTokens: Long) {
+private fun UsageReadout(
+    label: String,
+    promptTokens: Long,
+    cachedTokens: Long,
+    cacheWriteTokens: Long,
+    completionTokens: Long,
+    reasoningTokens: Long,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
@@ -618,7 +627,16 @@ private fun UsageReadout(label: String, promptTokens: Long, cachedTokens: Long, 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            reportedCacheRate(promptTokens, cachedTokens, cacheWriteTokens)?.let { rate ->
+                Text(
+                    text = "写入 ${formatTokens(cacheWriteTokens)} · 普通输入 ${formatTokens(promptTokens - cachedTokens - cacheWriteTokens)} · 命中 $rate",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
+        Text("其中推理 token：" + if (reasoningTokens > 0) formatTokens(reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -816,6 +834,7 @@ private fun sourceLabel(source: SourceUsage): String {
             UsageSource.MEMORY -> R.string.stats_page_source_memory
             UsageSource.OCR -> R.string.stats_page_source_ocr
             UsageSource.BACKGROUND -> R.string.infoos_settings_autonomous_activity
+            UsageSource.SECRETARY -> return if (java.util.Locale.getDefault().language == "zh") "秘书" else "Secretary"
         }
     )
 }

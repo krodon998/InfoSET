@@ -167,6 +167,7 @@ class GalaxySyncV2CodecTest {
             )
 
         val first = codec.encodeChange(codec.changeFile(change))
+        assertEquals(first, codec.encodeChangeEntity(change))
         val decoded = codec.decodeChange(first)
         val second = codec.encodeChange(decoded)
 

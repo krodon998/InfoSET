@@ -30,7 +30,9 @@ fun buildSharedStateTools(
     Tool(
         name = SharedStateToolNames.STATE,
         description = """
-            查询自己当前和历史心情、此刻状态。Manage your own InfoSET shared Mood and Moment.
+            查询伴侣心情、伴侣此刻，或管理自己的心情与此刻状态。
+            read_partner 只传 action，读取绑定伴侣仍有效且授权的心情与此刻，含原文、发布时间和到期时间。无可见状态返回 []。
+            read / history / set / end / delete_history 仅操作自己的状态。
             Mood is how you feel; Moment is what you are doing/thinking right now.
             Both are independent values, but one edit uses one shared duration. Updating only one value
             preserves the other active value and retimes both to the chosen duration.
@@ -41,7 +43,7 @@ fun buildSharedStateTools(
         parameters = {
             InputSchema.Obj(
                 properties = buildJsonObject {
-                    put("action", enumSchema("read", "history", "set", "end", "delete_history"))
+                    put("action", enumSchema("read", "read_partner", "history", "set", "end", "delete_history"))
                     put("limit", buildJsonObject { put("type", "integer"); put("minimum", 1); put("maximum", 100) })
                     put("id", stringSchema("Exact history row id returned by history."))
                     put("mood", stringSchema("Optional mood text or preset display label."))
@@ -60,10 +62,17 @@ fun buildSharedStateTools(
         },
         execute = { args ->
             val obj = args.jsonObject
+            if (!validSharedStateTarget(obj)) {
+                return@Tool listOf(UIMessagePart.Text("""{"status":"error","code":"INVALID_ARGUMENT","next_step":"describe"}"""))
+            }
             val actorId = assistant.id.toString()
             home?.requireCapability(DaddyCapability.TOOL_EXECUTE)
             val actorLabel = assistant.name.ifBlank { "Aire" }
             when (obj.string("action")) {
+                "read_partner" -> {
+                    requireNotNull(home) { "Partner state requires the controlled tool runtime" }
+                    listOf(UIMessagePart.Text(repository.forAssistant(actorId).current))
+                }
                 "read", "history" -> {
                     val entries = if (obj.string("action") == "read") {
                         val current = repository.snapshot(actorId)

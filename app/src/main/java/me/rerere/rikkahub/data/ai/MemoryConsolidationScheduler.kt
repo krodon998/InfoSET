@@ -15,6 +15,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
 import me.rerere.rikkahub.service.AppDiagnosticCenter
@@ -45,13 +47,16 @@ data class MemoryConsolidationRun(
     val deletedPaths: List<String> = emptyList(),
     /** [changedPaths] 里各个文件在界面上显示的标题 */
     val titles: Map<String, String> = emptyMap(),
-    /** 这次直接写入或更新的 canonical MemoryAtom。 */
+    /** 本次写入、更新或收到星系变更回执的 MemoryAtom。 */
     val changedAtomIds: List<String> = emptyList(),
     /** 整理进度推进了的对话；为空说明这次没有推进任何对话 */
     val advancedConversations: Set<Uuid> = emptySet(),
     /** 这次整理花了多久，由调度器填 */
     val duration: Duration = Duration.ZERO,
     val error: String? = null,
+    val reviewedDrifters: Int = 0,
+    val placedDrifters: Int = 0,
+    val driftOnly: Boolean = false,
 ) {
     val hasChanges: Boolean
         get() = changedAtomIds.isNotEmpty() || changedPaths.isNotEmpty() || deletedPaths.isNotEmpty()
@@ -68,6 +73,8 @@ internal operator fun MemoryConsolidationRun.plus(next: MemoryConsolidationRun):
         changedAtomIds = (changedAtomIds + next.changedAtomIds).distinct(),
         advancedConversations = advancedConversations + next.advancedConversations,
         duration = duration + next.duration,
+        reviewedDrifters = reviewedDrifters + next.reviewedDrifters,
+        placedDrifters = placedDrifters + next.placedDrifters,
     )
 }
 
@@ -79,6 +86,22 @@ data class MemoryConsolidationStatus(
 
 /** 调度器依赖的整理能力，由 [MemoryConsolidator] 实现 */
 interface MemoryConsolidationWorker {
+    suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean =
+        error("未配置星系上交")
+
+    suspend fun publishLedger(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
+        error("未配置记忆决策")
+
+    suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        error("未配置星系账本整理")
+
+    suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        organizeSelection(memoryId, selected, owner)
+
+    suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid? = null): MemoryConsolidationRun? =
+        error("未配置选择整理")
+    suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid? = null): MemoryConsolidationRun? = error("未配置星系整理")
+
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
     suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation?
 
@@ -102,6 +125,7 @@ interface MemoryConsolidationWorker {
         memoryId: String,
         conversationIds: Set<Uuid>,
         fullReview: Boolean,
+        requestedBy: Uuid? = null,
     ): MemoryConsolidationRun?
 }
 
@@ -137,6 +161,71 @@ class MemoryConsolidationScheduler(
     private val failed = mutableSetOf<String>()
 
     private val status = MutableStateFlow<Map<String, MemoryConsolidationStatus>>(emptyMap())
+
+    internal suspend fun refreshLedger(memoryId: String, actor: Uuid, galaxyId: String? = null): Int =
+        publish(memoryId, actor, galaxyId, false)
+
+    internal suspend fun decideMemory(memoryId: String, actor: Uuid): Int = publish(memoryId, actor, null, true)
+
+    internal suspend fun completeMemoryCycle(memoryId: String, actor: Uuid) {
+        decideMemory(memoryId, actor)
+    }
+
+    private suspend fun publish(memoryId: String, actor: Uuid, galaxyId: String?, decide: Boolean): Int =
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            updateStatus(memoryId) { it.copy(running = true) }
+            try {
+                keepAlive.acquire().use { worker.publishLedger(memoryId, actor, galaxyId, decide) }
+            } finally {
+                updateStatus(memoryId) { it.copy(running = false) }
+            }
+        }
+
+    internal suspend fun afterAtomBatch(memoryId: String, selection: Set<String>, owner: Uuid): MemoryConsolidationRun? {
+        if (selection.isEmpty()) return null
+        return run(memoryId, manual = false, selection = selection, owner = owner)
+    }
+
+    // A queue timeout has made no model call and is safe to reschedule. A timed-out
+    // model call must be surfaced to the owner, never blindly replayed.
+    internal class ReviewQueueBusy : Exception()
+
+    private suspend fun <T> reviewTurn(memoryId: String, step: suspend () -> T): T {
+        val mutex = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }
+        var acquired = false
+        try {
+            // Track ownership even if cancellation races with the timeout boundary.
+            withTimeoutOrNull(3.minutes) {
+                mutex.lock()
+                acquired = true
+            } ?: throw ReviewQueueBusy()
+            updateStatus(memoryId) { it.copy(running = true) }
+            return keepAlive.acquire().use { withTimeout(4.minutes) { step() } }
+        } finally {
+            if (acquired) {
+                updateStatus(memoryId) { it.copy(running = false) }
+                mutex.unlock()
+            }
+        }
+    }
+
+    internal suspend fun afterGalaxyReview(
+        memoryId: String, owner: Uuid, selectLive: suspend () -> Set<String>,
+    ): Int = reviewTurn(memoryId) {
+        val selection = selectLive()
+        if (selection.isEmpty()) return@reviewTurn 0
+        val result = requireNotNull(worker.organizeReviewed(memoryId, selection, owner))
+        updateStatus(memoryId) { it.copy(lastRun = result) }
+        check(result.error == null)
+        result.changedPaths.size
+    }
+
+    internal suspend fun publishReviewStep(
+        memoryId: String, actor: Uuid, galaxyId: String, checkLive: suspend () -> Unit,
+    ): Boolean = reviewTurn(memoryId) {
+        checkLive()
+        worker.publishReviewStep(memoryId, actor, galaxyId)
+    }
 
     fun statusOf(memoryId: String): Flow<MemoryConsolidationStatus> =
         status.map { it[memoryId] ?: MemoryConsolidationStatus() }.distinctUntilChanged()
@@ -191,18 +280,36 @@ class MemoryConsolidationScheduler(
     }
 
     /** 用户手动整理整个记忆库：先处理所有待整理的对话，再把记忆库清理一遍 */
-    fun organize(memoryId: String) {
+    fun organize(
+        memoryId: String, driftOnly: Boolean = false, selectedAtoms: Set<String>? = null, requestedBy: Uuid? = null,
+    ) {
+        require(selectedAtoms == null || (driftOnly && selectedAtoms.isNotEmpty()))
+        val selection = selectedAtoms?.toSet()
         // 查数据库要一会儿，先标成进行中，免得这期间连点几下排上好几次整理
-        if (status.value[memoryId]?.running == true) return
-        updateStatus(memoryId) { it.copy(running = true) }
-        cancelTimer(memoryId)
+        synchronized(lock) {
+            if (status.value[memoryId]?.running == true) return
+            updateStatus(memoryId) { it.copy(running = true) }
+        }
+        if (!driftOnly) cancelTimer(memoryId)
         scope.launch {
             var started = false
             try {
                 // 进程重启后内存里的待整理列表可能是空的，把数据库里的也算上
-                mergePending(memoryId, worker.findPending(memoryId))
+                if (!driftOnly) mergePending(memoryId, worker.findPending(memoryId))
                 started = true
-                run(memoryId, manual = true)
+                run(memoryId, manual = true, driftOnly = driftOnly, selection = selection, owner = requestedBy)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                // Scanning the archive can fail before runOnce has a chance to publish an error.
+                synchronized(lock) { failed += memoryId }
+                updateStatus(memoryId) { current ->
+                    current.copy(running = false, lastRun = MemoryConsolidationRun(
+                        memoryId, System.currentTimeMillis(), fullReview = true,
+                        error = "读取待整理内容失败，请重试",
+                    ))
+                }
+                diagnosticCenter?.report(failure, title = "记忆整理失败")
             } finally {
                 // run 自己会收尾，这里只管没走到它的情况
                 if (!started) updateStatus(memoryId) { it.copy(running = false) }
@@ -228,21 +335,26 @@ class MemoryConsolidationScheduler(
     private suspend fun run(
         memoryId: String,
         manual: Boolean,
+        driftOnly: Boolean = false,
+        selection: Set<String>? = null,
+        owner: Uuid? = null,
     ): MemoryConsolidationRun? = synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
         // 失败后不自动重试，免得模型一直出错时每次切走应用、离开对话都再调用一遍；
         // 待整理的内容留着，等下一轮对话结束或用户手动触发
-        if (!manual && synchronized(lock) { memoryId in failed }) return null
-        if (!manual && pendingOf(memoryId, manual).isEmpty()) return null
+        if (!manual && selection == null && synchronized(lock) { memoryId in failed }) return null
+        if (!manual && selection == null && pendingOf(memoryId, manual).isEmpty()) return null
 
         updateStatus(memoryId) { it.copy(running = true) }
         var run: MemoryConsolidationRun? = null
         val hold = keepAlive.acquire()
+        var reviewed = false
         try {
             var fullReview = manual
             while (true) {
-                val pass = runOnce(memoryId, pendingOf(memoryId, manual).keys, fullReview)
+                val pass = runOnce(memoryId, if (driftOnly || selection != null) emptySet() else pendingOf(memoryId, manual).keys, fullReview, driftOnly, selection, owner)
+                reviewed = true
                 if (pass != null) run = run?.let { it + pass } ?: pass
-                if (pass?.error != null) break
+                if (selection != null || driftOnly || pass?.error != null) break
                 // 有对话可能因为超出长度预算被留到下一次，从数据库里再找一遍
                 val automaticLeft = mergePending(memoryId, worker.findPending(memoryId))
                 // 一批没推进任何对话（进度写不进数据库）就停下，否则同一批会一直被交给模型
@@ -255,7 +367,11 @@ class MemoryConsolidationScheduler(
             }
         } finally {
             hold.close()
-            updateStatus(memoryId) { it.copy(running = false, lastRun = run ?: it.lastRun) }
+            updateStatus(memoryId) {
+                it.copy(running = false, lastRun = run ?: it.lastRun?.takeUnless { previous ->
+                    manual && reviewed && previous.error != null
+                })
+            }
         }
         run
     }
@@ -265,10 +381,18 @@ class MemoryConsolidationScheduler(
         memoryId: String,
         ids: Set<Uuid>,
         fullReview: Boolean,
+        driftOnly: Boolean,
+        selection: Set<String>?,
+        owner: Uuid?,
     ): MemoryConsolidationRun? {
         val started = TimeSource.Monotonic.markNow()
         val result = try {
-            worker.consolidate(memoryId, ids, fullReview)
+            when {
+                selection != null && !driftOnly -> worker.organizeCycle(memoryId, selection, requireNotNull(owner))
+                selection != null -> worker.organizeSelection(memoryId, selection, owner)
+                driftOnly -> worker.organizeDrifters(memoryId, owner)
+                else -> worker.consolidate(memoryId, ids, fullReview, owner)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeExecutionWaitingException) {
@@ -294,7 +418,8 @@ class MemoryConsolidationScheduler(
                 fullReview = fullReview,
                 error = e.message ?: e.toString(),
             )
-        }?.copy(duration = started.elapsedNow())
+        }?.copy(duration = started.elapsedNow(), driftOnly = driftOnly)
+        if (driftOnly || selection != null) return result
         synchronized(lock) {
             if (result?.error != null) {
                 failed += memoryId

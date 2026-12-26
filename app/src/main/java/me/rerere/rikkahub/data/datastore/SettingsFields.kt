@@ -88,6 +88,12 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
 
         // 模型选择
         json(FAVORITE_MODELS, Settings::favoriteModels) { copy(favoriteModels = it) },
+        plain(androidx.datastore.preferences.core.stringPreferencesKey("vault_model_pin"), Settings::vaultModelPin) {
+            copy(vaultModelPin = it)
+        },
+        json(androidx.datastore.preferences.core.stringPreferencesKey("vault_model_effort"), Settings::vaultModelEffort) {
+            copy(vaultModelEffort = it)
+        },
         uuid(SELECT_MODEL, Settings::chatModelId) { copy(chatModelId = it) },
         uuid(FAST_MODEL, Settings::fastModelId) { copy(fastModelId = it) },
         reasoningLevel(FAST_MODEL_REASONING_LEVEL, Settings::fastModelReasoningLevel) {
@@ -123,6 +129,11 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(AUTO_COMPRESS_TOKEN_THRESHOLD, Settings::autoCompressTokenThreshold) {
             copy(autoCompressTokenThreshold = it)
         },
+        plain(ENABLE_PROACTIVE_COMPRESS, Settings::enableProactiveCompress) { copy(enableProactiveCompress = it) },
+        plain(AUTO_COMPRESS_HEADROOM_TOKENS, Settings::autoCompressHeadroomTokens) { copy(autoCompressHeadroomTokens = it) },
+        plain(COMPRESS_KEEP_RECENT_MESSAGES, Settings::compressKeepRecentMessages) { copy(compressKeepRecentMessages = it) },
+        plain(COMPRESSION_OUTPUT_TOKENS, Settings::compressionOutputTokens) { copy(compressionOutputTokens = it) },
+        plain(COMPRESSION_SUMMARY_TARGET_TOKENS, Settings::compressionSummaryTargetTokens) { copy(compressionSummaryTargetTokens = it) },
 
         // 提供商
         json(PROVIDERS, Settings::providers) { copy(providers = it) },
@@ -209,6 +220,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(MEMORY_UNIVERSE_V2, Settings::memoryUniverseV2) { copy(memoryUniverseV2 = it) },
         plain(MEMORY_UNIVERSE_SAFE_VIEW, Settings::memoryUniverseSafeView) { copy(memoryUniverseSafeView = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },
+        json(ASSISTANT_CONTEXTS, Settings::assistantContexts) { copy(assistantContexts = it) },
 
         // 赞助提醒
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },

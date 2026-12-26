@@ -3,12 +3,60 @@ package me.rerere.rikkahub.ui.pages.chat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.pages.software.visual.DayPalette
 import me.rerere.rikkahub.ui.pages.software.visual.NightPalette
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 class TimelineCompassTest {
+    @Test
+    fun restoreFollowsTheOriginalWindowAcrossPrependAndEqualSizeRefresh() {
+        val chat = Uuid.random()
+        val source = Uuid.random()
+        val page = List(64) { MessageNode.of(UIMessage.user("row $it")).copy(sourceConversationId = source) }
+        val other = page.map { it.copy(id = Uuid.random(), sourceConversationId = chat) }
+        val message = page[20].currentMessage.id
+        fun locate(rows: List<MessageNode>) = timelineAnchorIndex(chat, source, message, rows, other)
+
+        assertEquals(20, locate(page))
+        assertEquals(84, locate(other + page))
+        assertEquals(-1, locate(other))
+        assertEquals(20, timelineAnchorIndex(chat, chat, message, emptyList(), other))
+    }
+
+    @Test
+    fun reflowOfTheLastBubbleKeepsTheTailButManualReadingDoesNotMove() {
+        assertTrue(shouldRepinTimeline(false, 9, 208, 9, 208))
+        assertTrue(shouldRepinTimeline(true, 64, 7, 1, 20))
+        assertFalse(shouldRepinTimeline(false, 9, 208, 9, 180))
+        assertFalse(shouldRepinTimeline(false, 9, 208, 3, 500))
+    }
+
+    @Test
+    fun slowDragsAndTinyReversalsStayQuietEvenOverRowsOfDifferentHeights() {
+        val speed = TimelineFlick()
+        repeat(140) { assertFalse(speed.drag(-4f, 10L * it)) }
+        repeat(160) { assertFalse(speed.drag(if (it % 2 == 0) 6f else -6f, 1500L + 8L * it)) }
+        assertFalse(speed.drag(Float.NaN, 2900L))
+        assertFalse(speed.drag(0f, 2950L))
+    }
+
+    @Test
+    fun firstFastSwipeTriggersInBothDirectionsAtDifferentRefreshRates() {
+        for (frame in listOf(7L, 8L, 11L, 16L, 20L)) {
+            for (sign in listOf(-1, 1)) {
+                val speed = TimelineFlick()
+                assertTrue((1..4).any { speed.drag(sign * frame * 1.7f, frame * it) })
+            }
+        }
+        val speed = TimelineFlick()
+        assertTrue(speed.drag(58f, 1200L))
+        assertFalse(speed.drag(4f, 3000L))
+    }
+
     @Test
     fun followsTheLiveChatIncludingPureBlackAndDaytimeRestoration() {
         assertSame(DayPalette, jumpPalette(false, Color.White))
@@ -36,7 +84,9 @@ class TimelineCompassTest {
     @Test
     fun bothChevronStatesStayLegibleEvenOverOppositeColorMessages() {
         for (p in listOf(DayPalette, NightPalette)) {
-            // Bounds of the existing hairlineGlass gradient.
+            assertTrue(p.railTint < .32f)
+            assertEquals(p.jumpTint, p.railTint + (1f - p.railTint) * p.arrowBacking, .001f)
+            // Worst-case bounds of the glass directly beneath the arrows.
             val top = if (p.night) Color(0xFF16203A) else Color.White
             val foot = if (p.night) Color(0xFF0B1124) else Color(0xFFF2F5FC)
             val rail = listOf(top.copy(alpha = p.jumpTint + .08f), foot.copy(alpha = p.jumpTint))

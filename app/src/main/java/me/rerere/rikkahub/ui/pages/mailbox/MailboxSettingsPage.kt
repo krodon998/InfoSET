@@ -6,6 +6,9 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,6 +63,7 @@ import org.koin.compose.koinInject
 fun MailboxSettingsPage(
     section: String = "",
     vm: SettingVM = koinViewModel(),
+    shareToChat: ((String, String) -> Unit)? = null,
 ) {
     val nav = LocalNavController.current
     val context = LocalContext.current
@@ -136,7 +140,15 @@ fun MailboxSettingsPage(
         }
     }
 
+    var infoOpen by remember { mutableStateOf(false) }
+    if (infoOpen) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        onDismissRequest = { infoOpen = false },
+        title = { Text("信件与隐私") },
+        text = { Text("新信只保存文字和必要的寄送信息。寄出后，正文和可拆时间固定，寄信人仍可回看原文。\n\n到期后需亲手拆封才会显示正文并记下拆信时间。") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { infoOpen = false }) { Text("知道了") } },
+    )
     val title = when (section) {
+        "letters" -> "信件管理"
         "data" -> "信箱 · 数据管理"
         "storage" -> "信箱 · 存储维护"
         "lifecycle" -> "信箱 · 信件生命周期"
@@ -148,6 +160,18 @@ fun MailboxSettingsPage(
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text(title) },
+                actions = {
+                    androidx.compose.material3.IconButton(onClick = { infoOpen = true },
+                        modifier = Modifier.semantics { contentDescription = "信件与隐私说明" }) {
+                        val ink = androidx.compose.material3.LocalContentColor.current
+                        androidx.compose.foundation.Canvas(Modifier.size(21.dp)) {
+                            drawCircle(ink, size.width * .44f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.6.dp.toPx()))
+                            drawCircle(ink, 1.15.dp.toPx(), center.copy(y = size.height * .32f))
+                            drawLine(ink, center.copy(y = size.height * .49f), center.copy(y = size.height * .70f),
+                                strokeWidth = 1.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
+                    }
+                },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
                 colors = CustomColors.topBarColors,
@@ -156,7 +180,8 @@ fun MailboxSettingsPage(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { contentPadding ->
-        LazyColumn(
+        if (section == "letters") LetterManagement(contentPadding, shareToChat)
+        else LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding + PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -164,11 +189,15 @@ fun MailboxSettingsPage(
             when (section) {
                 "" -> item {
                     CardGroup {
-                        importLettersItem()
+                        item(
+                            onClick = { nav.navigate(Screen.MailboxSettings("letters")) },
+                            headlineContent = { Text("信件管理") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
                         item(
                             onClick = { nav.navigate(Screen.MailboxSettings("data")) },
                             headlineContent = { Text("数据管理") },
-                            supportingContent = { Text("存储维护、单 App 导出与信件生命周期") },
+                            supportingContent = { Text("导入、导出与恢复") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -180,24 +209,7 @@ fun MailboxSettingsPage(
                     }
                 }
 
-                "data" -> item {
-                    CardGroup {
-                        item(
-                            onClick = { nav.navigate(Screen.MailboxSettings("storage")) },
-                            headlineContent = { Text("存储维护") },
-                            supportingContent = { Text("信箱单 App 导出、恢复与历史导入") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { nav.navigate(Screen.MailboxSettings("lifecycle")) },
-                            headlineContent = { Text("信件生命周期管理") },
-                            supportingContent = { Text("未来信封存、到期与拆封规则") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                    }
-                }
-
-                "storage" -> {
+                "data", "storage" -> {
                     item {
                         CardGroup {
                             item(

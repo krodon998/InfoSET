@@ -32,6 +32,7 @@ data class FavoriteMeta(
 data class NodeFavoriteRef(
     val conversationId: Uuid,
     val nodeId: Uuid,
+    val messageId: Uuid? = null,
 )
 
 data class NodeFavoriteTarget(
@@ -39,7 +40,12 @@ data class NodeFavoriteTarget(
     val conversationTitle: String,
     val nodeId: Uuid,
     val node: MessageNode,
+    val messageId: Uuid? = null,
 )
+
+/** Old favorites follow the active branch. A pinned version must never fall back to another reply. */
+fun List<UIMessage>.favoriteMessage(selected: Int, messageId: Uuid?): UIMessage? =
+    if (messageId == null) getOrNull(selected) else firstOrNull { it.id == messageId }
 
 fun UIMessage.buildFavoritePreview(maxLength: Int = 160): String {
     val plainText = parts

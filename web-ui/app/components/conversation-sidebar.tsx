@@ -1,4 +1,5 @@
 import * as React from "react";
+import { MonitorSmartphone } from "lucide-react";
 
 import dayjs from "dayjs";
 import type { TFunction } from "i18next";
@@ -1017,6 +1018,7 @@ export const ConversationSidebar = React.memo(
           </SidebarGroup>
         </SidebarContent>
         <SidebarFooter>
+          <a href="/" className="flex items-center justify-center gap-2 rounded-full py-2 hover:bg-accent"><MonitorSmartphone size={18} />手机投射</a>
           <Dialog
             open={pickerOpen}
             onOpenChange={(open) => {
@@ -1227,12 +1229,12 @@ export const ConversationSidebar = React.memo(
             </DropdownMenu>
 
             <a
-              href="https://rikka-ai.com"
+              href="/"
               target="_blank"
               rel="noopener noreferrer"
               className="ml-auto text-xs font-normal text-foreground/80 hover:text-foreground transition-colors"
             >
-              RikkaHub
+              InfoSET
             </a>
           </div>
         </SidebarFooter>

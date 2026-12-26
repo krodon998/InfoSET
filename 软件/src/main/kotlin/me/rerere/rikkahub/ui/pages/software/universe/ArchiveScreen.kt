@@ -113,6 +113,7 @@ internal fun ArchiveScreen(
     restoreRow: AtlasAddress? = null,
     onReviewVisible: (Boolean) -> Unit = {},
     hostedToolbar: Boolean = false,
+    compactIndex: Boolean = false,
     toolbarInset: Dp = 0.dp,
     dockClearance: Dp = 0.dp,
     firstGalaxyId: String? = null,
@@ -180,6 +181,8 @@ internal fun ArchiveScreen(
         }
     }
     val selectionMode = state.selectedAtomIds.isNotEmpty()
+    val foldDrift = compactIndex && state.currentFilter == ArchiveFilter.ALL
+    val showDrift = !foldDrift || DRIFT_CHAPTER in opened
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
     var barHeight by remember { mutableIntStateOf(0) }
@@ -222,8 +225,10 @@ internal fun ArchiveScreen(
                 modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = toolbarInset, bottom = bottom),
             ) {
-                item("archive-filters") {
-                    ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
+                if (!compactIndex || state.currentFilter != ArchiveFilter.ALL) {
+                    item("archive-filters") {
+                        ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
+                    }
                 }
 
                 val groups = state.preparedGroups
@@ -330,17 +335,22 @@ internal fun ArchiveScreen(
                     }
 
                     if (state.preparedGroups.drifting.isNotEmpty()) {
+                        val motion = if (foldDrift && animate) moving[DRIFT_CHAPTER] else null
                         item("drifting-section") {
                             ArchiveSectionHeader(
                                 title = "漂流星",
                                 meta = "${state.preparedGroups.drifting.size} 颗",
+                                modifier = Modifier.testTag("memory.archive.drift.toggle"),
                                 stars = state.preparedGroups.drifting,
+                                expanded = showDrift,
+                                toggle = if (foldDrift) ({ toggle(DRIFT_CHAPTER) }) else null,
+                                motion = motion,
                             )
                         }
-                        items(
+                        if (showDrift || motion != null) itemsIndexed(
                             items = state.preparedGroups.drifting,
-                            key = { "drifting-${it.atom.id}" },
-                        ) { row ->
+                            key = { _, row -> "drifting-${row.atom.id}" },
+                        ) { index, row ->
                             ArchiveAtomRowView(
                                 list = listState,
                                 drift = drift,
@@ -350,6 +360,8 @@ internal fun ArchiveScreen(
                                 selectionMode = selectionMode,
                                 onClick = { openRow(row) },
                                 onLongClick = { onToggleSelection(row) },
+                                index = index,
+                                motion = motion,
                             )
                         }
                     }
@@ -417,7 +429,7 @@ internal fun ArchiveScreen(
             onCreateGalaxy = { createGalaxyOpen = true },
             onPin = onPinSelection,
             onDelete = { deleteConfirmOpen = true },
-            onSelectAll = { onSelectAllVisible(state.readableIds(opened)) },
+            onSelectAll = { onSelectAllVisible(state.readableIds(opened, showDrift)) },
             onExit = onClearSelection,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockClearance).onSizeChanged {
                 barHeight =
@@ -489,7 +501,8 @@ internal fun ArchiveScreen(
 internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     when (filter) {
         ArchiveFilter.ALL -> "全部"
-        ArchiveFilter.BY_GALAXY -> "按星系"
+        ArchiveFilter.BY_GALAXY -> "已分类"
+        ArchiveFilter.IMPORTANT -> "重要"
         ArchiveFilter.DRIFTING -> "漂流星"
         ArchiveFilter.DORMANT -> "沉睡"
         ArchiveFilter.RECENT -> "最近"
@@ -596,6 +609,8 @@ private fun ChapterArrow(expanded: Boolean) {
     }
 }
 
+private const val DRIFT_CHAPTER = "archive:drifting"
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveAtomRowView(
@@ -612,7 +627,7 @@ private fun ArchiveAtomRowView(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val date = archiveDate(row.atom.occurredAt ?: row.atom.createdAt)
+    val date = row.atom.occurredAt?.let(::archiveDate) ?: "来源时间未知"
     val mark = row.membershipDots.firstOrNull { it.galaxyId == row.groupGalaxyId }?.let(::archiveDotColor) ?: p.accent
     val address = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
@@ -698,7 +713,7 @@ private fun ArchiveAtomRowView(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IText(date, t.mono, color = p.ink2)
-                if (row.atom.pinned) ArchiveBadge("置顶")
+                if ((row.atom.importance ?: 0.0) >= .7) ArchiveBadge("重要")
                 if (row.isNew) ArchiveBadge("新")
                 if (row.reviewOnly) ArchiveBadge("待整理星系")
                 if (row.atom.state == MemoryAtomState.DORMANT) ArchiveBadge("沉睡")

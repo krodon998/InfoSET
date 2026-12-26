@@ -14,8 +14,14 @@ interface MemoryDAO {
     @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId ORDER BY path")
     suspend fun getFilesOfAssistant(assistantId: String): List<MemoryFileEntity>
 
+    @Query("SELECT path FROM memory_file WHERE assistant_id = :assistantId ORDER BY path")
+    suspend fun syncFilePaths(assistantId: String): List<String>
+
     @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId AND path = :path")
     suspend fun getFile(assistantId: String, path: String): MemoryFileEntity?
+
+    @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId AND path = :path")
+    fun observeFile(assistantId: String, path: String): Flow<MemoryFileEntity?>
 
     @Query("SELECT * FROM memory_file WHERE assistant_id = :assistantId AND path GLOB '/segments/*' AND path > :after ORDER BY path LIMIT :limit")
     suspend fun segmentPage(assistantId: String, after: String, limit: Int): List<MemoryFileEntity>

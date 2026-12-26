@@ -10,13 +10,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import androidx.compose.foundation.interaction.DragInteraction
 import me.rerere.rikkahub.data.model.MessageNode
 import kotlin.uuid.Uuid
 
@@ -24,6 +27,7 @@ internal class ReadingPosition {
     var message: String? = null
     var source: String? = null
     var offset = 0
+    var recorded = false
 }
 
 internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
@@ -31,6 +35,35 @@ internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: In
     tailIndex >= 0 -> historySize + tailIndex
     else -> (itemCount - 1).coerceAtLeast(0)
 }
+
+internal fun timelineAnchorIndex(
+    chatId: Uuid,
+    source: Uuid,
+    message: Uuid,
+    history: List<MessageNode>,
+    tail: List<MessageNode>,
+): Int {
+    val historyIndex = history.indexOfFirst {
+        it.currentMessage.id == message && (it.sourceConversationId ?: chatId) == source
+    }
+    val tailIndex = if (historyIndex >= 0 || source != chatId) -1 else tail.indexOfFirst {
+        it.currentMessage.id == message
+    }
+    if (historyIndex < 0 && tailIndex < 0) return -1
+    return timelinePosition(history.size, historyIndex, tailIndex, history.size + tail.size)
+}
+
+/** A late layout of the same bubble can grow beyond the viewport without adding a row.
+ * Preserve an explicit jump backwards (including accessibility scrollToItem) instead of
+ * mistaking it for a resize. A different first row after a page load is expected. */
+internal fun shouldRepinTimeline(
+    countChanged: Boolean,
+    parkedIndex: Int,
+    parkedOffset: Int,
+    firstIndex: Int,
+    firstOffset: Int,
+): Boolean = countChanged || firstIndex > parkedIndex ||
+    (firstIndex == parkedIndex && firstOffset >= parkedOffset)
 
 /** Remember a message, never the index of a page that might be evicted while paused. */
 @Composable
@@ -42,6 +75,8 @@ internal fun RestoreChatViewport(
     live: List<MessageNode>,
     memory: ReadingPosition,
     explicitJump: Boolean,
+    routeActive: Boolean,
+    followReflow: Boolean,
     initialKey: Int?,
     pageOf: suspend (Uuid, Uuid) -> Int?,
     loadPage: (Int?) -> Unit,
@@ -49,20 +84,48 @@ internal fun RestoreChatViewport(
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val nodes by rememberUpdatedState(live)
+    val follow by rememberUpdatedState(followReflow)
     var message by rememberSaveable(chatId.toString()) { mutableStateOf(memory.message) }
     var origin by rememberSaveable(chatId.toString()) { mutableStateOf(memory.source) }
     var offset by rememberSaveable(chatId.toString()) { mutableStateOf(memory.offset) }
 
     var followJump by remember(chatId) { mutableStateOf(false) }
-    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump) {
+    LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump, routeActive) {
+        // NavDisplay retains an outgoing entry during its transition. Its lifecycle can
+        // still be STARTED while another axis is active; a transient layout must not
+        // overwrite the saved viewport of the inactive chat.
+        if (!routeActive) return@LaunchedEffect
+        // A retained route may carry an older saveable than the conversation's host.
+        if (memory.recorded) {
+            message = memory.message
+            origin = memory.source
+            offset = memory.offset
+        }
         if (explicitJump) {
             followJump = true
             return@LaunchedEffect
         }
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val intentionalDrag = state.isScrollInProgress
+        // Start during the incoming route transition, before RESUMED reveals a stale first page.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var intentionalDrag by mutableStateOf(state.isScrollInProgress)
+            // A complete swipe can start and end between Room's refresh and its first layout.
+            val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
+                state.interactionSource.interactions.collect {
+                    if (it is DragInteraction.Start) intentionalDrag = true
+                }
+            }
             if (!followJump && message == null && !state.isScrollInProgress) {
-                state.requestScrollToItem((state.layoutInfo.totalItemsCount - 1).takeIf { it > 0 } ?: Int.MAX_VALUE / 2)
+                state.requestScrollToItem(Int.MAX_VALUE / 2)
+            }
+            // Room paging can replace an entire page between STARTED and first layout.
+            // Keep following the footer while refresh is pending, but yield to an explicit scroll.
+            if (!followJump && message == null && !intentionalDrag && archive != null) {
+                snapshotFlow {
+                    Triple(archive.loadState.refresh, state.layoutInfo.totalItemsCount, state.isScrollInProgress)
+                }.first { (refresh, count, moving) ->
+                    if (!moving && !intentionalDrag && count > 0 && state.canScrollForward) state.requestScrollToItem(Int.MAX_VALUE / 2)
+                    moving || refresh !is LoadState.Loading
+                }
             }
             // The footer exists even before the first DB page. Never use it as proof of readiness.
             snapshotFlow {
@@ -71,70 +134,115 @@ internal fun RestoreChatViewport(
                 ready && (rows > 0 || nodes.isNotEmpty()) &&
                     state.layoutInfo.totalItemsCount > rows && state.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
-            val skipRestore = followJump
+            val skipRestore = followJump || intentionalDrag || state.isScrollInProgress
             followJump = false
             val id = if (skipRestore) null else message?.let { Uuid.parse(it) }
             if (!skipRestore && id == null && initialKey != null) {
+                watchDrag.cancel()
                 loadPage(null)
                 return@repeatOnLifecycle
             }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
-            val page = archive?.itemSnapshotList?.items.orEmpty()
-            val tail = if (archive == null) nodes else unifiedTail(page, nodes)
-            val historyIndex = if (id == null) -1 else page.indexOfFirst {
-                it.currentMessage.id == id && (it.sourceConversationId ?: chatId) == source
-            }
-            val tailIndex = if (id == null || source != chatId) -1 else tail.indexOfFirst { it.currentMessage.id == id }
-            val found = historyIndex >= 0 || tailIndex >= 0
-            if (id != null && !found && archive != null) {
-                val key = pageOf(source, id)
-                if (key != null && key != initialKey && !state.isScrollInProgress) {
-                    loadPage(key)
-                    return@repeatOnLifecycle
+            var found = false
+            while (!skipRestore && !intentionalDrag && !state.isScrollInProgress) {
+                val snapshot = archive?.itemSnapshotList
+                val page = snapshot?.items.orEmpty()
+                val tail = if (archive == null) nodes else unifiedTail(page, nodes)
+                val index = if (id == null) -1 else timelineAnchorIndex(chatId, source, id, page, tail)
+                found = index >= 0
+                if (id != null && !found && archive != null) {
+                    val key = pageOf(source, id)
+                    if (intentionalDrag || state.isScrollInProgress) break
+                    if (snapshot !== archive.itemSnapshotList) continue
+                    // A deleted or hidden target must not strand the reader at the end
+                    // of an old page. A null key opens the actual latest page.
+                    if (key != initialKey) {
+                        watchDrag.cancel()
+                        loadPage(key)
+                        return@repeatOnLifecycle
+                    }
                 }
-            }
-            if (!skipRestore && !state.isScrollInProgress) {
-                val index = timelinePosition(page.size, historyIndex, tailIndex, state.layoutInfo.totalItemsCount)
-                if (!intentionalDrag) state.scrollToItem(index, if (found) offset else 0)
+                val row = if (found) page.getOrNull(index) ?: tail[index - page.size] else null
+                state.scrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
+                // A prepend or same-size refresh can move the target between resolving
+                // it and measuring it. Re-resolve on a new snapshot, not on a timer.
+                snapshotFlow {
+                    val layout = state.layoutInfo
+                    when {
+                        intentionalDrag || state.isScrollInProgress -> true
+                        archive != null && archive.loadState.refresh !is LoadState.NotLoading -> false
+                        snapshot !== archive?.itemSnapshotList -> true
+                        row != null -> layout.visibleItemsInfo.any {
+                            it.size > 0 && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
+                        }
+                        else -> !state.canScrollForward && layout.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
+                    }
+                }.first { it }
+                if (snapshot === archive?.itemSnapshotList) break
             }
             initialized()
-            var intentional = found || skipRestore
+            var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
+            var lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+            var parkedIndex = state.firstVisibleItemIndex
+            var parkedOffset = state.firstVisibleItemScrollOffset
             snapshotFlow<Triple<String?, String?, Int>?> {
                 if (state.isScrollInProgress) {
-                    intentional = true
+                    // Layout/refresh scrolling isn't a deliberate historical scroll.
+                    if (intentionalDrag) intentional = true
                     return@snapshotFlow null
                 }
+                if (intentionalDrag) intentional = true
                 if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
-                if (!intentional && state.canScrollForward) {
-                    if (lastCount != state.layoutInfo.totalItemsCount) return@snapshotFlow Triple(null, null, -1)
-                    return@snapshotFlow null
-                }
+                // requestScrollToItem publishes its new anchor before the next layout.
+                // Never overwrite a bottom anchor with that request and the old footer.
                 val view = state.layoutInfo
+                val anchor = view.visibleItemsInfo.firstOrNull { it.index == state.firstVisibleItemIndex }
+                if (anchor == null || anchor.offset != -state.firstVisibleItemScrollOffset) return@snapshotFlow null
+                val history = archive?.itemSnapshotList?.items.orEmpty()
+                val row = if (archive == null) nodes.getOrNull(anchor.index) else
+                    history.getOrNull(anchor.index) ?: unifiedTail(history, nodes).getOrNull(anchor.index - history.size)
+                if (row != null && anchor.key != row.id &&
+                    anchor.key != "archive-${row.sourceConversationId}-${row.id}") return@snapshotFlow null
+                if (!intentional && state.canScrollForward) {
+                    // A Paging refresh can replace a 64-row page with another 64-row
+                    // page. Item count alone cannot distinguish it from a deliberate jump.
+                    val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+                    val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
+                    if ((changed || follow) && shouldRepinTimeline(
+                            changed, parkedIndex, parkedOffset,
+                            state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
+                        )) return@snapshotFlow Triple(null, null, -1)
+                    intentional = true
+                }
                 val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
                 if (!state.canScrollForward) {
                     // A transient empty layout or placeholder must not overwrite a reading anchor.
                     if (view.visibleItemsInfo.lastOrNull()?.key != "ScrollBottomKey") return@snapshotFlow null
+                    parkedIndex = state.firstVisibleItemIndex
+                    parkedOffset = state.firstVisibleItemScrollOffset
                     return@snapshotFlow Triple(null, null, 0)
                 }
-                val history = archive?.itemSnapshotList?.items.orEmpty()
                 val first = visible.index
-                val row = if (archive == null) {
+                val visibleRow = if (archive == null) {
                     nodes.getOrNull(first)
                 } else {
                     history.getOrNull(first) ?: unifiedTail(history, nodes).getOrNull(first - history.size)
                 } ?: return@snapshotFlow null
-                if (visible.key != row.id && visible.key != "archive-${row.sourceConversationId}-${row.id}") {
+                if (visible.key != visibleRow.id && visible.key != "archive-${visibleRow.sourceConversationId}-${visibleRow.id}") {
                     return@snapshotFlow null
                 }
-                Triple(row.currentMessage.id.toString(), (row.sourceConversationId ?: chatId).toString(), -visible.offset)
+                Triple(visibleRow.currentMessage.id.toString(), (visibleRow.sourceConversationId ?: chatId).toString(), -visible.offset)
             }.collect { position ->
                 if (position == null) return@collect
                 lastCount = state.layoutInfo.totalItemsCount
+                lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
                 if (position.first == null) {
                     intentional = false
+                    if (position.third == 0) intentionalDrag = false
                     if (position.third == -1 && !state.isScrollInProgress) {
-                        state.scrollToItem((lastCount - 1).coerceAtLeast(0))
+                        // Reflow can notify during measure. Queue the next pass instead of forcing a nested measure.
+                        state.requestScrollToItem((lastCount - 1).coerceAtLeast(0))
                         return@collect
                     }
                 }
@@ -144,6 +252,7 @@ internal fun RestoreChatViewport(
                 memory.message = message
                 memory.source = origin
                 memory.offset = offset
+                memory.recorded = true
             }
         }
     }

@@ -25,6 +25,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
 import androidx.compose.ui.res.stringResource
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Cancel01
@@ -74,6 +77,7 @@ internal fun ChatSelectionToolbar(
     state: ChatSelectionState,
     allIds: List<Uuid>,
     onConfirm: () -> Unit,
+    backdrop: dev.chrisbanes.haze.HazeState,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(
@@ -87,9 +91,11 @@ internal fun ChatSelectionToolbar(
         ),
     ) {
         val software = LocalSoftwareSurface.current
+        val shape = RoundedCornerShape(25.dp)
         Surface(
-            shape = MaterialTheme.shapes.large,
-            color = if (software) Infoset.palette.paper else MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = if (software) Modifier.clip(shape).chatSurfaceGlass(backdrop, Infoset.palette.paper, shape) else Modifier,
+            shape = shape,
+            color = if (software) Infoset.palette.paper.copy(alpha = .24f) else MaterialTheme.colorScheme.surfaceContainerHigh,
             border = BorderStroke(1.dp, if (software) Infoset.palette.line2 else MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,

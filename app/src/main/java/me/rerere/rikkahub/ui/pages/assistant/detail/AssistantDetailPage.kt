@@ -147,23 +147,13 @@ fun AssistantDetailPage(id: String) {
                 val containerColor = MaterialTheme.colorScheme.tertiaryContainer
                 val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                 CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantInjections(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Puzzle, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.assistant_detail_extensions_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_page_tab_extensions)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantActivity(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Clock01, containerColor = containerColor, contentColor = contentColor) },
-                        headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantMemory(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Brain02, containerColor = containerColor, contentColor = contentColor) },
-                        supportingContent = { Text(stringResource(R.string.assistant_detail_memory_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_page_tab_memory)) },
-                    )
+                    if (!assistant.isSecretary) {
+                        item(
+                            onClick = { navController.navigate(Screen.AssistantActivity(id)) },
+                            leadingContent = { CardGroupIcon(HugeIcons.Clock01, containerColor = containerColor, contentColor = contentColor) },
+                            headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
+                        )
+                    }
                     item(
                         onClick = { navController.navigate(Screen.AssistantMcp(id)) },
                         leadingContent = { CardGroupIcon(HugeIcons.McpServer, containerColor = containerColor, contentColor = contentColor) },
@@ -179,16 +169,7 @@ fun AssistantDetailPage(id: String) {
                 }
             }
 
-            item {
-                CardGroup {
-                    item(
-                        onClick = { navController.navigate(Screen.AssistantRequest(id)) },
-                        leadingContent = { CardGroupIcon(HugeIcons.Code) },
-                        supportingContent = { Text(stringResource(R.string.assistant_advanced_settings_desc)) },
-                        headlineContent = { Text(stringResource(R.string.assistant_advanced_settings)) },
-                    )
-                }
-            }
+
         }
     }
 }
@@ -241,7 +222,7 @@ private fun AssistantHeader(
             }
         }
 
-        if (assistant.systemPrompt.isNotBlank()) {
+        if (assistant.systemPrompt.isNotBlank() && !assistant.isSecretary) {
             Text(
                 text = assistant.systemPrompt.take(100),
                 style = MaterialTheme.typography.bodyMedium,

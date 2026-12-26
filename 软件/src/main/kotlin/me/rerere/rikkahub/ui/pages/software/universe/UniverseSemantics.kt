@@ -102,32 +102,6 @@ object UniverseSemantics {
                 if (result.size < MAX_ITEMS) result += item
             }
 
-        if (result.size >= MAX_ITEMS) return result
-
-        scene.starAtomIds.indices
-            .asSequence()
-            .filter { index ->
-                scene.starFlags.getOrElse(index) { 0 } and SceneStarFlags.DRIFTING != 0
-            }
-            .mapNotNull { index ->
-                val atom = atomById[scene.starAtomIds[index]] ?: return@mapNotNull null
-                UniverseSemanticItem(
-                    kind = UniverseSemanticKind.ATOM,
-                    id = atom.id,
-                    description = "漂流记忆 ${atomTitle(atom)}",
-                    priority =
-                    2_000_000_000L +
-                        (if (atom.pinned) 500_000_000L else 0L) +
-                        (((atom.importance ?: 0.0) * 100_000.0).toLong()),
-                )
-            }
-            .sortedWith(
-                compareByDescending<UniverseSemanticItem> { it.priority }
-                    .thenBy { it.id },
-            )
-            .take(MAX_ITEMS - result.size)
-            .forEach(result::add)
-
         return result
     }
 

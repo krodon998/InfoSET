@@ -73,6 +73,7 @@ import me.rerere.hugeicons.stroke.Stop
 import me.rerere.hugeicons.stroke.Tick01
 import me.rerere.hugeicons.stroke.Wrench01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.ui.hooks.InputReceipts
 import me.rerere.rikkahub.data.ai.tools.local.PHONE_USE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.local.phoneUseActionOf
 import me.rerere.rikkahub.data.model.GenerationPhase
@@ -127,14 +128,12 @@ data class FloatingChatUiState(
 
 /** 收起时的小图标：应用 logo，生成中轮廓不停变形，结束后在角上标出结果 */
 @Composable
-fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val logoLayers = rememberAppLogoLayers()
+private fun animatedLogoShape(generating: Boolean): androidx.compose.ui.graphics.Shape {
     val shapePosition = remember { Animatable(0f) }
     val spin = remember { Animatable(0f) }
     // 收起到面板时窗口隐藏，帧还在跑，停下动画
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val morphing = state.generating && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    val morphing = generating && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     // 节奏照搬 LoadingIndicator：固定间隔变一个形状，弹簧和计时同时跑，另外整体匀速自转
     LaunchedEffect(morphing) {
         if (!morphing) {
@@ -155,7 +154,21 @@ fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
         }
     }
 
-    val logoShape = logoMorphShape(shapePosition.value, extraRotation = spin.value)
+    return logoMorphShape(shapePosition.value, extraRotation = spin.value)
+}
+
+@Composable
+internal fun HistoryLoader(modifier: Modifier = Modifier) {
+    val still = me.rerere.rikkahub.ui.pages.software.systemReducedMotion()
+    val layers = rememberAppLogoLayers()
+    Box(modifier.size(26.dp).clip(animatedLogoShape(!still)).drawAppLogo(layers))
+}
+
+@Composable
+fun ChatFloatingBubble(state: FloatingChatUiState, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val logoLayers = rememberAppLogoLayers()
+    val logoShape = animatedLogoShape(state.generating)
 
     // 不用 Surface：它会吃掉触摸事件，拖动交给 FloatingX 处理
     Box(modifier = Modifier.padding(6.dp)) {
@@ -439,21 +452,15 @@ private fun ReplyBar(
     var text by rememberSaveable(conversationId) { mutableStateOf("") }
 
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var saving by androidx.compose.runtime.remember(conversationId) { mutableStateOf(false) }
+    val receipts = androidx.compose.runtime.remember(conversationId) { InputReceipts<String>() }
     fun send() {
         val original = text
         val content = original.trim()
-        if (saving || content.isEmpty()) return
-        val receipt = onSend(content)
-        saving = true
-        scope.launch {
-            try {
-                if (receipt.await() && text == original) {
-                    text = ""
-                    focusManager.clearFocus()
-                }
-            } finally {
-                saving = false
+        if (content.isEmpty()) return
+        receipts.submit(scope, content, { onSend(content) }) {
+            if (text == original) {
+                text = ""
+                focusManager.clearFocus()
             }
         }
     }

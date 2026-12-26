@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -43,6 +44,7 @@ internal enum class LeafGlyph(val geometry: String) {
     Back("M15.5 4.5 8 12l7.5 7.5"),
     Forward("M9 5l7 7-7 7"),
     Close("M5 5l14 14M5 19 19 5"),
+    Pencil("M4 16l12-12 4 4-12 12-5 1zM14 6l4 4"),
     Source(
         "M9.3 7.5l3.5-3.5a5 5 0 0 1 7 7l-3.5 3.5M7.7 9.5 4.2 13a5 5 0 0 0 7 7l3.5-3.5M8.5 15.5l7-7"
     ),
@@ -121,11 +123,17 @@ internal fun ShelfDetail(
     grip: Modifier,
     enabled: Boolean,
     notice: SnackbarHostState,
+    activityLabel: String? = null,
+    matches: Map<String, ReadingSearchHit> = emptyMap(),
 ) {
     val p = Infoset.palette
     val blue = if (p.night) duskBinding else dayBinding
     val id = book.readingItemId
     val version = book.documentVersion
+    val target = matches[id]?.takeIf { it.item.documentVersion == version }
+    val chapters by remember(repository, book.seriesId) {
+        repository.observeBookChapters(book.seriesId)
+    }.collectAsState(emptyList())
     val scope = rememberCoroutineScope()
     var doc by remember(id, version) { mutableStateOf<ReadingDocument?>(null) }
     var failed by remember(id, version) { mutableStateOf(false) }
@@ -150,7 +158,7 @@ internal fun ShelfDetail(
         }
     }
     val excerpt =
-        remember(doc, own) {
+        target?.excerpt ?: remember(doc, own) {
             val sections = doc?.sections.orEmpty()
             val section =
                 sections.firstOrNull { it.id == own?.sectionId }
@@ -174,6 +182,7 @@ internal fun ShelfDetail(
                 }
             }
         } else emptyList()
+    if (source) BookEditor(chapters.find { it.readingItemId == id } ?: book, repository) { source = false }
     LazyColumn(
         Modifier.fillMaxSize().imePadding(),
         userScrollEnabled = enabled,
@@ -198,14 +207,14 @@ internal fun ShelfDetail(
                                 favorite = newValue
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
-                                notice.showSnackbar("收藏更新失败")
+                            } catch (error: Exception) {
+                                notice.showSnackbar(readingWriteFailure(error, "收藏"))
                             }
                         }
                     }
                     LeafAction(
-                        LeafGlyph.Source,
-                        "来源",
+                        LeafGlyph.Pencil,
+                        "编辑书籍",
                         if (source) blue else p.ink2,
                         enabled,
                         source,
@@ -232,6 +241,7 @@ internal fun ShelfDetail(
                         Text(
                             listOfNotNull(
                                     book.author?.takeIf { it.isNotBlank() },
+                                    activityLabel,
                                     own?.let {
                                         "读到 ${(it.progress.coerceIn(0f,1f)*100).roundToInt()}%"
                                     } ?: "未读",
@@ -265,7 +275,7 @@ internal fun ShelfDetail(
                 }
             }
             Button(
-                onClick = { onOpenBook(id, version, null, null) },
+                onClick = { onOpenBook(id, version, target?.sectionId, target?.anchorOffset) },
                 enabled = enabled,
                 modifier =
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("reading.open.$id"),
@@ -279,7 +289,11 @@ internal fun ShelfDetail(
                     ),
             ) {
                 Text(
-                    if (own == null) "开始阅读" else "继续阅读",
+                    when {
+                        target?.sectionId != null -> "读到匹配处"
+                        own == null -> "开始阅读"
+                        else -> "继续阅读"
+                    },
                     fontWeight = FontWeight.Medium,
                     fontSize = 16.sp,
                 )
@@ -322,10 +336,32 @@ internal fun ShelfDetail(
                 item { TextButton(enabled = enabled, onClick = { retry++ }) { Text("重新加载目录") } }
             else if (doc == null)
                 item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = blue) }
-            itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
+            if (chapters.isNotEmpty()) itemsIndexed(chapters, key = { _, chapter -> chapter.readingItemId }) { i, chapter ->
+                val hit = matches[chapter.readingItemId]?.takeIf { it.item.documentVersion == chapter.documentVersion }
+                Row(Modifier.fillMaxWidth().clickable(enabled) {
+                    onOpenBook(chapter.readingItemId, chapter.documentVersion, hit?.sectionId, hit?.anchorOffset)
+                }.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("第 ${i + 1} 章", color = p.ink2, fontSize = 13.sp, modifier = Modifier.padding(end = 14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(chapter.title, color = if (chapter.readingItemId == id || hit != null) blue else p.ink)
+                        hit?.excerpt?.let { text ->
+                            Text(text.trim(), color = p.ink2, fontSize = 13.sp, lineHeight = 18.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (hit != null) LeafIcon(LeafGlyph.Search, blue, 16.dp)
+                    if (chapter.documentVersion > 1) {
+                        Text("v${chapter.documentVersion}", Modifier.padding(horizontal = 8.dp), color = p.ink2, fontSize = 12.sp)
+                    }
+                    LeafIcon(LeafGlyph.Forward, p.ink3, 16.dp)
+                }
+                HorizontalDivider(color = p.ink.copy(alpha = .085f))
+            } else if (book.seriesId.isNullOrBlank()) itemsIndexed(doc?.sections.orEmpty()) { i, chapter ->
                 Row(
                     Modifier.fillMaxWidth()
-                        .clickable(enabled) { onOpenBook(id, version, chapter.id, 0) }
+                        .clickable(enabled) {
+                            onOpenBook(id, version, chapter.id, target?.takeIf { it.sectionId == chapter.id }?.anchorOffset ?: 0)
+                        }
                         .padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -393,7 +429,26 @@ private fun ShelfThread(
     var editing by rememberSaveable(actor, note.annotationId) { mutableStateOf(false) }
     var message by rememberSaveable(actor, note.annotationId) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember(note.annotationId) { mutableStateOf<String?>(null) }
+    var remove by remember(note.annotationId) { mutableStateOf(false) }
+    if(remove) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+        title={Text("删除这一条批注？")},text={Text("将一并删除此条下的回复，保留原文和其他批注。")},
+        onDismissRequest={remove=false},confirmButton={
+            TextButton(onClick={
+                remove=false
+                scope.launch {
+                    try {
+                        repository.removeAnnotation(INFOSET_USER_ACTOR_ID, note.annotationId)
+                        failure = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failure = readingWriteFailure(e, "删除批注")
+                    }
+                }
+            }) { Text("删除") }
+        },dismissButton={TextButton(onClick={remove=false}) {Text("取消")}}
+    )
     fun who(id: String) = if (id == INFOSET_USER_ACTOR_ID) "我" else "Aire"
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -404,6 +459,7 @@ private fun ShelfThread(
                 color = p.ink2,
                 fontSize = 14.sp,
             )
+            if(note.actorId==INFOSET_USER_ACTOR_ID) LeafAction(LeafGlyph.Close,"删除批注",p.ink2,enabled) { remove=true }
             LeafAction(
                 if (editing) LeafGlyph.Close else LeafGlyph.Reply,
                 if (editing) "收起回复" else "回复",
@@ -451,8 +507,8 @@ private fun ShelfThread(
                     fontSize = 15.sp,
                 )
             }
+        failure?.let { Text(it, color = p.ink2, fontSize = 14.sp) }
         if (editing) {
-            if (failed) Text("发送失败，点箭头重试", color = p.ink2, fontSize = 14.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(
                     message,
@@ -468,7 +524,7 @@ private fun ShelfThread(
                 )
                 LeafAction(
                     LeafGlyph.Send,
-                    if (failed) "重试" else "发送",
+                    if (failure != null) "重试" else "发送",
                     blue,
                     enabled && message.isNotBlank() && !sending,
                 ) {
@@ -478,11 +534,11 @@ private fun ShelfThread(
                             repository.reply(INFOSET_USER_ACTOR_ID, note.annotationId, message)
                             message = ""
                             editing = false
-                            failed = false
+                            failure = null
                         } catch (e: CancellationException) {
                             throw e
-                        } catch (_: Exception) {
-                            failed = true
+                        } catch (e: Exception) {
+                            failure = readingWriteFailure(e, "发送回复")
                         } finally {
                             sending = false
                         }
@@ -492,4 +548,80 @@ private fun ShelfThread(
         }
     }
     HorizontalDivider(color = p.ink.copy(alpha = .085f))
+}
+
+@Composable
+internal fun BookEditor(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
+    key(book.readingItemId) {
+        // The save precondition belongs to the version that populated this draft.
+        val original = remember { book }
+        BookDraft(original, repository, close)
+    }
+}
+
+@Composable
+private fun BookDraft(book: ReadingItemEntity, repository: ReadingRepository, close: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf(book.title) }
+    var author by remember { mutableStateOf(book.author.orEmpty()) }
+    var body by remember { mutableStateOf<String?>(null) }
+    var groups by remember { mutableStateOf(listOf<ReadingGroupEntity>()) }
+    var before by remember { mutableStateOf(setOf<String>()) }
+    var after by remember { mutableStateOf(setOf<String>()) }
+    var ready by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        try {
+            body = repository.editableText(book)
+            groups = repository.observeGroups().first().filter { it.ownerActorId == INFOSET_USER_ACTOR_ID }
+            before = groups.filter { g -> repository.groupMembers(g.groupId).any {
+                it.readingItemId == book.readingItemId
+            } }.map { it.groupId }.toSet()
+            after = before
+            ready = true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { error = e.message ?: "载入失败，原书未改动" }
+    }
+    AlertDialog(onDismissRequest = { if (!saving) close() }, title = { Text("编辑书籍") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it }, label = { Text("书名") }, singleLine = true)
+                OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    groups.forEach { g ->
+                        val selected = g.groupId in after
+                        FilterChip(selected, { after = if (selected) after - g.groupId else after + g.groupId },
+                            label = { Text(g.name) })
+                    }
+                }
+                body?.let { OutlinedTextField(it, { value -> body = value }, enabled = !saving, minLines = 4, maxLines = 9,
+                    label = { Text("正文 · 保存新版本") }) }
+                Text(book.sourcePath, style = MaterialTheme.typography.bodySmall)
+                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        }, dismissButton = { TextButton(enabled = !saving, onClick = close) { Text("取消") } },
+        confirmButton = {
+            TextButton(enabled = ready && !saving && title.isNotBlank(), onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        repository.editBook(book, title, author, body, before, after)
+                        close()
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { saving = false; error = e.message ?: "保存失败，请核对原书版本与来源" }
+                }
+            }) { Text("保存") }
+        })
+}
+
+private fun readingWriteFailure(error: Exception, action: String): String {
+    val detail = when (error) {
+        is IllegalArgumentException, is IllegalStateException -> error.message?.takeIf {
+            it.length in 1..100 && it.any { c -> c in '一'..'龥' }
+        }
+        is java.io.IOException -> "无法读写本机存储，请检查可用空间"
+        else -> null
+    }
+    return detail ?: "$action 未完成，写入时发生 ${error.javaClass.simpleName}，请刷新后再试"
 }

@@ -8,6 +8,8 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.http.HttpHeaders
 import io.pebbletemplates.pebble.PebbleEngine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.Json
 import me.rerere.ai.core.VaultToolRequest
 import me.rerere.ai.provider.ProviderManager
@@ -74,7 +76,23 @@ val dataSourceModule = module {
 
     single {
         val context: Context = get()
-        AppDatabaseFactory.create(context)
+        val settings = get<SettingsStore>()
+        // Room opens lazily on its query executor. A first write must not outrun the settings observer.
+        val db = AppDatabaseFactory.create(context, inboxRecipient = {
+            val loaded = settings.settingsFlow.value.takeUnless { it.init }
+                ?: kotlinx.coroutines.runBlocking { settings.awaitLoaded() }
+            loaded.assistants.firstOrNull { it.id == loaded.assistantId }?.id?.toString().orEmpty()
+        })
+        get<AppScope>().launch {
+            settings.awaitLoaded()
+            settings.settingsFlow.map { current ->
+                current.assistants.firstOrNull { it.id == current.assistantId }?.id?.toString().orEmpty()
+            }.distinctUntilChanged().collect { actor ->
+                me.rerere.rikkahub.data.ai.tools.HomeToolAccess.initialize(context, actor)
+                db.sharedStateDao().setEventRule(me.rerere.rikkahub.data.db.entity.AireEventRule("", "bound", actor))
+            }
+        }
+        db
     }
 
     single {
@@ -216,7 +234,15 @@ val dataSourceModule = module {
     }
 
     single {
+        me.rerere.rikkahub.data.repository.DreamMaintenance(get(), get(), get(), get(), get(), get(), get(), get<Context>().applicationContext)
+    }
+
+    single {
+        val syncContext = get<Context>().applicationContext
         MemoryConsolidator(
+            ledgerCacheDir = java.io.File(syncContext.noBackupFilesDir, "memory-ledger-cursors"),
+            onMemoryChanged = { id -> me.rerere.rikkahub.service.enqueueDreamSync(syncContext, id) },
+            maintenance = get(),
             runtimeModelExecutor = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
@@ -374,12 +400,15 @@ val dataSourceModule = module {
             engine = get(),
         )
     }
+    single { me.rerere.rikkahub.data.runtime.MemoryMeter(get()) }
     single {
         RuntimeModelExecutor(
+            meter = get(),
             providerManager = get(),
             usageRecorder = get(),
             routingEngine = get(),
             runtimeFacts = get(),
+            settingsStore = get(),
         )
     }
 
@@ -392,6 +421,8 @@ val dataSourceModule = module {
             tasks = get(),
             sharedState = get(),
             runtimeModels = get(),
+            archive = get(),
+            chat = lazy { get<me.rerere.rikkahub.service.ChatService>() },
         )
     }
 

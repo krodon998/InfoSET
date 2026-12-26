@@ -63,6 +63,9 @@ data class UIMessage(
     val interruption: String? = null,
     val hiddenSegments: Set<String> = emptySet(),
     val toolLifecycle: ToolTurnSnapshot? = null,
+    val turnTiming: TurnTiming? = null,
+    // Local form values belong to this message version, never to a provider request.
+    val inlineUiState: Map<String, String> = emptyMap(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -209,6 +212,7 @@ fun UIMessage.withDirectCorrection(
 
 /** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
 fun UIMessage.asModelHistoryVersion(): UIMessage {
+    if (inlineUiState.isNotEmpty()) return copy(inlineUiState = emptyMap()).asModelHistoryVersion()
     val revision = messageRevision ?: return this
     return copy(
         parts = revision.originalParts,
@@ -242,6 +246,7 @@ fun UIMessage.withLifecycleState(state: MessageLifecycleState?, hiddenByArchiveB
  * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
  */
 fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    inlineUiState = emptyMap(),
     parts = emptyList(),
     annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
     translation = null,
@@ -886,3 +891,22 @@ fun <T> List<T>.migrateToolNodes(
 
     return result
 }
+
+/** Local call-detail counters. No prompt text, tool payloads or approval events. */
+@Serializable
+data class TurnTiming(
+    val modelWaitUs: Long = 0,
+    val modelAttempts: Int = 0,
+    val discoveryUs: Long = 0,
+    val discoveries: Int = 0,
+    val approvalMs: Long = 0,
+    val approvalBatches: Int = 0,
+    val awaitingSinceMs: Long? = null,
+    val networkUs: Long = 0,
+    val networkRequests: Int = 0,
+    val compileUs: Long = 0,
+    val compilations: Int = 0,
+    val projectionReuses: Int = 0,
+    val executeUs: Long = 0,
+    val executions: Int = 0,
+)

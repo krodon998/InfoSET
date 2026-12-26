@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.repository
 
+import me.rerere.ai.core.ToolTiming
+import me.rerere.ai.core.timedToolStage
 import android.util.Base64
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.SerialName
@@ -740,11 +742,13 @@ class GitHubHomeGateway(
             targetSuffix?.let { append('/').append(it) }
         }
         return try {
-            val result = httpClient.newCall(request).await().use { response ->
-                val body = response.body.string()
-                if (!response.isSuccessful) throw GitHubHttpFailure(response.code)
-                decode(body)
+            val body = timedToolStage(ToolTiming.Stage.NETWORK) {
+                httpClient.newCall(request).await().use { response ->
+                    if (!response.isSuccessful) throw GitHubHttpFailure(response.code)
+                    response.body.string()
+                }
             }
+            val result = decode(body)
             homeRepository.recordAudit(
                 action = action,
                 capability = capability,

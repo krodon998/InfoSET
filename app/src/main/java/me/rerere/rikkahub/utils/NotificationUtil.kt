@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import androidx.annotation.RequiresPermission
 import androidx.core.app.ActivityCompat
@@ -37,6 +38,16 @@ class NotificationConfig {
 }
 
 object NotificationUtil {
+
+    // The status bar uses an alpha mask. Supply the adaptive launcher by resource so
+    // notification shades can load its color layers at the display's own density.
+    internal fun appBuilder(
+        context: Context,
+        channelId: String,
+        smallIcon: Int = R.drawable.ic_stat_infoset,
+    ): NotificationCompat.Builder = NotificationCompat.Builder(context, channelId)
+        .setSmallIcon(smallIcon)
+        .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
 
     /**
      * 检查是否有通知权限
@@ -83,10 +94,9 @@ object NotificationUtil {
         channelId: String,
         config: NotificationConfig
     ): NotificationCompat.Builder {
-        return NotificationCompat.Builder(context, channelId).apply {
+        return appBuilder(context, channelId, config.smallIcon).apply {
             setContentTitle(config.title)
             setContentText(config.content)
-            setSmallIcon(config.smallIcon)
             setAutoCancel(config.autoCancel)
             setOngoing(config.ongoing)
             setOnlyAlertOnce(config.onlyAlertOnce)

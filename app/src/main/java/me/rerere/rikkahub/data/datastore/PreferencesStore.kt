@@ -132,6 +132,11 @@ class SettingsStore internal constructor(
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
         val AUTO_COMPRESS_THRESHOLD = floatPreferencesKey("auto_compress_threshold")
         val AUTO_COMPRESS_TOKEN_THRESHOLD = intPreferencesKey("auto_compress_token_threshold")
+        val ENABLE_PROACTIVE_COMPRESS = booleanPreferencesKey("enable_proactive_compress")
+        val AUTO_COMPRESS_HEADROOM_TOKENS = intPreferencesKey("auto_compress_headroom_tokens")
+        val COMPRESS_KEEP_RECENT_MESSAGES = intPreferencesKey("compress_keep_recent_messages")
+        val COMPRESSION_OUTPUT_TOKENS = intPreferencesKey("compression_output_tokens")
+        val COMPRESSION_SUMMARY_TARGET_TOKENS = intPreferencesKey("compression_summary_target_tokens")
 
         // 提供商
         val PROVIDERS = stringPreferencesKey("providers")
@@ -202,6 +207,7 @@ class SettingsStore internal constructor(
         val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
         val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
+        val ASSISTANT_CONTEXTS = stringPreferencesKey("assistant_contexts")
 
         // 统计
         val LAUNCH_COUNT = intPreferencesKey("launch_count")

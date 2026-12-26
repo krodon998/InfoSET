@@ -62,6 +62,7 @@ private fun actionName(name: String, action: String? = null) =
         "web_search_call",
         "search_web" -> "搜索网页"
         "scrape_web" -> "读取网页"
+        "infoset_create_skill" -> "新建技能"
         "workspace_shell" -> "运行命令"
         "phone_use" -> "操作手机"
         "text_to_speech" -> "生成语音"
@@ -75,6 +76,7 @@ private fun actionName(name: String, action: String? = null) =
         "memory_atom_batch" -> "批量更新记忆"
         "memory_atom_revision" -> "查看记忆版本"
         "memory_atom_commit" -> "提交记忆"
+        "memory_ledger" -> "核对长期账本"
         "memory_graph_projection" -> "整理记忆图谱"
         "workspace_read_file" -> "读取文件"
         "workspace_write_file" -> "写入文件"
@@ -100,6 +102,15 @@ private fun actionName(name: String, action: String? = null) =
         "memory_read" -> "读取记忆"
         "memory_atom_write",
         "memory_write" -> "写入记忆"
+        "historical_import_github" ->
+            when (action) {
+                "discover" -> "查找迁入来源"
+                "scan" -> "预检迁入内容"
+                "import" -> "迁入并核验"
+                "verify" -> "核验迁入记录"
+                "rollback" -> "撤销本次迁入"
+                else -> "迁入历史"
+            }
         "github_project_files" ->
             when (action) {
                 "search" -> "搜索项目文件"
@@ -125,9 +136,15 @@ private fun actionName(name: String, action: String? = null) =
 internal fun UIMessagePart.Tool.displayName(): String {
     if (isProtectedVaultInvocation())
         return if (toolName == DIRECTORY && !isExecuted && !isPending) "工具目录" else "私密操作"
+    if (toolName == "use_skill") {
+        val name = (inputAsJson() as? JsonObject).field("name")?.takeIf {
+            it.length in 1..64 && it.none(Char::isISOControl)
+        }
+        return if (name == null) "读取技能" else "use_skill → $name"
+    }
     if (toolName != DIRECTORY) {
         val action =
-            if (toolName == "infoset_reading" || toolName == "github_project_files")
+            if (toolName == "infoset_reading" || toolName == "github_project_files" || toolName == "historical_import_github")
                 (inputAsJson() as? JsonObject).field("action")
             else null
         return actionName(toolName, action)
@@ -165,6 +182,40 @@ private fun JsonElement?.reportsError(): Boolean =
         is JsonArray -> isNotEmpty()
     }
 
+/** A migration result may contain private provenance. Only show aggregate counters and decisions. */
+private fun JsonObject.importLine(name: String, status: String?): ToolLine? {
+    fun count(key: String) = field(key)?.toIntOrNull()?.takeIf { it >= 0 }
+    val verified = count("verified")
+    val total = count("total")
+    val known = count("existing")
+    return when (status) {
+        "rescan_required" -> ToolLine(name, ToolPhase.NeedsReview, "需重新预检")
+        "select_binding", "select_manifest", "incomplete" -> ToolLine(name, ToolPhase.NeedsReview, "需确认来源")
+        "not_found", "binding_not_found" -> ToolLine(name, ToolPhase.Failed, "未找到来源")
+        "rollback_unavailable" -> ToolLine(name, ToolPhase.NeedsReview, "无法撤销")
+        "validation_failed" -> ToolLine(name, ToolPhase.Failed, "预检未通过")
+        "verification_failed" -> ToolLine(name, ToolPhase.Failed, "核验未通过")
+        "committed", "verified", "validated", "rolled_back" -> {
+            if (get("error").reportsError() || count("failed") != 0) return null
+            val summary = when (status) {
+                "rolled_back" -> "已撤销"
+                "validated" -> count("wouldInsert")?.let { "预计新增 $it" } ?: return null
+                else -> {
+                    if (total == null || total != verified) return ToolLine(name, ToolPhase.NeedsReview)
+                    if (status == "verified") "已核验 $total"
+                    else {
+                        val added = count("inserted") ?: return null
+                        if (known == null || added.toLong() + known != total.toLong()) return ToolLine(name, ToolPhase.NeedsReview)
+                        "新增 $added · 已有 $known"
+                    }
+                }
+            }
+            ToolLine(name, ToolPhase.Succeeded, summary)
+        }
+        else -> null
+    }
+}
+
 internal fun UIMessagePart.Tool.toolLine(live: Boolean, receipt: JsonElement? = null): ToolLine {
     val name = displayName()
     if (isPending) return ToolLine(name, ToolPhase.Pending)
@@ -182,10 +233,15 @@ internal fun UIMessagePart.Tool.toolLine(live: Boolean, receipt: JsonElement? = 
     if (isProtectedVaultInvocation()) return ToolLine(name, ToolPhase.Returned)
     val obj = (receipt ?: resultJson()) as? JsonObject
     val status = obj.field("status")?.lowercase()
+    if (obj != null && obj.field("outcome") != "unknown" && forToolDisplay().toolName == "historical_import_github") {
+        obj.importLine(name, status)?.let { return it }
+    }
     val error = obj.field("error") ?: obj.field("code")
     val phase =
         when {
+            obj.field("outcome") == "unknown" -> ToolPhase.NeedsReview
             status == "cancel_requested" -> ToolPhase.CancelRequested
+            status == "interrupted" || status == "interrupted_before_dispatch" -> ToolPhase.Unfinished
             status == "cancelled" || status == "canceled" -> ToolPhase.Cancelled
             status == "denied" -> ToolPhase.Denied
             status in setOf("needs_user", "review_requires_user", "stale", "conflict") ->
@@ -213,6 +269,7 @@ internal fun UIMessagePart.Tool.toolLine(live: Boolean, receipt: JsonElement? = 
         }
     val caption =
         when (phase) {
+            ToolPhase.NeedsReview -> if (obj.field("outcome") == "unknown") "结果待核对" else phase.label
             ToolPhase.Failed ->
                 when {
                     error == "NO_PERMISSION" || status == "actor_not_allowed" -> "权限不足"

@@ -901,6 +901,18 @@ class MessageFtsManagerTest {
             })
             assertEquals("fixture/model", generated.getValue("generatedByModel").jsonPrimitive.content)
             assertEquals(first.getValue("sourceArchiveRefs"), generated.getValue("sourceArchiveRefs"))
+            // Evidence version uses the material statement, excerpt and provenance, not access counters.
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
+            val freshAtom = requireNotNull(atoms().getAtom(library, atom.id))
+            atoms().upsert(freshAtom.copy(surfaceCount = freshAtom.surfaceCount + 1, updatedAt = freshAtom.updatedAt + 1))
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
+            atoms().upsert(freshAtom.copy(statement = "corrected fixture"))
+            assertTrue(ledger().getContextFiles(library).none { it.path == draftPath })
+            assertTrue(runCatching { generation.read(library, draftPath) }.isFailure)
+            assertEquals("fresh draft", requireNotNull(ledger().getFile(library, draftPath)).body.trim())
+            assertEquals(generated.getValue("version").jsonPrimitive.content, generation.versionForRewrite(library, draftPath))
+            atoms().upsert(freshAtom)
+            assertTrue(ledger().getContextFiles(library).any { it.path == draftPath })
             generation.undo(library, generationId)
             assertEquals(null, ledger().getFile(library, draftPath))
             atoms().upsert(atom)
@@ -1081,6 +1093,47 @@ class MessageFtsManagerTest {
     }
 
     @Test
+    fun activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals() = runBlocking {
+        val library = assistantId.toString()
+        val original = "前".repeat(720) + " quartz page marker " + "后".repeat(7_000)
+        val message = UIMessage.user(original)
+        val nearby = UIMessage.user("quartz nearby")
+        val archive = conversation("recall fixture", message, nearby)
+        repository.insertConversation(archive)
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        home.grant(DaddyCapability.MEMORY_READ)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }
+            .single { it.name == "memory_recall" }
+        suspend fun call(args: JsonObject): JsonObject =
+            Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        val search = call(buildJsonObject { put("query", "quartz") })
+        val hits = search.getValue("archive").jsonArray
+        val preview = hits.first { it.jsonObject["source"]!!.jsonObject["message_id"]!!.jsonPrimitive.content == message.id.toString() }.jsonObject
+        assertTrue(preview.getValue("text").jsonPrimitive.content.contains("quartz"))
+        assertTrue(preview.getValue("text").jsonPrimitive.content.length <= 640)
+        assertTrue(preview.getValue("text_truncated").jsonPrimitive.boolean)
+        assertTrue(preview.getValue("context").jsonArray.isEmpty())
+        suspend fun page(offset: Int, id: Uuid = archive.id, version: String? = null): JsonObject =
+            call(buildJsonObject {
+                put("conversation_id", id.toString())
+                put("message_id", message.id.toString())
+                put("text_offset", offset)
+                put("text_limit", 6_000)
+                version?.let { put("if_source_version", it) }
+            })
+        val first = page(0).getValue("archive").jsonArray.single().jsonObject
+        val version = first.getValue("source_version").jsonPrimitive.content
+        val second = page(first.getValue("next_text_offset").jsonPrimitive.int, version = version)
+            .getValue("archive").jsonArray.single().jsonObject
+        assertTrue(runCatching { page(0, version = "stale") }.isFailure)
+        assertEquals(original, first.getValue("text").jsonPrimitive.content + second.getValue("text").jsonPrimitive.content)
+        assertTrue(page(0, Uuid.random()).getValue("archive").jsonArray.isEmpty())
+    }
+
+    @Test
     fun atomizationIsOneAtomicReplayableAndReversibleBatch() = runBlocking {
         val library = assistantId.toString()
         val archive = archiveInputWindow(
@@ -1102,6 +1155,7 @@ class MessageFtsManagerTest {
         val base = atoms.create(library, "initial", sourceKind = "CHAT", sourceRef = refs.first())
         val rows = listOf(
             AtomCandidate("create", "a new fact", refs.first()),
+            AtomCandidate("create", "a new fact", refs.last()),
             AtomCandidate("update", "edited fact", refs.first(), base.id, base.updatedAt),
             AtomCandidate("merge", "edited fact", refs.last(), base.id, base.updatedAt),
         )
@@ -1114,6 +1168,8 @@ class MessageFtsManagerTest {
         assertEquals(receipt, service.commitCandidates(library, rows, "first-batch") { error("replayed") })
         assertTrue(runCatching { service.commitCandidates(library, rows.take(1), "first-batch") {} }.isFailure)
         assertEquals(before.size + 1, atoms.getAtoms(library).size)
+        val repeated = atoms.getAtoms(library).single { it.statement == "a new fact" }
+        assertEquals(refs.toSet(), atoms.sourcesOf(library, repeated.id).map { it.second }.toSet())
         assertEquals("edited fact", atoms.getAtom(library, base.id)?.statement)
         assertEquals(refs.toSet(), atoms.sourcesOf(library, base.id).map { it.second }.toSet())
         val undo = service.undo(library, receipt, "memory_atom_batch")

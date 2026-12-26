@@ -124,6 +124,7 @@ enum class InfoOsSettingSection {
     PERSONAL_INFO,
     LOGIN_SECURITY,
     GENERAL,
+    DATA_MANAGEMENT,
     SOFTWARE_UPDATE,
     AIRE_INTELLIGENCE,
     APPS_SERVICES,
@@ -323,7 +324,7 @@ fun InfoOsSettingsPage(
                             val currentAvatar = settings.displaySetting.userAvatar
                             val currentUrl = (currentAvatar as? Avatar.Image)?.url
                             val pastAvatars = orderPastAvatars(
-                                files = usedAvatarFiles,
+                                files = usedAvatarFiles.filter { it.relativePath.startsWith(FileFolders.AVATARS + "/") },
                                 currentUrl = currentUrl,
                                 resolveUrl = { filesManager.getFile(it).toUri().toString() },
                             )
@@ -378,6 +379,17 @@ fun InfoOsSettingsPage(
                                                 }
                                             },
                                             showEditBadge = isCurrent,
+                                            onForget = if (avatar is Avatar.Dummy) null else ({
+                                                val target = file ?: usedAvatarFiles.firstOrNull {
+                                                    filesManager.getFile(it).toUri().toString() == currentUrl
+                                                }
+                                                if (isCurrent) vm.updateSettings { latest ->
+                                                    if (latest.displaySetting.userAvatar != avatar) latest
+                                                    else latest.copy(displaySetting=latest.displaySetting.copy(userAvatar=Avatar.Dummy))
+                                                }
+                                                if(target!=null) scope.launch { filesManager.forgetProfileImage(target.id) }
+                                                Unit
+                                            }),
                                         )
                                     }
                                     if (rowEntries.size == 1) Spacer(Modifier.weight(1f))
@@ -444,6 +456,34 @@ fun InfoOsSettingsPage(
                     }
                 }
 
+                InfoOsSettingSection.DATA_MANAGEMENT -> item {
+                    CardGroup {
+                        item(onClick = { navController.navigate(Screen.Diary) },
+                            headlineContent = { Text("日记") },supportingContent={Text("显示与普通日记数据")},
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                        item(onClick = { navController.navigate(Screen.SourceMigration) },
+                            headlineContent = { Text(stringResource(R.string.infoset_move_center)) },supportingContent={Text("旧库、GitHub、本机与私密迁移包")},
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                        item(
+                            onClick = { navController.navigate(Screen.Backup) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_data_backup)) },
+                            supportingContent = { Text(stringResource(R.string.setting_page_data_backup_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.ObjectReferences()) },
+                            headlineContent = { Text(stringResource(R.string.object_reference_page_title)) },
+                            supportingContent = { Text(stringResource(R.string.object_reference_setting_description)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.SettingFiles) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                    }
+                }
+
                 InfoOsSettingSection.GENERAL -> item {
                     CardGroup {
                         item(
@@ -472,15 +512,9 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.Backup) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_data_backup)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_data_backup_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.ObjectReferences()) },
-                            headlineContent = { Text(stringResource(R.string.object_reference_page_title)) },
-                            supportingContent = { Text(stringResource(R.string.object_reference_setting_description)) },
+                            onClick = { navigate(InfoOsSettingSection.DATA_MANAGEMENT) },
+                            headlineContent = { Text(stringResource(R.string.infoset_data_management)) },
+                            supportingContent = { Text("备份 · 引用 · 存储 · 搬家") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -500,16 +534,6 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.SettingFiles) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.QuickStart) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_quick_start)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
                             onClick = { navController.navigate(Screen.Log) },
                             headlineContent = { Text(stringResource(R.string.setting_page_request_logs)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
@@ -518,31 +542,6 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.SettingAbout) },
                             headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_about_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, resources.getString(R.string.setting_page_share_text))
-                                }
-                                runCatching {
-                                    context.startActivity(
-                                        Intent.createChooser(
-                                            shareIntent,
-                                            resources.getString(R.string.setting_page_share)
-                                        )
-                                    )
-                                }.onFailure {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.setting_page_no_share_app,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            headlineContent = { Text(stringResource(R.string.setting_page_share)) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_share_desc)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
@@ -560,24 +559,6 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.SettingProvider) },
                             headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingModelRouting) },
-                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
-                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.ContextWorkbench) },
-                            headlineContent = { Text("上下文编排") },
-                            supportingContent = { Text("Prompt Slots · 顺序 · 预算 · Preset · 最小上下文") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SourceMigration) },
-                            headlineContent = { Text("迁入 / 来源") },
-                            supportingContent = { Text("扫描来源、稳定对象身份、原始字节迁入、版本与冲突") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -1602,6 +1583,7 @@ private fun InfoOsSettingSection.titleRes(detail: String): Int = when (this) {
     InfoOsSettingSection.PERSONAL_INFO -> R.string.infoos_settings_personal_info
     InfoOsSettingSection.LOGIN_SECURITY -> R.string.infoos_settings_login_security
     InfoOsSettingSection.GENERAL -> R.string.infoos_settings_general
+    InfoOsSettingSection.DATA_MANAGEMENT -> R.string.infoset_data_management
     InfoOsSettingSection.SOFTWARE_UPDATE -> R.string.infoos_settings_software_update
     InfoOsSettingSection.AIRE_INTELLIGENCE -> R.string.infoos_settings_aire_intelligence
     InfoOsSettingSection.APPS_SERVICES -> R.string.infoos_settings_apps_services

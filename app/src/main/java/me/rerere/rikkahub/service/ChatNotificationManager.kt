@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.service
 
 import android.app.Application
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.SystemClock
@@ -8,7 +9,12 @@ import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.ai.ui.UIMessage
@@ -16,7 +22,11 @@ import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.approvalIntent
 import me.rerere.rikkahub.conversationIntent
+import me.rerere.rikkahub.data.model.ApprovalAddress
+import me.rerere.rikkahub.utils.NotificationConfig
+import me.rerere.rikkahub.utils.NotificationUtil
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -30,6 +40,7 @@ import kotlin.uuid.Uuid
 // Live Update 通知节流间隔：流式输出每个chunk都会触发一次更新，
 // notify() 是 binder IPC 且系统本身会对高频更新限流，必须在应用侧节流
 private const val LIVE_UPDATE_NOTIFICATION_THROTTLE_MS = 1000L
+private const val APPROVAL_TAG = "infoset.chat.approval."
 
 /**
  * 订阅 [AppEventBus] 上的聊天生成事件，负责后台生成相关的系统通知
@@ -37,11 +48,13 @@ private const val LIVE_UPDATE_NOTIFICATION_THROTTLE_MS = 1000L
  */
 class ChatNotificationManager(
     private val context: Application,
-    appScope: AppScope,
+    private val appScope: AppScope,
     eventBus: AppEventBus,
     private val settingsStore: SettingsStore,
 ) {
     private val isForeground = MutableStateFlow(false)
+    private val alerts = ConcurrentHashMap<Uuid, Job>()
+    private val notifications = context.getSystemService(NotificationManager::class.java)
     private val liveUpdateLastSentAt = ConcurrentHashMap<Uuid, Long>()
 
     init {
@@ -58,6 +71,12 @@ class ChatNotificationManager(
             )
         }
         appScope.launch(Dispatchers.Default) {
+            // A killed process may have left alerts behind. Rebuild from live session events only.
+            runCatching {
+                notifications?.activeNotifications?.forEach { old ->
+                    if (old.tag?.startsWith(APPROVAL_TAG) == true) notifications?.cancel(old.tag, old.id)
+                }
+            }
             eventBus.events.collect { event ->
                 when (event) {
                     is AppEvent.ChatGenerationUpdate -> handleGenerationUpdate(event)
@@ -83,14 +102,58 @@ class ChatNotificationManager(
         sendLiveUpdateNotification(event.conversationId, event.lastMessage, event.senderName)
     }
 
-    private fun handleGenerationEnded(event: AppEvent.ChatGenerationEnded) {
+    private suspend fun handleGenerationEnded(event: AppEvent.ChatGenerationEnded) {
         cancelLiveUpdateNotification(event.conversationId)
 
-        val contentPreview = event.contentPreview ?: return
-        if (isForeground.value) return
+        val id = event.conversationId
+        alerts.remove(id)?.cancelAndJoin()
+        if (isForeground.value || !settingsStore.settingsFlow.value.displaySetting.enableNotificationOnMessageGeneration) return
+        val approvals = event.approval
+        if (approvals == null) {
+            event.contentPreview?.let { sendGenerationDoneNotification(id, event.senderName, it) }
+            return
+        }
+        val tag = APPROVAL_TAG + id
+        val job = appScope.launch(Dispatchers.Default, start = CoroutineStart.LAZY) {
+            try {
+                approvals.combine(isForeground) { target, visible -> target.takeUnless { visible } }
+                    .takeWhile { it != null }
+                    .collect { target ->
+                        if (target != null) runCatching { showApproval(event.senderName, target, tag) }
+                    }
+            } finally {
+                runCatching { notifications?.cancel(tag, 1) }
+            }
+        }
+        alerts[id] = job
+        job.invokeOnCompletion { alerts.remove(id, job) }
+        job.start()
+    }
+
+    @Suppress("MissingPermission")
+    private fun showApproval(sender: String, target: ApprovalAddress, tag: String) {
+        if (!NotificationUtil.hasNotificationPermission(context)) return
         val settings = settingsStore.settingsFlow.value
         if (!settings.displaySetting.enableNotificationOnMessageGeneration) return
-        sendGenerationDoneNotification(event.conversationId, event.senderName, contentPreview)
+        val preference = settings.infoOsSettings.notifications["chat"]
+        val config = NotificationConfig().apply {
+            title = sender
+            content = context.getString(
+                if (preference?.showDetails == false) R.string.infoos_notification_hidden_content
+                else R.string.floating_chat_status_awaiting_approval
+            )
+            visibility = if (preference?.lockScreen == false) NotificationCompat.VISIBILITY_SECRET
+                else NotificationCompat.VISIBILITY_PRIVATE
+            autoCancel = true
+            onlyAlertOnce = true
+            category = NotificationCompat.CATEGORY_MESSAGE
+            contentIntent = PendingIntent.getActivity(
+                context, 0, approvalIntent(context, target),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+        }
+        val notice = NotificationUtil.buildNotification(context, CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID, config)
+        notifications?.notify(tag, 1, notice.build())
     }
 
     private fun sendGenerationDoneNotification(
@@ -162,7 +225,7 @@ class ChatNotificationManager(
             is GenerationPhase.RunningTool -> Triple(
                 context.getString(R.string.notification_live_update_chip_tool),
                 context.getString(R.string.notification_live_update_tool, phase.toolName),
-                phase.input.take(100)
+                "" // Tool arguments may be incomplete, private or sealed.
             )
 
             is GenerationPhase.Thinking -> Triple(

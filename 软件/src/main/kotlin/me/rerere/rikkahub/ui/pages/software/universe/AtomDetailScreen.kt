@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.pages.software.universe
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -101,7 +104,6 @@ internal fun AtomDetailScreen(
     val titleFocus = remember(atom.id) { FocusRequester() }
     var titleFocused by remember(atom.id) { mutableStateOf(false) }
     LaunchedEffect(atom.id) { if (keyboard && scroll.value == 0) titleFocus.requestFocus() }
-    val title = remember(atom.topic, atom.statement) { atomDetailTitle(atom) }
     val date = remember(atom.occurredAt, zone) {
         atom.occurredAt?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate().toString() } ?: "发生时间未知"
     }
@@ -113,6 +115,7 @@ internal fun AtomDetailScreen(
             buildWhyHereFacts(atom, snapshot, focusedGalaxyId, coreResult)
         }
     val memberships = snapshot.activeMembershipsByAtom[atom.id].orEmpty()
+        .sortedByDescending { it.galaxyId == snapshot.anchorByAtom[atom.id] }
     val galaxyById = snapshot.activeGalaxies.associateBy { it.id }
 
     Column(
@@ -131,13 +134,23 @@ internal fun AtomDetailScreen(
         ) {
             RoundBack(onBack = onBack, label = if (fromArchive) "返回档案" else "返回星图")
             Spacer(Modifier.width(8.dp))
-            SpecimenMark(flight, atom.pinned)
+            SpecimenMark(flight, (atom.importance ?: 0.0) >= .7)
             IText(
-                if (atom.pinned) "置顶标本" else "记忆标本",
+                if ((atom.importance ?: 0.0) >= .7) "重要记忆" else "记忆标本",
                 t.label,
                 Modifier.weight(1f).padding(start = 6.dp),
                 color = p.ink2,
             )
+            Box(Modifier.size(48.dp).testTag("memory.atom.history")
+                .clickable(role = Role.Button, onClickLabel = "查看变化记录") { onOpenInspectorForAtom(atom.id) }
+                .semantics { contentDescription = "变化记录" }, contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(19.dp)) {
+                    val r = size.minDimension * .44f
+                    drawCircle(p.ink2, r, center, style = Stroke(1.15.dp.toPx()))
+                    drawLine(p.ink2, center, center - Offset(0f, r * .63f), 1.3.dp.toPx())
+                    drawLine(p.ink2, center, center + Offset(r * .46f, r * .24f), 1.3.dp.toPx())
+                }
+            }
             val sourceRef = atom.sourceRef
             if (
                 atom.sourceKind.equals("MARKDOWN", ignoreCase = true) &&
@@ -178,14 +191,13 @@ internal fun AtomDetailScreen(
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FolioDatum(date)
             IText(
-                title,
-                t.section,
+                atom.statement,
+                t.bodyDetail,
                 Modifier.focusRequester(titleFocus).onFocusChanged { titleFocused = it.isFocused }
                     .focusRing(titleFocused && keyboard).focusable().semantics { heading() },
                 color = archivePaper(p).ink,
-                maxLines = if (atom.topic.isNullOrBlank()) 2 else Int.MAX_VALUE,
+                maxLines = Int.MAX_VALUE,
             )
             if (memberships.isNotEmpty()) {
                 Row(
@@ -209,8 +221,17 @@ internal fun AtomDetailScreen(
                 FolioAction("游离星 · 选择 Galaxy", { membershipsOpen = true })
             }
 
+            FolioDatum(date)
             FolioRule()
-            IText(atom.statement, t.bodyDetail, color = archivePaper(p).ink)
+            atom.sourceExcerpt?.takeIf { it.isNotBlank() && it !in atom.statement }?.let { evidence ->
+                Spacer(Modifier.height(14.dp))
+                FolioDatum("原话")
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    IText(evidence, t.bodyDetail,
+                        Modifier.padding(start = 10.dp, top = 6.dp).testTag("memory.atom.evidence"),
+                        color = archivePaper(p).ink)
+                }
+            }
             Spacer(Modifier.height(8.dp))
             FolioRule()
             FolioDisclosure(
@@ -249,7 +270,7 @@ internal fun AtomDetailScreen(
                     WhyHereSection(
                         facts = whyHere,
                         modifier = Modifier.fillMaxWidth(),
-                        onOpenInspector = { onOpenInspectorForAtom(atom.id) },
+                        onOpenInspector = null,
                     )
                 }
             }
@@ -415,6 +436,7 @@ private fun AtomMembershipEditorV2(
                         )
                     }
                 }
+                if (currentIds.isNotEmpty() && draft.isEmpty()) IText("请至少保留一个星系，或加入另一个星系。", t.bodySmall, color = p.signal)
                 if (failed) IText("Galaxy 归属没有保存。", t.bodySmall, color = p.signal)
             }
         },
@@ -422,7 +444,7 @@ private fun AtomMembershipEditorV2(
             FolioAction(
                 "保存",
                 {
-                    if (saving) return@FolioAction
+                    if (saving || (currentIds.isNotEmpty() && draft.isEmpty())) return@FolioAction
                     saving = true
                     failed = false
                     scope.launch {
@@ -445,7 +467,7 @@ private fun AtomMembershipEditorV2(
                         saving = false
                     }
                 },
-                enabled = !saving,
+                enabled = !saving && (currentIds.isEmpty() || draft.isNotEmpty()),
             )
         },
         dismissButton = { FolioAction("取消", onDismiss) },

@@ -1,0 +1,17 @@
+<resources>
+    <string name="skill_no_model">尚未选择聊天模型。</string>
+    <string name="skill_no_tools">当前模型不支持工具调用，已启用的技能暂不可用。</string>
+    <string name="skill_ready">默认模型可按需调用 use_skill。已有窗口以各自选用的模型为准。</string>
+    <string name="skill_inactive">默认模型支持工具调用。打开下方开关后，Aire 才能按需读取技能。</string>
+    <string name="skill_owner">%1$s · %2$s</string>
+    <string name="skill_created">已保存 %1$s，打开开关即可使用。</string>
+    <string name="skill_mismatch">文件夹与技能名称不一致</string>
+    <string name="skill_toggle">启用 %1$s</string>
+    <string name="skill_occupied">名称已占用，请换名或点开原技能编辑。</string>
+    <string name="skill_slug_hint">用小写英文字母和数字命名，单词间可用一个短横线，最多 64 个字符。</string>
+    <string name="skill_description_limit">说明最多 1024 个字符。</string>
+    <string name="skill_advanced">高级编辑 · SKILL.md</string>
+    <string name="skill_name">名称</string>
+    <string name="skill_description">说明 · 何时使用</string>
+    <string name="skill_instructions">正文 · 具体做法</string>
+</resources>

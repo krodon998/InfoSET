@@ -2,16 +2,26 @@ package me.rerere.rikkahub.data.runtime
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.merge
+import me.rerere.ai.ui.StreamChunk
+import me.rerere.rikkahub.data.ai.UsageSource
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Provider
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.UsageRecorder
 import me.rerere.rikkahub.data.ai.UsageTag
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
+import me.rerere.rikkahub.data.ai.withAdultSourcePermission
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.SettingsStore
 
 data class RuntimePreparedModelStep(
     val execution: RuntimeTaskExecution,
@@ -27,10 +37,14 @@ class RuntimeExecutionWaitingException(
     val failedAttempts: List<ModelAttemptFact> = emptyList(),
     private val skippedReasons: List<String> = emptyList(),
 ) : IllegalStateException("Runtime execution is waiting: ${execution.status} / ${execution.waitingReason}") {
+    override val message: String?
+        get() = if (execution.operation == ModelOperation.COMPRESSION) guidance ?: super.message else super.message
+
     val guidance: String?
         get() {
             val operation = when (execution.operation) {
                 ModelOperation.CHAT -> "聊天"
+                ModelOperation.COMPRESSION -> "上下文压缩"
                 ModelOperation.MEMORY_EXTRACT -> "记忆提取"
                 ModelOperation.MEMORY_ORGANIZE -> "记忆整理"
                 else -> return null
@@ -66,6 +80,8 @@ class RuntimeModelExecutor(
     private val usageRecorder: UsageRecorder,
     private val routingEngine: ModelRoutingEngine,
     private val runtimeFacts: RuntimeFactStore,
+    private val settingsStore: SettingsStore,
+    private val meter: MemoryMeter? = null,
 ) {
     val state: StateFlow<RuntimePersistedState> get() = routingEngine.state
 
@@ -103,6 +119,8 @@ class RuntimeModelExecutor(
             requiredAbilities = requiredAbilities,
             requiredInputModalities = requiredInputModalities,
             initialProfile = initialProfile,
+            assistantId = usageTag.assistantId,
+            memoryStage = usageTag.memoryStage,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw waitingException(selection)
@@ -122,10 +140,91 @@ class RuntimeModelExecutor(
             )
             throw waitingException(routingEngine.selectNext(taskId))
         }
-        val provider = usageRecorder.wrap(
+        val recorded = usageRecorder.wrap(
             providerManager.getProviderByType(providerSetting),
             usageTag.copy(runtimeAttemptId = attempt.id),
         )
+        // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
+        val policy = operation.contextPolicy()
+        val adultPermissionEnabled = settingsStore.awaitLoaded().contextConfiguration.adultPermissionEnabled()
+        fun dispatch(
+            messages: List<UIMessage>,
+            params: TextGenerationParams,
+        ): Pair<List<UIMessage>, TextGenerationParams> {
+            val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
+            policy.validate(effectiveMessages)
+            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId, usageTag.memoryStage), taskId)
+        }
+        val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
+        val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"
+        val stage = usageTag.memoryStage ?: when {
+            taskId.startsWith("galaxy-review/") -> "星系复核"
+            taskId.startsWith("atomize/") -> "原子提取"
+            operation == ModelOperation.MEMORY_EMBED -> "向量"
+            operation == ModelOperation.MEMORY_EXTRACT -> "提取"
+            else -> "整理"
+        }
+        val work = usageTag.memoryTask ?: taskId
+        val provider = object : Provider<ProviderSetting> by recorded {
+            override suspend fun generateEmbedding(
+                providerSetting: ProviderSetting, params: me.rerere.ai.provider.EmbeddingGenerationParams,
+            ): me.rerere.ai.provider.EmbeddingGenerationResult {
+                val input = policy.embeddingParams(params)
+                if (spending == null) return recorded.generateEmbedding(providerSetting, input)
+                val key = spending.before(work, stage, meterKey,
+                    input.input.sumOf { it.toByteArray().size + 16 }, 0)
+                var done = false
+                try {
+                    return recorded.generateEmbedding(providerSetting, input).also { done = true }
+                } finally {
+                    // No usage in EmbeddingGenerationResult. Keep the reservation pending verification.
+                    spending.finish(key, null, !done)
+                }
+            }
+
+            override suspend fun generateText(
+                providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
+            ): me.rerere.ai.provider.TextGenerationResult {
+                val (input, effective) = dispatch(messages, params)
+                if (spending == null) return recorded.generateText(providerSetting, input, effective)
+                val bounded = spending.bounded(effective)
+                val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
+                    bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                var usage: TokenUsage? = null
+                var done = false
+                try {
+                    return recorded.generateText(providerSetting, input, bounded).also {
+                        usage = it.usage
+                        done = true
+                    }
+                } finally {
+                    spending.finish(key, usage, !done)
+                }
+            }
+
+            override suspend fun streamText(
+                providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
+            ): kotlinx.coroutines.flow.Flow<StreamChunk> {
+                val (input, effective) = dispatch(messages, params)
+                if (spending == null) return recorded.streamText(providerSetting, input, effective)
+                return flow {
+                    val bounded = spending.bounded(effective)
+                    val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
+                        bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                    var usage: TokenUsage? = null
+                    var done = false
+                    try {
+                        recorded.streamText(providerSetting, input, bounded).collect { chunk ->
+                            if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                            emit(chunk)
+                        }
+                        done = true
+                    } finally {
+                        spending.finish(key, usage, !done)
+                    }
+                }
+            }
+        }
         val fallbackFromModel = state.value.attempts
             .filter { previous ->
                 previous.taskId == attempt.taskId &&
@@ -176,6 +275,10 @@ class RuntimeModelExecutor(
                 throw e
             } catch (e: Throwable) {
                 finishFailed(prepared.attempt.id, e)
+                if (e is MemoryBudgetStop) {
+                    routingEngine.failTask(taskId, "memory_budget")
+                    throw e
+                }
                 continue
             }
 
@@ -214,8 +317,12 @@ class RuntimeModelExecutor(
         params: me.rerere.ai.provider.TextGenerationParams,
         configuredModel: String = params.model.modelId,
         fallbackFrom: String? = null,
+        assistantId: kotlin.uuid.Uuid? = null,
     ) {
-        runtimeFacts.annotateAttempt(attemptId, params, configuredModel, fallbackFrom)
+        val taskId = state.value.attempts.firstOrNull { it.id == attemptId }?.taskId
+        val op = state.value.tasks.firstOrNull { it.taskId == taskId }?.operation
+        runtimeFacts.annotateAttempt(attemptId, op?.let { routingEngine.limitEffort(it, params, assistantId) } ?: params,
+            configuredModel, fallbackFrom)
     }
 
     suspend fun recordProviderEvidence(
@@ -252,8 +359,8 @@ class RuntimeModelExecutor(
         )
     }
 
-    suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String) {
-        routingEngine.startTask(taskId, ModelOperation.CHAT, "model:0", checkpoint, conversationId = conversationId)
+    suspend fun ensureChatTask(taskId: String, conversationId: kotlin.uuid.Uuid, checkpoint: String, assistantId: kotlin.uuid.Uuid? = null) {
+        routingEngine.startTask(taskId, ModelOperation.CHAT, "model:0", checkpoint, conversationId = conversationId, assistantId = assistantId)
     }
 
     suspend fun markToolStarted(
@@ -261,10 +368,11 @@ class RuntimeModelExecutor(
         toolName: String,
         toolKey: String,
         autoRetryAllowed: Boolean,
-    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed)
+        conversationId: kotlin.uuid.Uuid,
+    ) = routingEngine.markToolStarted(taskId, toolName, toolKey, autoRetryAllowed, conversationId)
 
-    suspend fun markToolFinished(taskId: String, toolKey: String) =
-        routingEngine.markToolFinished(taskId, toolKey)
+    suspend fun markToolFinished(taskId: String, toolKey: String, lease: String) =
+        routingEngine.markToolFinished(taskId, toolKey, lease)
 
     suspend fun acceptRecoveredDecision(taskId: String, conversationId: kotlin.uuid.Uuid) {
         val task = state.value.tasks.firstOrNull { it.taskId == taskId } ?: return

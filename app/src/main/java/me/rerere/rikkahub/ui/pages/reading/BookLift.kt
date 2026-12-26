@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.reading
 
 import androidx.compose.animation.core.animate
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
@@ -22,7 +23,39 @@ internal fun liftFraction(start: Float, dy: Float, distance: Float): Float =
  * The same progress controls the jacket, paper and detail text. Reversals never start a new route.
  */
 @Stable
-internal class BookLift(private val scope: CoroutineScope, val quiet: Boolean) {
+internal class BookLift(private val scope: CoroutineScope, quiet: Boolean) {
+    var quiet by mutableStateOf(quiet)
+
+    companion object {
+        // Navigation removes the shelf from composition while the reader is on top.
+        // Keep identity only. The new layout supplies fresh bounds, never a saved animation.
+        fun saver(scope: CoroutineScope, quiet: Boolean) = listSaver<BookLift, String>(
+            save = { lift -> lift.savedSelection() },
+            restore = { state -> BookLift(scope, quiet).apply { restoreSelection(state) } },
+        )
+    }
+
+    var seriesId by mutableStateOf<String?>(null)
+        private set
+
+    internal fun savedSelection(): List<String> =
+        id?.let { listOf(it, seriesId.orEmpty(), fromSpine.toString()) }.orEmpty()
+
+    internal fun restoreSelection(state: List<String>) {
+        if (state.size != 3 || state[0].isBlank()) return
+        id = state[0]
+        seriesId = state[1].takeIf { it.isNotBlank() }
+        fromSpine = state[2].toBoolean()
+        progress = 1f
+    }
+
+    fun trackChapter(chapterId: String) {
+        if (seriesId != null && id != null && id != chapterId) {
+            id = chapterId
+            source = Rect.Zero
+        }
+    }
+
     var id by mutableStateOf<String?>(null)
         private set
 
@@ -38,8 +71,9 @@ internal class BookLift(private val scope: CoroutineScope, val quiet: Boolean) {
 
     private var job: Job? = null
 
-    fun take(book: String, bounds: Rect, spine: Boolean = false) {
+    fun take(book: String, bounds: Rect, spine: Boolean = false, series: String? = null) {
         if (id != null || bounds.width <= 0f) return
+        seriesId = series?.takeIf { it.isNotBlank() }
         fromSpine = spine
         source = bounds
         id = book
@@ -65,7 +99,7 @@ internal class BookLift(private val scope: CoroutineScope, val quiet: Boolean) {
     fun settle(expand: Boolean, velocity: Float = 0f) {
         job?.cancel()
         val end = if (expand) 1f else 0f
-        if (quiet || progress == end) {
+        if (quiet || progress == end || (!expand && source.width <= 0f)) {
             progress = end
             if (!expand) id = null
             return

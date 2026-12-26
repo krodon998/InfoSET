@@ -8,6 +8,21 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CompressionSummaryTest {
+    @Test
+    fun narrationRetainsFirstPersonAndUnmodifiedTranscript() {
+        val raw = "隐说用户表字段名是 user_id。"
+        val request = summaryRequest(listOf(UIMessage.user(raw)), "保留标题")
+        assertEquals(true, request.first().toText().contains("第一人称"))
+        assertEquals(true, request.last().toText().contains(raw))
+    }
+
+    @Test
+    fun oversizedSummaryCannotBecomeCheckpoint() {
+        assertEquals(true, isBoundedCompressionSummary("保留必要证据"))
+        assertEquals(true, isBoundedCompressionSummary("字".repeat(3072)))
+        assertEquals(false, isBoundedCompressionSummary("字".repeat(3073)))
+    }
+
     private fun reply(vararg parts: UIMessagePart) = UIMessage(
         role = MessageRole.ASSISTANT,
         parts = parts.toList(),

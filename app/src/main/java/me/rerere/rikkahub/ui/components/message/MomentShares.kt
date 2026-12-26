@@ -31,11 +31,17 @@ import org.koin.compose.koinInject
 
 @Composable
 internal fun PendingMomentShares(state: ChatInputState) {
-    if (state.momentIds.isEmpty()) return
+    if (state.momentIds.isEmpty() && state.letterShares.isEmpty()) return
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(top = 7.dp)
             .heightIn(max = 128.dp).verticalScroll(rememberScrollState()),
     ) {
+        state.letterShares.keys.forEach { id ->
+            key("letter:$id") {
+                LetterShare(id, Modifier.fillMaxWidth().testTag("chat.pendingLetter.$id"),
+                    editing = state.isEditing(), onRemove = { state.removeLetter(id) })
+            }
+        }
         state.momentIds.forEach { id ->
             key(id) {
                 MomentShare(
@@ -53,7 +59,14 @@ internal fun PendingMomentShares(state: ChatInputState) {
 internal fun SentMomentShares(message: UIMessage) {
     if (message.role != MessageRole.USER || message.isPermanentlyDeleted) return
     val refs = message.annotations.filterIsInstance<UIMessageAnnotation.MomentReference>()
-    if (refs.isEmpty()) return
+    val openLetter = LocalOpenChatLetter.current
+    message.annotations.filterIsInstance<UIMessageAnnotation.LetterReference>()
+        .distinctBy { it.letterId }.forEach { ref ->
+            key("letter:${ref.letterId}") {
+                LetterShare(ref.letterId, Modifier.testTag("chat.sentLetter.${ref.letterId}"),
+                    onOpen = openLetter?.let { navigate -> { navigate(ref.letterId, message.id.toString()) } })
+            }
+        }
     val open = LocalOpenChatMoment.current
     refs.distinctBy { it.postId }.forEach { ref ->
         key(ref.postId) {
@@ -96,6 +109,37 @@ private fun MomentShare(
                     Icon(HugeIcons.Cancel01, contentDescription = "移除此刻引用", modifier = Modifier.size(17.dp))
                 }
             }
+        },
+    )
+}
+
+val LocalOpenChatLetter = androidx.compose.runtime.staticCompositionLocalOf<((String, String) -> Unit)?> { null }
+
+@Composable
+private fun LetterShare(
+    id: String,
+    modifier: Modifier,
+    editing: Boolean = false,
+    onOpen: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+) {
+    val db = koinInject<me.rerere.rikkahub.data.db.AppDatabase>()
+    val refs = koinInject<me.rerere.rikkahub.data.repository.ObjectReferenceRepository>()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val letter by remember(db, refs, id) {
+        me.rerere.rikkahub.ui.pages.mailbox.chatMailboxReference(db, refs, id)
+            .catch { emit(null) }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val visible = letter?.takeUnless { id in me.rerere.rikkahub.ui.pages.mailbox.MailTrash.ids(context) }
+    ChatReferenceBlock(
+        heading = if (editing) "信件 · 编辑结束后待发送" else "信件",
+        preview = visible?.let { (it.title + "\n" + it.body.take(180)).trim() } ?: "信件暂不可用",
+        modifier = modifier,
+        onClick = if (visible != null) onOpen else null,
+        trailing = onRemove?.let { remove ->
+            { IconButton(onClick = remove) {
+                Icon(HugeIcons.Cancel01, contentDescription = "移除信件引用", modifier = Modifier.size(17.dp))
+            } }
         },
     )
 }

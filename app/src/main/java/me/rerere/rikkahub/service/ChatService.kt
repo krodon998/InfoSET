@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
+import me.rerere.ai.core.ToolTiming
 import me.rerere.rikkahub.data.model.updateBubbleVisibility
 import kotlinx.coroutines.ensureActive
 import me.rerere.ai.agent.TurnControl
@@ -8,6 +11,8 @@ import android.app.Application
 import android.util.Log
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
+import me.rerere.rikkahub.data.ai.intelligent.UiAction
+import me.rerere.rikkahub.data.ai.intelligent.applyUiAction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -38,7 +43,6 @@ import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.provider.BuiltInTools
-import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.InfoSetQuestionnaire
 import me.rerere.ai.ui.InfoSetQuestionnaireAnswer
@@ -59,6 +63,7 @@ import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.ContextComposer
@@ -75,6 +80,7 @@ import me.rerere.rikkahub.data.ai.tools.shouldUseExternalWebSearch
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
+import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
@@ -83,6 +89,7 @@ import me.rerere.rikkahub.data.model.ArchiveVisibilityScope
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.ConversationContextMode
+import me.rerere.rikkahub.data.model.effectiveContextTokenBudget
 import me.rerere.rikkahub.data.model.bindConfig
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
@@ -92,6 +99,7 @@ import me.rerere.rikkahub.data.model.editMessageAsBranch
 import me.rerere.rikkahub.data.model.fillModelSnapshots
 import me.rerere.rikkahub.data.model.fillPartIds
 import me.rerere.rikkahub.data.model.fork
+import me.rerere.rikkahub.data.model.forkForSend
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
@@ -101,7 +109,8 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.model.dismissPastApproval
-import me.rerere.rikkahub.data.model.lastContextTokens
+import me.rerere.rikkahub.data.model.availableContextTokens
+import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.restoreHiddenMessage
@@ -168,6 +177,7 @@ class ChatService(
         regenerateNodeId: Uuid?,
         approvedMessage: Uuid? = null,
         resumedTask: String? = null,
+        retryableTool: String? = null,
     ): ReplyTarget {
         val nodes = conversation.messageNodes
         val selectedNodes = if (regenerateNodeId != null) {
@@ -186,6 +196,7 @@ class ChatService(
                 approvedMessage = approvedMessage,
                 resumedTask = resumedTask,
                 conversationId = conversation.id,
+                retryableTool = retryableTool,
             )?.also { lastIncluded = node.id }
         }
         val nodeId = when {
@@ -236,6 +247,7 @@ class ChatService(
         onGenerationFinished = ::onSessionGenerationFinished,
         onSessionRemoved = { id ->
             ToolGrants.endSession(id.toString())
+            me.rerere.rikkahub.data.ai.tools.DirectorySchemas.endSession(id.toString())
             memoryConsolidationScheduler.onConversationLeft(id)
         },
     )
@@ -310,15 +322,27 @@ class ChatService(
                 state.tasks
                     .filter { it.operation == ModelOperation.CHAT && it.conversationId != null }
                     .forEach { task ->
-                        when {
-                            task.status == RuntimeExecutionStatus.READY_TO_RESUME -> {
-                                val claimed = runtimeModelExecutor.claimResume(task.taskId) ?: return@forEach
-                                resumeClaimedChatTask(claimed)
+                        try {
+                            when {
+                                task.status == RuntimeExecutionStatus.READY_TO_RESUME -> {
+                                    val claimed = runtimeModelExecutor.claimResume(task.taskId) ?: return@forEach
+                                    launch { resumeClaimedChatTask(claimed) }
+                                }
+                                task.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                                    task.waitingReason == "process_interrupted_tool_confirmation" ->
+                                    prepareInterruptedToolConfirmation(task)
+                                task.terminal -> task.conversationId?.let { id ->
+                                    val live = sessionManager.get(id)?.state?.value
+                                    if (live?.messageNodes?.lastOrNull()?.currentMessage?.runtimeTaskId == task.taskId &&
+                                        live.isAwaitingToolApproval
+                                    ) reconcileOnResume(id)
+                                }
                             }
-                            task.status == RuntimeExecutionStatus.WAITING_TOOL &&
-                                task.waitingReason == "process_interrupted_tool_confirmation" -> {
-                                prepareInterruptedToolConfirmation(task)
-                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            // A damaged or deleted chat cannot stop reconciliation for every other chat.
+                            Log.w(TAG, "Chat reconciliation failed (${failure.javaClass.simpleName})")
                         }
                     }
             }
@@ -336,106 +360,102 @@ class ChatService(
 
     private suspend fun prepareInterruptedToolConfirmation(execution: RuntimeTaskExecution) {
         val conversationId = execution.conversationId ?: return
-        val session = sessionManager.getOrCreate(conversationId)
-        ensureInitialized(session)
-        var found = false
-        var changed = false
-        var past = false
-        session.tryUpdate { latest ->
-            // Never revive a closed request or move an old write onto a later message.
-            val current = runtimeModelExecutor.state.value.tasks.firstOrNull { it.taskId == execution.taskId }
-            if (current != execution || session.getJob() != null) return@tryUpdate null
-            val last = latest.messageNodes.lastOrNull()?.currentMessage
-            past = last == null || last.runtimeTaskId != execution.taskId || last.isPermanentlyDeleted
-            if (past) return@tryUpdate latest
-            val updated = latest.currentMessages.map { message ->
-                if (message.id != last?.id) return@map message
-                message.copy(parts = message.parts.map { part ->
-                    if (part is UIMessagePart.Tool &&
-                        !part.isExecuted &&
-                        (execution.waitingToolName == null || part.toolName == execution.waitingToolName)
-                    ) {
-                        found = true
-                        if (!part.isPending || part.startedAt != null) {
-                            changed = true
-                            part.copy(
-                                approvalState = ToolApprovalState.Pending,
-                                startedAt = null,
-                                finishedAt = null,
-                            )
-                        } else {
-                            part
-                        }
-                    } else {
-                        part
-                    }
-                }).withToolLifecycle(conversationId, TurnPhase.AWAITING_APPROVAL)
+        sessionManager.withSession(conversationId) { session ->
+            ensureInitialized(session)
+            // The runtime key identifies a *tool*, not a call. Never turn all unfinished
+            // calls with that name back into approval cards after a process death.
+            val waiting = synchronized(session) {
+                val current = runtimeModelExecutor.state.value.tasks.firstOrNull { it.taskId == execution.taskId }
+                if (current != execution || session.getJob() != null) return@withSession
+                val chat = session.state.value
+                chat.recoveryFor(execution.taskId, execution.checkpointRef) == ChatRecovery.AWAIT_DECISION
             }
-            if (changed) latest.updateCurrentMessages(updated) else latest
-        } ?: return
-        if (past) {
-            runtimeModelExecutor.cancelWaitingApproval(execution.taskId, conversationId)
-            dispatchInbox(conversationId)
-        } else if (found) {
-            if (changed) session.flush()
-            // The pending tail is already the queue barrier. A second manual pause would
-            // survive the last decision and strand all previously queued sends.
-            session.processingStatus.value = context.getString(R.string.runtime_status_waiting_confirmation)
-        } else {
-            runtimeModelExecutor.readyInterruptedTool(execution.taskId)
+            if (waiting) {
+                session.processingStatus.value = context.getString(R.string.runtime_status_waiting_confirmation)
+            } else {
+                runtimeModelExecutor.cancelWaitingApproval(execution.taskId, conversationId)
+                reconcileOnResume(conversationId)
+                dispatchInbox(conversationId)
+            }
         }
     }
 
-    private fun resumeClaimedChatTask(execution: RuntimeTaskExecution) {
+    private suspend fun resumeClaimedChatTask(execution: RuntimeTaskExecution) {
         val conversationId = execution.conversationId ?: return
-        val session = sessionManager.getOrCreate(conversationId)
-        synchronized(session) {
-            val job = launchGenerationJob(conversationId = conversationId) {
-                try {
-                    ensureInitialized(session)
-                    session.inbox.pause()
-                    session.processingStatus.value = context.getString(R.string.runtime_status_recovering)
-                    when (runTurn(session, runtimeTaskIdOverride = execution.taskId)) {
-                        is TurnResult.Finished -> {
-                            session.processingStatus.value = context.getString(R.string.runtime_status_resumed)
-                            session.inbox.resume()
-                            _generationDoneFlow.emit(conversationId)
+        try {
+            sessionManager.withSession(conversationId) { session ->
+                ensureInitialized(session)
+                // A tool may have become available while the prior job was still finishing.
+                // Never replace that job, or an unrelated user turn that already overtook it.
+                session.getJob()?.join()
+                val stale = synchronized(session) {
+                    val current = runtimeModelExecutor.state.value.tasks.firstOrNull { it.taskId == execution.taskId }
+                    if (current != execution) return@withSession
+                    val chat = session.state.value
+                    when (chat.recoveryFor(execution.taskId, execution.checkpointRef)) {
+                        ChatRecovery.STALE -> true
+                        ChatRecovery.AWAIT_DECISION -> false
+                        ChatRecovery.RESUME -> when {
+                            session.getJob() != null -> session.turnControl?.turnId != execution.taskId
+                            else -> {
+                                startRecoveredTurn(session, execution)
+                                false
+                            }
                         }
-                        is TurnResult.Waiting, TurnResult.Failed -> Unit
                     }
-                } catch (e: Exception) {
-                    reportFailure(session, e, R.string.error_title_generation)
                 }
+                if (stale) runtimeModelExecutor.endChatTask(execution.taskId, cancelled = true)
             }
-            session.setJob(job)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w(TAG, "Chat recovery failed (${failure.javaClass.simpleName})")
+            runCatching { runtimeModelExecutor.endChatTask(execution.taskId) }
         }
+    }
+
+    private fun startRecoveredTurn(session: ConversationSession, execution: RuntimeTaskExecution) {
+        val job = launchGenerationJob(conversationId = session.id) {
+            try {
+                val chat = session.state.value
+                if (chat.recoveryFor(execution.taskId, execution.checkpointRef) != ChatRecovery.RESUME) {
+                    if (!chat.isAwaitingToolApproval)
+                        runtimeModelExecutor.endChatTask(execution.taskId, cancelled = true)
+                    return@launchGenerationJob
+                }
+                session.processingStatus.value = context.getString(R.string.runtime_status_recovering)
+                if (runTurn(session, runtimeTaskIdOverride = execution.taskId) is TurnResult.Finished) {
+                    session.inbox.resume()
+                    _generationDoneFlow.emit(session.id)
+                }
+            } catch (e: Exception) {
+                reportFailure(session, e, R.string.error_title_generation)
+            }
+        }
+        session.setJob(job)
     }
 
     private fun onSessionGenerationFinished(session: ConversationSession, cause: Throwable?) {
         // 取消只来自停止（已自行暂停）或删除，这里再暂停会盖掉停止后用户发送时恢复的队列
         if (cause != null && cause !is CancellationException) session.inbox.pause()
         if (session.state.value.isAwaitingToolApproval) {
+            if (isClosedTurn(session.state.value)) reconcileOnResume(session.id)
             session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
         appScope.launch {
-            if (session.inbox.state.value.messages.firstOrNull()?.immediate == true) {
+            if (session.inbox.state.value.messages.isNotEmpty()) {
+                if (cause == null) launchAutoCompressIfNeeded(session)
                 dispatchInbox(session.id)
                 return@launch
             }
-            val tail = session.state.value.messageNodes.lastOrNull()?.currentMessage
+            val chat = session.state.value
             val runtimeIsWaiting = runtimeModelExecutor.state.value.tasks.any { task ->
                 task.operation == ModelOperation.CHAT && task.conversationId == session.id &&
-                    (task.waitingReason != "process_interrupted_tool_confirmation" ||
-                        (task.taskId == tail?.runtimeTaskId && session.state.value.isAwaitingToolApproval)) &&
-                    task.status !in setOf(
-                        RuntimeExecutionStatus.COMPLETED,
-                        RuntimeExecutionStatus.FAILED,
-                        RuntimeExecutionStatus.CANCELLED,
-                    )
+                    !task.terminal && chat.recoveryFor(task.taskId, task.checkpointRef) != ChatRecovery.STALE
             }
             if (runtimeIsWaiting) return@launch
-            // 先压缩再处理收件箱：压缩任务结束时会再回到这里
-            if (cause == null && launchAutoCompressIfNeeded(session) != null) return@launch
+            // Proactive compression has its own slot; never hold up the inbox.
+            if (cause == null) launchAutoCompressIfNeeded(session)
             dispatchInbox(session.id)
         }
     }
@@ -445,19 +465,7 @@ class ChatService(
         sessionManager.acquire(conversationId)
     }
 
-    private fun queueAtoms(chat: Conversation, flush: Boolean) {
-        val actor = settingsStore.settingsFlow.value.getAssistantById(chat.assistantId) ?: return
-        if (!actor.enableMemory || !actor.atomizationEnabled ||
-            (actor.atomizationWindow != null && actor.atomizationWindow != chat.id.toString())) return
-        when (actor.atomizationTrigger) {
-            "interval" -> AtomQueue.enqueue(context, chat.id, flush, "interval")
-            "close" -> if (flush) AtomQueue.enqueue(context, chat.id, true, "close")
-            "daily" -> AtomQueue.enqueue(context, chat.id, true, "daily")
-        }
-    }
-
     fun removeConversationReference(conversationId: Uuid) {
-        sessionManager.get(conversationId)?.state?.value?.let { queueAtoms(it, true) }
         sessionManager.release(conversationId)
     }
 
@@ -537,6 +545,13 @@ class ChatService(
 
     // ---- 初始化对话 ----
 
+    suspend fun prepareBranch(id: Uuid, owner: Uuid, node: Uuid) = withContext(Dispatchers.IO) {
+        withLoadedSession(id, createIfMissing = false) { session ->
+            val chat = session.state.value
+            chat.assistantId == owner && (node == id || chat.messageNodes.any { it.id == node })
+        }
+    }
+
     suspend fun initializeConversation(conversationId: Uuid) {
         withLoadedSession(conversationId) { session ->
             settingsStore.selectAssistant(session.state.value.assistantId)
@@ -576,28 +591,51 @@ class ChatService(
         ).updateCurrentMessages(assistant.presetMessages)
     }
 
-    // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。
+    private val RuntimeTaskExecution.terminal: Boolean
+        get() = status == RuntimeExecutionStatus.COMPLETED || status == RuntimeExecutionStatus.CANCELLED ||
+            status == RuntimeExecutionStatus.FAILED
+
+    private val RuntimeTaskExecution.retryableTool: String?
+        get() = waitingToolName?.takeIf { !terminal && toolAutoRetryAllowed && waitingToolKey != null }
+
+    private fun isClosedTurn(chat: Conversation): Boolean {
+        val taskId = chat.messageNodes.lastOrNull()?.currentMessage?.runtimeTaskId ?: return false
+        return runtimeModelExecutor.state.value.tasks.any {
+            it.taskId == taskId && it.operation == ModelOperation.CHAT && it.conversationId == chat.id && it.terminal
+        }
+    }
+
     private fun reconcileUnfinished(chat: Conversation): Conversation {
         val tasks = runtimeModelExecutor.state.value.tasks.filter {
             it.conversationId == chat.id && it.operation == ModelOperation.CHAT
         }.associateBy { it.taskId }
         var changed = false
         val nodes = chat.messageNodes.mapIndexed { index, node ->
-            val message = node.currentMessage
-            if (message.toolLifecycle == null && message.parts.none {
-                    it is UIMessagePart.Tool && !it.isExecuted
-                }) return@mapIndexed node
-            val task = tasks[message.runtimeTaskId]
-            val checked = message.reconcileTools(
-                chat.id, isTail = index == chat.messageNodes.lastIndex,
-                waitingForConfirmation = task?.status == RuntimeExecutionStatus.WAITING_TOOL &&
-                    task.waitingReason == "process_interrupted_tool_confirmation",
-                resumable = task?.status == RuntimeExecutionStatus.READY_TO_RESUME ||
-                    task?.status == RuntimeExecutionStatus.RUNNING,
-            )
-            if (checked == message) return@mapIndexed node
-            changed = true
-            node.copy(messages = node.messages.toMutableList().also { it[node.selectIndex] = checked })
+            // A dormant alternative must not resurrect its old request when selected later.
+            var replacements: MutableList<UIMessage>? = null
+            node.messages.forEachIndexed { branch, message ->
+                if (message.toolLifecycle == null && message.parts.none {
+                        it is UIMessagePart.Tool && !it.isExecuted
+                    }) return@forEachIndexed
+                val task = tasks[message.runtimeTaskId]
+                val checked = message.reconcileTools(
+                    chat.id, isTail = branch == node.selectIndex && index == chat.messageNodes.lastIndex,
+                    waitingForConfirmation = task?.status == RuntimeExecutionStatus.WAITING_TOOL &&
+                        task.waitingReason == "process_interrupted_tool_confirmation",
+                    resumable = task?.status == RuntimeExecutionStatus.READY_TO_RESUME ||
+                        task?.status == RuntimeExecutionStatus.RUNNING || task?.retryableTool != null,
+                    terminalTask = task?.terminal == true,
+                    retryableTool = task?.retryableTool,
+                )
+                if (checked != message) {
+                    if (replacements == null) replacements = node.messages.toMutableList()
+                    replacements?.set(branch, checked)
+                }
+            }
+            replacements?.let {
+                changed = true
+                node.copy(messages = it)
+            } ?: node
         }
         return if (changed) chat.copy(messageNodes = nodes) else chat
     }
@@ -614,6 +652,10 @@ class ChatService(
                     current.tryUpdate {
                         checked.takeIf { current.getJob() == null && current.state.value === snapshot }
                     } ?: return@launchWithSession
+                    if (!checked.isAwaitingToolApproval) {
+                        current.approvalContext = null
+                        current.processingStatus.value = null
+                    }
                     current.flush()
                     dispatchInbox(conversationId)
                 }
@@ -793,8 +835,7 @@ class ChatService(
         changeOutbox(conversationId) { session ->
             deliveryJournal.update(conversationId) { it.add(item) }
             synchronized(session) {
-                if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
-                session.inbox.enqueue(item)
+                session.inbox.submit(item)
                 if (session.inbox.state.value.paused) {
                     item.reply?.completeExceptionally(MessageQueuePausedException())
                 }
@@ -831,7 +872,7 @@ class ChatService(
         if (input != null) deliveryJournal.update(conversationId) { it.add(input) }
         synchronized(session) {
             if (queueId != null && !session.inbox.promote(queueId)) return@synchronized
-            if (input != null) session.inbox.enqueue(input)
+            if (input != null) session.inbox.submit(input)
             session.inbox.resume()
             if (session.getJob() === observed && (observed != null ||
                     pendingId != null && session.state.value.currentMessages.lastOrNull()?.id == pendingId)) {
@@ -987,7 +1028,10 @@ class ChatService(
                     }
                 }
             }
-            if (!session.canStartNextTurn) return null
+            if (!session.canStartNextTurn) {
+                if (session.getJob() == null && isClosedTurn(session.state.value)) reconcileOnResume(conversationId)
+                return null
+            }
             return when (val next = session.inbox.takeNext() ?: return null) {
                 is InboxTurn.Message -> {
                     session.submittingMessage = next.message
@@ -1087,11 +1131,11 @@ class ChatService(
                     session.submittingMessage = null
                     if (!queued.parts.isEmptyInputMessage() &&
                         session.state.value.getMessageNodeByMessageId(queued.id) == null
-                    ) session.inbox.restore(listOf(queued))
+                    ) session.inbox.restore(listOf(queued), afterInterrupt = cause is UserStoppedGeneration)
                 }
             }
         }
-        session.setJob(job)
+        session.setJob(job, activity = if (queued.answer) SessionActivity.Generating else SessionActivity.SavingBubble)
         return job
     }
 
@@ -1223,13 +1267,14 @@ class ChatService(
         grantDuration: String? = null,
         batch: List<UIMessagePart.Tool> = emptyList(),
         expectedMessage: Uuid? = null,
-    ) {
+        expectedRequest: ((Conversation) -> Boolean)? = null,
+    ): Boolean {
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
             // A paged preview can show the last bubble before the writable session exists.
             // Load first, then check the same conversation, message and pending calls again.
             if (!session.isInitialized) {
-                if (expectedMessage == null) return
+                if (expectedMessage == null || expectedRequest != null) return false
                 sessionManager.launchWithSession(conversationId) { loaded ->
                     if (loaded !== session) return@launchWithSession
                     try {
@@ -1242,21 +1287,29 @@ class ChatService(
                         addError(e, conversationId, title = context.getString(R.string.error_title_tool_approval))
                     }
                 }
-                return
+                return true
             }
             val previousJob = session.getJob()
             val atTap = session.state.value
-            val approving = atTap.currentMessages.lastOrNull() ?: return
-            if (expectedMessage != null && approving.id != expectedMessage) return
-            if (atTap.pendingToolCalls.none { it.toolCallId == toolCallId }) return
+            val approving = atTap.messageNodes.lastOrNull()?.currentMessage ?: return false
+            if (isClosedTurn(atTap)) {
+                reconcileOnResume(conversationId)
+                return false
+            }
+            if (expectedRequest?.invoke(atTap) == false) return false
+            if (expectedMessage != null && approving.id != expectedMessage) return false
+            if (atTap.pendingToolCalls.none { it.toolCallId == toolCallId }) return false
             val ids = if (batch.isEmpty()) setOf(toolCallId) else batch.map { it.toolCallId }.toSet()
-            if (toolCallId !in ids || (batch.isNotEmpty() && batch.size != ids.size)) return
+            if (toolCallId !in ids || (batch.isNotEmpty() && batch.size != ids.size)) return false
             val selected = atTap.pendingToolCalls.filter { it.toolCallId in ids }
-            if (selected.size != ids.size) return
+            if (selected.size != ids.size) return false
+            val selectedById = selected.associateBy { it.toolCallId }
             // Sibling approvals can finish while this job waits. Only the selected calls must be unchanged.
             fun Conversation.sameScope() = assistantId == atTap.assistantId &&
                 config?.projectContext == atTap.config?.projectContext &&
-                currentMessages.lastOrNull()?.id == approving.id
+                messageNodes.lastOrNull()?.currentMessage?.let {
+                    it.id == approving.id && it.runtimeTaskId == approving.runtimeTaskId
+                } == true && !isClosedTurn(this)
             val hasOtherPendingTools = atTap.pendingToolCalls.any { it.toolCallId !in ids }
 
             val job = launchGenerationJob(
@@ -1275,10 +1328,11 @@ class ChatService(
                         val chat = session.state.value
                         if (!chat.sameScope()) return@afterPreviousGeneration
                         val decisions = chat.pendingToolCalls.filter { it.toolCallId in ids }
-                        if (decisions != selected || decisions.map { it.toolCallId }.toSet() != ids)
-                            return@afterPreviousGeneration
+                        if (decisions.size != ids.size || decisions.any {
+                                !it.sameRequestAs(selectedById.getValue(it.toolCallId))
+                            }) return@afterPreviousGeneration
                         if (batch.isNotEmpty() && (!approved || answer != null || decisions.any {
-                                it !in batch || grantTarget(it.toolName, it.inputAsJson()) == null
+                                batch.none(it::sameRequestAs) || grantTarget(it.toolName, it.inputAsJson()) == null
                             })) return@afterPreviousGeneration
                         val grants = mutableListOf<Pair<GrantKey, String>>()
                         for (pending in decisions) {
@@ -1303,21 +1357,33 @@ class ChatService(
                         }
                         currentCoroutineContext().ensureActive()
                         val updated = session.tryUpdate { current ->
-                            if (!current.sameScope() || current.currentMessages != chat.currentMessages) null else
+                            if (!current.sameScope() || current.messageNodes != chat.messageNodes) null else
                                 ids.fold(current as me.rerere.rikkahub.data.model.Conversation?) { state, id ->
                                     state?.withToolApproval(id, newApprovalState)
                                 }
                         } ?: return@afterPreviousGeneration
-                        session.flush()
+                        val committed = session.flush()
+                        val expected = updated.messageNodes.last().currentMessage.getTools()
+                        val persisted = committed.messageNodes.lastOrNull()?.currentMessage ?: return@afterPreviousGeneration
+                        val actual = persisted.getTools()
+                        if (!committed.sameScope() || actual.size != expected.size ||
+                            actual.indices.any { !actual[it].sameRequestAs(expected[it]) }
+                        ) return@afterPreviousGeneration
 
                         currentCoroutineContext().ensureActive()
                         fun stillApproved(): Boolean {
                             val current = session.state.value
-                            return current.sameScope() &&
-                                current.currentMessages.lastOrNull() == updated.currentMessages.lastOrNull()
+                            return current.sameScope() && current.messageNodes.lastOrNull()?.currentMessage == persisted
                         }
-                        if (grants.isNotEmpty()) withContext(Dispatchers.IO) {
-                            if (stillApproved()) ToolGrants.recordAll(context, grants)
+                        if (grants.isNotEmpty()) saveApprovalGrant(reportFailure = {
+                            val text = if (grants.any { it.second == "批准" })
+                                "未能保存长期授权，本次决定仍然有效" else "未能保存授权记录，本次决定仍然有效"
+                            addError(IllegalStateException(text), conversationId,
+                                title = context.getString(R.string.error_title_tool_approval))
+                        }) {
+                            withContext(Dispatchers.IO) {
+                                if (stillApproved()) ToolGrants.recordAll(context, grants)
+                            }
                         }
                         // Only continue generation when all pending tools are handled
                         if (!updated.isAwaitingToolApproval && stillApproved()) {
@@ -1326,10 +1392,13 @@ class ChatService(
                             approving.runtimeTaskId?.let {
                                 runtimeModelExecutor.acceptRecoveredDecision(it, conversationId)
                             }
-                            if (stillApproved()) runTurn(session, approvedMessage = approving.id)
+                            if (stillApproved()) {
+                                val result = runTurn(session, approvedMessage = approving.id)
+                                if (result is TurnResult.Finished && result.reason !is AgentFinishReason.AwaitingApproval) {
+                                    _generationDoneFlow.emit(conversationId)
+                                }
+                            }
                         }
-
-                        _generationDoneFlow.emit(conversationId)
                     }
                 } catch (e: Exception) {
                     reportFailure(session, e, R.string.error_title_tool_approval)
@@ -1337,6 +1406,7 @@ class ChatService(
             }
 
             session.setJob(job, cancelPrevious = false)
+            return true
         }
     }
 
@@ -1379,12 +1449,36 @@ class ChatService(
         // 生成开始前失败时通知只用来取消 Live Update，用不到发送者名称
         var senderName = ""
         var activeRuntimeTaskId: String? = runtimeTaskIdOverride
+        var activeWake: me.rerere.rikkahub.data.ai.tools.WakeSession? = null
         try {
             val settings = settingsStore.awaitLoaded()
             // 只修改建议。不能发给模型的工具片段只在请求投影里排除，不能清掉实际回复。
             val conversation = session.update { it.copy(chatSuggestions = emptyList()) }
-            var target = replyTargetOf(conversation, regenerateNodeId, approvedMessage, runtimeTaskIdOverride)
-            val runtimeCheckpointRef = "chat:$conversationId:${target.nodeId}"
+            val recovery = runtimeTaskIdOverride?.let { taskId ->
+                runtimeModelExecutor.state.value.tasks.firstOrNull {
+                    it.taskId == taskId && it.conversationId == conversationId && it.operation == ModelOperation.CHAT &&
+                        it.status == RuntimeExecutionStatus.RUNNING
+                }
+            }
+            if (runtimeTaskIdOverride != null) {
+                if (recovery == null) return TurnResult.Failed
+                when (conversation.recoveryFor(recovery.taskId, recovery.checkpointRef)) {
+                    ChatRecovery.RESUME -> Unit
+                    ChatRecovery.AWAIT_DECISION -> return TurnResult.Waiting(recovery)
+                    ChatRecovery.STALE -> {
+                        runtimeModelExecutor.endChatTask(recovery.taskId, cancelled = true)
+                        return TurnResult.Failed
+                    }
+                }
+            }
+            var target = replyTargetOf(conversation, regenerateNodeId, approvedMessage, runtimeTaskIdOverride,
+                recovery?.retryableTool)
+            val runtimeCheckpointRef = chatCheckpoint(
+                conversationId, target.nodeId,
+                conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf {
+                    regenerateNodeId == null && it.role == MessageRole.USER
+                }?.id,
+            )
             val resumedTurn = conversation.messageNodes.lastOrNull()?.currentMessage?.takeIf {
                 approvedMessage != null && it.id == approvedMessage &&
                     it.id == target.continuedMessageId && it.toolLifecycle?.conversationId == conversationId.toString()
@@ -1403,6 +1497,9 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
+            val timing = ToolTiming(target.history.lastOrNull()
+                ?.takeIf { it.id == target.continuedMessageId && it.runtimeTaskId == runtimeTaskId }
+                ?.turnTiming)
             val control = TurnControl(runtimeTaskId) { generation, status ->
                 lateToolResponses.update { old -> old.entries.toList().takeLast(63).associate { it.toPair() } + (runtimeTaskId to status) }
                 appScope.launch(Dispatchers.IO) {
@@ -1410,20 +1507,25 @@ class ChatService(
                 }
             }
             currentCoroutineContext().ensureActive()
+            val retained = session.approvalContext?.takeIf { session.turnControl?.turnId == runtimeTaskId }
             session.turnControl = control
-            val retained = session.approvalContext
             session.approvalContext = null
             if (approvedMessage != null) session.autoCompressedReplyId = approvedMessage
             val continuing = target.history.lastOrNull()?.let { reply ->
                 reply.role == MessageRole.ASSISTANT && reply.getTools().any { !it.isExecuted }
             } == true
-            if (continuing) runtimeModelExecutor.ensureChatTask(runtimeTaskId, conversationId, runtimeCheckpointRef)
+            if (continuing) runtimeModelExecutor.ensureChatTask(runtimeTaskId, conversationId, runtimeCheckpointRef, conversation.assistantId)
             val turn = retained?.takeIf {
                 approvedMessage != null && approvedMessage == target.continuedMessageId &&
-                    it.assistant.id == conversation.assistantId && it.projectContext == conversation.config?.projectContext &&
+                    it.conversationId == conversationId && it.assistant == settings.getAssistantOf(conversation) &&
+                    it.model == settings.getChatModelOf(conversation) && it.projectContext == conversation.config?.projectContext &&
+                    it.workspaceCwd == conversation.workspaceCwd && it.conversationSystemPrompt == conversation.customSystemPrompt &&
+                    it.contextSegmentId == (conversation.config?.activeSegmentId ?: conversation.id.toString()) &&
+                    it.windowTokenBudget == conversation.config?.windowTokenBudget &&
+                    it.contextMode == (conversation.config?.contextMode ?: ConversationContextMode.FLOWING) &&
                     it.settings.contextConfiguration.reloadGeneration == settings.contextConfiguration.reloadGeneration &&
                     it.settings == settings.copy(contextConfiguration = it.settings.contextConfiguration)
-            } ?: requestFactory.createContext(settings, conversation, runtimeTaskId)
+            } ?: withContext(timing) { requestFactory.createContext(settings, conversation, runtimeTaskId) }
             session.activeRequestModel.value = ActiveChatRequestModel(
                 modelId = turn.model.id.toString(),
                 modelDisplayName = turn.model.displayName,
@@ -1435,6 +1537,7 @@ class ChatService(
             } else {
                 turn.model.displayName
             }
+            activeWake = turn.toolRegistry.wake
             warnIfToolsUnavailable(turn, conversationId)
 
             var finishReason: AgentFinishReason? = null
@@ -1443,7 +1546,8 @@ class ChatService(
             fun mayPauseForCompression(): Boolean {
                 val inbox = session.inbox.state.value
                 val current = session.state.value
-                return approvedMessage == null && canCompress && current.config?.contextMode != ConversationContextMode.UNLIMITED &&
+                return approvedMessage == null && canCompress && !session.hasBackgroundCompression() &&
+                    current.config?.contextMode != ConversationContextMode.UNLIMITED &&
                     canAutoCompress(
                         paused = inbox.paused,
                         hasQueuedMessages = inbox.messages.isNotEmpty(),
@@ -1466,8 +1570,8 @@ class ChatService(
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
                             if (!reachesAutoCompressThreshold(
-                                    model = turn.model,
-                                    contextTokens = message.contextTokens(),
+                                    conversation = session.state.value,
+                                    reply = message,
                                     cache = session.historyPressure,
                                     rawMessages = target.history.filterNot { it.id == message.id } + message,
                                 )) {
@@ -1497,7 +1601,7 @@ class ChatService(
                             ) {
                                 session.processingStatus.value = context.getString(
                                     R.string.runtime_status_fallback_model,
-                                    selected.model.displayName,
+                                    "${selected.providerSetting.name}：${selected.model.displayName}",
                                 )
                             }
                         },
@@ -1505,7 +1609,7 @@ class ChatService(
                     finishReason = null
                     val checkpoints = ReplyCheckpoints()
                     // 与 Agent 的提交钩子串行。flowOn 的缓冲通道会让 Runtime 先提交、正文还没进入会话。
-                    withContext(Dispatchers.IO) {
+                    withContext(Dispatchers.IO + timing) {
                         runAgent(request.copy(control = control), hooks).collect { event ->
                             currentCoroutineContext().ensureActive()
                             if (session.turnControl !== control || control.phase == TurnPhase.INTERRUPTED)
@@ -1516,7 +1620,11 @@ class ChatService(
                                     session.processingStatus.value = null
                                     session.tryUpdate {
                                         if (session.turnControl !== control || control.phase == TurnPhase.INTERRUPTED) null
-                                        else it.upsertMessage(replyNodeId, event.message.withToolLifecycle(conversationId, control.phase))
+                                        else it.upsertMessage(
+                                            replyNodeId,
+                                            event.message.copy(turnTiming = timing.snapshot())
+                                                .withToolLifecycle(conversationId, control.phase)
+                                        )
                                     } ?: throw UserStoppedGeneration()
                                     session.replyMessageId.value = event.message.id
                                     val transition = event.message.getTools().any {
@@ -1554,7 +1662,12 @@ class ChatService(
                                         val reply = node.currentMessage
                                         if (reply.id != session.replyMessageId.value || session.turnControl !== control ||
                                             control.phase == TurnPhase.INTERRUPTED) return@tryUpdate null
-                                        chat.upsertMessage(node.id, reply.withToolLifecycle(conversationId, control.phase))
+                                        val awaiting = event.reason is AgentFinishReason.AwaitingApproval
+                                        chat.upsertMessage(
+                                            node.id,
+                                            reply.copy(turnTiming = timing.snapshot(awaiting))
+                                                .withToolLifecycle(conversationId, control.phase)
+                                        )
                                     }
                                     finishReason = event.reason
                                 }
@@ -1576,36 +1689,43 @@ class ChatService(
                     val finished = session.finishGeneration()
                     // 生成结束：取消 Live Update 通知，后台时发送完成通知
                     appEventBus.emit(
-                        AppEvent.ChatGenerationEnded(
-                            conversationId = conversationId,
-                            senderName = senderName,
-                            contentPreview = finished.currentMessages.lastOrNull()
-                                ?.toText()?.take(50)?.trim() ?: "",
-                        )
+                        chatNotificationEvent(finished, senderName, finishReason, control,
+                            sessionManager.observeExisting(conversationId))
                     )
                 }
             }
 
             val reason = checkNotNull(finishReason)
+            turn.toolRegistry.wake?.finish(
+                stepLimit = reason == AgentFinishReason.StepLimitReached,
+                waiting = reason is AgentFinishReason.AwaitingApproval,
+                spoke = session.state.value.currentMessages.lastOrNull()?.let { reply ->
+                    reply.role == MessageRole.ASSISTANT && reply.parts.any { it is UIMessagePart.Text && it.text.isNotBlank() }
+                } == true,
+            )
+            activeWake = null
             if (reason is AgentFinishReason.AwaitingApproval && control.phase == TurnPhase.AWAITING_APPROVAL)
                 session.approvalContext = turn
             if (reason !is AgentFinishReason.AwaitingApproval) {
                 runtimeModelExecutor.completeTask(runtimeTaskId)
             }
             // 等待审批时这一轮还没结束，标题、建议和记忆整理等审批之后再做
-            if (reason !is AgentFinishReason.AwaitingApproval) {
+            if (reason !is AgentFinishReason.AwaitingApproval && turn.toolRegistry.wake == null) {
                 sessionManager.launchWithSession(conversationId) { generateTitle(conversationId) }
                 sessionManager.launchWithSession(conversationId) { generateSuggestion(conversationId) }
-                if (turn.assistant.atomizationEnabled) {
-                    queueAtoms(session.state.value, false)
-                } else if (turn.assistant.enableMemory) {
+                if (!turn.assistant.atomizationEnabled && turn.assistant.enableMemory) {
                     memoryConsolidationScheduler.onTurnFinished(session.state.value)
+                } else if (turn.assistant.enableMemory && turn.assistant.autoConsolidateMemory &&
+                    turn.assistant.atomizationModelEnabled && turn.assistant.atomizationTrigger == "idle_main" &&
+                    turn.assistant.atomizationWindow == conversationId.toString()) {
+                    AtomQueue.enqueue(context, conversationId, force = true, trigger = "idle_main")
                 }
             }
             return TurnResult.Finished(reason)
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 if (e is UserStoppedGeneration) {
+                    activeWake?.interrupted(cancelled = true)
                     session.turnControl?.takeIf { it.turnId == activeRuntimeTaskId }?.let { active ->
                         val status = active.interrupt()
                         session.replyMessageId.value?.let { replyId ->
@@ -1622,21 +1742,19 @@ class ChatService(
         } catch (e: ToolUnavailableException) {
             appEventBus.tryEmit(AppEvent.ChatGenerationEnded(conversationId, senderName, null))
             cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
-            session.inbox.pause()
             val taskId = activeRuntimeTaskId ?: throw e
             val waiting = runtimeModelExecutor.waitForTool(
                 taskId = taskId,
                 toolKey = e.toolKey,
                 reason = e.safeReason,
                 autoRetryAllowed = e.autoRetryAllowed,
-                toolName = e.toolKey.substringAfterLast(':'),
+                // The runtime's active tool is the outer directory call, even if the
+                // availability key belongs to a nested MCP target.
+                toolName = null,
             )
             session.processingStatus.value = context.getString(
-                if (e.autoRetryAllowed) {
-                    R.string.runtime_status_waiting_tool
-                } else {
-                    R.string.runtime_status_waiting_confirmation
-                }
+                if (e.autoRetryAllowed) R.string.runtime_status_waiting_tool
+                else R.string.error_title_tool_unavailable
             )
             return TurnResult.Waiting(waiting)
         } catch (e: RuntimeExecutionWaitingException) {
@@ -1683,6 +1801,7 @@ class ChatService(
             )
             return TurnResult.Failed
         } catch (e: Exception) {
+            activeWake?.interrupted(cancelled = false)
             activeRuntimeTaskId?.let { runtimeModelExecutor.endChatTask(it) }
             cleanupEmptyRuntimeReply(session, activeRuntimeTaskId)
             // 兜底取消 Live Update 通知（生成开始前失败时上面的 finally 不会执行）
@@ -1838,22 +1957,24 @@ class ChatService(
     suspend fun compressConversation(
         conversationId: Uuid,
         additionalPrompt: String,
-        keepRecentMessages: Int = 0,
+        keepRecentMessages: Int = settingsStore.settingsFlow.value.compressKeepRecentMessages,
     ): Result<Unit> = runCatching {
         withLoadedSession(conversationId) { session ->
             synchronized(session) {
                 // 生成中的回复还没写完，压缩不到它，检查点也不能插到它前面。
                 // 等审批时允许压缩：保留区可以把待审批的工具留在检查点之后
                 check(session.getJob() == null) { context.getString(R.string.chat_page_compress_blocked_generating) }
+                session.cancelBackgroundCompression()
                 launchCompressionJob(
                     session = session,
                     additionalPrompt = additionalPrompt,
                     keepRecentMessages = keepRecentMessages,
-                    clearSuggestions = true,
+                    automatic = false,
                 ) { result ->
                     // 停止生成取消的不算失败，addError 会忽略
                     result.onFailure { e ->
-                        addError(e, session.id, title = context.getString(R.string.error_title_compress_conversation))
+                        addError(e, session.id, title = context.getString(R.string.error_title_compress_conversation),
+                            runtimeTaskId = (e as? RuntimeExecutionWaitingException)?.execution?.taskId)
                     }
                 }
             }
@@ -1861,7 +1982,7 @@ class ChatService(
     }
 
     /**
-     * 回复结束后上下文占用达到设置的比例时开一个任务自动压缩，返回这个任务；不需要压缩时返回 null。
+     * 工具间隙和回复结束时共用当前窗口的压缩条件。需要压缩时返回任务，否则返回 null。
      * 上一轮失败或被停止时队列是暂停的，这时不压缩，等用户恢复队列、下一轮结束后再看。
      */
     private fun launchAutoCompressIfNeeded(session: ConversationSession): Job? {
@@ -1873,31 +1994,33 @@ class ChatService(
             }
             val inbox = session.inbox.state.value
             val conversation = session.state.value
-            if (session.getJob() != null || !canAutoCompress(
+            if (session.getJob() != null || session.hasBackgroundCompression() || !canAutoCompress(
                     paused = inbox.paused,
-                    hasQueuedMessages = inbox.messages.isNotEmpty(),
+                    hasQueuedMessages = !settings.enableProactiveCompress && inbox.messages.isNotEmpty(),
                     awaitingApproval = conversation.isAwaitingToolApproval,
                 )) return null
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (reply.id == session.autoCompressedReplyId) return null
-            // 已经压缩过的话检查点在回复之后，这里取到的是 null
-            val model = settings.getChatModelOf(conversation) ?: return null
             if (!reachesAutoCompressThreshold(
-                    model = model,
-                    contextTokens = conversation.lastContextTokens(),
+                    conversation = conversation,
+                    reply = reply,
                     cache = session.historyPressure,
                     rawMessages = conversation.currentMessages,
+                    proactive = settings.enableProactiveCompress,
                 )) {
                 return null
             }
 
+            val keepRecent = proactiveCompressionKeepRecent(
+                conversation.currentMessages, settings.compressKeepRecentMessages,
+            ) ?: return null
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
                 session = session,
                 additionalPrompt = "",
-                keepRecentMessages = 0,
-                // 建议是这一轮刚生成的，自动压缩不清掉
-                clearSuggestions = false,
+                keepRecentMessages = keepRecent,
+                automatic = true,
+                background = settings.enableProactiveCompress,
             ) { result ->
                 result.onFailure { e ->
                     if (e is RuntimeExecutionWaitingException &&
@@ -1907,6 +2030,8 @@ class ChatService(
                             TAG,
                             "Auto compression skipped (${e.execution.status}/${e.execution.waitingReason})",
                         )
+                        addError(e, session.id, title = context.getString(R.string.error_title_auto_compress),
+                            runtimeTaskId = e.execution.taskId)
                         appScope.launch {
                             runtimeModelExecutor.abandonTask(
                                 e.execution.taskId,
@@ -1916,7 +2041,11 @@ class ChatService(
                     } else {
                         Log.w(TAG, "Auto compression failed (${e.javaClass.simpleName})")
                         // 这一轮的回复已经完成，压缩失败不暂停队列；取消时 addError 会忽略
-                        addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                        // Leave the original history untouched; only foreground/urgent failures interrupt chat.
+                        // A later explicit compression can surface the full diagnostic.
+                        if (e !is CancellationException) {
+                            addError(e, session.id, title = context.getString(R.string.error_title_auto_compress))
+                        }
                     }
                 }
             }
@@ -1924,58 +2053,80 @@ class ChatService(
     }
 
     /**
-     * 开一个压缩任务占住任务槽，调用方须持有会话锁并确认槽是空的。
+     * 手动压缩占生成槽；提前压缩在独立后台槽，不阻塞聊天或审批。
      *
-     * 和生成共用任务槽：期间界面显示加载中，新消息照常排队、压缩完再发，停止生成能取消它，
-     * 重新生成会取消它，审批会排在它后面。[onResult] 恰好调用一次，取消时收到 CancellationException。
+     * 调用方持有会话锁；启动时固定原始消息前缀。停止生成能取消两类任务。
+     * [onResult] 恰好调用一次，取消时收到 CancellationException。
      * 失败只交给 [onResult]，任务本身正常结束，免得被当成生成失败暂停收件箱。
      */
     private fun launchCompressionJob(
         session: ConversationSession,
         additionalPrompt: String,
         keepRecentMessages: Int,
-        clearSuggestions: Boolean,
+        automatic: Boolean,
+        background: Boolean = false,
         onResult: (Result<Unit>) -> Unit,
     ): Job {
         // 成功回调之后、任务结束之前被取消的话完成回调还会再报一次取消，只认第一次
         val delivered = AtomicBoolean(false)
         val deliver = { result: Result<Unit> -> if (delivered.compareAndSet(false, true)) onResult(result) }
-        val job = launchGenerationJob(conversationId = session.id, activity = SessionActivity.Compressing) {
-            session.processingStatus.value = context.getString(R.string.chat_page_compressing)
+        val source = session.state.value
+        val sourceIncarnation = session.incarnation
+        val job = launchGenerationJob(conversationId = session.id, keepAliveInBackground = !background,
+            activity = SessionActivity.Compressing) {
+            if (!background) session.processingStatus.value = context.getString(R.string.chat_page_compressing)
             try {
-                insertCompressionCheckpoint(session, additionalPrompt, keepRecentMessages, clearSuggestions)
+                insertCompressionCheckpoint(session, additionalPrompt, keepRecentMessages, automatic, background = background,
+                    source = source, incarnation = sourceIncarnation)
                 deliver(Result.success(Unit))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 deliver(Result.failure(e))
             } finally {
-                session.processingStatus.value = null
+                if (!background) session.processingStatus.value = null
             }
         }
         // 包括任务还没进入函数体就被取消的情况
         job.invokeOnCompletion { cause -> if (cause != null) deliver(Result.failure(cause)) }
-        session.setJob(job, activity = SessionActivity.Compressing)
+        if (background) session.setBackgroundCompression(job)
+        else session.setJob(job, activity = SessionActivity.Compressing)
         return job
     }
 
     private fun reachesAutoCompressThreshold(
-        model: Model,
-        contextTokens: Int?,
+        conversation: Conversation,
+        reply: UIMessage,
         rawMessages: List<UIMessage>,
         cache: HistoryPressureCache,
+        proactive: Boolean = false,
     ): Boolean {
         val settings = settingsStore.settingsFlow.value
-        if (!settings.enableAutoCompress) return false
-        val windowThreshold = model.contextLength
-            .takeIf { it > 0 }
-            ?.let { (it * settings.autoCompressThreshold).toInt() }
-        val economicThreshold = settings.autoCompressTokenThreshold.takeIf { it > 0 }
+        if (!settings.enableAutoCompress || conversation.config?.contextMode == ConversationContextMode.UNLIMITED) {
+            return false
+        }
         val cursor = rawMessages.indexOfLast { it.isContextCheckpoint } + 1
-        val fresh = rawMessages.subList(cursor, rawMessages.size)
-            .withoutPermanentlyDeleted()
-        if (fresh.isEmpty()) return false
-        val hot = cache.estimate(fresh)
-        return shouldCompressHistory(hot, contextTokens, windowThreshold, economicThreshold)
+        val fresh = rawMessages.subList(cursor, rawMessages.size).withoutPermanentlyDeleted()
+        // A receipt from before the latest checkpoint no longer describes this window.
+        if (fresh.none { it.id == reply.id }) return false
+        val model = settings.findModelById(reply.modelId) ?: settings.getChatModelOf(conversation) ?: return false
+        val assistant = settings.getAssistantOf(conversation)
+        val manualLimit = manualContextBudget(
+            conversation.config?.windowTokenBudget, assistant.contextTokenBudgetOverride,
+        )?.let { availableContextTokens(it, model.contextLength, assistant.maxTokens ?: model.maxOutputTokens) }
+        val proactiveLimit = if (proactive) {
+            val liveBudget = manualLimit ?: availableContextTokens(
+                assistant.effectiveContextTokenBudget(), model.contextLength,
+                assistant.maxTokens ?: model.maxOutputTokens,
+            )
+            proactiveCompressionThreshold(liveBudget, settings.autoCompressHeadroomTokens)
+        } else null
+        return shouldCompressHistory(
+            hot = cache.estimate(fresh),
+            actual = reply.contextTokens(),
+            window = model.contextLength.takeIf { it > 0 }?.let { (it * settings.autoCompressThreshold).toInt() },
+            budget = settings.autoCompressTokenThreshold.takeIf { it > 0 },
+            manualLimit = proactiveLimit ?: manualLimit,
+        )
     }
 
     /**
@@ -1996,7 +2147,7 @@ class ChatService(
                 session = session,
                 additionalPrompt = "",
                 keepRecentMessages = 0,
-                clearSuggestions = false,
+                automatic = true,
                 midTurn = true,
             )
             true
@@ -2009,6 +2160,8 @@ class ChatService(
                     TAG,
                     "Mid-turn compression skipped (${e.execution.status}/${e.execution.waitingReason})",
                 )
+                addError(e, session.id, title = context.getString(R.string.error_title_auto_compress),
+                    runtimeTaskId = e.execution.taskId)
                 runtimeModelExecutor.abandonTask(
                     e.execution.taskId,
                     "mid_turn_compression_skipped:${e.execution.waitingReason}",
@@ -2027,16 +2180,23 @@ class ChatService(
 
     /**
      * 把上一个检查点之后、最近 [keepRecentMessages] 条之前的消息压缩成摘要检查点。
-     * 只在占着任务槽的任务里调用：期间别的生成开始时会先取消它，提交时不用再检查是否在生成。
+     * 只压已经提交的稳定前缀；后台提交等待当前生成结束并核对前缀版本。
      */
     private suspend fun insertCompressionCheckpoint(
         session: ConversationSession,
         additionalPrompt: String,
         keepRecentMessages: Int,
-        clearSuggestions: Boolean,
+        automatic: Boolean,
         midTurn: Boolean = false,
+        background: Boolean = false,
+        source: Conversation = session.state.value,
+        incarnation: Int = session.incarnation,
     ) {
-        val conversation = session.state.value
+        val conversation = source
+        val sourceSettings = settingsStore.awaitLoaded()
+        val promptOwner = sourceSettings.assistants.singleOrNull { it.id == conversation.assistantId }
+            ?: error(context.getString(R.string.chat_page_compress_conversation_changed))
+        val sourcePermission = sourceSettings.contextConfiguration.adultPermissionEnabled()
         val nodes = conversation.messageNodes
         val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint }
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
@@ -2064,50 +2224,98 @@ class ChatService(
             .withoutPermanentlyDeleted()
             .mapNotNull { it.forGeneration(false, null, null, conversation.id) }
         val sources = messages.mapNotNullTo(hashSetOf()) { if (it.isContextCheckpoint) null else it.id.toString() }
-        session.compressionSignal.track(sources) {
-            // 必须和对话用同一套请求组装；Runtime 会把当前聊天模型当作压缩池里的优先候选。
-            val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
+        val summarize: suspend () -> String? = {
             val boundaryNodeId = nodes[endIndex - 1].id
             val runtimeCheckpointRef =
-                "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}"
-            var written = false
-            requestFactory.generateCompressionSummary(
-                turn = turn,
-                messages = messages,
-                compressPrompt = buildCompressPrompt(
-                    additionalPrompt = additionalPrompt,
-                    locale = Locale.getDefault().displayName,
-                    midTurn = midTurn,
-                ),
-                runtimeCheckpointRef = runtimeCheckpointRef,
-                commit = { summary ->
-                    // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
-                    // Runtime 才会提交这一步。
-                    val committed = session.tryUpdate { latest ->
-                        if ((midTurn || !clearSuggestions) &&
-                            latest.config?.contextMode == ConversationContextMode.UNLIMITED) {
-                            return@tryUpdate null
+                "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}" +
+                    if (background) ":proactive:${Uuid.random()}" else ""
+            var checkpointId: String? = null
+            try {
+                requestFactory.generateCompressionSummary(
+                    conversation = conversation,
+                    messages = messages,
+                    compressPrompt = buildCompressPrompt(
+                        template = promptOwner?.promptBook?.values?.get(TaskPrompt.COMPRESSION.name),
+                        additionalPrompt = additionalPrompt,
+                        locale = Locale.getDefault().displayName,
+                        midTurn = midTurn,
+                    ),
+                    runtimeCheckpointRef = runtimeCheckpointRef,
+                    commit = { summary ->
+                        // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
+                        // Runtime 才会提交这一步。
+                        // Do not change the active turn's history while it is saving a reply.
+                        // The summarizer never occupies that turn's slot. New tail nodes are retained.
+                        var committed: Conversation?
+                        do {
+                            if (background) session.generationJob.first { it == null }
+                            currentCoroutineContext().ensureActive()
+                            val live = settingsStore.settingsFlow.value
+                            val liveOwner = live.assistants.singleOrNull { it.id == conversation.assistantId }
+                            val sourceStillAllowed = liveOwner != null &&
+                                liveOwner.promptBook == promptOwner.promptBook &&
+                                liveOwner.taskRouting == promptOwner.taskRouting &&
+                                live.modelRoutingPolicy == sourceSettings.modelRoutingPolicy &&
+                                live.contextConfiguration.adultPermissionEnabled() == sourcePermission &&
+                                live.compressionOutputTokens == sourceSettings.compressionOutputTokens &&
+                                live.compressionSummaryTargetTokens == sourceSettings.compressionSummaryTargetTokens &&
+                                (!automatic || live.enableAutoCompress) &&
+                                (!background || live.enableProactiveCompress)
+                            // tryUpdate and setJob share the session monitor. If another send wins the
+                            // race to the interactive slot, retain the valid summary and try at the next
+                            // idle boundary instead of losing a completed expensive background pass.
+                            committed = session.tryUpdate { latest ->
+                                if (!sourceStillAllowed || session.incarnation != incarnation ||
+                                    (automatic && latest.config?.contextMode == ConversationContextMode.UNLIMITED) ||
+                                    !compressionPrefixMatches(conversation, latest, endIndex) ||
+                                    (background && latest.isAwaitingToolApproval)) {
+                                    if (background) throw CancellationException("Stale compression checkpoint")
+                                    error(context.getString(R.string.chat_page_compress_conversation_changed))
+                                }
+                                if (background && session.getJob() != null) return@tryUpdate null
+                                val updated = latest.insertContextCheckpoint(
+                                    afterNodeId = boundaryNodeId,
+                                    summary = summary,
+                                ) ?: throw IllegalStateException(
+                                    context.getString(R.string.chat_page_compress_conversation_changed)
+                                )
+                                if (!automatic) updated.copy(chatSuggestions = emptyList()) else updated
+                            }
+                        } while (background && committed == null)
+                        val checkpoint = committed?.messageNodes?.getOrNull(endIndex)
+                        val persisted = try {
+                            session.flush()
+                        } catch (failure: Throwable) {
+                            // The new summary has not been durably acknowledged. Remove only its own
+                            // node, not any fresh tail or original archive.
+                            if (checkpoint != null) session.tryUpdate { latest ->
+                                latest.copy(messageNodes = latest.messageNodes.filterNot { it.id == checkpoint.id })
+                            }
+                            throw failure
                         }
-                        if (latest.messageNodes.take(endIndex) != nodes.take(endIndex)) {
+                        val saved = persisted.messageNodes.getOrNull(endIndex)
+                        if (checkpoint != null && saved != null && saved.id == checkpoint.id &&
+                            saved.currentMessage.id == checkpoint.currentMessage.id && saved.currentMessage.isContextCheckpoint
+                        ) {
+                            checkpointId = saved.currentMessage.id.toString()
+                        } else {
                             error(context.getString(R.string.chat_page_compress_conversation_changed))
                         }
-                        val updated = latest.insertContextCheckpoint(
-                            afterNodeId = boundaryNodeId,
-                            summary = summary,
-                        ) ?: throw IllegalStateException(
-                            context.getString(R.string.chat_page_compress_conversation_changed)
-                        )
-                        if (clearSuggestions) updated.copy(chatSuggestions = emptyList()) else updated
+                    },
+                )
+            } catch (e: CancellationException) {
+                withContext(NonCancellable) {
+                    if (runtimeModelExecutor.state.value.tasks.any { it.taskId == runtimeCheckpointRef && !it.terminal }) {
+                        runtimeModelExecutor.abandonTask(runtimeCheckpointRef, "compression_cancelled")
                     }
-                    val persisted = session.flush()
-                    val checkpoint = committed?.messageNodes?.getOrNull(endIndex)
-                    written = checkpoint?.currentMessage?.isContextCheckpoint == true &&
-                        persisted.messageNodes.getOrNull(endIndex)?.id == checkpoint.id
-                    queueAtoms(session.state.value, true)
-                },
-            )
-            written
+                }
+                throw e
+            }
+            checkpointId
         }
+        // Only explicit/urgent compression gets the full-screen animation. A speculative
+        // background checkpoint should not close the composer, move bubbles or steal focus.
+        if (background) summarize() else session.compressionSignal.track(sources, automatic, summarize)
     }
 
     internal suspend fun replaceProjectContext(
@@ -2353,9 +2561,57 @@ class ChatService(
         me.rerere.rikkahub.data.archive.WindowRemovalStore(java.io.File(context.noBackupFilesDir, "removed-windows"))
     }
 
-    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
+    internal data class ArchiveTask(
+        val owner: Uuid,
+        val label: String,
+        val done: Int,
+        val total: Int,
+        val running: Boolean = true,
+        val failed: Boolean = false,
+    )
+
+    private val archiveWork = MutableStateFlow<ArchiveTask?>(null)
+    internal val archiveTask = archiveWork.asStateFlow()
+
+    // Only the application service owns the job. Do not capture a screen, its selection, or its scope.
+    internal fun runArchiveTask(owner: Uuid, remove: List<Uuid> = emptyList(),
+        batches: List<java.util.UUID> = emptyList(), purge: Boolean = false) {
+        require(remove.isEmpty() xor batches.isEmpty())
+        val previous = archiveWork.value
+        if (previous?.running == true) return
+        val label = if (remove.isNotEmpty()) "移除" else if (purge) "彻底删除" else "恢复"
+        var state = ArchiveTask(owner, label, 0, remove.size + batches.size)
+        if (!archiveWork.compareAndSet(previous, state)) return
+        appScope.launch(Dispatchers.IO) {
+            try {
+                for (id in remove) {
+                    deleteSelectedWindows(owner, listOf(id), java.util.UUID.randomUUID(), "ARCHIVE_UI")
+                    state = state.copy(done = state.done + 1)
+                    archiveWork.value = state
+                }
+                for (batch in batches) {
+                    if (purge) finalizeSelectedWindows(owner, batch) else restoreSelectedWindows(owner, batch)
+                    state = state.copy(done = state.done + 1)
+                    archiveWork.value = state
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                state = state.copy(failed = true)
+            } finally {
+                archiveWork.value = state.copy(running = false)
+            }
+        }
+    }
+
+    private val removalLock = kotlinx.coroutines.sync.Mutex()
+
+    internal suspend fun deleteSelectedWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int =
+        withContext(Dispatchers.IO) { removalLock.withLock { removeWindows(owner, ids, batch, executionSource) } }
+
+    private suspend fun removeWindows(owner: Uuid, ids: Collection<Uuid>, batch: java.util.UUID, executionSource: String): Int {
         require(ids.isNotEmpty() && ids.distinct().size == ids.size)
-        conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource)
+        withContext(Dispatchers.IO) { conversationRepo.prepareWindowRemoval(owner, ids, batch, executionSource) }
         val previous = conversationRepo.removedWindows(
             owner,
             batch
@@ -2367,7 +2623,10 @@ class ChatService(
         return remaining.size
     }
 
-    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int {
+    internal suspend fun restoreSelectedWindows(owner: Uuid, batch: java.util.UUID): Int =
+        withContext(Dispatchers.IO) { removalLock.withLock { restoreWindows(owner, batch) } }
+
+    private suspend fun restoreWindows(owner: Uuid, batch: java.util.UUID): Int {
         val ids = conversationRepo.removedWindows(owner, batch).map { Uuid.parse(requireNotNull(it.targetRef)) }.toSet()
         return sessionManager.withClosedArchiveWindows(ids) {
             conversationRepo.restoreSelectedWindows(owner, batch, removedWindowStore)
@@ -2375,7 +2634,9 @@ class ChatService(
     }
 
     internal suspend fun finalizeSelectedWindows(owner: Uuid, batch: java.util.UUID): Pair<Int, Int> =
-        conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore)
+        withContext(Dispatchers.IO) {
+            removalLock.withLock { conversationRepo.finalizeRemovedWindows(owner, batch, removedWindowStore) }
+        }
 
     suspend fun deleteConversation(conversationId: Uuid) =
         deleteConversationInternal(conversationId, null, null, "UI")
@@ -2388,36 +2649,21 @@ class ChatService(
             discardQueuedMessages(session)
         }
         session.replace(newConversation(conversationId), existsInDatabase = false) { previous ->
-            conversationRepo.getConversationById(conversationId)?.let { window ->
-                if (batch != null) {
-                    check(window.assistantId == owner)
-                    conversationRepo.removeSelectedWindow(
-                        window.assistantId,
-                        conversationId,
-                        batch,
-                        removedWindowStore,
-                        source
-                    )
-                } else {
-                    conversationRepo.deleteConversation(window)
-                    settingsStore.settingsFlow.value.getAssistantById(window.assistantId)?.let {
-                        AtomQueue.invalidate(context, it, conversationId.toString())
-                    }
+            if (batch != null) {
+                // removeSelectedWindow reads and checks the current owner inside its transaction.
+                conversationRepo.removeSelectedWindow(requireNotNull(owner), conversationId, batch, removedWindowStore, source)
+            } else conversationRepo.getConversationById(conversationId)?.let { window ->
+                conversationRepo.deleteConversation(window)
+                settingsStore.settingsFlow.value.getAssistantById(window.assistantId)?.let {
+                    AtomQueue.invalidate(context, it, conversationId.toString())
                 }
-                val owner = window.assistantId.toString()
+                val key = window.assistantId.toString()
                 settingsStore.update { settings ->
-                    val hidden = settings.timelineHiddenWindows[owner].orEmpty()
-                    if (batch != null || conversationId.toString() !in hidden) {
-                        settings
-                    } else {
-                        val remaining = hidden - conversationId.toString()
-                        settings.copy(timelineHiddenWindows = if (remaining.isEmpty()) {
-                            settings.timelineHiddenWindows -
-                                owner
-                        } else {
-                            settings.timelineHiddenWindows + (owner to remaining)
-                        })
-                    }
+                    val hidden = settings.timelineHiddenWindows[key].orEmpty()
+                    val remaining = hidden - conversationId.toString()
+                    if (remaining == hidden) settings else settings.copy(timelineHiddenWindows =
+                        if (remaining.isEmpty()) settings.timelineHiddenWindows - key
+                        else settings.timelineHiddenWindows + (key to remaining))
                 }
             }
             // 数据库那份不知道只在内存里出现过的附件
@@ -2468,6 +2714,7 @@ class ChatService(
                     session.update { it.withTranslation(message.id, loadingText) }
 
                     translationHandler.translateText(
+                        owner = session.state.value.assistantId,
                         settings = settings,
                         sourceText = messageText,
                         targetLanguage = targetLanguage,
@@ -2525,6 +2772,22 @@ class ChatService(
         }
     }
 
+    internal suspend fun interact(action: UiAction): Boolean = withContext(Dispatchers.IO) {
+        val window = action.address.window
+        val event = withLoadedSession(window, createIfMissing = false) { session ->
+            var part: UIMessagePart.Text? = null
+            session.update { current ->
+                val change = current.applyUiAction(action)
+                part = change.event
+                change.updated
+            }
+            if (part == null) session.flush()
+            part
+        }
+        // Local controls do not dispatch the inbox or wake any model.
+        if (event == null) true else sendMessage(window, listOf(event)).await()
+    }
+
     suspend fun correctTextPart(
         conversationId: Uuid,
         messageId: Uuid,
@@ -2544,13 +2807,32 @@ class ChatService(
         return saved.id == messageId && (saved.parts.getOrNull(index) as? UIMessagePart.Text)?.text == replacement
     }
 
+    suspend fun sendBranchMessage(
+        conversationId: Uuid, messageId: Uuid, through: Uuid?, parts: List<UIMessagePart>,
+        annotations: List<UIMessageAnnotation>, answer: Boolean,
+    ): Conversation {
+        if (parts.isEmptyInputMessage()) throw BadRequestException("Message is empty")
+        val settings = settingsStore.awaitLoaded()
+        val source = withLoadedSession(conversationId, createIfMissing = false) { it.state.value }.bindConfig(settings)
+        val user = UIMessage(role = MessageRole.USER, parts = parts.replaceUserRegexes(settings.getStoredAssistantOf(source)),
+            annotations = annotations)
+        val child = source.forkForSend(messageId, through, user, ::copyChatFile)
+            ?: throw NotFoundException("Message not found")
+        // Persist the branch together with its first user turn. No empty or duplicate draft branch.
+        val prepared = conversationStore.prepareWrite()(child)
+        conversationRepo.insertConversation(prepared)
+        memoryConsolidationScheduler.onConversationForked(prepared)
+        if (answer) regenerateAtMessage(prepared.id, user.id)
+        return prepared
+    }
+
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid,
         throughPartId: Uuid? = null,
         beforeMessage: Boolean = false,
     ): Conversation {
-        val source = withLoadedSession(conversationId) { it.state.value }
+        val source = withLoadedSession(conversationId, createIfMissing = false) { it.state.value }
         val existingTitles = conversationRepo.getTitlesOfAssistant(source.assistantId)
         val bound = source.bindConfig(settingsStore.awaitLoaded())
         val fork = bound.fork(
@@ -2889,17 +3171,25 @@ class ChatService(
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
         val session = sessionManager.get(conversationId) ?: return
+        var cancelledApproval: String? = null
         val jobs = synchronized(session) {
             session.inbox.pause()
+            val pending = session.state.value.takeIf { it.isAwaitingToolApproval }
+                ?.messageNodes?.lastOrNull()?.currentMessage
             val status = if (session.getJob() != null) session.turnControl?.interrupt() else null
-            val replyId = session.replyMessageId.value
-            session.cancelJobs(UserStoppedGeneration()).also {
-                if (it.isNotEmpty() && session.isInitialized && replyId != null) {
-                    session.tryUpdate { current -> current.cancelInterruptedTools(status, replyId) }
+            val replyId = pending?.id ?: session.replyMessageId.value?.takeIf { status != null }
+            val stopped = session.cancelJobs(UserStoppedGeneration())
+            if ((stopped.isNotEmpty() || pending != null) && session.isInitialized && replyId != null) {
+                session.approvalContext = null
+                session.tryUpdate { current -> current.cancelInterruptedTools(status ?: "cancelled", replyId) }
+                if (pending != null) {
+                    session.processingStatus.value = null
+                    cancelledApproval = pending.runtimeTaskId
                 }
             }
+            stopped
         }
-        if (jobs.isEmpty()) return
+        cancelledApproval?.let { runtimeModelExecutor.cancelWaitingApproval(it, conversationId) }
         jobs.forEach { it.join() }
         // The next turn may already be running. Never cancel tools on the now-current last message.
         if (session.isInitialized) session.flush()

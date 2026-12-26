@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-  android:width="24dp"
-  android:height="24dp"
-  android:viewportWidth="24"
-  android:viewportHeight="24">
-  <path
-    android:fillColor="#FFFFFFFF"
-    android:pathData="M12,2 L22,12 L12,22 L2,12 Z" />
-  <path
-    android:fillColor="#00000000"
-    android:pathData="M12,7 C10.8,5.5 8.2,5.4 6.8,7 C5.2,8.8 5.8,11.4 7.5,13.1 L12,17.5 L16.5,13.1 C18.2,11.4 18.8,8.8 17.2,7 C15.8,5.4 13.2,5.5 12,7 Z" />
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="76" android:viewportHeight="76">
+    <!-- Same planet silhouette as themed launcher; resized to fill a 24dp notification mask. -->
+    <group android:translateX="-16" android:translateY="-16">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="-24">
+        <path android:name="outer_orbit"
+            android:pathData="M85.752,54L85.687,53.396L85.49,52.795L85.164,52.198L84.709,51.609L84.128,51.03L83.422,50.463L82.595,49.91L81.65,49.375L80.591,48.859L79.422,48.363L78.149,47.891L76.775,47.445L75.308,47.025L73.753,46.634M34.247,46.634L32.692,47.025L31.225,47.445L29.851,47.891L28.578,48.363L27.409,48.859L26.35,49.375L25.405,49.91L24.578,50.463L23.872,51.03L23.291,51.609L22.836,52.198L22.51,52.795L22.313,53.396L22.248,54"
+            android:strokeWidth="1.86" android:strokeLineCap="round" android:strokeColor="#FFFFFF" />
+        <group>
+            <clip-path android:pathData="M73.6,54C73.6,64.825 64.825,73.6 54,73.6S34.4,64.825 34.4,54S43.175,34.4 54,34.4S73.6,43.175 73.6,54Z" />
+            <clip-path android:fillType="evenOdd" android:pathData="M20,20V88H88V20ZM31.5,57.858L33,58.277L34.5,58.645L36,58.97L37.5,59.258L39,59.512L40.5,59.735L42,59.93L43.5,60.099L45,60.242L46.5,60.362L48,60.459L49.5,60.533L51,60.586L52.5,60.617L54,60.628L55.5,60.617L57,60.586L58.5,60.533L60,60.459L61.5,60.362L63,60.242L64.5,60.099L66,59.93L67.5,59.735L69,59.512L70.5,59.258L72,58.97L73.5,58.645L75,58.277L76.5,57.858L76.5,63.418L75,63.837L73.5,64.205L72,64.53L70.5,64.818L69,65.072L67.5,65.295L66,65.49L64.5,65.659L63,65.802L61.5,65.922L60,66.019L58.5,66.093L57,66.146L55.5,66.177L54,66.188L52.5,66.177L51,66.146L49.5,66.093L48,66.019L46.5,65.922L45,65.802L43.5,65.659L42,65.49L40.5,65.295L39,65.072L37.5,64.818L36,64.53L34.5,64.205L33,63.837L31.5,63.418Z" />
+            <path android:name="themed_globe"
+                android:pathData="M73.6,54C73.6,64.825 64.825,73.6 54,73.6S34.4,64.825 34.4,54S43.175,34.4 54,34.4S73.6,43.175 73.6,54ZM61.015,38.243Q55.863,50.624 57.623,52.609Q57.644,55.262 64.743,58.783Q57.376,55.863 55.391,57.623Q52.738,57.644 46.985,69.757Q52.137,57.376 50.377,55.391Q50.356,52.738 43.257,49.217Q50.624,52.137 52.609,50.377Q55.262,50.356 61.015,38.243Z" android:fillType="evenOdd" android:fillColor="#FFFFFF" />
+        </group>
+        <path android:name="near_orbit"
+            android:pathData="M85.752,54C85.752,59.196 71.536,63.408 54,63.408S22.248,59.196 22.248,54"
+            android:strokeWidth="2.05" android:strokeLineCap="round" android:strokeColor="#FFFFFF" />
+    </group>
+    </group>
 </vector>

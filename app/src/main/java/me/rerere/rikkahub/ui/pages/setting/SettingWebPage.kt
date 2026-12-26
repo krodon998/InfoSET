@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.ui.pages.setting
 
 import android.content.Intent
+import androidx.activity.compose.LocalActivity
+import androidx.compose.runtime.DisposableEffect
+import me.rerere.rikkahub.web.ForegroundProjection
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,8 +73,23 @@ import org.koin.compose.koinInject
 fun SettingWebPage() {
     val webServerManager: WebServerManager = koinInject()
     val settingsStore: SettingsStore = koinInject()
+    val activity = LocalActivity.current as? androidx.activity.ComponentActivity
+    DisposableEffect(Unit) {
+        ForegroundProjection.settingsOpen = true
+        onDispose { ForegroundProjection.settingsOpen = false }
+    }
+    val projection = ForegroundProjection.label
     val settings = LocalSettings.current
+    LaunchedEffect(settings.webServerJwtEnabled, settings.webServerAccessPassword) {
+        ForegroundProjection.stop()
+    }
     val serverState by webServerManager.state.collectAsStateWithLifecycle()
+    LaunchedEffect(serverState.isRunning, serverState.localhostOnly) {
+        while (serverState.isRunning && !serverState.localhostOnly) {
+            webServerManager.refreshAddresses()
+            kotlinx.coroutines.delay(8000)
+        }
+    }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -199,6 +217,58 @@ fun SettingWebPage() {
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp),
                 ) {
+                    if (serverState.isRunning) {
+                        val port = serverState.port
+                        if (!serverState.localhostOnly) {
+                            serverState.lanUrls.forEachIndexed { index, url ->
+                                item(
+                                    headlineContent = { Text(url, color = MaterialTheme.colorScheme.primary) },
+                                    supportingContent = { Text(if (index == 0) "电脑或 iPad 浏览器打开 · 轻点复制" else "其他网络 · 轻点复制") },
+                                    onClick = { copyUrl(url) },
+                                )
+                            }
+                            item(
+                                headlineContent = { Text("热点与无线网络 · 刷新地址") },
+                                supportingContent = {
+                                    Text("电脑连着本机热点时，选与电脑 WLAN 默认网关相同的地址。地址未显示时，在电脑输入 http://网关地址:$port/。")
+                                },
+                                onClick = { webServerManager.refreshAddresses() },
+                            )
+                        }
+                        val available = activity != null && settings.webServerJwtEnabled && accessPasswordText.isNotBlank()
+                        item(
+                            onClick = {
+                                if (projection.isNotEmpty()) ForegroundProjection.stop()
+                                else if (available && activity != null) {
+                                    passwordVisible = false
+                                    ForegroundProjection.offer(activity)
+                                }
+                            },
+                            headlineContent = { Text(projection.ifEmpty { "投射到电脑或 iPad" }) },
+                            supportingContent = {
+                                Text(when {
+                                    !available -> "先停止服务，设置访问密码并开启身份验证，再启动服务。"
+                                    projection == "投射中" -> "返回离开设置即可显示画面。轻点这里结束。"
+                                    projection.isNotEmpty() -> "电脑首页输入配对码。配对后在手机上返回上一页。轻点这里取消。"
+                                    else -> "仅限可信局域网，HTTP 明文传输。配对后可查看并操作本应用，切到后台自动断开。"
+                                })
+                            }
+                        )
+                        val bridge = "adb -d forward tcp:18080 tcp:$port"
+                        item(
+                            headlineContent = { Text("电脑用 USB 连接 · 轻点复制命令") },
+                            supportingContent = {
+                                Text("在自己的电脑安装 Android 平台工具，用数据线连接并授权 USB 调试。在平台工具目录的命令提示符运行 $bridge ，再打开 http://127.0.0.1:18080/ 。用完关闭 USB 调试。")
+                            },
+                            onClick = { copyUrl(bridge) },
+                        )
+                        val localUrl = "http://127.0.0.1:$port/"
+                        item(
+                            onClick = { copyUrl(localUrl) },
+                            headlineContent = { Text("仅供手机自测") },
+                            supportingContent = { Text(localUrl) },
+                        )
+                    }
                     item(
                         headlineContent = { Text(stringResource(R.string.setting_page_web_server_port)) },
                         supportingContent = { Text(stringResource(R.string.setting_page_web_server_port_desc)) },
@@ -264,7 +334,7 @@ fun SettingWebPage() {
                                         }
                                     }
                                 },
-                                enabled = settings.webServerJwtEnabled || accessPasswordText.isNotBlank(),
+                                enabled = !serverState.isRunning && (settings.webServerJwtEnabled || accessPasswordText.isNotBlank()),
                             )
                         },
                     )
@@ -274,6 +344,7 @@ fun SettingWebPage() {
                     ) {
                         TextField(
                             value = accessPasswordText,
+                            enabled = !serverState.isRunning,
                             onValueChange = { value ->
                                 accessPasswordText = value
                                 scope.launch {
@@ -311,57 +382,6 @@ fun SettingWebPage() {
                             )
                         )
                     }
-                    if (serverState.isRunning) {
-                        val port = serverState.port
-                        if (!serverState.localhostOnly) {
-                            val lanUrl = "http://${serverState.address ?: "localhost"}:$port"
-                            item(
-                                onClick = { copyUrl(lanUrl) },
-                                headlineContent = {
-                                    Text(
-                                        stringResource(R.string.setting_page_web_server_lan_address)
-                                    )
-                                },
-                                supportingContent = { Text(lanUrl) },
-                            )
-
-                            if (serverState.hostname != null) {
-                                val mdnsUrl = "http://${serverState.hostname}:$port"
-                                item(
-                                    onClick = { copyUrl(mdnsUrl) },
-                                    headlineContent = {
-                                        Text(
-                                            stringResource(R.string.setting_page_web_server_mdns_address)
-                                        )
-                                    },
-                                    supportingContent = { Text(mdnsUrl) },
-                                )
-                            }
-                        }
-
-                        val localUrl = "http://localhost:$port"
-                        item(
-                            onClick = { copyUrl(localUrl) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_web_server_local_address)) },
-                            supportingContent = { Text(localUrl) },
-                        )
-                    }
-                    item(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(R.string.setting_page_web_server_address_note),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(R.string.setting_page_web_server_address_note_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        },
-                    )
                     if (serverState.error != null) {
                         item(
                             headlineContent = {

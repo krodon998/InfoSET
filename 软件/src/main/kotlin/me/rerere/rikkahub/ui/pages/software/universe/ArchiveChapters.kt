@@ -37,13 +37,13 @@ internal val ArchiveUiState.foldable: Boolean
     get() = scopeGalaxyId == null && (currentFilter == ArchiveFilter.ALL || currentFilter == ArchiveFilter.BY_GALAXY)
 
 /** Only actual rows participate in "select current". Count multiple memberships once. */
-internal fun ArchiveUiState.readableIds(open: List<String>): List<String> {
+internal fun ArchiveUiState.readableIds(open: List<String>, showDrift: Boolean = true): List<String> {
     if (searchQuery.isNotBlank()) return searchRows.map { it.atom.id }.distinct()
     val ids = linkedSetOf<String>()
     for (group in preparedGroups.active) {
         if (!foldable || group.galaxy.id in open) group.rows.forEach { ids.add(it.atom.id) }
     }
-    preparedGroups.drifting.forEach { ids.add(it.atom.id) }
+    if (showDrift) preparedGroups.drifting.forEach { ids.add(it.atom.id) }
     return ids.toList()
 }
 

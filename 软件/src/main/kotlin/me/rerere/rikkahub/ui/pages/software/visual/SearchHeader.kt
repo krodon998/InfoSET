@@ -58,6 +58,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 
@@ -66,6 +68,7 @@ import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 internal fun SearchHeader(
     active: Boolean,
     still: Boolean = systemReducedMotion(),
+    iconFromEnd: Dp = 38.dp,
     content: @Composable (Boolean) -> Unit,
 ) {
     if (still) {
@@ -96,12 +99,15 @@ internal fun SearchHeader(
         } else {
             Box(Modifier.fillMaxWidth().drawWithContent {
                 val t = aperture.value.coerceIn(0f, 1f)
-                val h = minOf(size.height, 44.dp.toPx())
-                val y = (size.height - h) * (1f - t)
-                val inset = 16.dp.toPx() * (1f - t)
-                val left = (size.width - h - 16.dp.toPx()).coerceAtLeast(0f) * (1f - t)
+                // A settings or filter button may sit between the lens and the trailing edge.
+                val radius = minOf(size.minDimension / 2f, 22.dp.toPx())
+                val end = iconFromEnd.toPx().coerceIn(radius, size.width - radius)
+                val x = if (layoutDirection == LayoutDirection.Rtl) end else size.width - end
+                val left = (x - radius) * (1f - t)
+                val right = size.width - (size.width - x - radius) * (1f - t)
+                val insetY = (size.height / 2f - radius) * (1f - t)
                 val edge = Path().apply {
-                    addRoundRect(RoundRect(left, y, size.width - inset, size.height, CornerRadius(h / 2f)))
+                    addRoundRect(RoundRect(left, insetY, right, size.height - insetY, CornerRadius(radius)))
                 }
                 clipPath(edge) { this@drawWithContent.drawContent() }
             }) { content(true) }

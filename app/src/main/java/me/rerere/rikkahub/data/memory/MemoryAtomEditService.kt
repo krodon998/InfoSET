@@ -71,6 +71,7 @@ internal class MemoryAtomEditService(
         atomId: String,
         expectedUpdatedAt: Long,
         draft: MemoryAtomEditDraft,
+        reviewActor: String? = null,
     ): MemoryAtomEditResult =
         database.withTransaction {
             val current =
@@ -79,7 +80,13 @@ internal class MemoryAtomEditService(
             if (current.updatedAt != expectedUpdatedAt) {
                 return@withTransaction MemoryAtomEditResult.Conflict(current, draft)
             }
-            checkEditable(current)
+            if (current.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) {
+                check(current.state != MemoryAtomState.TOMBSTONED)
+                val original = MemoryAtomEditDraft.from(current)
+                check(draft.copy(tags = original.tags, pinned = original.pinned) == original) {
+                    "Edit ledger text at its source"
+                }
+            } else checkEditable(current)
             val statement = draft.statement.trim()
             require(statement.isNotEmpty()) { "statement must not be blank" }
             draft.importance?.let { require(it in 0.0..1.0) }
@@ -129,10 +136,10 @@ internal class MemoryAtomEditService(
                 database.daddyHomeDao().upsertAuditEvent(
                     ActorAuditEventEntity(
                         id = operationId.toString(),
-                        actorId = USER_ACTOR_ID,
+                        actorId = reviewActor ?: USER_ACTOR_ID,
                         action = ACTION_UPDATE,
                         capability = DaddyCapability.MEMORY_WRITE.name,
-                        executionSource = EXECUTION_SOURCE,
+                        executionSource = if (reviewActor == null) EXECUTION_SOURCE else "GALAXY_REVIEW",
                         sourceRef = memoryId,
                         targetRef = atomId,
                         result = "SUCCEEDED",

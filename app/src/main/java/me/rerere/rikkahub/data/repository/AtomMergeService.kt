@@ -61,6 +61,8 @@ internal class AtomMergeService(
             people = revisions.flatMap { it.atom.people }.distinct(),
             relations = revisions.flatMap { it.atom.relations }.filterNot { it in inputs }.distinct(),
             pinned = revisions.any { it.atom.pinned },
+            sourceExcerpt = revisions.mapNotNull { it.atom.sourceExcerpt }.distinct()
+                .joinToString("\n").safePrefix(4800).ifBlank { null },
         )
         atoms.validateRelations(memoryId, target, merged.relations)
         recordChange(memoryId, target, "memory_atom_merge", donors, before) { operationId ->
@@ -214,7 +216,7 @@ internal class AtomMergeService(
                     sourceRef = chosen?.second,
                     sourceExcerpt = atom.sourceExcerpt.takeIf {
                         atom.sourceRef == chosen?.second &&
-                            atom.sourceKind == chosen?.first
+                            atom.sourceKind == chosen?.first && remove.none { item -> item in prior.sources }
                     }
                 )
                 atoms.replaceRevision(AtomRevision(edited, sources, scope ?: prior.scope), prior)
@@ -241,6 +243,18 @@ internal class AtomMergeService(
     }
 
     /** A merge folds fresh evidence into an existing fact, preserving all earlier source edges. */
+    suspend fun prepareCategories(library: String) = galaxyService.ensureUniverseBootstrap(library)
+
+    private fun category(tags: List<String>): String? = when {
+        "聊天上下文" in tags || "创作设定" in tags -> "long_arcs"
+        "共同经历" in tags || "约定" in tags -> "us"
+        "助手" in tags -> "about_aire"
+        "计划" in tags -> "current_focus"
+        "其他人事物" in tags -> "others"
+        tags.any { it in setOf("个人资料", "日常", "偏好") } -> "about_yin"
+        else -> null
+    }
+
     suspend fun commitCandidates(
         library: String,
         rows: List<AtomCandidate>,
@@ -254,10 +268,26 @@ internal class AtomMergeService(
             check(it.action == "memory_atom_batch" && it.targetRef == fingerprint) { "批次键已用于其他操作" }
             return@withTransaction operation.toString()
         }
-        val existing = rows.mapNotNull { it.target }.distinct()
+        // Pending rows can span several worker slices or be approved on different pages.
+        val creates = rows.filter { it.action == "create" }.groupBy { it.fact }
+        val live = if (creates.isEmpty()) emptyMap() else atoms.getAtoms(library)
+            .filter { it.sourceKind == AtomicMemoryRepository.CHAT_SOURCE && it.statement in creates &&
+                it.state == MemoryAtomState.ACTIVE && !it.pinned && it.event == null && it.place == null &&
+                it.change == null && it.people.isEmpty() && it.occurredAt == null }
+            .groupBy { it.statement }
+        val joins = live.mapNotNull { (fact, matches) ->
+            val id = matches.singleOrNull()?.id ?: return@mapNotNull null
+            if (atoms.revision(library, id).scope == "library") fact to id else null
+        }.toMap()
+        val existing = (rows.mapNotNull { it.target } + joins.values).distinct()
         val before = capture(library, existing)
         for (row in rows) {
             require(row.statement.isNotBlank() && row.statement.length <= 2000)
+            require(row.context.size <= 4 && row.fact.length <= 2000 && extractableMemory(row.fact))
+            require(row.evidence.all { it.source.substringBefore('#') == row.source.substringBefore('#') &&
+                it.quote.isNotBlank() && extractableMemory(it.quote) })
+            require(row.interpretation == null || row.interpretation ==
+                supportedInterpretation(row.interpretation, row.statement, row.context.map { it.quote }))
             require(me.rerere.rikkahub.data.ai.tools.findForbiddenMemoryContent(row.statement) == null)
             require(row.action in setOf("create", "merge", "update"))
             require((row.action == "create") == (row.target == null))
@@ -268,43 +298,65 @@ internal class AtomMergeService(
                     original.atom.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE && original.scope == "library"
                 )
             }
+            row.ledgerId?.let { ledgerId ->
+                val entry = atoms.getAtom(library, ledgerId)
+                require(row.action == "create" && entry?.sourceRef == AIRE_LEDGER_LOCAL &&
+                    entry.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE && entry.state == MemoryAtomState.ACTIVE) {
+                    "账本条目已变化，请跳过旧建议后重新核对"
+                }
+            }
             validate(row)
         }
-        require(
-            rows.filter { it.action == "update" }.map { it.target }.distinct().size ==
-                rows.count { it.action == "update" }
-        )
-        val created = rows.filter { it.action == "create" }
-        require(created.distinctBy { it.fact }.size == created.size)
+        require(rows.filter { it.action == "update" }.all { edit ->
+            val same = rows.filter { it.target == edit.target }
+            edit.target !in joins.values && same.count { it.action == "update" } == 1 &&
+                same.all { it.fact == edit.fact }
+        })
         recordChange(library, fingerprint, "memory_atom_batch", existing, before, operation) { _ ->
             val now = System.currentTimeMillis()
             val result = existing.toMutableSet()
+            val placements = mutableMapOf<String, MutableList<String>>()
             for ((index, row) in rows.withIndex()) {
+                val group = if (row.target == null) creates.getValue(row.fact) else listOf(row)
+                if (group.first() !== row) continue
                 val evidence = AtomicMemoryRepository.CHAT_SOURCE to row.source
-                if (row.target == null) {
+                val sources = group.flatMap { it.sources }.mapTo(linkedSetOf()) { AtomicMemoryRepository.CHAT_SOURCE to it }
+                val target = row.target ?: joins[row.fact]
+                if (target == null) {
                     val id = UUID.nameUUIDFromBytes("$operation/$index".toByteArray()).toString()
                     val atom = me.rerere.rikkahub.data.model.MemoryAtom(
                         id = id,
                         memoryId = library,
                         statement = row.fact,
-                        tags = row.tags,
+                        tags = group.flatMap { it.tags }.distinct(),
+                        occurredAt = group.mapNotNull { it.evidenceAt }.minOrNull(),
+                        change = if (group.any { it.ledgerId != null }) "与长期账本对照后保留的聊天原话" else null,
                         sourceKind = evidence.first,
                         sourceRef = evidence.second,
+                        sourceExcerpt = evidenceExcerpt(group),
                         createdAt = now,
                         updatedAt = now,
                     )
-                    atoms.insertRevision(AtomRevision(atom, setOf(evidence)))
+                    atoms.insertRevision(AtomRevision(atom, sources))
+                    category(atom.tags)?.let { placements.getOrPut(it) { mutableListOf() }.add(id) }
                     result += id
                 } else {
-                    val current = atoms.revision(library, row.target)
+                    val current = atoms.revision(library, target)
                     val edited = if (row.action ==
                         "update") {
-                        current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct())
+                        current.atom.copy(statement = row.fact, tags = (current.atom.tags + row.tags).distinct(),
+                            sourceKind = evidence.first, sourceRef = evidence.second, sourceExcerpt = evidenceExcerpt(group))
                     } else {
-                        current.atom
+                        current.atom.copy(sourceExcerpt = evidenceExcerpt(group, current.atom.sourceExcerpt))
                     }
-                    atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + evidence), current)
+                    atoms.replaceRevision(current.copy(atom = edited, sources = current.sources + sources), current)
                 }
+            }
+            for ((seed, ids) in placements) {
+                val dest = galaxy.findBySeedKey(library, seed) ?: continue
+                if (dest.status != "ACTIVE" || dest.lockLevel != "OPEN" || (dest.manualHoldUntil ?: 0L) > now) continue
+                galaxyService.assign(library, UniverseActor.Auto(DADDY_ACTOR_ID, "consolidation"),
+                    ids, dest.id, reason = "按来源窗口的证据标签归类")
             }
             result
         }
@@ -339,6 +391,15 @@ internal class AtomMergeService(
         }
     }
 
+    /** Used only by the user-facing recycle operation after its receipt is verified. */
+    internal suspend fun finalizeRecycleBatch(memoryId: String, reference: String) {
+        val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
+        check(receipt.action == "memory_atom_batch" && receipt.result == "SUCCEEDED")
+        audit.upsertAuditEvent(receipt.copy(result = "FINALIZED"))
+    }
+
+    internal fun discardRecycleSnapshot(reference: String) = snapshots.discard(UUID.fromString(reference))
+
     suspend fun undo(
         memoryId: String,
         reference: String,
@@ -365,7 +426,7 @@ internal class AtomMergeService(
         check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))
         val current = capture(memoryId, snapshot.after.keys)
         check(current == snapshot.after) { "Atoms, sources or galaxy membership changed since merge" }
-        if (expectedAction == "memory_atom_provenance") {
+        if (expectedAction == "memory_atom_provenance" || validateSource != null) {
             for ((id, saved) in snapshot.before) {
                 for ((kind, ref) in saved.revision.sources - current.getValue(id).revision.sources) {
                     requireNotNull(validateSource).invoke(kind, ref)

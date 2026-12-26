@@ -59,7 +59,14 @@ fun HabitatPage(
     val nav = me.rerere.rikkahub.ui.context.LocalNavController.current
     val settings = me.rerere.rikkahub.ui.context.LocalSettings.current
     val scope = rememberCoroutineScope()
-    var selectedObjectId by remember { mutableStateOf<String?>(null) }
+    var collecting by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf("") }
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    val roomContext = LocalContext.current
+    var removing by remember { mutableStateOf(false) }
+    val taskRepo: me.rerere.rikkahub.data.repository.TaskRepository = koinInject()
+    val tasks by remember(settings.assistantId) { taskRepo.observeOwned(settings.assistantId.toString()) }.collectAsState(initial=emptyList())
+    var selectedObjectId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -260,7 +267,13 @@ fun HabitatPage(
             compactObjectLabels = settings.habitatSetting.compactObjectLabels,
             maintenance = maintenance,
             autonomousStatus = autonomousStatus,
-            onOpenObject = { selectedObjectId = it.id },
+            onOpenObject = { selectedObjectId = it.id; removing = false },
+            taskCount = tasks.count { it.completedAt==null },
+            onTasks = { nav.navigate(me.rerere.rikkahub.Screen.AireTasks) },
+            onCollect = { collecting=true },
+            wakeNotesContent = {
+                me.rerere.rikkahub.ui.pages.assistant.detail.WakeNotePanel(settings.assistantId.toString())
+            },
             onOpenTrace = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
             onOpenJournal = { nav.navigate(me.rerere.rikkahub.Screen.ActivityJournal) },
             onOpenDaddyHome = {
@@ -274,14 +287,41 @@ fun HabitatPage(
             onOpenMaintenance = { nav.navigate(me.rerere.rikkahub.Screen.HabitatMaintenance) },
             onOpenSettings = { nav.navigate(me.rerere.rikkahub.Screen.HabitatSettings) },
             onOpenVault = { open = true },
-            vaultLabel = "保险箱 · Aire 的私密记录",
+            vaultLabel = "保险箱 · 本地上锁",
             onBack = if (isAxisRoot) null else nav::popBackStack,
             statusInset = statusInset,
             bottomInset = navInset + me.rerere.rikkahub.ui.pages.software.LocalSoftwareDockInset.current,
             runtime = runtime,
             onOpenRuntimeFailure = { id -> nav.navigate(me.rerere.rikkahub.Screen.ActivityDetail(id)) },
         )
+        if(collecting) me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
+            title={ Text("放到工作台") },onDismissRequest={ collecting=false },
+            text={ OutlinedTextField(naming,{ naming=it.take(80) },label={Text("物件名称")}) },
+            confirmButton={ TextButton(enabled=naming.isNotBlank(),onClick={
+                val label=naming.trim()
+                collecting=false
+                scope.launch {
+                    runCatching { room.addObject(label,"OBJECT",containerKey="WORKBENCH") }
+                        .onSuccess { naming=""; selectedObjectId=it.id; removing=false }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            toaster.show("工作台暂时放不下，请先收起一件物品。")
+                        }
+                }
+            }) {Text("放好")} },
+            dismissButton={TextButton(onClick={ collecting=false }) { Text("取消") }}
+        )
         selectedObject?.let { item ->
+            fun changeRoom(action:suspend ()->Unit) {
+                scope.launch {
+                    runCatching { action() }.onFailure {
+                        if (it is CancellationException) throw it
+                        // The room editor is a separate dialog window above the host toaster.
+                        android.widget.Toast.makeText(roomContext, "调整未完成，请检查空位后重试。",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
             var noteDraft by remember(item.id, item.aireNote) { mutableStateOf(item.aireNote.orEmpty()) }
             me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
                 onDismissRequest = { selectedObjectId = null },
@@ -302,6 +342,19 @@ fun HabitatPage(
                             },
                             Infoset.type.bodySmall,
                         )
+                        if (item.containerKey=="DISPLAY_RACK") {
+                            val occupied=roomObjects.filter { it.containerKey=="DISPLAY_RACK" }.map { it.slot }
+                            IText("展示架 · 选择空位", Infoset.type.bodySmall)
+                            (0 until 12).chunked(4).forEach { positions ->
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
+                                    positions.forEach { pos ->
+                                        TextButton(enabled=pos !in occupied,onClick={ changeRoom { room.moveObject(item.id,pos) } }) {
+                                            Text(if(pos==item.slot) "●" else if(pos in occupied) "·" else (pos+1).toString())
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         item.description?.let { IText(it, Infoset.type.bodySmall) }
                         item.sourceStatus?.let {
                             IText("来源 · " + it, Infoset.type.bodySmall, color = Infoset.palette.ink2)
@@ -314,16 +367,16 @@ fun HabitatPage(
                             minLines = 2,
                             maxLines = 4,
                         )
-                        QuietAction("保存这句话", onClick = { scope.launch { room.setNote(item.id, noteDraft) } })
+                        QuietAction("保存这句话", onClick = { changeRoom { room.setNote(item.id, noteDraft) } })
                         QuietAction(if (item.favorite) "取消置顶收藏" else "置顶收藏", onClick = {
-                            scope.launch { room.setFavorite(item.id, !item.favorite) }
+                            changeRoom { room.setFavorite(item.id, !item.favorite) }
                         })
                         if (item.containerKey != me.rerere.rikkahub.data.repository.HabitatContainers.DISPLAY_RACK ||
                             item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.DISPLAYED ||
                             !item.visible
                         ) {
                             QuietAction("摆到展示架", onClick = {
-                                scope.launch {
+                                changeRoom {
                                     room.setCollectionState(
                                         item.id,
                                         me.rerere.rikkahub.data.repository.HabitatContainers.DISPLAY_RACK,
@@ -334,7 +387,7 @@ fun HabitatPage(
                             })
                         }
                         QuietAction("收进抽屉", onClick = {
-                            scope.launch {
+                            changeRoom {
                                 room.setCollectionState(
                                     item.id,
                                     me.rerere.rikkahub.data.repository.HabitatContainers.DRAWER,
@@ -344,7 +397,7 @@ fun HabitatPage(
                             }
                         })
                         QuietAction("收进柜子", onClick = {
-                            scope.launch {
+                            changeRoom {
                                 room.setCollectionState(
                                     item.id,
                                     me.rerere.rikkahub.data.repository.HabitatContainers.CABINET,
@@ -354,7 +407,7 @@ fun HabitatPage(
                             }
                         })
                         QuietAction("放到工作台", onClick = {
-                            scope.launch {
+                            changeRoom {
                                 room.setCollectionState(
                                     item.id,
                                     me.rerere.rikkahub.data.repository.HabitatContainers.WORKBENCH,
@@ -365,7 +418,7 @@ fun HabitatPage(
                         })
                         if (item.displayState != me.rerere.rikkahub.data.repository.HabitatDisplayStates.ARCHIVED) {
                             QuietAction("归档这件收藏", onClick = {
-                                scope.launch {
+                                changeRoom {
                                     room.setCollectionState(
                                         item.id,
                                         me.rerere.rikkahub.data.repository.HabitatContainers.ARCHIVE,
@@ -381,8 +434,9 @@ fun HabitatPage(
                                 openRoomSource(item)
                             })
                         }
-                        QuietAction("移出收藏室", onClick = {
-                            scope.launch {
+                        QuietAction(if (removing) "确认移出 · 保留来源" else "移出收藏室", onClick = {
+                            if (!removing) { removing=true; return@QuietAction }
+                            changeRoom {
                                 room.removeObject(item.id)
                                 selectedObjectId = null
                             }
@@ -392,7 +446,7 @@ fun HabitatPage(
                 confirmButton = { TextButton(onClick = { selectedObjectId = null }) { Text("收好") } },
             )
         }
-        if (open) ProtectedVaultReader(VaultEntrance.HABITAT) { open = false }
+        if (open) me.rerere.rikkahub.data.vault.VaultMovePanel { open = false }
     }
 }
 
@@ -411,6 +465,7 @@ internal fun ProtectedVaultReader(
     var openedGrant by remember(entrance) { mutableStateOf<VaultReadingGrant?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var returnHint by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var persistedTarget by remember { mutableStateOf<PrivateVaultRef?>(null) }
@@ -542,7 +597,9 @@ internal fun ProtectedVaultReader(
                                     }
                                     entry?.title?.let { IText(it, type.title, Modifier.fillMaxWidth()) }
                                     entry?.category?.let { IText(it, type.label, Modifier.fillMaxWidth()) }
-                                    IText(entry?.plaintext ?: "正在读取…", type.bodyDetail, Modifier.fillMaxWidth())
+                                    val text = entry?.plaintext
+                                    if (text == null) me.rerere.ui.toast.QuietLoading("读取记录")
+                                    else IText(text, type.bodyDetail, Modifier.fillMaxWidth())
                                 }
                                 validGrant != null -> {
                                     IText(if (failed) "读取失败，请重试。" else "已获准阅读一条记录", type.bodySmall)
@@ -558,7 +615,7 @@ internal fun ProtectedVaultReader(
                                 else -> {
                                     val hint = when {
                                         busy -> "请在授权页确认本次阅读。"
-                                        failed -> "未获得授权，可重新申请。"
+                                        failed -> returnHint ?: "未获得授权，可重新申请。"
                                         grant != null -> "本次授权已到期，请重新申请。"
                                         else -> "获准后，你可以打开这一条记录。"
                                     }
@@ -570,6 +627,7 @@ internal fun ProtectedVaultReader(
                                         onClick = {
                                             busy = true
                                             failed = false
+                                            returnHint = null
                                             scope.launch {
                                                 try {
                                                     check(home.hasCapability(DaddyCapability.PRIVATE_VAULT_READ))
@@ -582,6 +640,9 @@ internal fun ProtectedVaultReader(
                                                     persistedTarget = authorized.ref
                                                 } catch (cancelled: CancellationException) {
                                                     throw cancelled
+                                                } catch (issue: VaultReturnIssue) {
+                                                    returnHint = issue.hint
+                                                    failed = true
                                                 } catch (_: Exception) {
                                                     failed = true
                                                 } finally {

@@ -73,7 +73,7 @@ internal fun LocatePendingReply(
 ) {
     val chat by rememberUpdatedState(conversation)
     val target = focus.target
-    val owner = target.resolve(conversation)
+    val owner = conversation.messageNodes.lastOrNull()?.takeIf { target.isActive(conversation) }
     LaunchedEffect(focus, owner?.id, hidden, state, archive, initialKey) {
         if (owner == null) {
             finished("请求已处理或原消息已移除。")
@@ -134,7 +134,7 @@ internal fun LocatePendingReply(
         } catch (cancel: CancellationException) {
             currentCoroutineContext().ensureActive()
             // A drag can take over the list while the target is being positioned.
-            finished(null)
+            finished("定位被滑动打断，请再点一次回到消息。")
         }
     }
 }

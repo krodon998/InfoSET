@@ -5,6 +5,7 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.tools.wakeMcpOwner
 import me.rerere.rikkahub.data.datastore.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +50,35 @@ class ConversationConfigTest {
     )
 
     @Test
+    fun wakeRechecksTheActiveWindowInsteadOfReplacingItsServicesWithAssistantDefaults() {
+        val main = conversation().bindConfig(settings())
+        val actor = assistant.id
+        val other = Uuid.random()
+        val latest = settings(assistant.copy(mcpServers = emptySet()))
+        assertEquals(setOf(mcpServer), latest.wakeMcpOwner(actor, main)?.mcpServers)
+        val disabled = main.copy(config = requireNotNull(main.config).copy(mcpServers = emptySet()))
+        assertEquals(emptySet<Uuid>(), settings().wakeMcpOwner(actor, disabled)?.mcpServers)
+        assertEquals(emptySet<Uuid>(), settings().copy(mcpServers = emptyList()).wakeMcpOwner(actor, main)?.mcpServers)
+        assertNull(settings().wakeMcpOwner(actor, null))
+        assertNull(settings().wakeMcpOwner(actor, main.copy(assistantId = other)))
+        assertNull(settings().copy(assistantId = other).wakeMcpOwner(actor, main))
+        assertNull(settings().copy(assistants = emptyList()).wakeMcpOwner(actor, main))
+    }
+
+    @Test
+    fun enabledSkillsFollowOnlyTheirOwnerEvenInAnOldWindow() {
+        val old = conversation().bindConfig(settings())
+        val next = assistant.copy(enabledSkills = setOf("added"))
+        val other = assistant.copy(id = Uuid.random(), enabledSkills = setOf("isolated"))
+        val store = settings().copy(assistants = listOf(next, other))
+        assertEquals(setOf("added"), store.getAssistantOf(old).enabledSkills)
+        assertEquals(setOf("isolated"), store.getAssistantOf(conversation(other)).enabledSkills)
+        assertEquals(emptySet<String>(), next.copy(enabledSkills = emptySet())
+            .withoutConversationFields(old, next).enabledSkills)
+        assertEquals(assistant.modeInjectionIds, store.getAssistantOf(old).modeInjectionIds)
+    }
+
+    @Test
     fun `unstarted conversation follows the assistant`() {
         val conversation = conversation()
 
@@ -90,7 +120,7 @@ class ConversationConfigTest {
     }
 
     @Test
-    fun `bound conversation ignores later assistant changes`() {
+    fun `bound conversation pins modes and model but follows assistant skill revocation`() {
         val bound = conversation().bindConfig(settings())
         val changed = assistant.copy(
             chatModelId = modelB.id,
@@ -106,7 +136,7 @@ class ConversationConfigTest {
 
         val resolved = settings(changed).getAssistantOf(bound)
 
-        assertEquals(assistant.copy(systemPrompt = "changed"), resolved)
+        assertEquals(assistant.copy(systemPrompt = "changed", enabledSkills = emptySet()), resolved)
         assertEquals(modelA, settings(changed).getChatModelOf(bound))
     }
 

@@ -8,7 +8,6 @@ import me.rerere.rikkahub.data.db.dao.SharedStateDAO
 import me.rerere.rikkahub.data.db.entity.SharedStateEventEntity
 import me.rerere.rikkahub.data.db.entity.SharedStateKinds
 import kotlin.time.Clock
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 const val INFOSET_USER_ACTOR_ID = "user:self"
@@ -21,6 +20,7 @@ data class SharedStateSnapshot(
 
 class SharedStateRepository(
     private val dao: SharedStateDAO,
+    private val boundAssistant: suspend () -> String? = { null },
 ) {
     suspend fun snapshot(
         actorId: String,
@@ -36,6 +36,8 @@ class SharedStateRepository(
 
     fun observeHistory(actorId: String, limit: Int = 100): Flow<List<SharedStateEventEntity>> =
         dao.observeHistory(actorId, limit)
+
+    fun observeNotices(recipient: String) = dao.observeNotices(recipient)
 
     /** Observe current values independently of how many history rows are displayed. */
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -55,7 +57,7 @@ class SharedStateRepository(
     suspend fun deleteHistory(actorId: String, id: String): Boolean {
         require(actorId.isNotBlank() && id.isNotBlank())
         requireNotNull(dao.getOwned(actorId, id)) { "Shared-state history row not found" }
-        return dao.deleteOwned(actorId, id) == 1
+        return dao.removeState(actorId, id, Clock.System.now().toEpochMilliseconds()) == 1
     }
 
     /**
@@ -93,8 +95,9 @@ class SharedStateRepository(
         require(effectiveDuration > 0) { "durationMs must be positive" }
         val expectedEndAt = now + effectiveDuration
 
+        val changes = mutableListOf<SharedStateEventEntity>()
         normalizedMood?.let {
-            dao.applyEdit(
+            changes.add(
                 SharedStateEventEntity(
                     id = Uuid.random().toString(),
                     actorId = actorId,
@@ -118,7 +121,7 @@ class SharedStateRepository(
         }
 
         normalizedMoment?.let {
-            dao.applyEdit(
+            changes.add(
                 SharedStateEventEntity(
                     id = Uuid.random().toString(),
                     actorId = actorId,
@@ -138,8 +141,9 @@ class SharedStateRepository(
             )
         }
 
-        // When both values are absent before this edit, only the edited state exists.
-        // When another state is active, applyEdit retimes it to the same expectedEndAt.
+        // Pin the viewer at publication. An unbound publication cannot be adopted by another assistant.
+        val recipient = if (actorId == INFOSET_USER_ACTOR_ID) boundAssistant().orEmpty() else null
+        dao.applyEdits(changes, recipient)
         return snapshot(actorId, now)
     }
 
@@ -148,62 +152,39 @@ class SharedStateRepository(
         kind: String? = null,
         now: Long = Clock.System.now().toEpochMilliseconds(),
     ): Int {
-        dao.expireDue(actorId, now)
-        return if (kind == null) {
-            dao.endAllActive(actorId, endedAt = now, updatedAt = now)
-        } else {
-            require(kind in SharedStateKinds.ALL) { "Unknown shared state kind: $kind" }
-            dao.endActiveKind(actorId, kind, endedAt = now, updatedAt = now)
+        require(kind == null || kind in SharedStateKinds.ALL) { "Unknown shared state kind: $kind" }
+        return dao.finish(actorId, kind, now)
+    }
+
+    internal suspend fun forAssistant(
+        assistant: String,
+        now: Long = Clock.System.now().toEpochMilliseconds(),
+    ): PartnerState {
+        require(assistant.isNotBlank() && assistant != INFOSET_USER_ACTOR_ID)
+        val partner = INFOSET_USER_ACTOR_ID.takeIf { boundAssistant() == assistant }
+        val rows = dao.currentFor(assistant, partner, now)
+        if (partner == null) return PartnerState(assistant, rows)
+        val rules = dao.eventRules(assistant)
+        val notices = dao.waitingEvents(assistant).map { row ->
+            dao.liveNotice(row, rules.modeFor(row) == "SUMMARY")
+        }
+        val count = if (notices.size == 100) dao.waitingEventCount(assistant) else notices.size
+        return PartnerState(assistant, rows, notices, rules, count)
+    }
+
+    internal suspend fun delivered(batch: StateDelivery, now: Long = Clock.System.now().toEpochMilliseconds()) {
+        if (boundAssistant() == batch.recipient) {
+            dao.delivered(batch.recipient, batch.ids, batch.batchId, now)
         }
     }
 
-    suspend fun contextForAssistant(
-        assistantActorId: String,
+    internal suspend fun acknowledge(
+        batch: StateDelivery,
+        receipt: String,
         now: Long = Clock.System.now().toEpochMilliseconds(),
-    ): String {
-        val states = dao.getContextStates(
-            actorIds = listOf(INFOSET_USER_ACTOR_ID, assistantActorId).distinct(),
-            now = now,
-        )
-            .groupBy { it.actorId to it.kind }
-            .mapNotNull { (_, rows) -> rows.maxByOrNull { it.startedAt } }
-            .filter { it.actorId == assistantActorId || it.visibleToPartner }
-            .sortedWith(
-                compareBy<SharedStateEventEntity> {
-                    if (it.actorId == INFOSET_USER_ACTOR_ID) 0 else 1
-                }.thenBy { it.actorId }.thenBy { it.kind }
-            )
-
-        if (states.isEmpty()) return ""
-        return buildString {
-            append("[Shared State]")
-            states.groupBy { it.actorId }.forEach { (_, actorStates) ->
-                val actor = actorStates.first()
-                append("\n- ")
-                append(actor.actorLabel)
-                actorStates.firstOrNull { it.kind == SharedStateKinds.MOOD }?.let { mood ->
-                    append("; mood=")
-                    mood.emoji?.let {
-                        append(it)
-                        append(' ')
-                    }
-                    append(mood.value)
-                    mood.intensity?.let {
-                        append(" (intensity=")
-                        append(it)
-                        append(')')
-                    }
-                }
-                actorStates.firstOrNull { it.kind == SharedStateKinds.MOMENT }?.let { moment ->
-                    append("; moment=")
-                    append(moment.value)
-                }
-                val end = actorStates.maxOfOrNull { it.expectedEndAt }
-                end?.let {
-                    append("; until=")
-                    append(Instant.fromEpochMilliseconds(it))
-                }
-            }
-        }
+    ) {
+        require(receipt.isNotBlank())
+        if (boundAssistant() != batch.recipient) return
+        dao.acknowledge(batch.recipient, batch.batchId, receipt, now)
     }
 }

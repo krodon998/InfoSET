@@ -39,6 +39,8 @@ class ProjectionBuffer(
         private set
     var dustY = FloatArray(dustCapacity)
         private set
+    var dustBand = ByteArray(dustCapacity)
+        private set
     var dustVisible = ByteArray(dustCapacity)
         private set
 
@@ -64,8 +66,34 @@ class ProjectionBuffer(
         if (dustX.size != scene.dustWorldX.size) {
             dustX = FloatArray(scene.dustWorldX.size)
             dustY = FloatArray(scene.dustWorldX.size)
+            dustBand = ByteArray(scene.dustWorldX.size)
             dustVisible = ByteArray(scene.dustWorldX.size)
         }
+    }
+}
+
+internal fun ProjectionBuffer.starOpacity(index: Int, selected: Int): Float =
+    if (index == selected) 1f else starDepthOpacity(starDepth[index])
+
+/** The painter's order is back to front. Allocate limited point batches in reverse
+ * so a dense background cannot exhaust the budget before reaching the foreground. */
+internal inline fun ProjectionBuffer.forEachNearestStar(
+    limit: Int,
+    selected: Int,
+    carried: Int,
+    emit: (Int) -> Unit,
+) {
+    var remaining = limit
+    if (selected in starVisible.indices && selected != carried && starVisible[selected].toInt() != 0) {
+        emit(selected)
+        remaining--
+    }
+    for (i in starOrder.lastIndex downTo 0) {
+        if (remaining <= 0) break
+        val index = starOrder[i]
+        if (index == selected || index == carried || starVisible[index].toInt() == 0) continue
+        emit(index)
+        remaining--
     }
 }
 
@@ -166,6 +194,7 @@ object UniverseProjection {
             )
             out.dustX[index] = scratch.x
             out.dustY[index] = scratch.y
+            out.dustBand[index] = dustDepthBand(scratch.depth).toByte()
             out.dustVisible[index] = visible(scratch.x, scratch.y, 4f, width, height)
         }
     }

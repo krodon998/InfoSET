@@ -1,8 +1,8 @@
 {
   "conversations": {
     "meta": {
-      "title": "RikkaHub Web",
-      "description": "RikkaHub 网页客户端"
+      "title": "InfoSET Web",
+      "description": "InfoSET 网页客户端"
     },
     "preview": {
       "empty_message": "空消息",
@@ -16,6 +16,8 @@
       "tool_with_name": "[工具] {{name}}"
     },
     "errors": {
+      "expired_approval": "这项工具请求已失效，正在刷新会话。",
+      "approval_failed": "未能提交工具决定，请检查连接后重试。",
       "load_detail_failed": "加载会话详情失败"
     },
     "empty_state": {

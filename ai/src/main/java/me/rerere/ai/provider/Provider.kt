@@ -82,6 +82,8 @@ data class TextGenerationParams(
     val providerName: String? = null,
     val contextSegmentId: String? = null,
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
+    // Optional routing hint, never a conversation, header or persisted request identifier.
+    @kotlinx.serialization.Transient val promptCacheKey: Uuid? = null,
 )
 
 @Serializable

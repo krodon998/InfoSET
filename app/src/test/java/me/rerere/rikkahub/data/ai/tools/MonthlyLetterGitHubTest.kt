@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.repository.GitHubBinaryFile
+import me.rerere.rikkahub.data.repository.GitHubTextFile
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -122,5 +124,119 @@ class MonthlyLetterGitHubTest {
             .jsonArray.single().jsonObject.getValue("readArguments").jsonObject
         assertEquals("scan", args.getValue("action").jsonPrimitive.content)
         assertEquals(source.coordinates(), JsonObject(args - "action"))
+    }
+
+    @Test
+    fun typedDiscoveryIgnoresOtherCollectionsAndReadsOnlyManifests() = runBlocking {
+        val entries = buildMap {
+            repeat(500) { put("$it/document.json", "unrelated") }
+            put("elsewhere/manifest.json", "other")
+            put(source.path, source.blob)
+        }
+        val inspected = mutableSetOf<String>()
+        val found = discoverGithubHistory(
+            buildJsonObject { put("source", "monthly_life_letters") },
+            JsonObject(source.coordinates() - "path" - "blob"),
+            entries,
+        ) { path ->
+            inspected += path
+            GitHubTextFile(path, entries.getValue(path),
+                if (path == source.path) manifest else """{"collection":"irrelevant"}""")
+        }
+        assertEquals(setOf("elsewhere/manifest.json", source.path), inspected)
+        assertEquals("scan", found.result.getValue("nextAction").jsonPrimitive.content)
+        assertEquals(source.coordinates(), JsonObject(found.result - "status" - "nextAction"))
+        val scan = load(args = JsonObject(found.result + ("action" to JsonPrimitive("scan"))))
+        assertEquals("import", monthlyScanResult(scan, 0).getValue("nextAction").jsonPrimitive.content)
+        for (secret in listOf("irrelevant", "private-", "document.json", "elsewhere")) {
+            assertFalse(secret in found.result.toString())
+        }
+    }
+
+    @Test
+    fun discoveryNeverAutoSelectsAmbiguousPartialOrUnreadableSources() = runBlocking {
+        val input = buildJsonObject { put("source", "monthly_life_letters") }
+        val entries = (1..60).associate { "$it/manifest.json" to "$it" }
+        for ((size, unreadable) in listOf(2 to false, 2 to true, 60 to false)) {
+            var reads = 0
+            val result = discoverGithubHistory(input, buildJsonObject {}, entries.entries.take(size).associate {
+                it.key to it.value
+            }) { path ->
+                reads++
+                if (unreadable && path.startsWith("1/")) error("private-file")
+                GitHubTextFile(path, entries.getValue(path), manifest)
+            }
+            assertTrue(reads <= 12)
+            assertNull(result.file)
+            assertFalse("private-file" in result.result.toString())
+            assertEquals(size > 12, "next" in result.result)
+            assertFalse("nextAction" in result.result)
+        }
+        val legacy = discoverGithubHistory(buildJsonObject {}, buildJsonObject {}, entries) {
+            error("legacy discovery should not load files")
+        }
+        assertEquals(12, legacy.result.getValue("candidates").jsonArray.size)
+        assertTrue("next" in legacy.result)
+    }
+
+    private fun blobId(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-1")
+        digest.update("blob ${bytes.size}\u0000".toByteArray())
+        return digest.digest(bytes).toHexString()
+    }
+
+    @Test
+    fun preflightOnlyReusesAnImmutableBatchOnceAndRechecksTheHead() = runBlocking {
+        val pinned = source.copy(revision = "a".repeat(40), blob = blobId(manifest.toByteArray()))
+        val buffer = MonthlyPreflight()
+        val bytes = "# private\n\nsealed\r\n".toByteArray()
+        var reads = 0
+        var checks = 0
+        suspend fun selection(args: JsonObject, head: String = pinned.revision) =
+            loadMonthlySelection(
+                "aire", pinned, args, manifest,
+                read = { path, _ ->
+                    reads++
+                    GitHubBinaryFile(pinned.canonical(path), blobId(bytes), bytes)
+                },
+                currentRevision = { checks++; head },
+                preflight = buffer,
+                resolvedRevision = pinned.revision,
+            )
+        val scan = selection(pinned.coordinates())
+        val importArgs = JsonObject(scan.pin + ("action" to JsonPrimitive("import")))
+        assertNull(buffer.take("other-actor", pinned, scan.pin["scanHash"]))
+        assertNull(buffer.take("aire", pinned.copy(accountId = 7), scan.pin["scanHash"]))
+        assertNull(buffer.take("aire", pinned, JsonPrimitive("invented")))
+        assertEquals(scan, selection(importArgs))
+        assertEquals(12, reads)
+        assertEquals(2, checks)
+        selection(importArgs)
+        assertEquals(24, reads)
+        selection(pinned.coordinates())
+        assertTrue(runCatching { selection(importArgs, "new-revision") }.exceptionOrNull() is MonthlyRescan)
+        assertEquals(36, reads)
+    }
+
+    @Test
+    fun expiredOrUnverifiablePreflightRevalidatesAllBodies() = runBlocking {
+        val pinned = source.copy(revision = "b".repeat(40), blob = blobId(manifest.toByteArray()))
+        for (expires in listOf(true, false)) {
+            var reads = 0
+            val buffer = MonthlyPreflight(if (expires) 0L else 120_000L)
+            val bytes = "body".toByteArray()
+            suspend fun selection(args: JsonObject) = loadMonthlySelection(
+                "aire", pinned, args, manifest,
+                read = { path, _ ->
+                    reads++
+                    GitHubBinaryFile(pinned.canonical(path), if (expires) blobId(bytes) else "missing", bytes)
+                },
+                currentRevision = { pinned.revision },
+                preflight = buffer,
+            )
+            val scan = selection(pinned.coordinates())
+            selection(JsonObject(scan.pin + ("action" to JsonPrimitive("import"))))
+            assertEquals(24, reads)
+        }
     }
 }

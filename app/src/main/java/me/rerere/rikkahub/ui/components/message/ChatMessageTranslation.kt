@@ -1,59 +1,62 @@
 package me.rerere.rikkahub.ui.components.message
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
+import me.rerere.rikkahub.ui.pages.software.visual.GlassPress
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import me.rerere.ai.core.MessageRole
+import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import me.rerere.hugeicons.HugeIcons
-import me.rerere.hugeicons.stroke.ArrowDown01
-import me.rerere.hugeicons.stroke.ArrowUp01
+import me.rerere.hugeicons.stroke.ArrowTurnBackward
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.LanguageCircle
+import me.rerere.hugeicons.stroke.Translate
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.ai.TranslationLanguages
 import me.rerere.rikkahub.ui.components.ai.translationLanguageName
-import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
-import java.util.Locale
 
 @Composable
 fun LanguageSelectionDialog(
@@ -140,122 +143,64 @@ fun LanguageSelectionDialog(
     }
 }
 
+internal class TranslationView(val displayed: String?, val toggle: () -> Unit)
+
+/** One switch per message, not per segment. Stream updates keep the same side visible. */
 @Composable
-fun CollapsibleTranslationText(
-    content: String,
-    onClickCitation: (String) -> Unit
+internal fun rememberTranslationView(id: String, translation: String?, pending: String?): TranslationView {
+    val available = pending == null && !translation.isNullOrBlank()
+    var translated by rememberSaveable(id, available) { mutableStateOf(false) }
+    return TranslationView(translation?.takeIf { translated && available }) {
+        if (available) translated = !translated
+    }
+}
+
+@Composable
+internal fun TranslationButton(
+    translated: Boolean, pending: String?, speaker: MessageRole? = null, onClick: () -> Unit,
 ) {
-    if (content.isNotBlank()) {
-        var isCollapsed by remember { mutableStateOf(false) }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        HorizontalDivider(
-            modifier = Modifier.padding(vertical = 8.dp),
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-        )
-
-        // Translation title and collapse button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+    val action = pending ?: if (translated) "查看原文" else "查看译文"
+    val colors = MaterialTheme.colorScheme
+    val still = systemReducedMotion()
+    val paper = speaker != null && LocalSoftwareSurface.current
+    val role = speaker ?: MessageRole.ASSISTANT
+    val shape = if (paper) chatBubbleShape(role, 13.dp) else RoundedCornerShape(50)
+    val target = if (paper) branchBubbleFill(role, LocalSettings.current.displaySetting.bubbleOpacity)
+        else if (translated) colors.primary else colors.primaryContainer
+    val fill by animateColorAsState(
+        targetValue = target,
+        animationSpec = if (still) snap() else tween(140),
+        label = "translation button",
+    )
+    val ink = if (paper) colors.onSurface else if (translated) colors.onPrimary else colors.onPrimaryContainer
+    val material = if (paper && LocalSettings.current.displaySetting.liquidGlassBubbles)
+        Modifier.liquidBubble(shape, fill, role == MessageRole.USER)
+    else Modifier.background(fill).border(.75.dp, Brush.verticalGradient(listOf(
+        Color.White.copy(alpha = .26f), colors.outlineVariant.copy(alpha = .28f),
+        colors.outlineVariant.copy(alpha = .60f))), shape)
+    Box(
+        Modifier.size(36.dp).testTag("chat.translation.switch")
+            .clip(shape).then(material)
+            .semantics { contentDescription = action }
+            .clickable(interactionSource = remember { MutableInteractionSource() },
+                indication = GlassPress(still, ink), enabled = pending == null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (pending != null) {
+            CircularProgressIndicator(Modifier.size(15.dp), color = ink, strokeWidth = 1.5.dp)
+        } else {
+            Crossfade(
+                targetState = translated,
+                animationSpec = if (still) snap() else tween(140),
+                label = "translation action",
+            ) { showOriginal ->
                 Icon(
-                    imageVector = HugeIcons.LanguageCircle,
+                    imageVector = if (showOriginal) HugeIcons.ArrowTurnBackward else HugeIcons.Translate,
                     contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                    modifier = Modifier.size(20.dp)
+                        .testTag(if (showOriginal) "chat.translation.original" else "chat.translation.translate"),
+                    tint = if (paper) ink else if (showOriginal) colors.onPrimary else colors.onPrimaryContainer,
                 )
-                Text(
-                    text = stringResource(R.string.translation_text),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            // 折叠/展开按钮
-            IconButton(
-                onClick = { isCollapsed = !isCollapsed },
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = if (isCollapsed) HugeIcons.ArrowDown01 else HugeIcons.ArrowUp01,
-                    contentDescription = if (isCollapsed) stringResource(R.string.expand_translation) else stringResource(
-                        R.string.collapse_translation
-                    ),
-                    modifier = Modifier.size(16.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        // Translation content (collapsible)
-        AnimatedVisibility(
-            visible = !isCollapsed,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
-                ),
-                shape = MaterialTheme.shapes.medium
-            ) {
-                // Check if it's loading state
-                val isTranslating = content == stringResource(R.string.translating)
-
-                if (isTranslating) {
-                    // Show loading animation for translation
-                    Row(
-                        modifier = Modifier
-                            .padding(12.dp)
-                            .fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        val infiniteTransition = rememberInfiniteTransition(label = "loading")
-                        val alpha by infiniteTransition.animateFloat(
-                            initialValue = 0.3f,
-                            targetValue = 1f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(1000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Reverse
-                            ),
-                            label = "alpha"
-                        )
-
-                        Text(
-                            text = stringResource(R.string.translating),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.graphicsLayer(alpha = alpha)
-                        )
-                    }
-                } else {
-                    // Show normal translation content
-                    MarkdownBlock(
-                        content = content,
-                        onClickCitation = onClickCitation,
-                        modifier = Modifier
-                            .padding(12.dp)
-                            .animateContentSize()
-                    )
-                }
             }
         }
     }

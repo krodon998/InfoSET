@@ -137,6 +137,8 @@ fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) 
 internal fun ToolFace(
     source: MutableInteractionSource,
     diameter: Dp,
+    alwaysGlass: Boolean = false,
+    restrainedPull: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val p = Infoset.palette
@@ -147,7 +149,12 @@ internal fun ToolFace(
         label = "Tool light",
     )
     Box(
-        Modifier.size(diameter).pressSink(source).clip(CircleShape)
+        Modifier.size(diameter)
+            .indication(source, GlassPress(
+                Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere,
+                p.accent,
+                restrainedPull = restrainedPull,
+            )).clip(CircleShape)
             .drawWithCache {
                 val edge = Brush.linearGradient(
                     listOf(Color.White.copy(alpha = if (p.night) .48f else .95f), p.line, p.accent.copy(alpha = .41f))
@@ -163,8 +170,9 @@ internal fun ToolFace(
                 val stroke = Stroke(.82.dp.toPx())
                 onDrawBehind {
                     val depth = lift.value.coerceIn(0f, 1f)
-                    if (depth <= .001f) return@onDrawBehind
-                    drawCircle(pane, alpha = depth)
+                    val glass = if (alwaysGlass) 1f else depth
+                    if (glass <= .001f) return@onDrawBehind
+                    drawCircle(pane, alpha = glass)
                     drawCircle(glow, alpha = depth)
                     val turn = 36f * depth
                     drawArc(
@@ -188,7 +196,7 @@ internal fun ToolFace(
                         edge,
                         radius = size.minDimension * .5f - stroke.width / 2f,
                         style = stroke,
-                        alpha = depth
+                        alpha = glass
                     )
                 }
             },
@@ -203,6 +211,7 @@ fun RoundBack(
     modifier: Modifier = Modifier,
     destination: String? = null,
     diameter: Dp = 40.dp,
+    alwaysGlass: Boolean = false,
 ) {
     val p = Infoset.palette
     val source = remember { MutableInteractionSource() }
@@ -213,7 +222,7 @@ fun RoundBack(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        ToolFace(source, diameter) { GlyphIcon(Glyph.Back, p.ink, size = 16.dp) }
+        ToolFace(source, diameter, alwaysGlass = alwaysGlass, restrainedPull = true) { GlyphIcon(Glyph.Back, p.ink, size = 16.dp) }
         if (destination != null) {
             IText(destination, Infoset.type.label.copy(color = p.ink2), Modifier.clearAndSetSemantics { })
         }

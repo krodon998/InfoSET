@@ -272,9 +272,15 @@ class ChatCompletionsAPI(
             put(
                 "messages",
                 buildMessages(
-                    messages = messages,
+                    messages = if (host == "api.deepseek.com") messages.map { message ->
+                        // Never copy a different model's private reasoning into this endpoint.
+                        if (message.role != MessageRole.ASSISTANT || message.modelId == params.model.id) message
+                        else message.copy(parts = message.parts.filterNot { it is UIMessagePart.Reasoning })
+                    } else messages,
                     includeHistoryReasoning = providerSetting.includeHistoryReasoning,
                     reasoningReplayFormat = when (host) {
+                        "api.deepseek.com" -> if (params.tools.isNotEmpty() && ModelAbility.TOOL in params.model.abilities)
+                            ReasoningReplayFormat.DEEPSEEK_TOOLS else ReasoningReplayFormat.REASONING_CONTENT
                         "openrouter.ai" -> ReasoningReplayFormat.OPENROUTER_DETAILS
                         "api.mistral.ai" -> ReasoningReplayFormat.MISTRAL_THINKING_CHUNK
                         else -> ReasoningReplayFormat.REASONING_CONTENT
@@ -527,9 +533,11 @@ class ChatCompletionsAPI(
                 is PartGroup.Content -> {
                     // 从当前 group 中提取 reasoning（保持顺序）
                     if (includeReasoning) {
-                        group.parts.filterIsInstance<UIMessagePart.Reasoning>().firstOrNull()?.let {
-                            reasoningPart = it
-                        }
+                        val fragments = group.parts.filterIsInstance<UIMessagePart.Reasoning>()
+                        if (reasoningReplayFormat == ReasoningReplayFormat.DEEPSEEK_TOOLS && fragments.isNotEmpty()) {
+                            val combined = reasoningPart?.reasoning.orEmpty() + fragments.joinToString("") { it.reasoning }
+                            reasoningPart = fragments.first().copy(reasoning = combined)
+                        } else if (fragments.isNotEmpty()) reasoningPart = fragments.first()
                     }
                     group.parts
                         .filter { it is UIMessagePart.Text || it is UIMessagePart.Image }
@@ -610,7 +618,10 @@ class ChatCompletionsAPI(
             }
 
             // reasoning_content
-            if (hasReasoning && mistralThinking == null) {
+            if (reasoningReplayFormat == ReasoningReplayFormat.DEEPSEEK_TOOLS) {
+                // Even a text-only history row needs the field when tools are advertised.
+                put("reasoning_content", reasoningPart?.reasoning.orEmpty())
+            } else if (hasReasoning && mistralThinking == null) {
                 if (!reasoningDetails.isNullOrEmpty()) {
                     put("reasoning_details", reasoningDetails)
                 } else {
@@ -891,6 +902,7 @@ class ChatCompletionsAPI(
 
 /** 历史 assistant 消息里的思考内容按什么格式回传给接口 */
 internal enum class ReasoningReplayFormat {
+    DEEPSEEK_TOOLS,
     /** 通用的 reasoning_content 字段 */
     REASONING_CONTENT,
 

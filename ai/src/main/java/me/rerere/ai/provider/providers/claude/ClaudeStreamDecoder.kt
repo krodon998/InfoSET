@@ -64,7 +64,13 @@ internal class ClaudeStreamDecoder : StreamChunkDecoder {
                 }
                 blocks[index] = ClaudeStreamBlock(kind, blockId, metadata)
                 when (kind) {
-                    "text" -> add(StreamChunk.TextStart(blockId))
+                    "text" -> {
+                        add(StreamChunk.TextStart(blockId))
+                        // Compatible providers may put the opening fence in the first packet.
+                        contentBlock["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }?.let {
+                            add(StreamChunk.TextDelta(blockId, it))
+                        }
+                    }
                     "thinking", "redacted_thinking" -> add(StreamChunk.ReasoningStart(blockId, metadata))
                     "tool_use" -> {
                         add(StreamChunk.ToolCallStart(

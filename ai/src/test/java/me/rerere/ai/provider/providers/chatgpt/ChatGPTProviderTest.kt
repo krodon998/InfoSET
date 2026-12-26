@@ -32,6 +32,24 @@ import kotlin.time.Instant
 class ChatGPTProviderTest {
     private val api = ResponseAPI(OkHttpClient())
 
+    @Test fun capturedQuotaUsesOnlyValidSubscriptionWindows() {
+        val headers = mapOf(
+            "x-codex-primary-used-percent" to "23.5",
+            "x-codex-primary-window-minutes" to "300",
+            "x-codex-primary-reset-at" to "900",
+            "x-codex-secondary-used-percent" to "100",
+            "x-codex-secondary-window-minutes" to "10080",
+            "x-codex-secondary-reset-at" to "1200",
+        )
+        val result = checkNotNull(subscriptionWindows(100, headers::get))
+        assertEquals(listOf(76.5, 0.0), result.windows.map { 100.0 - it.usedPercent })
+        assertTrue(result.limitReached)
+        assertEquals(10080, subscriptionWindows(900, headers::get)?.windows?.single()?.windowMinutes)
+        assertNull(subscriptionWindows(1200, headers::get))
+        assertNull(subscriptionWindows(100) { "NaN" })
+        assertNull(subscriptionWindows(100) { if (it == "x-ratelimit-remaining-tokens") "8" else null })
+    }
+
     private fun codexBody(
         messages: List<UIMessage>,
         params: TextGenerationParams,

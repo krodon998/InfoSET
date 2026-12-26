@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import me.rerere.rikkahub.ui.components.message.LocalBubbleMotion
 import me.rerere.rikkahub.ui.components.message.ReplySeed
+import me.rerere.rikkahub.ui.components.message.ChatMessageAssistantAvatar
 import me.rerere.rikkahub.ui.components.message.branchBubbleFill
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -50,6 +51,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalScrollCaptureInProgress
@@ -67,7 +72,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.ai.ui.activeApprovalTools
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
@@ -80,9 +85,9 @@ import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatBubbleGap
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.ChatMessageBranchSelector
 import me.rerere.rikkahub.ui.components.message.ChatSpeakerGap
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
-import me.rerere.rikkahub.ui.pages.quickstart.QuickStartCard
 import me.rerere.rikkahub.ui.pages.software.LocalSoftwareSurface
 import me.rerere.rikkahub.ui.theme.ChatFontProvider
 import me.rerere.rikkahub.utils.plus
@@ -214,6 +219,25 @@ internal fun Modifier.topFadingEdge(height: Dp): Modifier = this
         }
     }
 
+// Let the timeline center the whole group. A full-width label would pin the indicator to the edge.
+@Composable
+internal fun ChatProcessingIndicator(status: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ContainedLoadingIndicator(modifier = Modifier.size(28.dp).testTag("chat.processing.indicator"))
+        AnimatedVisibility(visible = !status.isNullOrBlank()) {
+            Text(
+                text = status.orEmpty(),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ChatListNormal(
     restoreHistory: Boolean,
@@ -266,7 +290,7 @@ private fun ChatListNormal(
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
-    var isRecentScroll by remember { mutableStateOf(false) }
+    var recentFlick by remember(state) { mutableStateOf<Long?>(null) }
     val density = LocalDensity.current
     val activity = LocalContext.current as? me.rerere.rikkahub.RouteActivity
 
@@ -320,9 +344,10 @@ private fun ChatListNormal(
         else -> ChatSpeakerGap
     }
     val lastMessageIndex = conversation.messageNodes.lastIndex
+    val hideThinking = settings.displaySetting.hideThinkingProcess
+    val streamingNodeId = conversation.messageNodes.lastOrNull()?.id.takeIf { loading && !compressing }
     val activeCalls = remember(conversation.id, conversation.messageNodes.lastOrNull()?.currentMessage) {
-        conversation.messageNodes.lastOrNull()?.currentMessage?.activeApprovalTools(conversation.id)
-            .orEmpty().map { it.toolCallId }
+        conversation.pendingToolCalls.map { it.toolCallId }
     }
     // The provider may reuse call ids in different replies. Bind to the live owner at composition.
     fun approvalFor(node: MessageNode): ((String, Boolean, String) -> Unit)? {
@@ -337,20 +362,37 @@ private fun ChatListNormal(
     }
     val loadedArchiveNodes = archive?.itemSnapshotList?.items.orEmpty()
     val liveUnifiedTail = if (archive == null) emptyList() else unifiedTail(loadedArchiveNodes, conversation.messageNodes)
-    val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
-    // 流式输出时会频繁重组，只在相关配置变了才重新查找模型
-    val needsSetup =
-        remember(
-            settings.init,
-            settings.providers,
-            settings.chatModelId,
-            settings.assistants,
-            conversation.assistantId,
-            conversation.config
-        ) {
-            !settings.init && settings.getChatModelOf(conversation) == null
+    val branchUi = LocalChatBranchUi.current
+    val branchStart = branchUi.slidingFrom
+    val split = remember(branchStart, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
+        if (branchStart == null) Int.MAX_VALUE else {
+            val history = loadedArchiveNodes.indexOfFirst { it.id == branchStart && it.sourceConversationId == conversation.id }
+            if (history >= 0) history else {
+                val local = (if (archive == null) conversation.messageNodes else liveUnifiedTail)
+                    .indexOfFirst { it.id == branchStart }
+                if (local >= 0) loadedArchiveNodes.size + local else Int.MAX_VALUE
+            }
         }
-
+    }
+    val liveUnifiedTailIds = liveUnifiedTail.mapTo(hashSetOf()) { it.id }
+    val preview = LocalForkPreview.current
+    val cutoff = remember(preview?.owner, preview?.message, loadedArchiveNodes, liveUnifiedTail, conversation.messageNodes) {
+        if (preview == null) Int.MAX_VALUE else {
+            val history = loadedArchiveNodes.indexOfFirst {
+                it.sourceConversationId == preview.owner && it.currentMessage.id == preview.message && it.id !in liveUnifiedTailIds
+            }
+            val live = if (preview.owner == conversation.id)
+                (if (archive == null) conversation.messageNodes else liveUnifiedTail).indexOfFirst {
+                    it.currentMessage.id == preview.message
+                } else -1
+            when {
+                history >= 0 -> history
+                live >= 0 -> loadedArchiveNodes.size + live
+                else -> Int.MAX_VALUE
+            }
+        }
+    }
+    val visibleCount = if (cutoff == Int.MAX_VALUE) Int.MAX_VALUE else cutoff + 1
     Box(
         modifier = Modifier
             .fillMaxSize(),
@@ -359,8 +401,24 @@ private fun ChatListNormal(
         // return to the tail. A long reply can fill the viewport within a single list item.
         val dragging by state.interactionSource.collectIsDraggedAsState()
         var readingHistory by remember(conversation.id) { mutableStateOf(restoreHistory) }
-        LaunchedEffect(state, dragging, focusMessageId, archive) {
-            if (dragging || focusMessageId != null) {
+        // A short new branch lacks the trailing content needed to hold the fork in place.
+        // Reserve one viewport during the switch, then retain only the visible gap until
+        // the reader takes over or the conversation grows.
+        var forkGap by remember(state, branchStart) { mutableStateOf(0.dp) }
+        LaunchedEffect(state, branchUi.aligning, dragging, conversation.messageNodes.size, loading) {
+            if (branchUi.aligning) {
+                snapshotFlow { state.layoutInfo }.collect { layout ->
+                    val footer = layout.visibleItemsInfo.lastOrNull { it.key == ScrollBottomKey }
+                    val visible = if (footer == null) 0 else layout.viewportEndOffset -
+                        layout.afterContentPadding - footer.offset
+                    forkGap = with(density) { visible.coerceAtLeast(0).toDp() }
+                }
+            } else if (dragging || loading) {
+                forkGap = 0.dp
+            }
+        }
+        LaunchedEffect(state, dragging, focusMessageId, archive, branchUi.aligning, forkGap) {
+            if (dragging || focusMessageId != null || branchUi.aligning || forkGap > 5.dp) {
                 readingHistory = true
                 return@LaunchedEffect
             }
@@ -420,7 +478,7 @@ private fun ChatListNormal(
             opening,
             dragging,
         ) {
-            if (!settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
+            if (branchUi.aligning || !settings.displaySetting.enableAutoScroll || !loadingState || readingHistory || opening || dragging ||
                 state.isScrollInProgress) {
                 return@LaunchedEffect
             }
@@ -436,34 +494,29 @@ private fun ChatListNormal(
             }
         }
 
-        // Only a fast user drag reveals the compass. Programmatic restoration stays quiet.
-        LaunchedEffect(state, density, dragging) {
-            if (!dragging) {
-                delay(400)
-                isRecentScroll = false
-                return@LaunchedEffect
+        // Measure user input only. Pagination, new content and IME adjustment cannot
+        // trigger this by changing the index or the height of the first visible item.
+        val compass = remember(state, density) {
+            object : NestedScrollConnection {
+                private val speed = TimelineFlick()
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput) {
+                        val now = android.os.SystemClock.uptimeMillis()
+                        if (speed.drag(consumed.y / density.density, now) && now - (recentFlick ?: -100L) >= 90L) {
+                            recentFlick = now
+                        }
+                    }
+                    return Offset.Zero
+                }
             }
-            var previous = state.firstVisibleItemScrollOffset
-            var index = state.firstVisibleItemIndex
-            var sample = 0L
-            var until = 0L
-            while (true) {
-                kotlinx.coroutines.delay(48)
-                val now = android.os.SystemClock.uptimeMillis()
-                val current = state.firstVisibleItemScrollOffset
-                val next = state.firstVisibleItemIndex
-                val dy = kotlin.math.abs(current - previous)
-                val limit = density.density * (now - sample).coerceIn(1L, 120L) * 1.15f
-                if (state.isScrollInProgress && sample != 0L && (dy > limit || kotlin.math.abs(next - index) > 1))
-                    until = now + 480
-                isRecentScroll = now < until
-                previous = current
-                index = next
-                sample = now
+        }
+        LaunchedEffect(recentFlick) {
+            if (recentFlick != null) {
+                delay(520)
+                recentFlick = null
             }
         }
 
-        val joinsByNode = LocalChatBranchUi.current.joined.groupBy { it.join?.afterNode }
         ChatFontProvider(displaySetting = settings.displaySetting) {
             LazyColumn(
                 state = state,
@@ -475,12 +528,13 @@ private fun ChatListNormal(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxSize()
+                    .nestedScroll(compass)
                     .testTag("chat.timeline")
                     .topFadingEdge(innerPadding.calculateTopPadding() + 24.dp)
                     .hazeSource(state = hazeState),
             ) {
                 if (archive != null) {
-                    val count = archive.itemCount
+                    val count = minOf(visibleCount, archive.itemCount)
                     items(
                         count = count,
                         key = archive.itemKey { node ->
@@ -491,6 +545,14 @@ private fun ChatListNormal(
                             }
                         },
                     ) { index ->
+                        // A short viewport can compose the oldest loaded item at the live end.
+                        // Automatic backfill must not add a loading row above those replies.
+                        if (index == 0 && state.canScrollForward && !LocalScrollCaptureInProgress.current &&
+                            archive.loadState.prepend is androidx.paging.LoadState.Loading) {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                me.rerere.rikkahub.ui.floating.HistoryLoader()
+                            }
+                        }
                         archive[index]?.takeIf { it.id !in liveUnifiedTailIds }?.let { archivedNode ->
                             val currentSource = archivedNode.sourceConversationId == conversation.id
                             val node = if (currentSource) {
@@ -499,10 +561,21 @@ private fun ChatListNormal(
                                 archivedNode
                             }
                             val current = node.currentMessage
-                            val previousMessage = if (index == 0) {
-                                null
-                            } else {
-                                runCatching { archive.peek(index - 1) }.getOrNull()?.currentMessage
+                            // The active reply can already be in Room before its first text delta.
+                            val streaming = currentSource && node.id == streamingNodeId
+                            when (node.chatReplyRow(hideThinking, streaming, currentSource)) {
+                                ChatReplyRow.OMIT -> return@let
+                                ChatReplyRow.VERSIONS -> {
+                                    ChatMessageBranchSelector(node, onUpdate = onUpdateMessage)
+                                    return@let
+                                }
+                                ChatReplyRow.MESSAGE -> Unit
+                            }
+                            val snapshot = archive.itemSnapshotList
+                            val previousMessage = (index - 1 downTo snapshot.placeholdersBefore).firstNotNullOfOrNull { prior ->
+                                snapshot.getOrNull(prior)?.takeIf {
+                                    it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                                }?.currentMessage
                             }
                             if (previousMessage != null) {
                                 Spacer(Modifier.height(precedingGap(previousMessage.role, current.role)))
@@ -522,6 +595,8 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
+                                inMovingBranch = index > split,
+                                draft = preview?.takeIf { index == cutoff },
                                 showControl =
                                 archivedNode.sourceConversationId == conversation.id && !selectionState.selecting,
                             ) {
@@ -542,7 +617,7 @@ private fun ChatListNormal(
                                         node = node,
                                         model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                         assistant = assistant,
-                                        loading = false,
+                                        loading = streaming,
                                         lastMessage =
                                         currentSource && node.id == conversation.messageNodes.lastOrNull()?.id,
                                         readOnly = sourceWindow == null,
@@ -595,7 +670,7 @@ private fun ChatListNormal(
                 }
                 if (archive == null) {
                     itemsIndexed(
-                        items = conversation.messageNodes,
+                        items = if (preview == null) conversation.messageNodes else conversation.messageNodes.take(visibleCount),
                         key = { _, item -> item.id },
                     ) { index, node ->
                         val current = node.currentMessage
@@ -606,12 +681,22 @@ private fun ChatListNormal(
 
                         val showMessage = !deleted && (!hidden || focused)
                         if (showMessage) {
+                            val streaming = node.id == streamingNodeId
+                            if (!hidden) when (node.chatReplyRow(hideThinking, streaming)) {
+                                ChatReplyRow.OMIT -> return@itemsIndexed
+                                ChatReplyRow.VERSIONS -> {
+                                    ChatMessageBranchSelector(node, onUpdate = onUpdateMessage)
+                                    return@itemsIndexed
+                                }
+                                ChatReplyRow.MESSAGE -> Unit
+                            }
                             val previousMessage = conversation.messageNodes
                                 .subList(0, index)
                                 .asReversed()
                                 .firstOrNull {
                                     !it.currentMessage.isHiddenFromTimeline &&
-                                        !it.currentMessage.isPermanentlyDeleted
+                                        !it.currentMessage.isPermanentlyDeleted &&
+                                        it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
                                 }
                                 ?.currentMessage
                             if (previousMessage != null) {
@@ -632,6 +717,8 @@ private fun ChatListNormal(
                                 node.id,
                                 current.role,
                                 settings.displaySetting.bubbleOpacity,
+                                inMovingBranch = index > split,
+                                draft = preview?.takeIf { index == cutoff },
                                 showControl = !hidden && !selectionState.selecting,
                             ) {
                                 ListSelectableItem(
@@ -710,7 +797,7 @@ private fun ChatListNormal(
                                             highlighted = focused,
                                             model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                             assistant = assistant,
-                                            loading = loading && !compressing && index == lastMessageIndex,
+                                            loading = streaming,
                                             onRegenerate = { onRegenerate(current) },
                                             onEdit = { onEdit(current.forOrdinaryChat()) },
                                             onCorrectText = onCorrectText,
@@ -740,18 +827,28 @@ private fun ChatListNormal(
                                 }
                             }
                         }
-                        val joins = joinsByNode[node.id].orEmpty()
-                        joins.forEach { BranchJoinRecord(it) }
-                        if (joins.isNotEmpty()) Spacer(Modifier.height(ChatBubbleGap))
                     }
                 } else {
                     items(
-                        count = liveUnifiedTail.size,
+                        count = minOf(liveUnifiedTail.size, (visibleCount - loadedArchiveNodes.size).coerceAtLeast(0)),
                         key = { index -> liveUnifiedTail[index].id },
                     ) { index ->
                         val live = liveUnifiedTail[index]
                         val current = live.currentMessage
-                        val previous = liveUnifiedTail.getOrNull(index - 1) ?: loadedArchiveNodes.lastOrNull()
+                        val streaming = live.id == streamingNodeId
+                        when (live.chatReplyRow(hideThinking, streaming)) {
+                            ChatReplyRow.OMIT -> return@items
+                            ChatReplyRow.VERSIONS -> {
+                                ChatMessageBranchSelector(live, onUpdate = onUpdateMessage)
+                                return@items
+                            }
+                            ChatReplyRow.MESSAGE -> Unit
+                        }
+                        val previous = liveUnifiedTail.subList(0, index).lastOrNull {
+                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                        } ?: loadedArchiveNodes.lastOrNull {
+                            it.chatReplyRow(hideThinking, streaming = false) == ChatReplyRow.MESSAGE
+                        }
                         if (previous != null) {
                             Spacer(Modifier.height(precedingGap(previous.currentMessage.role, current.role)))
                         }
@@ -759,6 +856,8 @@ private fun ChatListNormal(
                             live.id,
                             current.role,
                             settings.displaySetting.bubbleOpacity,
+                            inMovingBranch = loadedArchiveNodes.size + index > split,
+                            draft = preview?.takeIf { loadedArchiveNodes.size + index == cutoff },
                             showControl = !selectionState.selecting,
                         ) {
                             ListSelectableItem(
@@ -779,8 +878,7 @@ private fun ChatListNormal(
                                         (focusPartId == null || current.partIndexOf(focusPartId) != null),
                                     model = current.modelId?.let(modelById::get) ?: current.snapshotModel(),
                                     assistant = assistant,
-                                    loading =
-                                    loading && !compressing && live.id == conversation.messageNodes.lastOrNull()?.id,
+                                    loading = streaming,
                                     lastMessage = live.id == conversation.messageNodes.lastOrNull()?.id,
                                     onRegenerate = { onRegenerate(current) },
                                     onEdit = { onEdit(current.forOrdinaryChat()) },
@@ -811,12 +909,6 @@ private fun ChatListNormal(
                     }
                 }
 
-                joinsByNode[null].orEmpty().forEach { archived ->
-                    item(key = "join-${archived.id}") {
-                        BranchJoinRecord(archived)
-                        Spacer(Modifier.height(12.dp))
-                    }
-                }
                 if (!loading && assistant.allowConversationSystemPrompt && onConversationSystemPromptChange != null) {
                     item(key = "ConversationSystemPrompt") {
                         Box(Modifier.padding(horizontal = 16.dp)) {
@@ -837,6 +929,14 @@ private fun ChatListNormal(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            if (LocalSoftwareSurface.current && lastLiveMessage?.role != MessageRole.ASSISTANT &&
+                                (assistant.useAssistantAvatar || settings.displaySetting.showModelIcon)
+                            ) {
+                                ChatMessageAssistantAvatar(
+                                    MessageRole.ASSISTANT, true, settings.getChatModelOf(conversation), assistant,
+                                    portraitOnly = true,
+                                )
+                            }
                             if (waitingForText && motion != null) {
                                 ReplySeed(
                                     motion,
@@ -844,25 +944,9 @@ private fun ChatListNormal(
                                     Modifier.size(46.dp, 30.dp).semantics { contentDescription = "正在回复" },
                                 )
                             } else {
-                                ContainedLoadingIndicator(modifier = Modifier.size(28.dp))
-                            }
-                            AnimatedVisibility(
-                                visible = processingStatus != null,
-                            ) {
-                                Text(
-                                    text = processingStatus ?: "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                ChatProcessingIndicator(processingStatus)
                             }
                         }
-                    }
-                }
-
-                // 没有可用模型就发不了消息，放在消息后面，空会话时在顶部、有消息时贴着输入框
-                if (needsSetup) {
-                    item(key = "QuickStartCard") {
-                        QuickStartCard(modifier = Modifier.animateItem().padding(horizontal = 16.dp))
                     }
                 }
 
@@ -871,7 +955,10 @@ private fun ChatListNormal(
                     Spacer(
                         Modifier
                             .fillMaxWidth()
-                            .height(5.dp)
+                            .then(
+                                if (branchUi.aligning) Modifier.fillParentMaxHeight()
+                                else Modifier.height(maxOf(5.dp, forkGap))
+                            )
                     )
                 }
             }
@@ -883,14 +970,15 @@ private fun ChatListNormal(
                 .padding(innerPadding),
         ) {
             // 完成选择
-            val selectableNodes = (loadedArchiveNodes + conversation.messageNodes)
-                .distinctBy { it.id }
-                .filter { !it.currentMessage.isHiddenFromTimeline && !it.currentMessage.isPermanentlyDeleted }
+            val selectableNodes = remember(loadedArchiveNodes, conversation.messageNodes, conversation.id) {
+                selectableChatNodes(loadedArchiveNodes, conversation.messageNodes, conversation.id)
+            }
             val selectedNodes = selectableNodes.filter { it.id in selectedItems }
             val selectedGroups = selectedNodes.groupBy { it.sourceConversationId ?: conversation.id }
                 .mapValues { (_, nodes) -> nodes.map { it.currentMessage } }
 
             ChatSelectionToolbar(
+                backdrop = hazeState,
                 state = selectionState,
                 allIds = selectableNodes.map { it.id },
                 onConfirm = {
@@ -924,14 +1012,13 @@ private fun ChatListNormal(
             val captureProgress = LocalScrollCaptureInProgress.current
 
             // 消息快速跳转
-            val showJump = isRecentScroll && !state.isScrollInProgress &&
-                settings.displaySetting.showMessageJumper && !captureProgress
+            val showJump = recentFlick != null && settings.displaySetting.showMessageJumper &&
+                !captureProgress && (state.canScrollBackward || state.canScrollForward)
             val onLeft = settings.displaySetting.messageJumperOnLeft
             if (LocalSoftwareSurface.current) {
-                TimelineCompass(isRecentScroll && settings.displaySetting.showMessageJumper && !captureProgress &&
-                    (state.canScrollBackward || state.canScrollForward), onLeft, state)
+                TimelineCompass(showJump, onLeft, state, hazeState)
             } else {
-                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state)
+                MessageJumper(show = showJump, onLeft = onLeft, scope = scope, state = state, backdrop = hazeState)
             }
 
             // Suggestion

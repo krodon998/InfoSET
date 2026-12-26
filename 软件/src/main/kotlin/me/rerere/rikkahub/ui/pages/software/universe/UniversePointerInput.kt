@@ -36,6 +36,8 @@ fun Modifier.universePointerInput(
     onGestureEnd: () -> Unit = {},
     damped: Boolean = true,
     onStarPress: (starIndex: Int) -> Unit = {},
+    gestureTopPx: Float = 0f,
+    gestureBottomPx: Float = Float.MAX_VALUE,
 ): Modifier {
     if (!enabled) return this
     val scope = rememberCoroutineScope()
@@ -53,6 +55,8 @@ fun Modifier.universePointerInput(
     val nebulaHitState = rememberUpdatedState(onNebulaHit)
     val gestureStartState = rememberUpdatedState(onGestureStart)
     val gestureEndState = rememberUpdatedState(onGestureEnd)
+    val touchTop = rememberUpdatedState(gestureTopPx)
+    val touchBottom = rememberUpdatedState(gestureBottomPx)
     val runtime = remember(camera, focusedGalaxyId) { GestureRuntime() }
     androidx.compose.runtime.DisposableEffect(runtime) {
         onDispose {
@@ -69,6 +73,7 @@ fun Modifier.universePointerInput(
                 val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 if (runtime.moving) gestureEndState.value()
                 runtime.stop()
+                runtime.inAperture = focusedState.value == null || first.position.y in touchTop.value..touchBottom.value
                 runtime.twoFinger = false
                 runtime.autoEnterTriggered = false
                 runtime.alignedTarget = -1
@@ -124,7 +129,7 @@ fun Modifier.universePointerInput(
         }
         .pointerInput(runtime) {
             detectTransformGestures { _, pan, gestureZoom, rotation ->
-                if (!enabledState.value || runtime.autoEnterTriggered) {
+                if (!enabledState.value || runtime.autoEnterTriggered || !runtime.inAperture) {
                     return@detectTransformGestures
                 }
 
@@ -173,7 +178,7 @@ fun Modifier.universePointerInput(
         .pointerInput(runtime) {
             detectTapGestures(
                 onPress = { point ->
-                    if (focusedState.value != null && !runtime.dragged) {
+                    if (focusedState.value != null && !runtime.dragged && point.y in touchTop.value..touchBottom.value) {
                         val star = hitIndex.hitStar(point.x, point.y)
                         if (star >= 0) {
                             starPressState.value(star)
@@ -192,8 +197,14 @@ fun Modifier.universePointerInput(
                 },
                 onTap = { point ->
                     if (!enabledState.value || runtime.dragged) return@detectTapGestures
+                    if (focusedState.value == null) {
+                        val galaxy = hitIndex.hitGalaxy(point.x, point.y)
+                        if (galaxy >= 0) galaxyHitState.value(galaxy)
+                        return@detectTapGestures
+                    }
+                    if (point.y !in touchTop.value..touchBottom.value) return@detectTapGestures
                     val star = hitIndex.hitStar(point.x, point.y)
-                    if (focusedState.value != null && star >= 0) {
+                    if (star >= 0) {
                         val overlapping = hitIndex.overlappingStars(star, 11f * density)
                         val show = overlapState.value
                         if (overlapping.size > 1 && show != null) show(overlapping) else starHitState.value(star)
@@ -207,14 +218,6 @@ fun Modifier.universePointerInput(
                         nebulaHitState.value(fingerprint)
                         return@detectTapGestures
                     }
-                    if (focusedState.value == null) {
-                        val galaxy = hitIndex.hitGalaxy(point.x, point.y)
-                        if (galaxy >= 0) {
-                            galaxyHitState.value(galaxy)
-                            return@detectTapGestures
-                        }
-                    }
-                    if (star >= 0) starHitState.value(star)
                 },
             )
         }
@@ -224,6 +227,7 @@ private class GestureRuntime {
     var glide: Job? = null
     val momentum = OrbitMomentum()
     var moving = false
+    var inAperture = true
     var alignedTarget = -1
 
     fun stop() {

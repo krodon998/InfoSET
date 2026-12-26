@@ -20,6 +20,17 @@ internal fun parseNaturalParagraphs(raw: String, streaming: Boolean = false): Me
     var indentedCode = false
     var fence: MessageBreakFence? = null
     var literalEnd: String? = null
+    var standaloneFence = false
+
+    fun finish() {
+        if (start >= 0) ranges += start until end
+        start = -1
+        gap = false
+        inList = false
+        inQuote = false
+        inTable = false
+        indentedCode = false
+    }
 
     var cursor = 0
     while (cursor < raw.length) {
@@ -35,9 +46,13 @@ internal fun parseNaturalParagraphs(raw: String, streaming: Boolean = false): Me
         val activeFence = fence
         val close = literalEnd
         if (activeFence != null || close != null) {
-            if (activeFence != null && activeFence.closes(if (inQuote) body else line)) fence = null
-            if (close != null && body.contains(close, ignoreCase = true)) literalEnd = null
             end = lineEnd
+            if (activeFence != null && activeFence.closes(if (inQuote) body else line)) {
+                fence = null
+                if (standaloneFence) finish()
+                standaloneFence = false
+            }
+            if (close != null && body.contains(close, ignoreCase = true)) literalEnd = null
             continue
         }
         if (trimmed.isEmpty()) {
@@ -49,27 +64,25 @@ internal fun parseNaturalParagraphs(raw: String, streaming: Boolean = false): Me
         val indented = line.length > trimmed.length
         val code = line.startsWith("    ") || line.startsWith('\t')
         val pipe = '|' in body
+        // A top-level fence can interrupt prose without an empty line on either side.
+        // Keep quoted and indented list examples inside their Markdown container.
+        val opening = if (!quoted && !code && !(inList && indented)) MessageBreakFence.opening(line) else null
+        if (opening != null) {
+            finish()
+            start = lineStart
+            end = lineEnd
+            fence = opening
+            standaloneFence = true
+            continue
+        }
         if (gap) {
             val continuation = (inList && (indented || item != null)) ||
                 (inQuote && quoted) || (inTable && pipe) || (indentedCode && code)
             val pending = streaming && lineEnd == raw.length &&
                 (inTable || unfinishedItem.matches(body) || body == "`" || body == "``" ||
                     body == "~" || body == "~~" || body == "|")
-            if (!continuation && !pending) {
-                // Keep early beats stable. Near the cap, pack short neighbouring paragraphs
-                // into the open bubble before letting the last bubble absorb the remainder.
-                val compact = ranges.size >= MessageBreakConfig.AUTO_MAX_SEGMENTS / 2 &&
-                    end - start < 48 && !inList && !inQuote && !inTable && !indentedCode &&
-                    item == null && !quoted && !pipe && !code
-                if (!compact && ranges.size < MessageBreakConfig.AUTO_MAX_SEGMENTS - 1) {
-                    ranges += start until end
-                    start = lineStart
-                }
-                inList = false
-                inQuote = false
-                inTable = false
-                indentedCode = false
-            }
+            // The authored-mode budget never applies to natural paragraphs.
+            if (!continuation && !pending) finish()
         }
         gap = false
         if (start < 0) start = lineStart
@@ -78,7 +91,7 @@ internal fun parseNaturalParagraphs(raw: String, streaming: Boolean = false): Me
         inQuote = inQuote || quoted
         indentedCode = indentedCode || code
         val content = if (item == null) body else body.substring(item.value.length).trimStart()
-        fence = MessageBreakFence.opening(content)
+        fence = if (quoted || item != null || (inList && indented)) MessageBreakFence.opening(content) else null
         if (fence == null) {
             inTable = inTable || pipe
             literalEnd = when {
@@ -93,6 +106,28 @@ internal fun parseNaturalParagraphs(raw: String, streaming: Boolean = false): Me
             }
         }
     }
-    if (start >= 0) ranges += start until end
+    finish()
     return MessageBreakParseResult(segments = ranges.map { raw.substring(it) }, sourceRanges = ranges)
+}
+
+private val markdownTableRule = Regex("""^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$""")
+
+/** Only a block with its own frame can replace the bubble. Prose around it still needs a background. */
+fun hasFramedMarkdown(content: String): Boolean {
+    if ('|' !in content && "```" !in content && "~~~" !in content) return false
+    val lines = content.lineSequence().filterNot { it.isBlank() }.iterator()
+    if (!lines.hasNext()) return false
+    val first = lines.next()
+    val fence = MessageBreakFence.opening(first)
+    if (fence != null) {
+        while (lines.hasNext()) {
+            if (fence.closes(lines.next())) return !lines.hasNext()
+        }
+        return true // Still receiving the code block.
+    }
+    if ('|' !in first || !lines.hasNext() || !markdownTableRule.matches(lines.next())) return false
+    while (lines.hasNext()) {
+        if ('|' !in lines.next()) return false
+    }
+    return true
 }

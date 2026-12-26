@@ -1,4 +1,12 @@
 package me.rerere.rikkahub.data.repository
+import kotlinx.serialization.json.*
+import java.nio.file.Files
+import java.util.UUID
+import javax.crypto.KeyGenerator
+import me.rerere.rikkahub.data.vault.LocalJournal
+import me.rerere.rikkahub.data.vault.field
+import me.rerere.rikkahub.data.vault.journalHash
+import me.rerere.rikkahub.data.vault.verifiedJournal
 
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -9,7 +17,168 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskLifecycleTest {
-    private class Rows : TaskDAO() {
+
+    @Test fun createFromToolAcceptsMinimalAndScheduledInputAndReadsBackByOwner() = runBlocking {
+        val db = Rows()
+        val repo = TaskRepository(db)
+        suspend fun create(input: String) = me.rerere.rikkahub.data.ai.tools.createTaskFromTool(
+            "Aire", kotlinx.serialization.json.Json.parseToJsonElement(input).jsonObject, repo)
+        val first = create("""{"action":"create","title":"  整理召回  "}""")
+        assertTrue(first.id.isNotBlank())
+        assertEquals("整理召回", first.title)
+        assertEquals(first, repo.readOwned("Aire", first.id))
+        assertNull(repo.readOwned("other", first.id))
+        val detail = """{"action":"create","scope":"self","taskId":"recall-v2","title":"复核召回","details":"检查旁支","parentId":"","scheduledFor":"2026-12-25","dueLocal":"2026-12-25T18:30","zone":"Asia/Shanghai","repeatDays":7,"remindMinutes":30,"createdAt":1200}"""
+        val second = create(detail)
+        assertEquals(second, create(detail))
+        assertEquals(2, repo.snapshotAll("Aire").size)
+        assertEquals("检查旁支", second.details)
+        assertEquals("2026-12-25", second.scheduledFor)
+        assertEquals(1200L, second.createdAt)
+        assertEquals(30, second.remindMinutes)
+        assertEquals(7, second.repeatDays)
+        assertEquals(java.time.Instant.parse("2026-12-25T10:30:00Z").toEpochMilli(), second.dueAt)
+        assertTrue(runCatching { create("""{"title":" "}""") }.isFailure)
+        assertTrue(runCatching { create("""{"title":"x","remindMinutes":30}""") }.isFailure)
+        assertEquals(2, repo.snapshotAll("Aire").size)
+    }
+    @Test fun privateIntentLinksOnlyToAnExistingOwnedTaskAndSharesNoText() = runBlocking {
+        val root = Files.createTempDirectory("intent-task").toFile()
+        try {
+            val owner = UUID.randomUUID().toString()
+            val key = KeyGenerator.getInstance("AES").generateKey()
+            fun local() = LocalJournal(root.resolve(owner), key)
+            val db = Rows()
+            val tasks = TaskRepository(db)
+            val secret = "synthetic-never-public"
+            val id = local().append(UUID.randomUUID(), "INT", secret)
+            val hof = local().append(UUID.randomUUID(), "HOF", "carry over")
+            val jrn = local().append(UUID.randomUUID(), "JRN", "journal")
+            fun args(action: String, version: Long? = null, target: String? = null, ref: UUID = id) =
+                buildJsonObject {
+                    put("ref", ref.toString())
+                    put("action", action)
+                    version?.let { put("version", it) }
+                    target?.let { put("taskId", it) }
+                }
+            suspend fun run(input: JsonObject) = IntentTasks(owner, local(), tasks).execute(input) { true }.also {
+                assertFalse(it.toString().contains(secret))
+                assertFalse(it.toString().contains("public-name"))
+            }
+            assertEquals("UNLINKED", run(args("status")).field("state"))
+            assertTrue(tasks.snapshotAll(owner).isEmpty())
+            tasks.create(owner, "work", "public-name", details = "public detail")
+            tasks.create(owner, "branch", "group", parentId = "work")
+            tasks.create(owner, "one", "first", parentId = "branch")
+            tasks.create(owner, "two", "second", parentId = "branch")
+            tasks.create(owner, "three", "last", parentId = "work")
+            tasks.create("yin", "other", "different owner")
+            val before = tasks.snapshotAll(owner)
+            for (bad in listOf(
+                args("link", 1, "work", hof), args("link", 1, "work", jrn),
+                args("link", 1, "other"), args("link", 1, "missing"), args("link", 2, "work"),
+                JsonObject(args("link", 1, "work") + ("body" to JsonPrimitive(secret))),
+            )) assertTrue(runCatching { run(bad) }.isFailure)
+            assertTrue(runCatching { IntentTasks("yin", local(), tasks).execute(args("status")) { true } }.isFailure)
+            var checks = 0
+            assertTrue(runCatching {
+                IntentTasks(owner, local(), tasks).execute(args("link", 1, "work")) { ++checks == 1 }
+            }.isFailure)
+            val linked = run(args("link", 1, "work"))
+            assertEquals("2", linked.field("version"))
+            assertEquals("PENDING", linked.field("state"))
+            assertEquals(linked, run(args("link", 2, "work")))
+            assertEquals(before, tasks.snapshotAll(owner))
+            assertTrue(runCatching { run(args("link", 2, "three")) }.isFailure)
+            tasks.complete(owner, "one")
+            val partial = run(args("status"))
+            assertEquals("IN_PROGRESS", partial.field("state"))
+            assertEquals("1", partial.field("completedSteps"))
+            assertEquals("3", partial.field("totalSteps"))
+            assertTrue(runCatching { run(args("complete", 1)) }.isFailure)
+            val done = run(args("complete", 2))
+            assertEquals("DONE", done.field("state"))
+            assertEquals("3", done.field("completedSteps"))
+            val count = db.history.size
+            assertEquals(done, run(args("complete", 2)))
+            assertEquals(count, db.history.size)
+            tasks.reopen(owner, "two")
+            assertEquals("2", run(args("status")).field("completedSteps"))
+            assertEquals("public detail", tasks.readOwned(owner, "work")?.details)
+            assertEquals("public-name", tasks.readOwned(owner, "work")?.title)
+            val open = tasks.snapshotAll(owner)
+            val publicData = open.toString() + db.history
+            assertFalse(secret in publicData || id.toString() in publicData || "AIRE-INT-" in publicData)
+            assertEquals("UNLINKED", run(args("unlink", 2)).field("state"))
+            assertEquals(open, tasks.snapshotAll(owner))
+            assertTrue(runCatching { run(args("complete", 2)) }.isFailure)
+            assertEquals(secret, local().inspect(id))
+            assertEquals("carry over", local().inspect(hof))
+            assertEquals("journal", local().load(jrn).field("body"))
+            assertEquals(3, local().ids(10).size)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun archivedDeletedOrReusedTaskCannotBeUpdatedThroughAnOldLink() = runBlocking {
+        val root = Files.createTempDirectory("intent-stale").toFile()
+        try {
+            val local = LocalJournal(root, KeyGenerator.getInstance("AES").generateKey())
+            val id = local.append(UUID.randomUUID(), "INT", "private")
+            val db = Rows()
+            val tasks = TaskRepository(db)
+            val owner = root.name
+            val bridge = IntentTasks(owner, local, tasks)
+            suspend fun act(action: String, v: Long? = null) = bridge.execute(buildJsonObject {
+                put("action", action)
+                put("ref", id.toString())
+                v?.let { put("version", it) }
+                if (action == "link") put("taskId", "public")
+            }) { true }.field("state")
+            tasks.create(owner, "public", "public", createdAt = 100)
+            assertEquals("PENDING", act("link", 1))
+            assertEquals("DONE", act("complete", 2))
+            assertEquals("PENDING", act("reopen", 2))
+            tasks.retire(owner, "public", false)
+            assertEquals("ARCHIVED", act("status"))
+            assertTrue(runCatching { act("complete", 2) }.isFailure)
+            tasks.restore(owner, "public")
+            assertEquals("PENDING", act("status"))
+            tasks.retire(owner, "public", true)
+            assertEquals("DELETED", act("status"))
+            db.tasks["public"] = TaskEntity("public", owner, "replacement", 101)
+            assertEquals("UNAVAILABLE", act("status"))
+            assertTrue(runCatching { act("complete", 2) }.isFailure)
+            assertNull(tasks.readOwned(owner, "public")?.completedAt)
+            assertEquals("UNLINKED", act("unlink", 2))
+            db.tasks["public"] = db.tasks.getValue("public").copy(
+                dueAt = 1_800_000_000_000L, creationZone = "UTC", repeatDays = 7,
+            )
+            assertEquals("PENDING", act("link", 3))
+            assertEquals("OCCURRENCE_CHANGED", act("complete", 4))
+            val due = db.tasks.getValue("public").dueAt
+            assertTrue(runCatching { act("complete", 4) }.isFailure)
+            assertEquals(due, db.tasks.getValue("public").dueAt)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun migratedIntentNeverInheritsALocalLinkFromUntrustedFields() {
+        val row = buildJsonObject {
+            put("id", UUID.randomUUID().toString())
+            put("source_tag", "AIRE-INT-old")
+            put("title", "private")
+            put("body", "keep")
+            put("digest", journalHash("keep"))
+            put("category", "INT")
+            put("createdAt", 3L)
+            put("intentTask", buildJsonObject { put("id", "user-task") })
+        }
+        val result = verifiedJournal(row, true)
+        assertFalse("intentTask" in result)
+        assertEquals("keep", result.field("body"))
+        assertEquals("INT", result.field("kind"))
+    }
+
+    internal class Rows : TaskDAO() {
         val tasks = linkedMapOf<String, TaskEntity>()
         val history = mutableListOf<TaskTransition>()
         override fun referenceChoices(actor: String) = error("unused")
@@ -101,5 +270,21 @@ class TaskLifecycleTest {
             assertFalse(hidden.title.contains("synthetic"))
             assertTrue(runCatching { db.setCompleted("a", "stable", true, 3) }.isFailure)
         }
+    }
+
+    @Test fun repeatedTaskKeepsItsColorAndAdvancesOnlyRepeatingReminders() = runBlocking {
+        val db = Rows()
+        val due = 1_800_000_000_000L
+        val original = TaskEntity("t", "yin", "task", 1, dueAt = due, repeatDays = 7,
+            creationZone = "UTC", swatch = 3, noticeAt = due - 60000L, noticeDays = 7, alarmTone = true)
+        db.createTask(original)
+        db.setCompleted("yin", "t", true, due)
+        val next = db.tasks.getValue("t")
+        assertEquals(original.swatch, next.swatch)
+        assertEquals(AgendaNotice(due + 604800000L - 60000L, 7, true), next.notice())
+        assertNull(next.completedAt)
+        db.createTask(original.copy(id = "once", noticeDays = 0))
+        db.setCompleted("yin", "once", true, due)
+        assertNull(db.tasks.getValue("once").notice())
     }
 }

@@ -58,10 +58,8 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -112,6 +110,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.ui.pages.chat.LocalRequestFocus
 import me.rerere.rikkahub.ui.pages.chat.RequestMarker
 import me.rerere.ai.ui.derivedMessageSegments
+import me.rerere.ai.ui.hasFramedMarkdown
 import me.rerere.ai.ui.isSticker
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
@@ -132,6 +131,8 @@ import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
 import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.ui.components.ai.GlassSurface
 import me.rerere.rikkahub.ui.components.ai.chatSurfaceGlass
+import me.rerere.rikkahub.ui.components.intelligent.InlineAnswer
+import me.rerere.rikkahub.ui.components.richtext.FoldableMessageText
 import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.rikkahub.ui.components.richtext.ZoomableAsyncImage
 import me.rerere.rikkahub.ui.components.ui.ChainOfThought
@@ -188,7 +189,8 @@ fun ChatMessage(
 ) {
     val source = node.currentMessage
     val selectedFocus = LocalRequestFocus.current?.takeIf {
-        it.target.node == node.id && it.target.message == source.id
+        it.target.node == node.id && it.target.message == source.id &&
+            (node.sourceConversationId == null || it.target.conversation == node.sourceConversationId)
     }
     val message = source
         .forOrdinaryChat(keepPendingApproval = true)
@@ -196,6 +198,7 @@ fun ChatMessage(
         .normalizeChatGptDisplayArtifacts()
     if (message.isContextCheckpoint) {
         ChatMessageContextCheckpoint(
+            readOnly = readOnly,
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
@@ -230,6 +233,16 @@ fun ChatMessage(
     var directEditTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var reactionTarget by remember(message.id) { mutableStateOf<MessageBubbleTarget?>(null) }
     var showTranslateDialog by remember { mutableStateOf(false) }
+    // A translation covers the complete message. Never reveal text behind a hidden segment.
+    val translation = message.translation?.takeIf {
+        it.isNotBlank() && message.hiddenSegments.isEmpty() && message.parts.any { part -> part is UIMessagePart.Text }
+    }
+    val pending = if (translation != null && (translation == stringResource(R.string.translating) ||
+        translation == stringResource(R.string.runtime_status_waiting_permission) ||
+        translation == stringResource(R.string.runtime_status_waiting_model))
+    ) translation else null
+    val translationView = rememberTranslationView(message.id.toString(), translation, pending)
+    val shownTranslation = translationView.displayed
     val context = LocalContext.current
     val contact = remember(message.id) { OrbitContact() }
     val inlineActions = LocalSoftwareSurface.current && !readOnly && LocalOrbitHost.current != null
@@ -242,7 +255,8 @@ fun ChatMessage(
             settings.assistantMessageBreakMode,
             settings.messageBreakMaxSegments,
         )
-        val stable = !loading && originalKey != null && current?.visibilityKey(message) == originalKey
+        val stable = !loading && onBubbleVisibility != null && originalKey != null &&
+            current?.visibilityKey(message) == originalKey
         me.rerere.rikkahub.ui.pages.software.SoftwareAlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("选中的气泡") },
@@ -279,7 +293,7 @@ fun ChatMessage(
                 isFavorite = isFavorite,
                 onCopy = {
                     context.writeClipboardText(
-                        message.textForBubbleTarget(
+                        shownTranslation ?: message.textForBubbleTarget(
                             target = target,
                             mode = settings.assistantMessageBreakMode,
                             maxSegments = settings.messageBreakMaxSegments,
@@ -301,7 +315,7 @@ fun ChatMessage(
                     }
                 },
                 onDelete = {
-                    if (target.segmentIndex != null && onBubbleVisibility != null) {
+                    if (target.segmentIndex != null) {
                         val part = message.segmentForBubbleTarget(
                             target, settings.assistantMessageBreakMode, settings.messageBreakMaxSegments,
                         )
@@ -325,6 +339,14 @@ fun ChatMessage(
         loading = loading,
         modifier = if (inlineActions) modifier.observeOrbit(contact) else modifier,
         onTapAssistant = onTapAssistant,
+        translationButton = if (translation == null) null else {
+            {
+                TranslationButton(shownTranslation != null, pending, message.role) {
+                    actionTarget = null
+                    translationView.toggle()
+                }
+            }
+        },
     ) {
         CompositionLocalProvider(
             LocalTextStyle provides textStyle,
@@ -342,6 +364,9 @@ fun ChatMessage(
                 }
             }
             MessagePartsBlock(
+                node = node,
+                shownTranslation = shownTranslation,
+                readOnly = readOnly,
                 message = message,
                 assistant = assistant,
                 annotations = message.annotations,
@@ -363,12 +388,6 @@ fun ChatMessage(
                 onBubbleSwipeReply = { target -> onReply(target.partIndex, target.segmentIndex) },
             )
 
-            message.translation?.let { translation ->
-                CollapsibleTranslationText(
-                    content = translation,
-                    onClickCitation = {}
-                )
-            }
         }
 
         EditedFilesList(
@@ -401,9 +420,12 @@ fun ChatMessage(
     }
     previewTarget?.let { target ->
         ChatMessageCopySheet(
-            message = message,
+            message = if (shownTranslation == null) message else message.copy(
+                parts = listOf(UIMessagePart.Text(shownTranslation)),
+                translation = null,
+            ),
             target = target,
-            onCorrectText = onCorrectText.takeUnless { loading },
+            onCorrectText = onCorrectText.takeUnless { loading || shownTranslation != null },
             onDismissRequest = { previewTarget = null },
         )
     }
@@ -583,6 +605,9 @@ private const val COLLAPSED_VISIBLE_STEPS = 2
 @OptIn(FlowPreview::class)
 @Composable
 private fun MessagePartsBlock(
+    node: MessageNode,
+    shownTranslation: String?,
+    readOnly: Boolean,
     message: UIMessage,
     assistant: Assistant?,
     model: Model?,
@@ -635,35 +660,35 @@ private fun MessagePartsBlock(
         )
     }
 
-    val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text }
+    val hiddenKeys = remember(messageSegments, message.hiddenSegments, parts) {
+        message.hiddenBubbleKeys(messageSegments)
+    }
+    val firstTextIndex = parts.indexOfFirst { it is UIMessagePart.Text && it.text.isNotBlank() }
+        .takeIf { it >= 0 } ?: parts.indexOfFirst { it is UIMessagePart.Text }
     val byTextPart = reactions.groupBy { reaction ->
         parts.indices.firstOrNull { parts[it] is UIMessagePart.Text && message.partIdAt(it) == reaction.partId }
             ?: firstTextIndex
     }
-    byTextPart[-1]?.let { MessageReactionRow(it, INFOSET_USER_ACTOR_ID, onToggleReaction) }
+    if (shownTranslation == null) byTextPart[-1]?.let { MessageReactionRow(it, INFOSET_USER_ACTOR_ID, onToggleReaction) }
 
     val handleClickCitation: (String) -> Unit = remember {
-        handler@{ citationId ->
-            partsState.forEach { part ->
-                if (part is UIMessagePart.Tool && part.toolName == "search_web" && part.isExecuted) {
-                    val outputText = part.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
-                    val items =
-                        runCatching {
-                            JsonInstant.parseToJsonElement(
-                                outputText
-                            ).jsonObject["items"]?.jsonArray
-                        }.getOrNull()
-                            ?: return@forEach
-                    items.forEach { item ->
-                        val id = item.jsonObject["id"]?.jsonPrimitive?.content ?: return@forEach
-                        val url = item.jsonObject["url"]?.jsonPrimitive?.content ?: return@forEach
-                        if (citationId == id) {
-                            context.openUrl(url)
-                            return@handler
-                        }
-                    }
+        { citationId ->
+            var selectedUrl: String? = null
+            for (part in partsState) {
+                if (part !is UIMessagePart.Tool || part.toolName != "search_web" || !part.isExecuted) continue
+                val output = part.output.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                val items = runCatching { JsonInstant.parseToJsonElement(output).jsonObject["items"]?.jsonArray }
+                    .getOrNull() ?: continue
+                for (item in items) {
+                    val entry = item as? kotlinx.serialization.json.JsonObject ?: continue
+                    if ((entry["id"] as? kotlinx.serialization.json.JsonPrimitive)?.content != citationId) continue
+                    selectedUrl = (entry["url"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: continue
+                    break
                 }
+                if (selectedUrl != null) break
             }
+            selectedUrl?.let { context.openUrl(it) }
+            Unit
         }
     }
     val generationHaptics = loading && settings.displaySetting.enableMessageGenerationHapticEffect
@@ -678,12 +703,14 @@ private fun MessagePartsBlock(
             }
     }
 
-    // Render parts in original order (group thinking/tool as chain-of-thought)
+    // Parts retain provider order. Foldable runs attach to their next text part;
+    // unfinished runs and interactive approvals stay at their actual position.
     val hideThinking = settings.displaySetting.hideThinkingProcess
     val groupedParts = remember(parts, hideThinking) { parts.groupMessageParts(hideThinking) }
-    groupedParts.fastForEach { block ->
-        when (block) {
-            is MessagePartBlock.ThinkingBlock -> {
+    val badgeTargets = remember(groupedParts, shownTranslation) {
+        chronologicalBadgeTargets(groupedParts).filterValues { shownTranslation == null || it == firstTextIndex }
+    }
+    val renderThinking: @Composable (MessagePartBlock.ThinkingBlock) -> Unit = { block ->
                 if (block.steps.isNotEmpty()) {
                     val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
                     // Interactive cards and approvals remain mounted outside any group fold.
@@ -697,13 +724,28 @@ private fun MessagePartsBlock(
                         !foldable || calls.isNotEmpty() -> block.steps.size
                         else -> COLLAPSED_VISIBLE_STEPS
                     }
-                    ChainOfThought(
+                    val badges = remember(block.steps, loading) { groupChatActionBadges(block.steps, loading) }
+                    val focused = requestPart?.let { partIndex ->
+                        block.steps.any { it is ThinkingStep.ToolStep && parts[partIndex] == it.tool }
+                    } == true
+                    var detailsOpen by remember(block.steps.firstOrNull()?.let { step ->
+                        when (step) {
+                            is ThinkingStep.ReasoningStep -> step.reasoning.createdAt
+                            is ThinkingStep.ToolStep -> step.tool.toolCallId
+                            is ThinkingStep.ServerToolStep -> step.tool.toolCallId
+                            else -> step
+                        }
+                    }) { mutableStateOf(false) }
+                    if (foldable) CompactChatActionBadges(
+                        badges = badges, expanded = detailsOpen || focused, onToggle = { detailsOpen = !detailsOpen },
+                    )
+                    if (!foldable || detailsOpen || focused) ChainOfThought(
                         modifier = Modifier
                             .padding(end = if (LocalSoftwareSurface.current) OppositePortraitInset else 0.dp)
                             .testTag("chat.toolBlock"),
                         steps = block.steps,
-                        collapsedVisibleCount = collapsedVisibleCount,
-                        foldedSummary = if (grouped) {
+                        collapsedVisibleCount = if (foldable) block.steps.size else collapsedVisibleCount,
+                        foldedSummary = if (grouped && !foldable) {
                             { ToolGroupHeader(calls, loading) }
                         } else null,
                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
@@ -718,6 +760,7 @@ private fun MessagePartsBlock(
                                 key(step.reasoning.createdAt) {
                                     ChatMessageReasoningStep(
                                         reasoning = step.reasoning,
+                                        live = loading,
                                         model = model,
                                         assistant = assistant,
                                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
@@ -764,7 +807,10 @@ private fun MessagePartsBlock(
                         }
                     }
                 }
-            }
+    }
+    groupedParts.fastForEachIndexed { blockIndex, block ->
+        when (block) {
+            is MessagePartBlock.ThinkingBlock -> if (blockIndex !in badgeTargets) renderThinking(block)
 
             is MessagePartBlock.ChartBlock -> key(block.index) {
                 val spec = remember(block.tool.input) { ChartSpec.fromJson(block.tool.inputAsJson()) }
@@ -772,139 +818,186 @@ private fun MessagePartsBlock(
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = if (role == MessageRole.USER) Alignment.End else Alignment.Start) {
+                    badgeTargets.entries.filter { it.value == block.index }.forEach { (actionIndex, _) ->
+                        key(actionIndex) { renderThinking(groupedParts[actionIndex] as MessagePartBlock.ThinkingBlock) }
+                    }
                 if (requestFocus != null && requestPart == block.index) RequestMarker(requestFocus)
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
-                        val bubbleTarget = MessageBubbleTarget(partIndex = block.index)
-                        // 只有正在生成的最后一段文字可能停在没写完的语法上
-                        val streamingText = loading && block.index == parts.lastIndex
-                        // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
-                        if (role == MessageRole.USER) {
-                            ReactionCorner(byTextPart[block.index].orEmpty(), role, onToggleReaction) {
+                        if (shownTranslation != null && block.index == firstTextIndex) {
+                            // The displayed translation belongs to the whole reply, never to a source segment.
+                            val whole = MessageBubbleTarget()
+                            val user = role == MessageRole.USER
+                            val color = if (user) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+                            ReactionCorner(reactions, role, onToggleReaction) {
                                 ChatMessageBubble(
                                     role = role,
-                                    forkAnchor = block.index == forkPart,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(
-                                        alpha = settings.displaySetting.bubbleOpacity
-                                    ),
-                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
-                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
-                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
-                                    sourcePartId = part.partId,
-                                    modifier = Modifier
-                                        .padding(start = if (LocalSoftwareSurface.current) 0.dp else 24.dp)
-                                        .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
+                                    forkAnchor = forkPart >= 0,
+                                    modifier = Modifier.testTag("chat.translation.body"),
+                                    showBubble = (user || forkPart >= 0 || settings.displaySetting.showAssistantBubble) &&
+                                        (!LocalSoftwareSurface.current || !hasFramedMarkdown(shownTranslation)),
+                                    color = color.copy(alpha = settings.displaySetting.bubbleOpacity),
+                                    onLongClick = onBubbleLongPress?.let { handler -> { handler(whole) } },
+                                    onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(whole) } },
+                                    onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(whole) } },
                                 ) {
                                     ChatBubbleText(
-                                        sourceId = message.id.toString(),
-                                        content = part.text.replaceRegexes(
-                                            assistant = assistant,
-                                            scope = AssistantAffectScope.USER,
-                                            visual = true,
-                                        ),
-                                        onClickCitation = handleClickCitation
+                                        sourceId = message.id.toString() + "/translation",
+                                        content = shownTranslation,
+                                        onClickCitation = handleClickCitation,
                                     )
-                                    if (menuTarget == bubbleTarget) menuContent()
+                                    if (menuTarget == whole) menuContent()
                                 }
                             }
-                        } else {
-                            val segments = messageSegments.filter { it.sourcePartIndex == block.index }
-                            if (segments.isNotEmpty()) {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
-                                    modifier = Modifier.semantics {
-                                        collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
-                                    },
-                                ) {
-                                    segments.fastForEach { segment ->
-                                        val keyId = segment.visibilityKey(message)
-                                        if (keyId in message.hiddenSegments) {
-                                            androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
-                                        } else key(segment.id) {
-                                            val segmentTarget = MessageBubbleTarget(
-                                                partIndex = block.index,
-                                                segmentIndex = segment.index,
-                                                streaming = loading,
-                                            )
-                                            ReactionCorner(byTextPart[block.index].orEmpty().filter { reaction ->
-                                                reaction.segmentIndex == segment.index ||
-                                                    (segment == segments.first() &&
-                                                        segments.none { it.index == reaction.segmentIndex })
-                                            }, role, onToggleReaction) {
-                                                ChatMessageBubble(
-                                                    role = role,
-                                                    forkAnchor = block.index == forkPart && segment == segments.last(),
-                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                                                        alpha = settings.displaySetting.bubbleOpacity
-                                                    ),
-                                                    onLongClick = onBubbleLongPress?.let { handler ->
-                                                        {
-                                                            handler(
-                                                                segmentTarget
-                                                            )
-                                                        }
-                                                    },
-                                                    onDoubleClick = onBubbleDoubleClick?.let { handler ->
-                                                        {
-                                                            handler(
-                                                                segmentTarget
-                                                            )
-                                                        }
-                                                    },
-                                                    onSwipeReply = onBubbleSwipeReply?.let { handler ->
-                                                        {
-                                                            handler(
-                                                                segmentTarget
-                                                            )
-                                                        }
-                                                    },
-                                                    arrivalMessage = message.id,
-                                                    arrivalSegment = segment.index,
-                                                    liveReply = loading,
-                                                    modifier = Modifier.semantics {
-                                                        collectionItemInfo = CollectionItemInfo(
-                                                            rowIndex = segment.index,
-                                                            rowSpan = 1,
-                                                            columnIndex = 0,
-                                                            columnSpan = 1,
-                                                        )
-                                                        stateDescription =
-                                                            "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
-                                                    },
-                                                ) {
-                                                    ChatBubbleText(
-                                                        sourceId = message.id.toString(),
-                                                        content = segment.text.replaceRegexes(
-                                                            assistant = assistant,
-                                                            scope = AssistantAffectScope.ASSISTANT,
-                                                            visual = true,
+                        } else if (shownTranslation == null) {
+                            val own = if (role == MessageRole.USER) {
+                                messageSegments.firstOrNull { it.sourcePartIndex == block.index }
+                            } else null
+                            val bubbleTarget = MessageBubbleTarget(partIndex = block.index, segmentIndex = own?.index)
+                            // 只有正在生成的最后一段文字可能停在没写完的语法上
+                            val streamingText = loading && block.index == parts.lastIndex
+                            // 时间线长按打开气泡菜单；双击详情中可选择和复制原文。
+                            val ownKey = own?.let { hiddenKeys[it.index] }
+                            if (ownKey != null) {
+                                androidx.compose.material3.TextButton({ restore(ownKey) }) { Text("已隐藏 · 点击恢复") }
+                            } else if (role == MessageRole.USER) {
+                                ReactionCorner(byTextPart[block.index].orEmpty(), role, onToggleReaction) {
+                                    ChatMessageBubble(
+                                        role = role,
+                                        forkAnchor = block.index == forkPart,
+                                        showBubble = !LocalSoftwareSurface.current || !hasFramedMarkdown(part.text),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(
+                                            alpha = settings.displaySetting.bubbleOpacity
+                                        ),
+                                        onLongClick = onBubbleLongPress?.let { handler -> { handler(bubbleTarget) } },
+                                        onDoubleClick = onBubbleDoubleClick?.let { handler -> { handler(bubbleTarget) } },
+                                        onSwipeReply = onBubbleSwipeReply?.let { handler -> { handler(bubbleTarget) } },
+                                        sourcePartId = part.partId,
+                                        modifier = Modifier
+                                            .padding(start = if (LocalSoftwareSurface.current) 0.dp else 24.dp)
+                                            .then(if (LocalBubbleMotion.current == null) Modifier.animateContentSize() else Modifier),
+                                    ) {
+                                        ChatBubbleText(
+                                            sourceId = message.id.toString(),
+                                            content = part.text.replaceRegexes(
+                                                assistant = assistant,
+                                                scope = AssistantAffectScope.USER,
+                                                visual = true,
+                                            ),
+                                            onClickCitation = handleClickCitation
+                                        )
+                                        if (menuTarget == bubbleTarget) menuContent()
+                                    }
+                                }
+                            } else {
+                                val segments = messageSegments.filter { it.sourcePartIndex == block.index }
+                                if (segments.isNotEmpty()) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(ChatBubbleGap),
+                                        modifier = Modifier.semantics {
+                                            collectionInfo = CollectionInfo(messageSegments.size.coerceAtLeast(1), 1)
+                                        },
+                                    ) {
+                                        segments.fastForEach { segment ->
+                                            val keyId = hiddenKeys[segment.index]
+                                            if (keyId != null) {
+                                                if (hiddenKeys[segment.index - 1] != keyId) {
+                                                    androidx.compose.material3.TextButton({ restore(keyId) }) { Text("已隐藏 · 点击恢复") }
+                                                }
+                                            } else key(segment.id) {
+                                                val segmentTarget = MessageBubbleTarget(
+                                                    partIndex = block.index,
+                                                    segmentIndex = segment.index,
+                                                    streaming = loading,
+                                                )
+                                                ReactionCorner(byTextPart[block.index].orEmpty().filter { reaction ->
+                                                    reaction.segmentIndex == segment.index ||
+                                                        (segment == segments.first() &&
+                                                            segments.none { it.index == reaction.segmentIndex })
+                                                }, role, onToggleReaction) {
+                                                    ChatMessageBubble(
+                                                        role = role,
+                                                        forkAnchor = block.index == forkPart && segment == segments.last(),
+                                                        showBubble = (block.index == forkPart && segment == segments.last() ||
+                                                            settings.displaySetting.showAssistantBubble) &&
+                                                            (!LocalSoftwareSurface.current || !hasFramedMarkdown(segment.text)),
+                                                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                                                            alpha = settings.displaySetting.bubbleOpacity
                                                         ),
-                                                        streaming =
-                                                        streamingText && segment.index == messageSegments.lastIndex,
-                                                        onClickCitation = handleClickCitation,
-                                                    )
-                                                    if (menuTarget != null && menuTarget.partIndex == block.index &&
-                                                        menuTarget.segmentIndex == segment.index
+                                                        onLongClick = onBubbleLongPress?.let { handler ->
+                                                            {
+                                                                handler(
+                                                                    segmentTarget
+                                                                )
+                                                            }
+                                                        },
+                                                        onDoubleClick = onBubbleDoubleClick?.let { handler ->
+                                                            {
+                                                                handler(
+                                                                    segmentTarget
+                                                                )
+                                                            }
+                                                        },
+                                                        onSwipeReply = onBubbleSwipeReply?.let { handler ->
+                                                            {
+                                                                handler(
+                                                                    segmentTarget
+                                                                )
+                                                            }
+                                                        },
+                                                        arrivalMessage = message.id,
+                                                        arrivalSegment = segment.index,
+                                                        liveReply = loading,
+                                                        modifier = Modifier.semantics {
+                                                            collectionItemInfo = CollectionItemInfo(
+                                                                rowIndex = segment.index,
+                                                                rowSpan = 1,
+                                                                columnIndex = 0,
+                                                                columnSpan = 1,
+                                                            )
+                                                            stateDescription =
+                                                                "第 ${segment.index + 1} 段，共 ${messageSegments.size} 段"
+                                                        },
                                                     ) {
-                                                        menuContent()
+                                                        val live = streamingText && segment.index == messageSegments.lastIndex
+                                                        InlineAnswer(node, message, block.index, segment.text, live, loading || readOnly) { prose, tail ->
+                                                            ChatBubbleText(
+                                                                sourceId = message.id.toString(),
+                                                                content = prose.replaceRegexes(
+                                                                    assistant = assistant,
+                                                                    scope = AssistantAffectScope.ASSISTANT,
+                                                                    visual = true,
+                                                                ),
+                                                                streaming = tail,
+                                                                onClickCitation = handleClickCitation,
+                                                            )
+                                                        }
+                                                        if (menuTarget != null && menuTarget.partIndex == block.index &&
+                                                            menuTarget.segmentIndex == segment.index
+                                                        ) {
+                                                            menuContent()
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
+                                } else {
+                                    InlineAnswer(node, message, block.index, part.text, streamingText, loading || readOnly) { prose, tail ->
+                                        ChatBubbleText(
+                                            sourceId = message.id.toString(),
+                                            content = prose.replaceRegexes(
+                                                assistant = assistant,
+                                                scope = AssistantAffectScope.ASSISTANT,
+                                                visual = true,
+                                            ),
+                                            streaming = tail,
+                                            onClickCitation = handleClickCitation,
+                                        )
+                                    }
                                 }
-                            } else {
-                                MarkdownBlock(
-                                    content = segments.joinToString("\n\n") { it.text }.replaceRegexes(
-                                        assistant = assistant,
-                                        scope = AssistantAffectScope.ASSISTANT,
-                                        visual = true,
-                                    ),
-                                    streaming = streamingText,
-                                    onClickCitation = handleClickCitation,
-                                    modifier = Modifier
-                                        .animateContentSize()
-                                )
                             }
                         }
                     }
@@ -985,6 +1078,7 @@ private fun MessagePartsBlock(
                         // Skip unknown part types (e.g., deprecated ToolCall, ToolResult, Search)
                     }
                 }
+                }
             }
         }
     }
@@ -1041,7 +1135,13 @@ internal fun ChatBubbleText(
             onTextLayout = { source?.layout = it },
         )
     } else {
-        MarkdownBlock(content = content, modifier = Modifier.inkBounds(source), style = style, streaming = streaming, onClickCitation = onClickCitation)
+        val render: @Composable () -> Unit = {
+            MarkdownBlock(content = content, modifier = Modifier.inkBounds(source), style = style,
+                streaming = streaming, onClickCitation = onClickCitation)
+        }
+        // Fenced blocks own their header, fold control and full-source actions.
+        if ("```" in content || "~~~" in content) render()
+        else FoldableMessageText(content, sourceId, render)
     }
 }
 
@@ -1260,7 +1360,7 @@ internal fun ChatMessageBubble(
     }
     // The row already accounts for the speaker. Leave the opposite portrait (28 dp)
     // and its gap (6 dp) outside the painted bubble, including in a narrow split window.
-    val opposite = if (paper && showBubble) OppositePortraitInset else 0.dp
+    val opposite = if (paper) OppositePortraitInset else 0.dp
     val outgoing = role == MessageRole.USER
     val outline = MaterialTheme.colorScheme.outlineVariant
     val edge = remember(outline, color.alpha, outgoing) {
@@ -1277,7 +1377,7 @@ internal fun ChatMessageBubble(
     val incoming = if (arrivalMessage != null) {
         Modifier.arrivingReply(arrivals, arrivalMessage, arrivalSegment, liveReply, fill)
     } else Modifier
-    val orbitBubble = remember { OrbitBounds() }
+    val orbitBubble = rememberOrbitBounds(shape)
     val wake = Infoset.palette
     val reply by rememberUpdatedState(onSwipeReply)
     val settleImmediately by rememberUpdatedState(
@@ -1350,9 +1450,9 @@ internal fun ChatMessageBubble(
             )
             .then(if (forkAnchor) Modifier.markForkBubble() else Modifier)
             .testTag(if (showBubble) "chat.bubble" else "chat.plainText")
-            .then(if (paper && onLongClick != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .then(incoming)
             .then(if (departing != null) Modifier.outgoingContent(departing) else Modifier)
+            .then(if (onLongClick != null && LocalOrbitHost.current != null) Modifier.orbitBounds(orbitBubble) else Modifier)
             .clipDrawing(shape)
             .then(
                 when {
@@ -1368,7 +1468,8 @@ internal fun ChatMessageBubble(
                     Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = when {
-                            glass -> GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false)
+                            showBubble && (glass || paper || LocalOrbitHost.current != null) ->
+                                GlassPress(settleImmediately, MaterialTheme.colorScheme.primary, lift = false, bubbleClip = true)
                             paper -> LocalIndication.current
                             else -> ripple()
                         },
@@ -1394,7 +1495,7 @@ internal fun ChatMessageBubble(
  * 坐标超过 8192px 后 float 精度不够，求交结果为空，长消息下半部分（例如展开的长代码块）就收不到触摸了。
  */
 private fun Modifier.clipDrawing(shape: Shape): Modifier = drawWithCache {
-    val path = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+    val path = shape.bubblePath(size, layoutDirection, this)
     onDrawWithContent {
         clipPath(path) { this@onDrawWithContent.drawContent() }
     }
@@ -1451,7 +1552,3 @@ private fun ChatMessageCitations(annotations: List<UIMessageAnnotation.UrlCitati
         }
     }
 }
-
-private fun me.rerere.ai.ui.DerivedMessageSegment.visibilityKey(message: UIMessage): String =
-    listOf(message.id, message.parts.getOrNull(sourcePartIndex)?.partId ?: sourcePartIndex,
-        sourceRange.first, sourceRange.last, text.hashCode()).joinToString("/")

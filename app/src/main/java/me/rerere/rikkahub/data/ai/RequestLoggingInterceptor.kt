@@ -25,6 +25,11 @@ class RequestLoggingInterceptor : Interceptor {
             buffer.readUtf8()
         }
 
+        // Tool results can contain the complete user-authored skill or its private references.
+        if (requestBody != null && ("use_skill" in requestBody || "infoset_create_skill" in requestBody)) {
+            return chain.proceed(request)
+        }
+
         val response: Response
         var error: String? = null
 

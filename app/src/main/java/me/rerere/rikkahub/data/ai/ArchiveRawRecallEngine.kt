@@ -20,8 +20,10 @@ class ArchiveRawRecallEngine(
         currentConversationId: Uuid,
         currentProjectId: String?,
         excludedMessageIds: Set<String>,
+        intent: RecallIntent = RecallIntent(query),
     ): List<ContextItem> {
-        val searches = recallQueries(query)
+        if (!intent.archiveAllowed) return emptyList()
+        val searches = intent.searchTerms
         if (searches.isEmpty()) return emptyList()
         val rawResults = buildList {
             for (search in searches) {
@@ -36,7 +38,8 @@ class ArchiveRawRecallEngine(
 
         val conversations = mutableMapOf<String, Conversation?>()
         return rawResults.mapIndexedNotNull { rank, result ->
-            if (result.messageId in excludedMessageIds) return@mapIndexedNotNull null
+            if (!result.selectedBranch || result.conversationId in intent.excludedWindows ||
+                result.messageId in excludedMessageIds) return@mapIndexedNotNull null
             val conversation = if (conversations.containsKey(result.conversationId)) {
                 conversations[result.conversationId]
             } else {
@@ -58,20 +61,21 @@ class ArchiveRawRecallEngine(
                 return@mapIndexedNotNull null
             }
             val rawText = message.toText().trim()
-            if (rawText.isBlank()) return@mapIndexedNotNull null
-            val excerpt = trimExcerpt(rawText, MAX_ARCHIVE_EXCERPT_TOKENS)
-            val relevance = archiveRelevance(
-                query = query,
-                rawText = rawText,
-                rank = rank,
-                selectedBranch = result.selectedBranch,
-            )
+            if (rawText.isBlank() || !intent.visible(rawText, result.title) || intent.sensitive(rawText)) return@mapIndexedNotNull null
+            val best = rawText.lineSequence().take(96).map { it.trim() }
+                .filter { it.isNotBlank() }.map { it to intent.relevance(it) }
+                .maxByOrNull { it.second } ?: return@mapIndexedNotNull null
+            val excerpt = trimExcerpt(best.first, minOf(MAX_ARCHIVE_EXCERPT_TOKENS, 180))
+            val match = intent.relevance(excerpt)
+            if (match == 0.0) return@mapIndexedNotNull null
+            val authority = if (message.role == MessageRole.USER) 1.0 else .55
+            val relevance = (.67 * match + .18 * authority + .15 *
+                intent.recency(message.contextTimestamp(), System.currentTimeMillis())).toFloat()
             val prompt = buildString {
                 appendLine("<retrieved_archive_evidence>")
                 appendLine("source_conversation=${result.conversationId}")
                 appendLine("source_node=${result.nodeId}")
                 appendLine("source_message=${result.messageId}")
-                appendLine("source_title=${result.title.replace('\n', ' ')}")
                 appendLine("source_role=${message.role.name.lowercase()}")
                 appendLine("verbatim_excerpt:")
                 appendLine(excerpt)
@@ -82,9 +86,9 @@ class ArchiveRawRecallEngine(
                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
                 contentKind = ContextContentKind.RAW,
                 source = "conversation_archive_fts",
-                content = rawText,
+                content = excerpt,
                 sourceTimestamp = message.contextTimestamp(),
-                selectionReason = "mechanical archive match; verbatim source retained",
+                selectionReason = "当前问题匹配 · 原话 · ${message.role.name} · 权重 $authority · 评分 $relevance",
                 provenance = ContextProvenance(
                     sourceType = "conversation_archive",
                     sourceId = result.messageId,
@@ -104,7 +108,8 @@ class ArchiveRawRecallEngine(
             )
         }
             .sortedWith(compareByDescending<ContextItem> { it.relevance ?: 0f }.thenBy(ContextItem::insertionOrder))
-            .take(MAX_ARCHIVE_CANDIDATES)
+            .distinctBy { it.provenance.conversationId }
+            .take(2)
             .mapIndexed { index, item -> item.copy(insertionOrder = index) }
     }
 

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.transformers
 
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toInstant
@@ -8,6 +9,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.utils.toLocalDateTime
 import java.time.ZoneId
 import java.time.format.TextStyle
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.time.toJavaInstant
 
@@ -56,6 +58,36 @@ internal fun applyTimeReminder(
     }
 
     return result
+}
+
+/** Current request time is not the timestamp of an old conversation message.
+ * Minute precision keeps a stable projection within a minute; the explicit zone and offset
+ * disambiguate midnight, timezone changes, and daylight-saving transitions.
+ * The configured interval only gates the optional elapsed-time hint, never the clock itself.
+ */
+internal fun runtimeTimeReminder(
+    messages: List<UIMessage>,
+    intervalMinutes: Int,
+    now: Instant = Clock.System.now(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val timestamp = now.toJavaInstant().atZone(zone)
+        .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm XXX", Locale.ROOT))
+    val recent = messages.asReversed().firstOrNull {
+        !it.isSynthetic && !it.isContextCheckpoint && !it.developerInstruction &&
+            (it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT)
+    }
+    val gap = recent?.let { source ->
+        runCatching { (now - source.createdAt.toInstant(TimeZone.of(zone.id))).inWholeSeconds }.getOrNull()
+    }
+    val threshold = intervalMinutes.coerceAtLeast(1).toLong() * 60
+    return buildString {
+        append("<time_reminder>Current device time: $timestamp [${zone.id}]")
+        // Legacy message timestamps persist local wall time without the original zone.
+        // Do not present the optional elapsed estimate as an exact duration across travel.
+        if (gap != null && gap > threshold) append("; elapsed since last real message (local-clock estimate): ${formatGap(gap)}")
+        append("</time_reminder>")
+    }
 }
 
 private fun buildTimeReminderMessage(gapSeconds: Long?, instant: Instant): UIMessage {

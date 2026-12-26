@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -25,6 +28,32 @@ class MemoryConsolidationSchedulerTest {
 
     /** 扮演数据库和模型：[pending] 是还没整理的轮数，整理成功后清掉 */
     private inner class FakeWorker : MemoryConsolidationWorker {
+        val order = mutableListOf<String>()
+
+        override suspend fun publishReviewStep(memoryId: String, actor: Uuid, galaxyId: String): Boolean {
+            order += galaxyId
+            gate?.await()
+            return false
+        }
+
+        override suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun {
+            order += selected.single()
+            return MemoryConsolidationRun(memoryId, 1L, false, changedPaths = listOf("/profile.md"),
+                error = failure?.message)
+        }
+
+        val requesters = mutableListOf<Uuid?>()
+
+        override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?): MemoryConsolidationRun {
+            requesters += requestedBy
+            return MemoryConsolidationRun(memoryId, 1L, false, reviewedDrifters = 42, placedDrifters = 37)
+        }
+
+        override suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid?): MemoryConsolidationRun {
+            requesters += requestedBy
+            order += selected.single()
+            return MemoryConsolidationRun(memoryId, 1L, false)
+        }
         val pending = mutableMapOf<Uuid, Int>()
 
         // 不在这里的对话都属于 memoryId
@@ -34,6 +63,8 @@ class MemoryConsolidationSchedulerTest {
         val manual = mutableSetOf<Uuid>()
         val calls = mutableListOf<Call>()
         var failure: Exception? = null
+        var scanFailure: Exception? = null
+        var noWork = false
         var gate: CompletableDeferred<Unit>? = null
 
         // 查完数据库、结果还没返回时停在这里
@@ -58,6 +89,7 @@ class MemoryConsolidationSchedulerTest {
             pending.map { (id, turns) -> item(id, turns).memoryId }.distinct()
 
         override suspend fun findPending(memoryId: String): List<PendingMemoryConversation> {
+            scanFailure?.let { throw it }
             val found = pending.map { (id, turns) -> item(id, turns) }.filter { it.memoryId == memoryId }
             scanGate?.await()
             return found
@@ -71,10 +103,13 @@ class MemoryConsolidationSchedulerTest {
             memoryId: String,
             conversationIds: Set<Uuid>,
             fullReview: Boolean,
+            requestedBy: Uuid?,
         ): MemoryConsolidationRun? {
+            requesters += requestedBy
             calls += Call(conversationIds, fullReview)
             gate?.await()
             failure?.let { throw it }
+            if (noWork) return null
             val batch = conversationIds.take(perRun)
             if (batch.isEmpty() && !fullReview) return null
             if (!stuck) {
@@ -94,6 +129,79 @@ class MemoryConsolidationSchedulerTest {
     }
 
     private val worker = FakeWorker()
+
+    @Test fun manualStepsKeepTheRequestingAssistantAcrossSelectionsAndSubsequentPages() = runTest {
+        val scheduler = scheduler()
+        val first = chat.assistantId
+        val second = otherChat.assistantId
+        scheduler.organize(memoryId, driftOnly = true, requestedBy = first)
+        runCurrent()
+        scheduler.organize(memoryId, driftOnly = true, selectedAtoms = setOf("star"), requestedBy = second)
+        runCurrent()
+        worker.pending[chat.id] = 3
+        worker.turnsPerRun = 1
+        scheduler.organize(memoryId, requestedBy = first)
+        runCurrent()
+        assertEquals(listOf("star"), worker.order)
+        assertEquals(listOf(first, second, first, first, first), worker.requesters)
+        assertEquals(listOf(true, false, false), worker.calls.map { it.fullReview })
+    }
+
+    @Test fun handoffYieldsBetweenPagesAndRechecksTheSelectionAfterWaiting() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val first = async { scheduler.publishReviewStep(memoryId, actor, "first") {} }
+        runCurrent()
+        var valid = true
+        val second = async { scheduler.afterGalaxyReview(memoryId, actor) { if (valid) setOf("old") else emptySet() } }
+        val third = async { scheduler.afterGalaxyReview(memoryId, actor) { setOf("third") } }
+        runCurrent()
+        assertEquals(listOf("first"), worker.order)
+        assertEquals(1, activeHolds)
+        valid = false
+        worker.gate!!.complete(Unit)
+        assertFalse(first.await())
+        assertFalse(scheduler.publishReviewStep(memoryId, actor, "last") {})
+        assertEquals(0, second.await())
+        assertEquals(1, third.await())
+        assertEquals(listOf("first", "third", "last"), worker.order)
+        assertEquals(0, activeHolds)
+    }
+
+    @Test fun queuedTimeoutNeverRunsTheBatchAndModelTimeoutReleasesTheLibrary() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val slow = async { runCatching { scheduler.publishReviewStep(memoryId, actor, "slow") {} } }
+        runCurrent()
+        val queue = runCatching { scheduler.afterGalaxyReview(memoryId, actor) { error("should never run") } }
+        assertTrue(queue.exceptionOrNull() is MemoryConsolidationScheduler.ReviewQueueBusy)
+        assertTrue(scheduler.statusOf(memoryId).first().running)
+        assertTrue(slow.await().exceptionOrNull() is TimeoutCancellationException)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
+        assertEquals(0, activeHolds)
+        assertEquals(1, scheduler.afterGalaxyReview(memoryId, actor) { setOf("next") })
+        assertEquals(listOf("slow", "next"), worker.order)
+    }
+
+    @Test fun cancelledReviewAndRevokedAccessDoNotAdvanceOrBlockOtherLibraries() = runTest {
+        val scheduler = scheduler()
+        val actor = Uuid.random()
+        worker.gate = CompletableDeferred()
+        val slow = async { scheduler.publishReviewStep(memoryId, actor, "slow") {} }
+        runCurrent()
+        assertEquals(1, scheduler.afterGalaxyReview("other", actor) { setOf("unrelated") })
+        slow.cancelAndJoin()
+        assertTrue(runCatching {
+            scheduler.publishReviewStep(memoryId, actor, "revoked") { error("revoked") }
+        }.isFailure)
+        worker.failure = IllegalStateException("failed")
+        assertTrue(runCatching { scheduler.afterGalaxyReview(memoryId, actor) { setOf("retry") } }.isFailure)
+        assertEquals(listOf("slow", "unrelated", "retry"), worker.order)
+        assertEquals(0, activeHolds)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
+    }
     private var appVisible = true
     private var activeHolds = 0
     private var totalHolds = 0
@@ -114,6 +222,21 @@ class MemoryConsolidationSchedulerTest {
     private fun MemoryConsolidationScheduler.finishTurn(conversation: Conversation, pendingTurns: Int) {
         worker.pending[conversation.id] = pendingTurns
         onTurnFinished(conversation)
+    }
+
+    @Test
+    fun driftReviewLeavesPendingChatAndItsTimerAlone() = runTest {
+        val scheduler = scheduler()
+        scheduler.finishTurn(chat, pendingTurns = 1)
+        advanceTimeBy(1.seconds)
+        scheduler.organize(memoryId, driftOnly = true)
+        advanceTimeBy(1.seconds)
+        val state = scheduler.statusOf(memoryId).first()
+        assertTrue(worker.calls.isEmpty())
+        assertEquals(1, state.pendingTurns)
+        assertEquals(37, requireNotNull(state.lastRun).placedDrifters)
+        advanceTimeBy(2.minutes)
+        assertEquals(setOf(chat.id), worker.calls.single().conversationIds)
     }
 
     @Test
@@ -507,5 +630,25 @@ class MemoryConsolidationSchedulerTest {
 
         assertEquals(1, worker.calls.size)
         assertEquals("model unavailable", scheduler.statusOf(memoryId).first().lastRun?.error)
+    }
+
+    @Test
+    fun scanFailureOffersRetryAndEmptySuccessfulReviewClearsTheOldError() = runTest {
+        val scheduler = scheduler()
+        worker.scanFailure = IllegalStateException("private details")
+        scheduler.organize(memoryId)
+        runCurrent()
+        val failed = scheduler.statusOf(memoryId).first()
+        assertFalse(failed.running)
+        assertEquals("读取待整理内容失败，请重试", failed.lastRun?.error)
+        assertTrue(worker.calls.isEmpty())
+        worker.scanFailure = null
+        worker.noWork = true
+        scheduler.organize(memoryId)
+        scheduler.organize(memoryId)
+        runCurrent()
+        assertEquals(1, worker.calls.size)
+        assertNull(scheduler.statusOf(memoryId).first().lastRun?.error)
+        assertFalse(scheduler.statusOf(memoryId).first().running)
     }
 }

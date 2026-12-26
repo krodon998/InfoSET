@@ -11,6 +11,36 @@ import me.rerere.rikkahub.data.db.entity.GitHubRepositoryBindingEntity
 
 @Dao
 interface DaddyHomeDAO {
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED' ORDER BY occurred_at DESC, id DESC""")
+    fun removedGalaxyReceipts(library: String): Flow<List<ActorAuditEventEntity>>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE source_ref = :library AND id = :id
+        AND actor_id = 'user:self' AND execution_source = 'GALAXY_REMOVAL'
+        AND action = 'galaxy_remove' AND result = 'SUCCEEDED'""")
+    suspend fun removedGalaxyReceipt(library: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND source_ref = :library
+        AND execution_source = 'DREAM' ORDER BY occurred_at DESC, id DESC LIMIT 100""")
+    fun dreamReceipts(library: String, actor: String): Flow<List<ActorAuditEventEntity>>
+
+
+    @Query("""SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actor
+        AND action = 'life_import_commit' AND result = 'SUCCEEDED'""")
+    suspend fun committedLifeImport(actor: String, id: String): ActorAuditEventEntity?
+
+    @Query("""SELECT a.* FROM actor_audit_event a
+        WHERE a.actor_id = :actor AND a.action = 'historical_import' AND a.result = 'SUCCEEDED'
+        AND NOT EXISTS(SELECT 1 FROM actor_audit_event u WHERE u.id = 'undo/' || a.id)
+        AND (a.occurred_at < :before OR (a.occurred_at = :before AND a.id > :afterId))
+        ORDER BY a.occurred_at DESC, a.id LIMIT 9""")
+    suspend fun recentLetterImports(actor: String, before: Long, afterId: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT * FROM actor_audit_event WHERE actor_id = :actor AND id = :id
+        AND result = 'SUCCEEDED' AND action IN ('letter_index','letter_undo','letter_restore','letter_lookup')""")
+    suspend fun letterOperation(actor: String, id: String): ActorAuditEventEntity?
+
     @Query(
         "SELECT * FROM actor_capability_grant WHERE actor_id = :actorId " +
             "ORDER BY capability, created_at DESC"
@@ -29,6 +59,19 @@ interface DaddyHomeDAO {
         scopeValue: String,
         now: Long,
     ): ActorCapabilityGrantEntity?
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM actor_capability_grant WHERE actor_id = :actorId " +
+            "AND capability = :capability AND scope_type = 'MEMORY_DREAM' AND scope_value = :library)"
+    )
+    suspend fun hasDreamChoice(actorId: String, capability: String, library: String): Boolean
+
+    // A deliberate per-capability choice (including revocation or expiry) takes precedence.
+    @Query("""SELECT EXISTS(SELECT 1 FROM actor_capability_grant
+        WHERE actor_id=:actorId AND capability=:capability AND
+        ((scope_type='GLOBAL' AND scope_value='*') OR
+        (:repository IS NOT NULL AND scope_type='REPOSITORY' AND scope_value=:repository)))""")
+    suspend fun hasToolChoice(actorId: String, capability: String, repository: String?): Boolean
 
     @Upsert
     suspend fun upsertGrant(grant: ActorCapabilityGrantEntity)
@@ -55,7 +98,8 @@ interface DaddyHomeDAO {
 
     @Query(
         "SELECT id FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND detail = :reference " +
-            "AND action = :action AND result = 'SUCCEEDED' AND execution_source = 'CHAT_TOOL' LIMIT 1"
+            "AND action = :action AND result = 'SUCCEEDED' AND (execution_source = 'CHAT_TOOL' " +
+            "OR (action = 'window_restore' AND execution_source = 'ARCHIVE_UI')) LIMIT 1"
     )
     suspend fun purgeUndo(owner: String, actor: String, reference: String, action: String): String?
 
@@ -63,6 +107,21 @@ interface DaddyHomeDAO {
         "SELECT * FROM actor_audit_event WHERE source_ref = :owner AND actor_id = :actor AND action = 'window_selection' ORDER BY occurred_at DESC LIMIT 100"
     )
     suspend fun windowRemovalReceipts(owner: String, actor: String): List<ActorAuditEventEntity>
+
+    @Query("""SELECT r.* FROM actor_audit_event r
+        WHERE r.source_ref = :owner AND r.actor_id = :actor AND r.execution_source = 'ARCHIVE_UI'
+          AND r.action = 'window_remove' AND r.result = 'SUCCEEDED'
+          AND r.detail NOT IN (
+              SELECT detail FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_restore' AND detail IS NOT NULL
+              UNION ALL
+              SELECT target_ref FROM actor_audit_event
+              WHERE source_ref = :owner AND actor_id = :actor AND result = 'SUCCEEDED'
+                AND action = 'window_finalize' AND target_ref IS NOT NULL
+          )
+        ORDER BY r.occurred_at DESC""")
+    fun archivedRemovalReceipts(owner: String, actor: String): Flow<List<ActorAuditEventEntity>>
 
     @Query(
         "SELECT detail FROM actor_audit_event WHERE id = :id AND action = 'window_selection' AND source_ref = :owner"

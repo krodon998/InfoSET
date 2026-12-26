@@ -13,6 +13,12 @@ class ToolPresentationTest {
     private fun receipt(s: String) = tool.copy(output = listOf(UIMessagePart.Text(s)))
 
     @Test
+    fun skillLineUsesOnlyTheName() {
+        val part = tool.copy(toolName = "use_skill", input = """{"name":"example","path":"private"}""")
+        assertEquals("use_skill → example", part.displayName())
+    }
+
+    @Test
     fun readinessAndApprovalDoNotPretendToBeExecuting() {
         assertEquals(ToolPhase.Preparing, tool.toolLine(true).phase)
         assertEquals(ToolPhase.Unfinished, tool.toolLine(false).phase)
@@ -58,6 +64,29 @@ class ToolPresentationTest {
             ToolPhase.Cancelled,
             receipt("""{"status":"cancelled"}""").toolLine(false).phase,
         )
+    }
+
+    @Test
+    fun interruptedAndUncertainReceiptsDoNotClaimKnownSuccessOrFailure() {
+        val uncertain = receipt("""{"outcome":"unknown","error":"offline","next":"verify_before_retry"}""")
+        assertEquals(ToolPhase.NeedsReview, uncertain.toolLine(false).phase)
+        assertEquals("结果待核对", uncertain.toolLine(false).status)
+        assertEquals(ToolPhase.Unfinished, receipt("""{"status":"interrupted_before_dispatch"}""").toolLine(false).phase)
+    }
+
+    @Test
+    fun migrationReceiptShowsOnlyVerifiedCountsAndRescanInstructions() {
+        fun line(body: String) = receipt(body).copy(
+            toolName = DIRECTORY,
+            input = """{"action":"execute","tool_name":"historical_import_github","arguments":{"action":"import","path":"sealed"}}""",
+        ).toolLine(false)
+        val done = line("""{"status":"committed","total":12,"verified":12,"inserted":1,"existing":11,"failed":0,"path":"sealed"}""")
+        assertEquals("迁入并核验", done.name)
+        assertEquals("新增 1 · 已有 11", done.status)
+        assertFalse(done.toString().contains("sealed"))
+        assertEquals(ToolPhase.NeedsReview, line("""{"status":"committed","total":12,"verified":2,"failed":0}""").phase)
+        assertEquals("需重新预检", line("""{"status":"rescan_required","error":"sealed"}""").status)
+        assertEquals(ToolPhase.Failed, line("""{"status":"verification_failed"}""").phase)
     }
 
     @Test

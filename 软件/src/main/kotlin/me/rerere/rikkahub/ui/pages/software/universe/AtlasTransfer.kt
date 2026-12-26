@@ -85,6 +85,7 @@ internal class AtlasTransfer(
     fromSky: Boolean,
     private val skyTop: Int,
     private val skyBottom: Int,
+    val verticalShiftY: Float = 0f,
 ) {
     val camera = UniverseCamera().also { it.applyPose(pose) }
     val progress = Animatable(if (fromSky) 0f else 1f)
@@ -163,7 +164,7 @@ internal class AtlasTransfer(
                 if (galaxy < 0 || projection.galaxyVisible[galaxy].toInt() == 0) continue
                 Link(
                     address,
-                    Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy]),
+                    Offset(projection.galaxyX[galaxy], projection.galaxyY[galaxy] + verticalShiftY),
                     end,
                     projection.galaxyDepth[galaxy],
                     ink,
@@ -172,7 +173,7 @@ internal class AtlasTransfer(
                 val star = projectedStars[atomId] ?: continue
                 Link(
                     address,
-                    Offset(projection.starX[star], projection.starY[star]),
+                    Offset(projection.starX[star], projection.starY[star] + verticalShiftY),
                     end,
                     projection.starDepth[star],
                     ink,
@@ -204,7 +205,7 @@ internal class AtlasTransfer(
                 if (id in atoms) continue
                 val star = projectedStars[id] ?: continue
                 val x = projection.starX[star]
-                val y = projection.starY[star]
+                val y = projection.starY[star] + verticalShiftY
                 if (x !in 0f..width.toFloat() || y !in skyTop.toFloat()..(height - skyBottom).toFloat()) continue
                 val cell = cellCenter(index, node.size.width.toFloat(), node.size.height.toFloat(), pitch) ?: break
                 val end = frame.localPositionOf(node, cell)

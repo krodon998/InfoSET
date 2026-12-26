@@ -159,6 +159,19 @@ class MomentShareTest {
         }
     }
 
+    @Test fun lettersProjectStablePointersWithoutContentsOrPostLookup() = runBlocking {
+        val sent = share().copy(annotations = listOf(
+            UIMessageAnnotation.LetterReference("letter-123"),
+            UIMessageAnnotation.LetterReference("letter-123"),
+        ))
+        val projected = projectMomentReferences(listOf(sent)) { error("not a post") }.single()
+        assertEquals(2, projected.parts.size)
+        val pointer = (projected.parts.first() as UIMessagePart.Text).text
+        assertTrue("letter-123" in pointer)
+        assertTrue("正文未附上" in pointer)
+        assertEquals(sent.parts.single(), projected.parts.last())
+    }
+
     @Test(expected = CancellationException::class)
     fun cancellationIsNeverSwallowed() {
         runBlocking { projectMomentReferences(listOf(share())) { throw CancellationException() } }

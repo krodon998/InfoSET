@@ -188,7 +188,7 @@ fun MemoryFilePage(memoryId: String, path: String?) {
                             Text(stringResource(R.string.assistant_page_save))
                         }
                     } else if (file != null) {
-                        IconButton(
+                        if (file.path != me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL) IconButton(
                             onClick = {
                                 draftTitle = file.title
                                 draftDescription = file.description

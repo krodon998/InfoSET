@@ -68,10 +68,6 @@ fun HabitatMaintenancePage(
                     "待处理 " + pendingRows.size + " · 历史 " + history.size,
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
-                    "诊断、恢复尝试与真实复核都沿用 HomeMaintenanceIncident / CrossAppOperation 正本。",
-                    style = MaterialTheme.typography.bodySmall,
-                )
                 AssistChip(
                     onClick = { nav.navigate(Screen.CrossAppOperations) },
                     label = { Text("查看跨 App 待处理") },
@@ -129,7 +125,7 @@ private fun IncidentCard(
                 style = MaterialTheme.typography.labelSmall,
             )
             if (pending && incident.status == MaintenanceIncidentStatuses.NEEDS_VERIFICATION) {
-                Text("系统不会自动关闭；等待 Aire 检查真实结果后复核。", style = MaterialTheme.typography.labelSmall)
+                Text("等待 Aire 复核", style = MaterialTheme.typography.labelSmall)
             }
         }
     }

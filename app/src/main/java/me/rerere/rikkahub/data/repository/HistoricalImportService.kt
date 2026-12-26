@@ -29,6 +29,8 @@ internal data class HistoricalAdditions(
     val comments: List<DynamicPostInteractionEntity> = emptyList(),
     val monthlyPin: String? = null,
     val monthlyVersions: List<MonthlyVersion> = emptyList(),
+    val life: NativeReceipt? = null,
+    val reusedLetters: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -57,6 +59,7 @@ internal data class HistoricalImportResult(
     val sourceRelocated: Int = 0,
     val commentsInserted: Int = 0,
     val commentsExisting: Int = 0,
+    val monthlyReceipt: MonthlyReceipt? = null,
 )
 
 internal data class MailboxDraftPersistenceResult(
@@ -89,7 +92,27 @@ internal data class MailboxDraftRollbackResult(
 
 internal class HistoricalImportService(private val db: AppDatabase, directory: File) {
     private val snapshots = EncryptedSnapshotStore(directory, HistoricalAdditions.serializer())
+    val lifeScans = LifeScanStore(directory)
 
+    suspend fun committedScan(scan: LifeScan): JsonObject? {
+        val row = db.daddyHomeDao().committedLifeImport(scan.actor, "life-commit/" + scan.operationId) ?: return null
+        check(row.detail == scan.scanHash)
+        return verifyLife(scan.actor, requireNotNull(row.targetRef))
+    }
+
+    /** Store the scan to batch link in the same transaction as every target and its original receipt. */
+    suspend fun commitScan(scan: LifeScan, write: suspend () -> JsonObject): JsonObject = db.withTransaction {
+        check(scan.ready)
+        committedScan(scan)?.let { return@withTransaction it }
+        val receipt = write()
+        check(receipt.getValue("scanHash").jsonPrimitive.content == scan.scanHash)
+        record("life-commit/" + scan.operationId, scan.actor, "life_import_commit",
+            receipt.getValue("operationId").jsonPrimitive.content, scan.scanHash)
+        requireNotNull(committedScan(scan))
+    }
+
+
+    internal val letterHand = LetterHand(db, snapshots)
     private val corrections = EncryptedSnapshotStore(File(directory, "letter-revisions"), LetterCorrection.serializer())
 
     suspend fun listImportedLetters(actor: String, batch: String): List<String> {
@@ -349,8 +372,15 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         }.also { require(it.distinct().size == 12) { "生活信存在重复版本。" } }
     }
 
+    private suspend fun alreadyImportedMonthly(row: MailboxLetterEntity, hash: String): Boolean {
+        val dao = db.mailboxLetterDao()
+        if (!dao.hasMonthlyVersion(row.unlockAt, hash)) return false
+        check(dao.matchesMonthlyBody(row.unlockAt, hash, row.body)) { "生活信版本与原始字节不一致。" }
+        return true
+    }
+
     suspend fun countExistingMonthly(letters: List<MailboxLetterEntity>): Int = db.withTransaction {
-        monthlyVersions(letters).count { db.mailboxLetterDao().hasMonthlyVersion(it.unlockAt, it.hash) }
+        monthlyVersions(letters).zip(letters).count { (version, row) -> alreadyImportedMonthly(row, version.hash) }
     }
 
     /** Check recorded versions, including pre-existing rows. Neither verification nor rollback
@@ -360,16 +390,20 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         require(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
+        val rolledBack = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        monthlyReceipt(snapshot, rolledBack)
+    }
+
+    private suspend fun monthlyReceipt(snapshot: HistoricalAdditions, rolledBack: Boolean): MonthlyReceipt {
         val pin = requireNotNull(snapshot.monthlyPin) { "请使用生活信导入批次。" }
         val versions = snapshot.monthlyVersions
-        val rolledBack = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
         val dao = db.mailboxLetterDao()
         val verified = versions.count { dao.hasMonthlyVersion(it.unlockAt, it.hash) }
         val reversible = !rolledBack && snapshot.letters.isNotEmpty() && snapshot.letters.all { row ->
             !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, row.id) &&
                 dao.canRollbackMonthly(row.id, row.unlockAt, row.writtenAt, row.sourceRef, row.title, row.summary, row.body)
         }
-        MonthlyReceipt(
+        return MonthlyReceipt(
             pin, versions.size, snapshot.letters.size, versions.size - snapshot.letters.size, verified,
             versions.map { it.unlockAt }, rolledBack, reversible,
         )
@@ -378,7 +412,8 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
     suspend fun apply(actor: String, posts: List<DynamicPostEntity>, letters: List<MailboxLetterEntity>,
                       objects: Map<String, List<DynamicPostObjectDraft>> = emptyMap(),
                       comments: List<DynamicPostInteractionEntity> = emptyList(),
-                      monthlyPin: String? = null): HistoricalImportResult {
+                      monthlyPin: String? = null,
+                      life: NativeReceipt? = null): HistoricalImportResult {
         val versions = if (monthlyPin == null) emptyList() else {
             require(monthlyPin.isNotBlank() && posts.isEmpty() && comments.isEmpty() && objects.isEmpty())
             monthlyVersions(letters)
@@ -389,6 +424,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             val additions = planComments(posts, comments)
             val newPosts = mutableListOf<DynamicPostEntity>()
             val newLetters = mutableListOf<MailboxLetterEntity>()
+            val reused = mutableMapOf<String, String>()
             val addedObjects = mutableMapOf<String, List<DynamicPostObjectEntity>>()
             val sourceUpdatesBefore = mutableListOf<DynamicPostEntity>()
             val sourceUpdatesAfter = mutableListOf<DynamicPostEntity>()
@@ -422,14 +458,22 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
             for (comment in additions) db.dynamicPostDao().insertPublishedComment(comment)
             for (letter in letters) {
                 require(letter.openedAt == null && letter.source != "user_sent")
+                val original = db.manualLetterFor(letter)
+                if (original != null) {
+                    reused[letter.id] = original
+                    continue
+                }
                 val hash = letter.sourceRef?.let { runCatching { Json.parseToJsonElement(it).jsonObject["contentHash"]?.jsonPrimitive?.content }.getOrNull() }
                 val exists = if (letter.source == "monthly_life_letters" && hash != null) {
-                    db.mailboxLetterDao().hasMonthlyVersion(letter.unlockAt, hash)
+                    alreadyImportedMonthly(letter, hash)
                 } else {
                     db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, hash)
                 }
                 if (!exists) {
                     db.mailboxLetterDao().insert(letter)
+                    if (life != null && GitLetterKey.parse(letter.sourceRef) != null) {
+                        letterHand.link(actor, operation.toString(), letter.id)
+                    }
                     newLetters += letter
                 } else if (letter.source == "historical_letter") {
                     val author = Json.parseToJsonElement(requireNotNull(letter.sourceRef)).jsonObject.getValue("author").jsonPrimitive.content
@@ -444,19 +488,87 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 posts = newPosts,
                 comments = additions,
                 monthlyPin = monthlyPin,
+                life = life,
                 monthlyVersions = versions,
                 letters = newLetters,
+                reusedLetters = reused,
                 objects = addedObjects,
                 postSourceUpdatesBefore = sourceUpdatesBefore,
                 postSourceUpdatesAfter = sourceUpdatesAfter,
             )
-            snapshots.write(operation, snapshot)
-            check(snapshots.read(operation) == snapshot)
             val count = newPosts.size + newLetters.size
             val duplicates = posts.size + letters.size - count
             record(operation.toString(), actor, "historical_import", null,
                 "inserted=$count existing=$duplicates commentsInserted=${additions.size} commentsExisting=${comments.size - additions.size} commentsFailed=0 sourceRelocated=" + sourceUpdatesAfter.size)
-            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size, additions.size, comments.size - additions.size)
+            // Verify the complete batch while a failed read-back can still abort every insert.
+            // The same actor-scoped receipt remains usable for explicit verification or undo.
+            val receipt = monthlyPin?.let {
+                check(db.daddyHomeDao().historicalReceipt(operation.toString(), actor)?.action == "historical_import")
+                monthlyReceipt(snapshot, rolledBack = false).also {
+                    check(it.verified == versions.size && (count == 0 || it.rollbackAvailable))
+                }
+            }
+            // Never leave a snapshot for a rejected batch. The rollback data must also round-trip
+            // before the mailbox and its audit row can commit.
+            try {
+                snapshots.write(operation, snapshot)
+                check(snapshots.read(operation) == snapshot)
+            } catch (failure: Exception) {
+                runCatching { snapshots.discard(operation) }
+                throw failure
+            }
+            HistoricalImportResult(operation.toString(), count, duplicates, sourceUpdatesAfter.size,
+                additions.size, comments.size - additions.size, receipt)
+        }
+    }
+
+    suspend fun verifyLife(actor: String, operation: String): JsonObject = db.withTransaction {
+        val id = UUID.fromString(operation)
+        check(db.daddyHomeDao().historicalReceipt(id.toString(), actor)?.action == "historical_import")
+        val saved = snapshots.read(id)
+        check(saved.actor == actor)
+        val receipt = checkNotNull(saved.life)
+        val undone = db.daddyHomeDao().historicalReceipt("undo/$id", actor) != null
+        val archived = saved.letters.filter { letterHand.archived(actor, id.toString(), it.id) }.map { it.id }.toSet()
+        if (!undone) {
+            receipt.verifyNative(db)
+            for (original in saved.reusedLetters.values) {
+                check(db.mailboxLetterDao().getReferenceAvailability(original) != null) { "原信已变化，请核对迁入记录" }
+            }
+            for (post in saved.posts) {
+                check(db.dynamicPostDao().getPost(post.id) == post)
+                check(db.dynamicPostDao().getObjects(post.id) == saved.objects[post.id].orEmpty())
+            }
+            for (item in saved.comments) check(db.dynamicPostDao().getInteraction(item.id) == item)
+            for (letter in saved.letters) {
+                if (letter.id in archived) {
+                    check(db.mailboxLetterDao().getReferenceAvailability(letter.id) == null)
+                    continue
+                }
+                check(db.mailboxLetterDao().hasImported(letter.id, letter.source, letter.unlockAt, null))
+            }
+        }
+        buildJsonObject {
+            put("operationId", operation)
+            put("status", if (undone) "rolled_back" else "verified")
+            put("files", receipt.files)
+            put("individuallyArchived", archived.size)
+            if (!undone) put("letterTargets", buildJsonArray {
+                for (letter in saved.letters.filter { GitLetterKey.parse(it.sourceRef) != null }) add(buildJsonObject {
+                    put("objectId", letter.id)
+                    put("objectRef", letterRef(letter.id).stableKey)
+                    put("archived", letter.id in archived)
+                    put("action", "letter_preview")
+                })
+                for ((alias, original) in saved.reusedLetters) add(buildJsonObject {
+                    put("sourceAlias", alias)
+                    put("objectId", original)
+                    put("objectRef", letterRef(original).stableKey)
+                    put("status", "existing")
+                })
+            })
+            put("scanHash", receipt.hash)
+            put("inserted", saved.posts.size + saved.letters.size + saved.comments.size + receipt.inserted)
         }
     }
 
@@ -467,6 +579,7 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
         db.daddyHomeDao().historicalReceipt(undo, actor)?.let { return@withTransaction 0 }
         val snapshot = snapshots.read(id)
         check(snapshot.actor == actor)
+        snapshot.life?.undoNative(db)
         var sourceRestored = 0
         snapshot.postSourceUpdatesBefore.zip(snapshot.postSourceUpdatesAfter).forEach { (before, after) ->
             val current = db.dynamicPostDao().getPost(after.id)
@@ -490,13 +603,15 @@ internal class HistoricalImportService(private val db: AppDatabase, directory: F
                 !db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.NOW_APP, post.id) &&
                 db.dynamicPostDao().removeUnreferencedImport(post.id) == 1) { "动态已有修改或互动，已保留整批" }
         }
-        for (letter in snapshot.letters) {
+        val removable = snapshot.letters.filterNot { letterHand.archived(actor, id.toString(), it.id) }
+        for (letter in removable) {
+            check(!db.sourceMigrationDao().targetsLetter(letterRef(letter.id).stableKey)) { "信箱仍有迁入来源引用" }
             check(!db.objectReferenceDao().referencesImportedObject(InfoSetObjectTypes.MAILBOX_APP, letter.id))
             check(db.mailboxLetterDao().removeUnchangedImport(letter.id, letter.title, letter.summary,
                 letter.salutation, letter.body, letter.signature, letter.unlockAt, letter.writtenAt,
                 letter.source, letter.sourceRef) == 1) { "信件已打开或有修改，已保留整批" }
         }
-        val removed = snapshot.posts.size + snapshot.letters.size + snapshot.comments.size
+        val removed = snapshot.posts.size + removable.size + snapshot.comments.size + (snapshot.life?.inserted ?: 0)
         record(undo, actor, "historical_rollback", operation,
             "removed=$removed sourceRestored=" + sourceRestored)
         removed
