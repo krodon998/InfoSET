@@ -57,6 +57,11 @@ internal fun verifiedDecisionPage(decision: String?, total: String?): LedgerPage
     return page.copy(refs = page.refs.filter { it in eligible })
 }
 
+internal fun scopedSiblingReport(content: String?, basis: String, entries: List<LedgerFact>): List<LedgerFact>? {
+    if (content == null) return emptyList<LedgerFact>().takeIf { entries.isEmpty() }
+    return parseLedger(content)?.submitted(entries, basis, false)
+}
+
 /** Read-only display projection. Never render old Markdown body as current evidence.
  * The caller supplies the current active membership set from its Room snapshot. */
 internal suspend fun verifiedLedgerPresentation(
@@ -139,10 +144,20 @@ internal class MemoryDecisions(
         return publish(library, actorId, galaxyId = null, decide = true, reviewTarget = galaxyId) != null
     }
 
+    suspend fun scopedReviewStep(library: String, actorId: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?): ReviewLedgerOutcome {
+        checkNotNull(resume) { "星系整理需要本地账本断点" }
+        var deferred = false
+        val done = publish(library, actorId, galaxyId = null, decide = true, reviewTarget = galaxyId,
+            reviewScope = affectedGalaxies?.plus(galaxyId), onDeferred = { deferred = true }) != null
+        return ReviewLedgerOutcome(done, deferred)
+    }
+
     // null is a durable yield, never an empty selection. The next turn may belong to
     // another review in the same library, so all turns share the same per-path cursor.
     private suspend fun publish(
         library: String, actorId: Uuid, galaxyId: String?, decide: Boolean, reviewTarget: String?,
+        reviewScope: Set<String>? = null, onDeferred: () -> Unit = {},
     ): Int? {
         val turn = reviewTarget?.let { LedgerReviewTurn() }
         suspend fun checkOwner(): Assistant {
@@ -177,6 +192,17 @@ internal class MemoryDecisions(
         var changed = false
         var submitted = 0
         val reports = mutableMapOf<String, List<LedgerFact>>()
+        fun budgetFor(path: String, final: Boolean) = when {
+            path == MEMORY_TOTAL_PATH -> capacity.totalChars
+            final -> capacity.injectionChars
+            else -> capacity.galaxyChars
+        }
+        fun basisFor(path: String, title: String, entries: List<LedgerFact>, final: Boolean): String {
+            val budget = budgetFor(path, final)
+            val defaultBudget = if (path == MEMORY_TOTAL_PATH) 8000 else if (final) 1320 else 3700
+            val version = if (budget == defaultBudget) "v2" else "v3/$budget"
+            return memoryStamp("$version\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
+        }
         suspend fun submit(
             path: String, title: String, entries: List<LedgerFact>, final: Boolean, sibling: Boolean = false,
             sourceGalaxyId: String? = null,
@@ -186,11 +212,8 @@ internal class MemoryDecisions(
             check(old == null || prior != null) { "同名文件已被手动修改，保留原件" }
             val key = "$library/$actorId/$path"
             val aggregate = path == MEMORY_TOTAL_PATH
-            val budget = if (aggregate) capacity.totalChars else if (final) capacity.injectionChars else capacity.galaxyChars
-            val defaultBudget = if (aggregate) 8000 else if (final) 1320 else 3700
-            // Preserve existing paid selections on upgrade when capacities stay at defaults.
-            val basisVersion = if (budget == defaultBudget) "v2" else "v3/$budget"
-            val basis = memoryStamp("$basisVersion\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
+            val budget = budgetFor(path, final)
+            val basis = basisFor(path, title, entries, final)
             val cached = prior?.submitted(entries, basis, false)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
@@ -254,6 +277,13 @@ internal class MemoryDecisions(
                         selected.all { fact -> liveFacts.values.any { it.ref == fact.ref } }) {
                         "总账本基线或决策证据已变动，请重新决策"
                     }
+                    if (reviewScope != null) {
+                        check(liveGalaxies.keys == all.mapTo(hashSetOf()) { it.id } && all.all { original ->
+                            val current = liveGalaxies[original.id] ?: return@all false
+                            current.name == original.name &&
+                                original.atomIds.sorted().mapNotNull(facts::get) == current.atomIds.sorted().mapNotNull(liveFacts::get)
+                        }) { "其他星系输入有变化；保留已完成账本，等待独立整理" }
+                    }
                     check(reports.all { (id, report) ->
                         val current = liveGalaxies[id] ?: return@all false
                         val refs = current.atomIds.mapNotNull(liveFacts::get).mapTo(hashSetOf()) { it.ref }
@@ -271,14 +301,33 @@ internal class MemoryDecisions(
         }
         // Submit the selected galaxy first. Build the decision in canonical order
         // below, independent of which of several reviews obtains the next turn.
-        val ordered = if (reviewTarget == null) all else all.sortedByDescending { it.id == reviewTarget }
+        val ordered = if (reviewTarget == null) all else all.sortedWith(
+            compareByDescending<MemoryGalaxy> { it.id == reviewTarget }
+                .thenByDescending { reviewScope != null && it.id in reviewScope })
+        var staleOutsideScope = false
         for (row in ordered) {
             if (galaxyId != null && row.id != galaxyId) continue
             val entries = row.atomIds.sorted().mapNotNull(facts::get)
-            val report = submit(galaxyLedgerPath(row.id), row.name + " · 长期账本", entries, final = false,
+            val path = galaxyLedgerPath(row.id)
+            val title = row.name + " · 长期账本"
+            if (reviewScope != null && row.id !in reviewScope) {
+                val prior = previous[path]
+                val reusable = scopedSiblingReport(prior?.content, basisFor(path, title, entries, false), entries)
+                if (reusable == null) staleOutsideScope = true
+                else if (decide) reports[row.id] = reusable
+                continue
+            }
+            val report = submit(path, title, entries, final = false,
                 sibling = reviewTarget != null && row.id != reviewTarget, sourceGalaxyId = row.id) ?: return null
             if (report.isNotEmpty() || galaxyId != null) submitted++
             if (decide) reports[row.id] = report
+        }
+        // No global projection or canonical publish from a partially stale library.
+        // Local affected pages are already committed. A later explicit/global job can
+        // refresh the independently dirty sibling without this run borrowing its scope.
+        if (staleOutsideScope) {
+            onDeferred()
+            return submitted
         }
         if (decide) {
             val candidates = all.flatMap { row ->

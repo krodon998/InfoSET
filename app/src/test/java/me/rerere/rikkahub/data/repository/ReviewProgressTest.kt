@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReviewProgressTest {
+    @Test fun affectedGalaxyScopePersistsAndCanReportDeferredGlobalDecision() {
+        val scoped = ReviewProgress("run", "source", 1, emptyList(), 0, Int.MAX_VALUE,
+            pendingDecision = true, affectedGalaxyIds = setOf("source"))
+            .affectedBy(setOf("destination"))
+        val completed = scoped.advanceDecision(0, true, deferred = true)
+        assertEquals(setOf("source", "destination"), completed.affectedGalaxyIds)
+        assertTrue(completed.done)
+        assertTrue(completed.globalDecisionDeferred)
+        assertTrue(completed.label.contains("待其他星系整理"))
+        val verified = scoped.copy(ledgerIds = listOf("fact")).advanceLedger(0, writes = 0, verified = 1)
+        assertEquals(1, verified.ledgerVerifiedCount)
+        assertEquals(0, verified.ledgerWrites)
+        assertTrue(verified.readyForDecision)
+        val legacy = scoped.copy(affectedGalaxyIds = null)
+        assertNull(legacy.affectedBy(setOf("destination")).affectedGalaxyIds)
+    }
+
     @Test fun arrivingMemberStartsAfterPartialBatchAndPauseCommitsFirst() {
         val first = ReviewProgress("r", "g", 1, listOf("a"), 0, Int.MAX_VALUE,
             pendingDecision = true, followNewMembers = true, observedStamps = mapOf("a" to "v1"))

@@ -121,6 +121,13 @@ class MemoryConsolidator(
             complete
         }
 
+    override suspend fun publishScopedReviewStep(memoryId: String, actor: Uuid, galaxyId: String,
+        affectedGalaxies: Set<String>?): ReviewLedgerOutcome = withContext(Dispatchers.IO) {
+        val outcome = decisions().scopedReviewStep(memoryId, actor, galaxyId, affectedGalaxies)
+        if (outcome.complete) projectUniverse(memoryId, driftOnly = false)
+        outcome
+    }
+
     override suspend fun pendingOf(conversation: Conversation): PendingMemoryConversation? =
         withContext(Dispatchers.IO) {
             val assistant = settingsStore.awaitLoaded().getAssistantById(conversation.assistantId)
@@ -196,7 +203,8 @@ class MemoryConsolidator(
 
     override suspend fun organizeReviewed(memoryId: String, selected: Set<String>, owner: Uuid) = withContext(Dispatchers.IO) {
         require(selected.size in 1..16)
-        consolidateStore(memoryId, emptySet(), fullReview = false, selection = selected, owner = owner, review = true)
+        consolidateStore(memoryId, emptySet(), fullReview = false, selection = selected, owner = owner,
+            review = true, deferDecision = true)
     }
 
     override suspend fun organizeCycle(memoryId: String, selected: Set<String>, owner: Uuid) = withContext(Dispatchers.IO) {

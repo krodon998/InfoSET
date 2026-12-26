@@ -78,6 +78,40 @@ internal class MemoryAtomEditService(
     private val chats: ConversationRepository,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** Human-authored memory; no fabricated conversation ID or timestamp.
+     * The optional source note is a local original owned by this newly created atom. */
+    suspend fun createManual(
+        library: String, owner: String, statement: String, occurredAt: Long?,
+        sourceNote: String?, galaxyId: String?, expectedGalaxyRevision: Int?,
+        galaxies: me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService,
+    ): MemoryAtom = database.withTransaction {
+        requireRecycleOwner(library, owner)
+        val clean = statement.trim()
+        val note = sourceNote?.trim()?.takeIf(String::isNotBlank)
+        require(clean.length in 1..4000 && (note?.length ?: 0) <= 4000) { "记忆或来源说明过长" }
+        val guard = me.rerere.rikkahub.data.ai.RecallIntent("")
+        require(!guard.maintenanceRestricted(clean) && note?.let { !guard.maintenanceRestricted(it) } != false) {
+            "此内容不适合写入可召回的记忆"
+        }
+        val now = clock()
+        val id = Uuid.random().toString()
+        val atom = MemoryAtom(id, library, clean, occurredAt = occurredAt, sourceKind = "MANUAL",
+            sourceRef = id, sourceExcerpt = note, createdAt = now, updatedAt = now)
+        repository.upsert(atom)
+        if (galaxyId != null) galaxies.assign(library,
+            me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+            listOf(id), galaxyId, anchor = true, expectedRevision = requireNotNull(expectedGalaxyRevision),
+            reason = "手写记忆")
+        val saved = requireNotNull(repository.getAtom(library, id))
+        check(saved == atom)
+        database.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
+            id = UUID.randomUUID().toString(), actorId = USER_ACTOR_ID, action = "memory_atom_create",
+            capability = DaddyCapability.MEMORY_WRITE.name, executionSource = EXECUTION_SOURCE,
+            sourceRef = library, targetRef = id, result = "SUCCEEDED", detail = null, occurredAt = now,
+        ))
+        saved
+    }
+
     suspend fun update(
         memoryId: String,
         atomId: String,
@@ -240,6 +274,14 @@ internal class MemoryAtomEditService(
         require(!guard.maintenanceRestricted(revision.atom)) { "此记忆不在可恢复范围内" }
         val sourceProof = linkedMapOf<String, String>()
         for ((kind, ref) in revision.sources) {
+            // Manual originals are self-owned, never external chat links. The
+            // encrypted before/after snapshot and tombstone CAS protect the
+            // local source note. Foreign manual IDs still cannot be restored.
+            if (kind == "MANUAL" && ref == revision.atom.id && revision.atom.sourceKind == "MANUAL" &&
+                revision.atom.sourceRef == ref) {
+                sourceProof["MANUAL:$ref"] = atomDigest("$ref/${revision.atom.sourceExcerpt.orEmpty()}")
+                continue
+            }
             require(kind == AtomicMemoryRepository.CHAT_SOURCE && '#' in ref && ref.substringBefore('#') !in excluded)
             val chat = requireNotNull(chats.getConversationById(Uuid.parse(ref.substringBefore('#'))))
             require(chat.assistantId == actorId)

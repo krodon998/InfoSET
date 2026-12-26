@@ -72,6 +72,10 @@ internal data class ReviewProgress(
     val processedCursor: Int? = null,
     val observedStamps: Map<String, String> = emptyMap(),
     val tailAttempts: Map<String, Int> = emptyMap(),
+    // null = a legacy in-flight review without a recorded scope; never guess its receipts.
+    val affectedGalaxyIds: Set<String>? = null,
+    val globalDecisionDeferred: Boolean = false,
+    val ledgerVerifiedCount: Int = 0,
 ) {
     fun accepts(runId: String?, batch: Int, cursor: Int, step: Int, epoch: Int) =
         !done && !paused && runId == run && batch == completed && cursor == ledgerCursor &&
@@ -99,7 +103,7 @@ internal data class ReviewProgress(
         (if (reused > 0) " · 复用 $reused" else "") +
         (if (rewritten + retired == 0) "" else " · 改写 $rewritten · 移除 $retired") +
         " · 待确认 ${notes.size}" +
-        (if (ledgerIds.isNotEmpty()) " · 账本更新 $ledgerWrites" else "") +
+        (if (ledgerIds.isNotEmpty()) if (affectedGalaxyIds != null) " · 已核验 $ledgerVerifiedCount 颗" else " · 账本更新 $ledgerWrites" else "") +
         if (skipped == 0) "" else " · 跳过 $skipped"
     val stageIndex: Int get() = when {
         done -> 3
@@ -108,21 +112,24 @@ internal data class ReviewProgress(
         else -> 0
     }
     val label: String get() = when {
-        done -> "复核完成 · $total 批"
+        done -> if (globalDecisionDeferred) "星系账本已更新 · 总决策待其他星系整理" else "复核完成 · $total 批"
         readyForDecision -> (if (paused) "已暂停 · " else "") + "汇总星系账本 · 已处理 $decisionSteps 批"
         bindingLedger -> (if (paused) "已暂停 · " else "") + "核对原子 $ledgerCursor / ${ledgerIds.size} 颗"
         pauseRequested -> "本批完成后暂停 · $completed / $total 批"
         paused -> "已暂停 · 完成 $completed / $total 批"
         else -> "已完成 $completed / $total 批 · 第 ${completed + 1} 批"
     }
-    fun advanceLedger(cursor: Int, writes: Int): ReviewProgress {
-        check(!paused && bindingLedger && ledgerCursor == cursor && writes >= 0)
-        return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes)
+    fun affectedBy(ids: Collection<String>) = copy(affectedGalaxyIds = affectedGalaxyIds?.plus(ids))
+
+    fun advanceLedger(cursor: Int, writes: Int, verified: Int = 0): ReviewProgress {
+        check(!paused && bindingLedger && ledgerCursor == cursor && writes >= 0 && verified in 0..ledgerBatch.size)
+        return copy(ledgerCursor = ledgerCursor + ledgerBatch.size, ledgerWrites = ledgerWrites + writes,
+            ledgerVerifiedCount = ledgerVerifiedCount + verified)
     }
 
-    fun advanceDecision(expected: Int, finished: Boolean): ReviewProgress {
+    fun advanceDecision(expected: Int, finished: Boolean, deferred: Boolean = false): ReviewProgress {
         check(!paused && readyForDecision && expected == decisionSteps)
-        return copy(decisionSteps = decisionSteps + 1, pendingDecision = !finished)
+        return copy(decisionSteps = decisionSteps + 1, pendingDecision = !finished, globalDecisionDeferred = finished && deferred)
     }
 
     fun withUndo(item: ReviewChange, receipt: String): ReviewProgress {

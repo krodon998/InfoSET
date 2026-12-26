@@ -147,6 +147,13 @@ class MemoryConsolidationSchedulerTest {
         assertEquals(listOf(true, false, false), worker.calls.map { it.fullReview })
     }
 
+    @Test fun scopedLedgerCheckpointVerifiesWithoutGenericModelCall() = runTest {
+        val scheduler = scheduler()
+        assertEquals(2, scheduler.verifyReviewLedgerSelection(memoryId) { setOf("a", "b") })
+        assertTrue(worker.order.isEmpty())
+        assertTrue(worker.calls.isEmpty())
+    }
+
     @Test fun handoffYieldsBetweenPagesAndRechecksTheSelectionAfterWaiting() = runTest {
         val scheduler = scheduler()
         val actor = Uuid.random()

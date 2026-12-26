@@ -51,6 +51,17 @@ class MemoryDecisionPolicyTest {
         assertTrue(body.contains("已失效"))
     }
 
+    @Test fun scopedReviewNeverBlessesOrRegeneratesUnrelatedDirtySibling() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val existing = ledgerDocument("sibling", "old-basis", listOf(a))
+        assertEquals(listOf(a), scopedSiblingReport(existing, "old-basis", listOf(a)))
+        assertNull(scopedSiblingReport(existing, "changed-basis", listOf(a, b)))
+        assertNull(scopedSiblingReport(existing, "old-basis", listOf(b)))
+        assertNull(scopedSiblingReport(null, "new", listOf(b)))
+        assertEquals(emptyList<LedgerFact>(), scopedSiblingReport(null, "new", emptyList()))
+    }
+
     @Test fun explicitRequesterWinsAndLossOfAccessNeverFallsThroughToAnotherOwner() {
         val a = Assistant(enableMemory = true, useGlobalMemory = true)
         val b = Assistant(enableMemory = true, useGlobalMemory = true)

@@ -53,6 +53,7 @@ import me.rerere.rikkahub.data.memory.universe.UniverseActor
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseSnapshot
+import me.rerere.rikkahub.ui.pages.memory.universe.AtomSourcePreview
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.pages.software.visual.IText
@@ -96,6 +97,7 @@ internal fun AtomDetailScreen(
     fromArchive: Boolean = false,
     allowLocate: Boolean = true,
     scroll: ScrollState = rememberScrollState(),
+    resolvedSources: List<AtomSourcePreview>? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -223,7 +225,29 @@ internal fun AtomDetailScreen(
 
             FolioDatum(date)
             FolioRule()
-            atom.sourceExcerpt?.takeIf { it.isNotBlank() && it !in atom.statement }?.let { evidence ->
+            if (resolvedSources != null) {
+                FolioDatum("原话 · ${resolvedSources.size}")
+                resolvedSources.forEach { source ->
+                    var expanded by remember(source.key) { mutableStateOf(false) }
+                    FolioDisclosure(
+                        (source.day ?: "发生时间未知") + " · " + source.label,
+                        expanded, "memory.atom.source.${source.key.hashCode()}",
+                    ) { expanded = !expanded }
+                    if (expanded) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            IText(source.preview, t.bodyDetail, Modifier.padding(start = 10.dp),
+                                color = archivePaper(p).ink)
+                        }
+                        when {
+                            source.conversationId != null && source.messageId != null ->
+                                FolioAction("↗ 查看原消息", { onOpenChatSource(source.conversationId, source.messageId) })
+                            source.markdownPath != null ->
+                                FolioAction("↗ 查看来源文档", { onOpenMarkdownSource(memoryId, source.markdownPath) })
+                            else -> Unit
+                        }
+                    }
+                }
+            } else atom.sourceExcerpt?.takeIf { it.isNotBlank() && it !in atom.statement }?.let { evidence ->
                 Spacer(Modifier.height(14.dp))
                 FolioDatum("原话")
                 androidx.compose.foundation.text.selection.SelectionContainer {
@@ -241,7 +265,7 @@ internal fun AtomDetailScreen(
             ) { provenanceOpen = !provenanceOpen }
             if (provenanceOpen) {
                 Column(Modifier.padding(start = 9.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    atom.sourceSummary?.takeIf(String::isNotBlank)?.let {
+                    atom.sourceSummary?.takeIf { resolvedSources == null && it.isNotBlank() }?.let {
                         IText("来源 · $it", t.bodySmall, color = p.ink2)
                     }
                     IText(
@@ -293,7 +317,7 @@ internal fun AtomDetailScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            atom.sourceRef
+            atom.sourceRef.takeIf { resolvedSources == null }
                 ?.takeIf { atom.sourceKind.equals("CHAT", ignoreCase = true) && it.isNotBlank() }
                 ?.let { source ->
                     val conversationId = source.substringBefore('#').removePrefix("CHAT:").trim()
@@ -304,7 +328,7 @@ internal fun AtomDetailScreen(
                         modifier = Modifier.testTag("memory.atom.chatSource")
                     )
                 }
-            atom.sourceRef
+            atom.sourceRef.takeIf { resolvedSources == null }
                 ?.takeIf { atom.sourceKind.equals("MARKDOWN", true) && it.isNotBlank() }
                 ?.let { source ->
                     FolioAction("↗ 来源", { onOpenMarkdownSource(memoryId, source) })

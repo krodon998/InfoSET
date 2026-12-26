@@ -458,7 +458,65 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
             }
         }
     }
-    TextButton({ showRemoved = true }, enabled = enabled && !busy) { Text("最近删除") }
+    var createManual by remember(library) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton({ createManual = true }, enabled = enabled && !busy) { Text("＋ 手写记忆") }
+        TextButton({ showRemoved = true }, enabled = enabled && !busy) { Text("最近删除") }
+    }
+    if (createManual) {
+        var statement by remember(library) { mutableStateOf("") }
+        var date by remember(library) { mutableStateOf("") }
+        var sourceNote by remember(library) { mutableStateOf("") }
+        var home by remember(library) { mutableStateOf<MemoryGalaxy?>(null) }
+        var createError by remember(library) { mutableStateOf("") }
+        val parsed = remember(date) { if (date.isBlank()) null else runCatching {
+            java.time.LocalDate.parse(date.trim()).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull() }
+        val invalidDate = date.isNotBlank() && parsed == null
+        SoftwareAlertDialog(
+            onDismissRequest = { if (!busy) createManual = false },
+            title = { Text("手写记忆") },
+            text = {
+                Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(statement, { statement = it }, label = { Text("记忆正文") }, maxLines = 6,
+                        modifier = Modifier.testTag("memory.atom.manual.statement"))
+                    OutlinedTextField(date, { date = it }, label = { Text("发生日期（可空）") },
+                        supportingContent = { Text("YYYY-MM-DD；未知不填，不使用导入日期") }, singleLine = true,
+                        isError = invalidDate, modifier = Modifier.testTag("memory.atom.manual.date"))
+                    OutlinedTextField(sourceNote, { sourceNote = it }, label = { Text("来源说明（可空）") },
+                        maxLines = 4, modifier = Modifier.testTag("memory.atom.manual.source"))
+                    Text("归属")
+                    FilterChip(home == null, { home = null }, { Text("暂时漂流") })
+                    galaxies.filter { it.status == "ACTIVE" }.forEach { galaxy ->
+                        FilterChip(home?.id == galaxy.id, { home = galaxy }, { Text(galaxy.name) })
+                    }
+                    if (createError.isNotBlank()) Text(createError, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = { TextButton(enabled = !busy && statement.isNotBlank() && !invalidDate &&
+                statement.trim().length <= 4000 && sourceNote.trim().length <= 4000, onClick = {
+                val chosen = home
+                busy = true
+                scope.launch {
+                    try {
+                        val created = withContext(Dispatchers.IO) {
+                            edit.createManual(library, ownerId, statement, parsed, sourceNote,
+                                chosen?.id, chosen?.revision, service)
+                        }
+                        createManual = false
+                        filter = chosen?.id ?: "drifting"
+                        query = ""
+                        note = "已添加记忆"
+                        openAtom?.invoke(created.id)
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { createError = "未保存，请核对正文、日期、来源权限与星系最新状态。" }
+                    finally { busy = false }
+                }
+            }, modifier = Modifier.testTag("memory.atom.manual.save")) { Text("保存") } },
+            dismissButton = { TextButton({ createManual = false }, enabled = !busy) { Text("取消") } },
+        )
+    }
     if (showRemoved && enabled) {
         RemovedAtomsDialog(library, ownerId, edit) { showRemoved = false }
     }
@@ -965,7 +1023,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                 val nextVersions = db.memoryGalaxyDao().getGalaxies(library)
                                     .filter { it.id in expected && it.id in touched }.associate { it.id to it.revision }
                                 live.confirmedNotes(setOf(atom.id),
-                                    receipt?.let { mapOf(atom.id to it) }.orEmpty()) to nextVersions
+                                    receipt?.let { mapOf(atom.id to it) }.orEmpty()).affectedBy(touched) to nextVersions
                             }
                             committed = true
                             expected.putAll(revisions)

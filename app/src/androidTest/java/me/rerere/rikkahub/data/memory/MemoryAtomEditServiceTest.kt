@@ -1,4 +1,5 @@
 package me.rerere.rikkahub.data.memory
+import me.rerere.ai.ui.UIMessage
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import me.rerere.ai.ui.withLifecycleState
@@ -195,6 +196,74 @@ class MemoryAtomEditServiceTest {
             repository.deleteAll(owner)
             store.update { it.copy(assistants = it.assistants.filterNot { item -> item.id == assistant.id }) }
         }
+    }
+
+    @Test
+    fun separateOriginalSourcesUseExactVisibleVersionsAndOwner() = runBlocking {
+        val store = koin.get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+        val actor = me.rerere.rikkahub.data.model.Assistant(name = "Source owner", enableMemory = true)
+        val other = me.rerere.rikkahub.data.model.Assistant(name = "Other owner", enableMemory = true)
+        val chats = koin.get<me.rerere.rikkahub.data.repository.ConversationRepository>()
+        val files = koin.get<me.rerere.rikkahub.data.repository.MemoryRepository>()
+        val a = UIMessage.user("I visited the garden.")
+        val b = UIMessage.user("The garden was sunny.")
+        val c = UIMessage.user("This belongs to a different Agent.")
+        val chat = me.rerere.rikkahub.data.model.Conversation.ofId(kotlin.uuid.Uuid.random(), assistantId = actor.id).updateCurrentMessages(listOf(a, b))
+        val foreign = me.rerere.rikkahub.data.model.Conversation.ofId(kotlin.uuid.Uuid.random(), assistantId = other.id).updateCurrentMessages(listOf(c))
+        val library = actor.id.toString()
+        store.update { it.copy(assistants = it.assistants + actor + other) }
+        try {
+            chats.insertConversation(chat)
+            chats.insertConversation(foreign)
+            val atom = repository.create(library, "Garden visit", sourceKind = AtomicMemoryRepository.CHAT_SOURCE, sourceRef = "${chat.id}#${a.id}")
+            repository.upsert(atom.copy(sourceRef = "${chat.id}#${b.id}"))
+            repository.upsert(atom.copy(sourceRef = "${foreign.id}#${c.id}"))
+            suspend fun read() = me.rerere.rikkahub.ui.pages.memory.universe.readAtomSourcePreviews(library, atom.id, actor.id, store, repository, chats, files)
+            assertEquals(setOf(a.id.toString(), b.id.toString()), read().mapNotNull { it.messageId }.toSet())
+            assertEquals(setOf("I visited the garden.", "The garden was sunny."), read().map { it.preview }.toSet())
+            chats.updateConversation(chat.updateCurrentMessages(listOf(a.withLifecycleState(MessageLifecycleState.HIDDEN), b)))
+            assertEquals(listOf(b.id.toString()), read().mapNotNull { it.messageId })
+        } finally {
+            chats.getConversationById(chat.id)?.let { chats.deleteConversation(it) }
+            chats.getConversationById(foreign.id)?.let { chats.deleteConversation(it) }
+            repository.deleteAll(library)
+            store.update { it.copy(assistants = it.assistants.filterNot { item -> item.id == actor.id || item.id == other.id }) }
+        }
+        Unit
+    }
+
+    @Test
+    fun manualCreationRetainsEnteredDateSourceAndMembershipThroughRecycle() = runBlocking {
+        val store = koin.get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+        val actor = me.rerere.rikkahub.data.model.Assistant(name = "Manual memory", enableMemory = true)
+        val owner = actor.id.toString()
+        val galaxies = koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>()
+        store.update { it.copy(assistants = it.assistants + actor) }
+        try {
+            val gid = requireNotNull(galaxies.create(owner, me.rerere.rikkahub.data.memory.universe.UniverseActor.User,
+                "Handwritten").galaxyId)
+            val rev = requireNotNull(database.memoryGalaxyDao().getGalaxy(gid)).revision
+            val atom = service.createManual(owner, owner, "I remember a walk", 1_600_000_000_000L,
+                "A note I wrote privately", gid, rev, galaxies)
+            assertEquals(1_600_000_000_000L, atom.occurredAt)
+            assertEquals("MANUAL", atom.sourceKind)
+            assertEquals(atom.id, atom.sourceRef)
+            assertEquals("A note I wrote privately", atom.sourceExcerpt)
+            assertEquals(listOf(gid), database.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId })
+            assertTrue(runCatching { service.createManual(owner, kotlin.uuid.Uuid.random().toString(), "Wrong owner",
+                null, null, null, null, galaxies) }.isFailure)
+            val deleted = service.delete(owner, atom.id, atom.updatedAt, owner) as MemoryAtomEditResult.Success
+            service.restoreRemoved(owner, owner, deleted.operationId)
+            val restored = requireNotNull(repository.getAtom(owner, atom.id))
+            assertEquals(atom.sourceExcerpt, restored.sourceExcerpt)
+            assertEquals(atom.occurredAt, restored.occurredAt)
+            assertEquals(listOf(gid), database.memoryGalaxyDao().getMembershipsForAtom(atom.id).map { it.galaxyId })
+        } finally {
+            koin.get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>().deleteAll(owner)
+            repository.deleteAll(owner)
+            store.update { it.copy(assistants = it.assistants.filterNot { entry -> entry.id == actor.id }) }
+        }
+        Unit
     }
 
 }

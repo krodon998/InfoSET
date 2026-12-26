@@ -66,6 +66,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.isPermanentlyDeleted
+import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.*
 import me.rerere.rikkahub.ui.components.ui.SetGlassAction
@@ -200,6 +201,10 @@ fun AssistantMemoryPage(
         scope.launch {
             try {
                 val id = Uuid.parse(conversationId.trim())
+                if (!conversationRepository.belongsToAssistant(id, assistant.id)) {
+                    Toast.makeText(context, "来源不在当前 Agent 的可读范围", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
                 val window = conversationRepository.readerTitle(id.toString())
                 if (window == null) {
                     Toast.makeText(context, "找不到来源窗口", Toast.LENGTH_SHORT).show()
@@ -208,10 +213,13 @@ fun AssistantMemoryPage(
                 val target = messageId?.trim()?.takeIf { it.isNotEmpty() }
                 val node = target?.let { conversationRepository.sourceNode(id.toString(), it) }
                 val message = node?.let { row ->
-                    row.messages.firstOrNull { it.id.toString() == target } ?: row.messages.getOrNull(row.selectIndex)
+                    row.messages.getOrNull(row.selectIndex)?.takeIf {
+                        it.id.toString() == target || row.id.toString() == target
+                    }
                 }
                 if (target != null &&
-                    (message == null || message.isPermanentlyDeleted || message.role == MessageRole.TOOL)) {
+                    (message == null || message.isPermanentlyDeleted || message.isHiddenFromTimeline ||
+                        message.isContextCheckpoint || message.role !in setOf(MessageRole.USER, MessageRole.ASSISTANT))) {
                     Toast.makeText(context, "来源消息已不可用", Toast.LENGTH_SHORT).show()
                     return@launch
                 }
@@ -267,7 +275,7 @@ fun AssistantMemoryPage(
     if (management && initialSection?.startsWith("organize/atom/") == true) {
         val atomId = initialSection.substringAfterLast('/')
         MemoryUniverseEntry(
-            useV2 = true, memoryId = vm.memoryId, atoms = visibleMemoryAtoms,
+            useV2 = true, memoryId = vm.memoryId, atoms = visibleMemoryAtoms, sourceActor = assistant.id,
             modifier = Modifier.fillMaxSize(), initialArchive = true, reviewEntry = true,
             initialAtomId = atomId, onCloseInitialAtom = { navController.popBackStack() },
             onOpenMarkdownSource = { sourceMemoryId, path -> navController.navigate(Screen.MemoryFile(sourceMemoryId, path)) },
@@ -283,6 +291,7 @@ fun AssistantMemoryPage(
         Box(Modifier.fillMaxSize()) {
             MemoryUniverseEntry(
                 useV2 = true,
+                sourceActor = assistant.id,
                 memoryId = vm.memoryId,
                 atoms = visibleMemoryAtoms,
                 modifier = Modifier.fillMaxSize(),
@@ -380,6 +389,7 @@ fun AssistantMemoryPage(
                         useV2 = settings.memoryUniverseV2,
                         axisRoot = isAxisRoot,
                         playerActor = assistant.id,
+                        sourceActor = assistant.id,
                         onReviewGalaxy = { galaxy ->
                             navController.navigate(Screen.AssistantMemory(id, true, "galaxies/review/$galaxy")) {
                                 launchSingleTop = true

@@ -77,6 +77,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.mapLatest
+import me.rerere.rikkahub.data.db.AppDatabase
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.ui.pages.memory.universe.readAtomSourcePreviews
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -129,7 +135,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 fun MemoryUniverseScreen(
     memoryId: String,
@@ -138,6 +144,7 @@ fun MemoryUniverseScreen(
     reviewEntry: Boolean = false,
     axisRoot: Boolean = false,
     playerActor: kotlin.uuid.Uuid? = null,
+    sourceActor: kotlin.uuid.Uuid? = null,
     onReviewGalaxy: (String) -> Unit = {},
     initialGovernanceEntry: GovernanceEntry? = null,
     onOpenMarkdownSource: (String, String) -> Unit = { _, _ -> },
@@ -161,6 +168,10 @@ fun MemoryUniverseScreen(
     val galaxyService = koinInject<MemoryGalaxyService>()
     val archiveActions = koinInject<ArchiveActions>()
     val atomEditService = koinInject<MemoryAtomEditService>()
+    val sourceDatabase = koinInject<AppDatabase>()
+    val sourceAtoms = koinInject<AtomicMemoryRepository>()
+    val sourceChats = koinInject<ConversationRepository>()
+    val sourceFiles = koinInject<MemoryRepository>()
     val eventRunner = koinInject<EventRunner>()
     val context = LocalContext.current
     val health = remember(context) { SkyRenderHealth(context) }
@@ -1659,10 +1670,22 @@ fun MemoryUniverseScreen(
 
                 selected?.let { atom ->
                     InfosetVisualTheme(night = archiveNight, env = env, fonts = Infoset.fonts) {
-                        key(atom.id) {
+                        key(atom.id, sourceActor, playerActor, memoryId) {
+                            val owner = sourceActor ?: playerActor
+                            val evidence = if (owner != null) {
+                                val flow = remember(memoryId, atom.id, atom.updatedAt, owner, settings.assistants) {
+                                    sourceDatabase.invalidationTracker.createFlow(
+                                        "memory_atom", "object_reference_edge", "message_node", "conversationentity", "memory_file"
+                                    ).mapLatest {
+                                        readAtomSourcePreviews(memoryId, atom.id, owner, settingsStore, sourceAtoms, sourceChats, sourceFiles)
+                                    }
+                                }
+                                flow.collectAsStateWithLifecycle(initialValue = emptyList()).value
+                            } else null
                             AtomDetailScreen(
                                 memoryId = memoryId,
                                 atom = atom,
+                                resolvedSources = evidence,
                                 snapshot = snapshot,
                                 focusedGalaxyId = selectedCoreContext.galaxyId,
                                 coreResult = selectedCoreContext.result,
@@ -1674,11 +1697,13 @@ fun MemoryUniverseScreen(
                                 onEdit = { editingId = atom.id },
                                 onDelete = {
                                     scope.launch {
+                                        try {
                                         when (
                                             atomEditService.delete(
                                                 memoryId = memoryId,
                                                 atomId = atom.id,
                                                 expectedUpdatedAt = atom.updatedAt,
+                                                owner = owner?.toString(),
                                             )
                                         ) {
                                             is MemoryAtomEditResult.Success -> {
@@ -1687,8 +1712,12 @@ fun MemoryUniverseScreen(
                                                 editingId = null
                                                 if (initialAtomId != null) onCloseInitialAtom?.invoke()
                                             }
-                                            is MemoryAtomEditResult.Conflict -> Unit
+                                            is MemoryAtomEditResult.Conflict -> android.widget.Toast.makeText(
+                                                context, "记忆已变化，请重新打开", android.widget.Toast.LENGTH_SHORT).show()
                                         }
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (_: Exception) { android.widget.Toast.makeText(context,
+                                            "未删除，来源或权限无法确认", android.widget.Toast.LENGTH_SHORT).show() }
                                     }
                                 },
                                 onLocateInGalaxy = {
