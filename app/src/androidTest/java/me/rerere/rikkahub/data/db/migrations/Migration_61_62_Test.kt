@@ -26,12 +26,22 @@ class Migration_61_62_Test {
             try {
                 val db = room.openHelper.writableDatabase
                 assertEquals(APP_DATABASE_VERSION, db.version)
-                db.query("SELECT prompt_tokens,cache_write_tokens,estimated_cost_micros,service_tier,cache_write_30m_tokens,cache_write_12h_tokens,estimated_cost_known,prefix_relation,cache_read_reported,cache_write_reported FROM usage_record").use {
+                db.query("SELECT prompt_tokens,cache_write_tokens,estimated_cost_micros,service_tier,cache_write_30m_tokens,cache_write_12h_tokens,estimated_cost_known,prefix_relation,cache_read_reported,cache_write_reported,actual_model_name,actual_model_evidence_source FROM usage_record").use {
                     assertTrue(it.moveToFirst())
                     assertEquals(123L, it.getLong(0))
                     assertEquals(7L, it.getLong(1))
                     assertEquals(999L, it.getLong(2))
-                    for (n in 3..9) assertTrue(it.isNull(n))
+                    for (n in 3..11) assertTrue(it.isNull(n))
+                }
+                kotlinx.coroutines.runBlocking {
+                    val dao = room.usageRecordDao()
+                    dao.insert(me.rerere.rikkahub.data.db.entity.UsageRecordEntity(
+                        createdAt = 2, source = "CHAT", providerId = "fixture", modelId = "configured-id",
+                        modelName = "configured", assistantId = null, conversationId = null,
+                        promptTokens = 10, completionTokens = 1, cachedTokens = 0,
+                        actualModelName = "reported", actualModelEvidenceSource = "response.model"))
+                    val reported = dao.getTotalsByReportedModel(0).associate { it.actualModelName to it.totalTokens }
+                    assertEquals(mapOf(null to 133L, "reported" to 11L), reported)
                 }
             } finally { room.close() }
         } finally { context.deleteDatabase(name) }

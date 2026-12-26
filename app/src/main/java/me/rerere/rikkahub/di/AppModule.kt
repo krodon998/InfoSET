@@ -192,6 +192,8 @@ val appModule = module {
             workspaceRepository = get(),
             dynamicPostRepository = get(),
             memoryMeter = get(),
+            objectReferences = get(),
+            readingRepository = get(),
         )
     }
 

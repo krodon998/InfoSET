@@ -66,6 +66,8 @@ data class UIMessage(
     val turnTiming: TurnTiming? = null,
     // Local form values belong to this message version, never to a provider request.
     val inlineUiState: Map<String, String> = emptyMap(),
+    /** Exact successful request boundary; references only, never memory text. */
+    val passiveRecallUses: List<PassiveRecallUse> = emptyList(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -403,6 +405,22 @@ data class ContextProvenanceSnapshot(
     val branchIndex: Int? = null,
     val selectedBranch: Boolean? = null,
 )
+
+@Serializable
+data class PassiveRecallUse(val traceId: String, val atomIds: List<String>, val partStart: Int)
+
+/** Select only explicitly mapped atom items from an actual successful request. */
+fun passiveRecallUses(blocks: List<ContextBlockSnapshot>, partStart: Int): List<PassiveRecallUse> =
+    blocks.filter { it.enabled }.flatMap { it.items }.mapNotNull { item ->
+        if (!item.enabled || item.providerTarget.isNullOrBlank() || item.provenance.sourceType != "memory_atom" ||
+            item.source !in setOf("memory_atom_recall", "galaxy_ledger_recall")) return@mapNotNull null
+        val atom = item.provenance.sourceId
+        val trace = item.id.removePrefix("atomic:").removeSuffix(":$atom")
+        if (item.id != "atomic:$trace:$atom" || trace.isBlank() || ':' in trace) return@mapNotNull null
+        trace to atom
+    }.groupBy({ it.first }, { it.second }).map { (trace, atoms) ->
+        PassiveRecallUse(trace, atoms.distinct(), partStart)
+    }
 
 /** 按模型价格估算一次或多步请求的费用，单位为 micro USD。 */
 fun TokenUsage.estimatedCostMicros(pricing: ModelPricing, officialExplicitCache: Boolean = false): Long? {

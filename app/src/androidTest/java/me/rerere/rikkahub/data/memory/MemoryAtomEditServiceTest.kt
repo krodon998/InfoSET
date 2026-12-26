@@ -266,4 +266,45 @@ class MemoryAtomEditServiceTest {
         Unit
     }
 
+    @Test
+    fun galaxyDeletionRestoresExclusiveManualSourceAndProtectsSharedMembership() = runBlocking {
+        val store = koin.get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+        val actor = me.rerere.rikkahub.data.model.Assistant(name = "Galaxy recycle", enableMemory = true)
+        val owner = actor.id.toString()
+        val galaxies = koin.get<me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService>()
+        val removal = koin.get<me.rerere.rikkahub.data.memory.universe.GalaxyRemovalService>()
+        val merge = koin.get<me.rerere.rikkahub.data.repository.AtomMergeService>()
+        store.update { it.copy(assistants = it.assistants + actor) }
+        try {
+            val user = me.rerere.rikkahub.data.memory.universe.UniverseActor.User
+            val gid = requireNotNull(galaxies.create(owner, user, "First").galaxyId)
+            val second = requireNotNull(galaxies.create(owner, user, "Second").galaxyId)
+            suspend fun revision() = requireNotNull(database.memoryGalaxyDao().getGalaxy(gid)).revision
+            val exclusive = service.createManual(owner, owner, "Walk in the garden", 1600000000000L, "My notebook",
+                gid, revision(), galaxies)
+            val shared = service.createManual(owner, owner, "Blue sky", null, null, gid, revision(), galaxies)
+            galaxies.assign(owner, user, listOf(shared.id), second)
+            val receipt = removal.remove(owner, gid, revision(), true, owner)
+            assertEquals(1, receipt.deletedCount)
+            assertEquals(1, receipt.protectedCount)
+            assertEquals(setOf(exclusive.id), receipt.manualSourceIds)
+            assertTrue(receipt.manualSourceProofs.isEmpty())
+            assertEquals(MemoryAtomState.TOMBSTONED, repository.getAtom(owner, exclusive.id)?.state)
+            assertEquals(MemoryAtomState.ACTIVE, repository.getAtom(owner, shared.id)?.state)
+            assertTrue(runCatching { removal.restore(owner, receipt.id, "unknown") }.isFailure)
+            assertTrue(runCatching { merge.undo(owner, receipt.atomUndoIds.single(), "memory_atom_batch") }.isFailure)
+            removal.restore(owner, receipt.id, owner)
+            val restored = requireNotNull(repository.getAtom(owner, exclusive.id))
+            assertEquals(exclusive.sourceExcerpt, restored.sourceExcerpt)
+            assertEquals(exclusive.occurredAt, restored.occurredAt)
+            assertEquals(listOf(gid), database.memoryGalaxyDao().getMembershipsForAtom(exclusive.id).map { it.galaxyId })
+            assertEquals(setOf(gid, second), database.memoryGalaxyDao().getMembershipsForAtom(shared.id).map { it.galaxyId }.toSet())
+        } finally {
+            koin.get<me.rerere.rikkahub.data.repository.MemoryGalaxyRepository>().deleteAll(owner)
+            repository.deleteAll(owner)
+            store.update { it.copy(assistants = it.assistants.filterNot { entry -> entry.id == actor.id }) }
+        }
+        Unit
+    }
+
 }

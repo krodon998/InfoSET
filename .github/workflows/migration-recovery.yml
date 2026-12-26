@@ -44,7 +44,7 @@ jobs:
             :ui:testDebugUnitTest --tests '*ToasterStateTest' \
             :ai:testDebugUnitTest --tests '*InlineUiStreamTest' --tests '*CodexEventStreamTest' --tests '*VaultIntentToolLifecycleTest' \
             --tests '*DelegatedDirectoryVaultBoundaryTest' --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
-            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
+            --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*PassiveRecallUseTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
             --tests '*ChatCompletionsUsageParsingTest' --tests '*ExplicitResponseCacheTest' --tests '*OfficialOpenAIProcessingTest' --tests '*PromptCacheKeepAlivePolicyTest' --tests '*PromptCacheKeepAliveProjectionTest' --tests '*ResponseApiStreamDecoderTest' --tests '*UsageCostTest' \

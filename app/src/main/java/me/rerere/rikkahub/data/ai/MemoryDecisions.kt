@@ -205,7 +205,7 @@ internal class MemoryDecisions(
         }
         suspend fun submit(
             path: String, title: String, entries: List<LedgerFact>, final: Boolean, sibling: Boolean = false,
-            sourceGalaxyId: String? = null,
+            sourceGalaxyId: String? = null, coverage: String? = null,
         ): List<LedgerFact>? {
             val old = previous[path]
             val prior = parseLedger(old?.content)
@@ -249,8 +249,8 @@ internal class MemoryDecisions(
                     select(actor, prefix, path, title, page, budget, final, reviewTarget)
                 } ?: return null
             }
-            val selected = fitLedgerFile(title, basis, proposed, budget)
-            val document = ledgerDocument(title, basis, selected)
+            val selected = fitLedgerFile(title, basis, proposed, budget, coverage)
+            val document = ledgerDocument(title, basis, selected, coverage)
             if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
                     (reviewTarget != null && !sibling))) {
                 check(checkOwner().memoryLedgerCapacity.normalized() == capacity) { "账本容量已变化，请重新整理" }
@@ -277,7 +277,7 @@ internal class MemoryDecisions(
                         selected.all { fact -> liveFacts.values.any { it.ref == fact.ref } }) {
                         "总账本基线或决策证据已变动，请重新决策"
                     }
-                    if (reviewScope != null) {
+                    if (coverage != null) {
                         check(liveGalaxies.keys == all.mapTo(hashSetOf()) { it.id } && all.all { original ->
                             val current = liveGalaxies[original.id] ?: return@all false
                             current.name == original.name &&
@@ -338,10 +338,14 @@ internal class MemoryDecisions(
             val canonicalIds = atoms.getAtoms(library)
                 .filter { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE && it.sourceRef == canonicalPath }
                 .mapTo(hashSetOf()) { it.id }
-            val canonical = facts.filterKeys { it in canonicalIds }.values
+            val canonical = facts.filterKeys { it in canonicalIds }.values.toList()
+            val coverage = ledgerCoverage(all.map { row ->
+                LedgerCoverageGalaxy(row.id, row.name, row.atomIds.sorted().mapNotNull(facts::get),
+                    reports[row.id].orEmpty().map { it.ref })
+            }, canonical)
             val aggregate = submit(MEMORY_TOTAL_PATH, "长期记忆总账本",
-                (candidates + canonical).distinctBy { it.ref }, final = true) ?: return null
-            submitted = submit(MEMORY_DECISION_PATH, "记忆注入", aggregate, final = true)?.size ?: return null
+                (candidates + canonical).distinctBy { it.ref }, final = true, coverage = coverage) ?: return null
+            submitted = submit(MEMORY_DECISION_PATH, "记忆注入", aggregate, final = true, coverage = coverage)?.size ?: return null
         }
         if (galaxyId == null) {
             val current = all.mapTo(hashSetOf()) { galaxyLedgerPath(it.id) }

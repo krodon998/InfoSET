@@ -829,6 +829,17 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp),
                     horizontalAlignment = if (role == MessageRole.USER) Alignment.End else Alignment.Start) {
+                    if (role == MessageRole.ASSISTANT && block.part is UIMessagePart.Text && !loading) {
+                        val recallUses = message.passiveRecallUses.filter { use ->
+                            val target = parts.indices.firstOrNull { index ->
+                                index >= use.partStart && (parts[index] as? UIMessagePart.Text)?.text?.isNotBlank() == true
+                            }
+                            target == block.index
+                        }
+                        if (recallUses.isNotEmpty() && (shownTranslation == null || block.index == firstTextIndex)) {
+                            PassiveRecallBadge(recallUses, assistant, node.sourceConversationId?.toString())
+                        }
+                    }
                     badgeTargets.entries.filter { it.value == block.index }.forEach { (actionIndex, _) ->
                         key(actionIndex) { renderThinking(groupedParts[actionIndex] as MessagePartBlock.ThinkingBlock) }
                     }

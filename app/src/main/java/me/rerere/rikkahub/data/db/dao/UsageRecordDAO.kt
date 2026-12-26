@@ -70,6 +70,14 @@ interface UsageRecordDAO {
     suspend fun getTotalsByModel(since: Long): List<ModelUsage>
 
     @Query(
+        "SELECT actual_model_name AS actualModelName, " +
+            "SUM(prompt_tokens + completion_tokens) AS totalTokens, COUNT(*) AS receiptCount " +
+            "FROM usage_record WHERE created_at >= :since GROUP BY actual_model_name " +
+            "ORDER BY SUM(prompt_tokens + completion_tokens) DESC"
+    )
+    suspend fun getTotalsByReportedModel(since: Long): List<ReportedModelUsage>
+
+    @Query(
         "SELECT source, SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens, " +
             "SUM(cached_tokens) AS cachedTokens, SUM(cache_write_tokens) AS cacheWriteTokens, " +
             "SUM(reasoning_tokens) AS reasoningTokens, SUM(estimated_cost_micros) AS estimatedCostMicros " +
@@ -84,7 +92,8 @@ interface UsageRecordDAO {
      */
     @Query(
         "SELECT provider_id AS providerId, model_id AS modelId, COUNT(*) AS requestCount, " +
-            "AVG(estimated_cost_micros) AS averageEstimatedCostMicros, " +
+            "AVG(CASE WHEN estimated_cost_known = 0 OR (estimated_cost_known IS NULL AND estimated_cost_micros = 0) " +
+            "THEN NULL ELSE estimated_cost_micros END) AS averageEstimatedCostMicros, " +
             "AVG(duration_ms) AS averageDurationMs " +
             "FROM usage_record WHERE created_at >= :since " +
             "AND provider_id IS NOT NULL AND model_id IS NOT NULL " +
@@ -151,10 +160,12 @@ data class RuntimeModelMetric(
     val providerId: String,
     val modelId: String,
     val requestCount: Long,
-    val averageEstimatedCostMicros: Double,
+    val averageEstimatedCostMicros: Double?,
     val averageDurationMs: Double,
 )
 
 
 data class CacheUsage(val requests: Long, val inputTokens: Long, val hits: Long, val writes: Long,
     val unknownReadRequests: Long = 0)
+
+data class ReportedModelUsage(val actualModelName: String?, val totalTokens: Long, val receiptCount: Long)

@@ -217,6 +217,15 @@ class RuntimeFactStore(
             }
         }
 
+    /** Ended routing attempts without a linked receipt, not a billed-request count. */
+    suspend fun finishedAttemptsWithoutUsage(since: Long): Long = withContext(Dispatchers.IO) {
+        writableDb().query(
+            """SELECT COUNT(*) FROM runtime_model_attempt_fact a LEFT JOIN usage_record u
+                ON u.id = a.usage_record_id WHERE a.started_at >= ? AND a.finished_at IS NOT NULL
+                AND u.id IS NULL""".trimIndent(), arrayOf<Any?>(since),
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else 0L }
+    }
+
     suspend fun recentTaskCostSummaries(
         since: Long,
         limit: Int = 20,

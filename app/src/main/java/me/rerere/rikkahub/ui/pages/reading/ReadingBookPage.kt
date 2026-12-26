@@ -48,9 +48,12 @@ fun ReadingBookPage(
     repository: ReadingRepository = koinInject(),
     initialSectionId: String? = null,
     initialOffset: Int? = null,
+    referenceOnly: Boolean = false,
+    onShareBook: ((String, Int) -> Unit)? = null,
 ) {
     val nav = LocalNavController.current
     val context = LocalContext.current
+    val shareScope = rememberCoroutineScope()
     val partner = LocalSettings.current.getCurrentAssistant().id.toString()
     val style = readerStyle(repository)
     var activeId by androidx.compose.runtime.saveable.rememberSaveable(itemId) { mutableStateOf(itemId) }
@@ -72,10 +75,17 @@ fun ReadingBookPage(
             unavailable = true
         }
     }
+    val mineRemoved by remember(repository) { repository.observeRemovedIds(INFOSET_USER_ACTOR_ID) }
+        .collectAsState(initial = null)
+    val partnerRemoved by remember(repository, partner) { repository.observeRemovedIds(partner) }
+        .collectAsState(initial = null)
+    val denied = referenceOnly && (mineRemoved?.contains(chapterId) == true ||
+        partnerRemoved?.contains(chapterId) == true)
+    val loadingAccess = referenceOnly && (mineRemoved == null || partnerRemoved == null)
     val chapter = row
-    if (chapter == null || unavailable) {
+    if (chapter == null || unavailable || denied || loadingAccess) {
         Box(Modifier.fillMaxSize().background(style.ink.paper), contentAlignment = Alignment.Center) {
-            if (unavailable) {
+            if (unavailable || denied) {
                 TextButton(onClick = { nav.popBackStack() }) { Text("章节不可用，返回") }
             } else CircularProgressIndicator(color = style.ink.accent)
         }
@@ -142,6 +152,21 @@ fun ReadingBookPage(
                         initialOffset.takeIf { entry },
                         onOpenSettings,
                         landing = landing,
+                        shareBook = onShareBook?.takeUnless { referenceOnly }?.let { callback ->
+                            {
+                                shareScope.launch {
+                                    val available = try {
+                                        repository.canShareReference(chapterId, opened.documentVersion, partner)
+                                    } catch (cancelled: CancellationException) {
+                                        throw cancelled
+                                    } catch (_: Exception) {
+                                        false
+                                    }
+                                    if (available) callback(chapterId, opened.documentVersion)
+                                    else Toast.makeText(context, "书籍引用已不可用", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                         openChapter = { target, position ->
                             landing = position
                             activeId = target

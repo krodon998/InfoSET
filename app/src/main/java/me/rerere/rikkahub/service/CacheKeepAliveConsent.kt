@@ -127,7 +127,8 @@ internal class CacheKeepAliveConsentStore(root: File) {
             val receipt = completion.receipt
             receipt?.usage?.let { actual ->
                 usageRecorder.recordObservedUsage(UsageTag(UsageSource.CACHE_KEEPALIVE, owner, window),
-                    request.provider, request.params, actual, receipt.durationMs)
+                    request.provider, request.params, actual, receipt.durationMs,
+                    receipt.actualModel, "response.model")
             }
             onCompletion(completion)
         }

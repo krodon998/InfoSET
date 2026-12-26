@@ -112,6 +112,12 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
         value = runtimeFacts.recentTaskCostSummaries(since)
     }
 
+    val unmeteredAttempts by produceState(initialValue = 0L, key1 = range, key2 = usage) {
+        val today = LocalDate.now()
+        val since = range.days?.let { today.minusDays(it - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() } ?: 0L
+        value = runtimeFacts.finishedAttemptsWithoutUsage(since)
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -160,6 +166,11 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 16.dp),
                     )
                 }
+                if (unmeteredAttempts > 0) item {
+                    Text("另有 $unmeteredAttempts 次已结束的路由尝试没有关联用量（可能未发送或回执缺失）；未知费用不计为免费。",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 usage?.let { usage ->
                     if (usage.totals.promptTokens + usage.totals.completionTokens == 0L) {
                         item {
@@ -174,11 +185,18 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         }
                         item {
                             RankingCard(
-                                title = stringResource(R.string.stats_page_by_model),
+                                title = "配置模型（按原配置归属）",
                                 items = usage.models.map { model ->
                                     (model.name ?: stringResource(R.string.stats_page_unknown_model)) to
                                         model.totalTokens
                                 },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            )
+                        }
+                        if (usage.reportedModels.isNotEmpty()) item {
+                            RankingCard(
+                                title = "服务商回执模型（同一用量，按回执查看）",
+                                items = usage.reportedModels.map { it.actualModelName.orEmpty().ifBlank { "未报告／历史未知" } to it.totalTokens },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
@@ -189,16 +207,13 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
-                        if (taskCosts.isNotEmpty()) {
-                            item {
-                                RuntimeTaskCostCard(
-                                    tasks = taskCosts,
-                                    onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                )
-                            }
-                        }
+
                     }
+                }
+                if (taskCosts.isNotEmpty()) item {
+                    RuntimeTaskCostCard(tasks = taskCosts,
+                        onOpen = { navController.navigate(Screen.RuntimeTaskCost(it)) },
+                        modifier = Modifier.padding(horizontal = 8.dp))
                 }
             }
         }

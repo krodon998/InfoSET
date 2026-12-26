@@ -82,6 +82,15 @@ sealed class UIMessageAnnotation {
     @SerialName("letter_reference")
     data class LetterReference(val letterId: String) : UIMessageAnnotation()
 
+    /** Only source coordinates: never a second copy of a book or diary. */
+    @Serializable
+    @SerialName("chat_object_reference")
+    data class ChatObjectReference(
+        val kind: String,
+        val objectId: String,
+        val documentVersion: Int? = null,
+    ) : UIMessageAnnotation()
+
     @Serializable
     @SerialName("reply_reference")
     data class ReplyReference(

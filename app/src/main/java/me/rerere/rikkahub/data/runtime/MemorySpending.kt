@@ -170,7 +170,8 @@ internal data class MemorySpending(
 
     fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean,
         writeTotal: Int? = null, writes30m: Int? = null, writes12h: Int? = null,
-        serviceTier: String? = null, readReported: Boolean? = null, writeReported: Boolean? = null): MemorySpending =
+        serviceTier: String? = null, readReported: Boolean? = null, writeReported: Boolean? = null,
+        actualModelMismatch: Boolean = false): MemorySpending =
         copy(charges = charges.map { row ->
             if (row.id != id || row.status != "请求中") return@map row
             val policy = row.pricing
@@ -181,7 +182,7 @@ internal data class MemorySpending(
                 (hits ?: 0).toLong() + (writeTotal ?: 0) <= prompt
             val verifiedTtl = writes30m != null && writes12h != null && writeTotal != null &&
                 writes30m.toLong() + writes12h == writeTotal.toLong()
-            val unknownRate = prompt?.let(policy::unknownLongRate) == true ||
+            val unknownRate = actualModelMismatch || prompt?.let(policy::unknownLongRate) == true ||
                 policy.official &&
                 serviceTier !in setOf("default", "standard") && !(policy.flexEligible && serviceTier == "flex") ||
                 !policy.explicitWrite && (writeTotal ?: 0) > 0

@@ -65,4 +65,7 @@ data class UsageRecordEntity(
     @ColumnInfo("prefix_change_kind") val prefixChangeKind: String? = null,
     @ColumnInfo("prefix_same_tools") val prefixSameTools: Boolean? = null,
     @ColumnInfo("prefix_limited") val prefixLimited: Boolean? = null,
+    // Keep configured API name/id above; these are the provider-reported model fields.
+    @ColumnInfo("actual_model_name") val actualModelName: String? = null,
+    @ColumnInfo("actual_model_evidence_source") val actualModelEvidenceSource: String? = null,
 )

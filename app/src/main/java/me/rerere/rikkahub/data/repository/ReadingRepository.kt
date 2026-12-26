@@ -186,6 +186,16 @@ class ReadingRepository(
         check(membership() == after) { "分类保存后核对失败，已撤回本次修改" }
     }
 
+    /** Permission and edition existence only; do not open the book merely to share its pointer. */
+    suspend fun canShareReference(id: String, version: Int, actorId: String): Boolean = db.withTransaction {
+        if (id.isBlank() || version <= 0 || actorId.isBlank()) return@withTransaction false
+        val row = dao.getItem(id) ?: return@withTransaction false
+        if (listOf(INFOSET_USER_ACTOR_ID, actorId).distinct().any { actor ->
+                dao.groupMembers(removedReadingGroupId(actor)).any { it.readingItemId == id }
+            }) return@withTransaction false
+        dao.volumeBytes(row.sourceObjectId, version) != null
+    }
+
     fun observeRemovedIds(actorId: String): Flow<Set<String>> =
         dao.observeGroupItemIds(removedReadingGroupId(actorId), actorId).map { it.toSet() }
 

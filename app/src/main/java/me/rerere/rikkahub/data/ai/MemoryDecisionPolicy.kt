@@ -48,7 +48,7 @@ internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = empt
     return LedgerFact(key, summary, meta)
 }
 
-internal data class LedgerPage(val basis: String, val refs: List<String>) {
+internal data class LedgerPage(val basis: String, val refs: List<String>, val coverage: String? = null) {
     fun resolve(live: Map<String, LedgerFact>) = refs.mapNotNull(live::get).distinctBy { it.text }
 
     // A sibling's Markdown is not evidence. Only currently eligible members of that
@@ -69,14 +69,42 @@ internal fun parseLedger(content: String?): LedgerPage? {
     val raw = lines.singleOrNull { it.startsWith("refs: ") }?.removePrefix("refs: ") ?: return null
     val refs = raw.split(",").filter(String::isNotBlank).distinct()
     if (refs.any { it.length != 32 || it.any { c -> c !in "0123456789abcdef" } }) return null
-    return LedgerPage(basis, refs)
+    val coverage = lines.filter { it.startsWith("coverage: ") }
+    if (coverage.size > 1) return null
+    val stamp = coverage.singleOrNull()?.removePrefix("coverage: ")
+    if (stamp != null && (stamp.length != 64 || stamp.any { it !in "0123456789abcdef" })) return null
+    return LedgerPage(basis, refs, stamp)
 }
 
-internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>): String = buildString {
+/** A content-only completeness proof, including unselected inputs. No personal text
+ * is persisted in the header; evidence refs/context are hashed before storage. */
+internal data class LedgerCoverageGalaxy(
+    val id: String, val name: String, val eligible: List<LedgerFact>, val selected: List<String>,
+)
+
+internal fun ledgerCoverage(galaxies: List<LedgerCoverageGalaxy>, canonical: List<LedgerFact>): String =
+    memoryStamp(buildString {
+        appendLine("canonical-coverage-v1")
+        fun stamp(fact: LedgerFact) = memoryStamp(fact.ref + "\u0000" + fact.context)
+        for (row in galaxies.sortedBy { it.id }) {
+            appendLine(memoryStamp(row.id + "\u0000" + row.name))
+            appendLine(row.eligible.map(::stamp).sorted().joinToString(","))
+            appendLine(row.selected.joinToString(","))
+        }
+        appendLine("canonical")
+        appendLine(canonical.map(::stamp).sorted().joinToString(","))
+    })
+
+internal fun hasCanonicalCoverage(total: LedgerPage, decision: LedgerPage, current: String): Boolean =
+    total.coverage == current && decision.coverage == current
+
+
+internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>, coverage: String? = null): String = buildString {
     appendLine("---")
     appendLine("kind: memory_selection_v1")
     appendLine("title: " + JsonPrimitive(name.replace(lineBreaks, " ").take(96)))
     appendLine("basis: $basis")
+    if (coverage != null) appendLine("coverage: $coverage")
     appendLine("refs: " + facts.joinToString(",") { it.ref })
     appendLine("---")
     if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
@@ -85,9 +113,11 @@ internal fun ledgerDocument(name: String, basis: String, facts: List<LedgerFact>
 
 /** Text capacity is editable, but serialization must still fit the existing file limit.
  * Drop lower-priority complete facts instead of slicing evidence or UTF-8. */
-internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int): List<LedgerFact> {
+internal fun fitLedgerFile(name: String, basis: String, facts: List<LedgerFact>, budget: Int,
+    coverage: String? = null,
+): List<LedgerFact> {
     var left = budget
-    var bytes = ledgerDocument(name, basis, emptyList()).toByteArray().size
+    var bytes = ledgerDocument(name, basis, emptyList(), coverage).toByteArray().size
     return facts.filter {
         val extra = it.ref.length + 1 + "- ${it.text}\n".toByteArray().size
         if (left < it.cost || bytes + extra > me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES) false

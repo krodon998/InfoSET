@@ -70,6 +70,7 @@ data class UsageStats(
     val byMonth: Boolean,
     val models: List<ModelUsageItem>,
     val sources: List<SourceUsage>,
+    val reportedModels: List<me.rerere.rikkahub.data.db.dao.ReportedModelUsage> = emptyList(),
 )
 
 class StatsVM(
@@ -144,6 +145,7 @@ class StatsVM(
                 byMonth = byMonth,
                 models = models,
                 sources = usageRecordDAO.getTotalsBySource(since),
+                reportedModels = usageRecordDAO.getTotalsByReportedModel(since),
             )
         }
     }

@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlin.math.*
 import kotlinx.coroutines.*
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.data.db.entity.*
 import me.rerere.rikkahub.data.repository.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
@@ -171,6 +173,7 @@ internal fun ReaderPaper(
     share: (String) -> Unit,
     landing: ChapterLanding = ChapterLanding.Entry,
     openChapter: (String, ChapterLanding) -> Unit = { _, _ -> },
+    shareBook: (() -> Unit)? = null,
 ) {
     val c = style.ink
     val p = style.prefs
@@ -788,6 +791,11 @@ internal fun ReaderPaper(
                                     }
                                     LeafAction(LeafGlyph.Tune, "阅读设置", c.ink) {
                                         panel = ReaderPanel.Settings
+                                    }
+                                    if (shareBook != null) {
+                                        IconButton(onClick = { clear(); shareBook() }) {
+                                            Icon(HugeIcons.Share03, "分享书籍到叙说", tint = c.ink)
+                                        }
                                     }
                                 }
                             }

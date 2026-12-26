@@ -7,6 +7,9 @@ import me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH
 import me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH
 import me.rerere.rikkahub.data.ai.RecallIntent
 import me.rerere.rikkahub.data.ai.ledgerFact
+import me.rerere.rikkahub.data.ai.ledgerCoverage
+import me.rerere.rikkahub.data.ai.LedgerCoverageGalaxy
+import me.rerere.rikkahub.data.ai.hasCanonicalCoverage
 import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.ai.parseLedger as parseSelection
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -101,8 +104,8 @@ internal class CanonicalLedgerSync(
     private data class Export(val versions: Map<String, String>, val facts: List<String>, val localFacts: Set<String>)
 
     private suspend fun export(library: String): Export {
-        val assistants = store.awaitLoaded().assistants.filter { it.enableMemory && it.memoryId == library }
-        check(assistants.isNotEmpty())
+        val assistants = store.awaitLoaded().assistants.filter { it.memoryId == library }
+        check(assistants.any { it.enableMemory })
         val archived = assistants.flatMap { a ->
             chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
         }.toSet()
@@ -123,21 +126,30 @@ internal class CanonicalLedgerSync(
         val versions = linkedMapOf(MEMORY_DECISION_PATH to decision.version, MEMORY_TOTAL_PATH to total.version)
         val selected = totalPage.refs.toSet()
         val galaxyRefs = linkedSetOf<String>()
+        val coverageRows = mutableListOf<LedgerCoverageGalaxy>()
         // Only selected, currently live galaxy facts, not the small conversational injection and not raw chat.
         for (row in db.memoryGalaxyDao().getGalaxies(library).filter { it.status == "ACTIVE" && !guard.sensitive(it.name) }.sortedBy { it.id }) {
             val ids = db.memoryGalaxyDao().getMembershipsForGalaxy(row.id).map { it.atomId }
             val facts = ids.mapNotNull(liveFacts::get).associateBy { it.ref }
             val path = galaxyLedgerPath(row.id)
             val file = records.getFile(library, path)
-            if (file == null && facts.isEmpty()) continue
+            if (file == null && facts.isEmpty()) {
+                coverageRows += LedgerCoverageGalaxy(row.id, row.name, emptyList(), emptyList())
+                continue
+            }
             checkNotNull(file) { "仍有星系账本未完成" }
             val page = requireNotNull(parseSelection(file.content))
             check(page.refs.all { it in facts }) { "星系证据已变动，请先整理" }
             versions[path] = file.version
             galaxyRefs += page.refs
+            coverageRows += LedgerCoverageGalaxy(row.id, row.name, facts.values.toList(), page.refs)
         }
-        val canonicalRefs = liveAtoms.filter { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
-            it.sourceRef == AIRE_LEDGER_LOCAL }.mapNotNull { liveFacts[it.id]?.ref }.toSet()
+        val canonicalFacts = liveAtoms.filter { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
+            it.sourceRef == AIRE_LEDGER_LOCAL }.mapNotNull { liveFacts[it.id] }
+        val canonicalRefs = canonicalFacts.mapTo(hashSetOf()) { it.ref }
+        check(hasCanonicalCoverage(totalPage, decisionPage, ledgerCoverage(coverageRows, canonicalFacts))) {
+            "总账本尚未核验最新的完整星系与来源变化，请先更新决策"
+        }
         check(selected.all { it in galaxyRefs || it in canonicalRefs }) { "总账本含已不属于现行星系的证据，请重新决策" }
         val previous = records.getFile(library, AIRE_LEDGER_LOCAL)
         val remoteManaged = previous?.content?.substringAfter("\n---\n")?.let(::managedCanonicalEntries)

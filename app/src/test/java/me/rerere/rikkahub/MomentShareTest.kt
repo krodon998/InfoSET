@@ -141,7 +141,8 @@ class MomentShareTest {
         assertSame(synthetic, projected[2])
         val quote = (projected.first().parts.first() as UIMessagePart.Text).text
         assertTrue("infoset.now/post/p1" in quote)
-        assertTrue("引用正文" in quote)
+        assertTrue("正文未附上" in quote)
+        assertFalse("引用正文" in quote)
         assertEquals(sent.parts.single(), projected.first().parts.last())
     }
 
@@ -154,7 +155,8 @@ class MomentShareTest {
                 ChatMomentPreview(status, "私密内容")
             }
             val quote = (projected.single().parts.first() as UIMessagePart.Text).text
-            assertEquals(status == "AVAILABLE", "私密内容" in quote)
+            assertFalse("私密内容" in quote)
+            assertEquals(status == "AVAILABLE", "infoset.now/post/p1" in quote)
             if (status == "DELETED") assertTrue("动态已删除" in quote)
         }
     }
@@ -170,6 +172,38 @@ class MomentShareTest {
         assertTrue("letter-123" in pointer)
         assertTrue("正文未附上" in pointer)
         assertEquals(sent.parts.single(), projected.parts.last())
+    }
+
+    @Test fun bookAndSharedDiaryPersistOnlyStableReferencesAndRespectRevocation() = runBlocking {
+        val book = UIMessageAnnotation.ChatObjectReference("reading_item", "reading:fixture", 2)
+        val diary = UIMessageAnnotation.ChatObjectReference("shared_diary", "11111111-1111-1111-1111-111111111111")
+        val malformed = UIMessageAnnotation.ChatObjectReference("private_vault", "private-fixture")
+        val draft = ChatInputState()
+        draft.setMessageText("还没写完")
+        draft.attachObject(book)
+        draft.attachObject(book)
+        draft.attachObject(diary)
+        assertEquals(listOf(book, diary), draft.outgoingAnnotations())
+        assertEquals(listOf(UIMessagePart.Text("还没写完")), draft.getContents())
+        val sent = share().copy(annotations = draft.outgoingAnnotations() + malformed)
+        var lookups = 0
+        val projected = projectMomentReferences(listOf(sent, sent, sent.copy(isSynthetic = true)),
+            resolveSharedObject = {
+                lookups++
+                it == book
+            }) { error("not a post") }
+        assertEquals(2, lookups) // one authorized lookup per valid source, even with repeated history
+        val text = projected.first().toText()
+        assertTrue("infoset.reading/item/reading:fixture" in text)
+        assertTrue("document_version=2" in text)
+        assertFalse(diary.objectId in text || malformed.objectId in text)
+        assertTrue("正文未附上" in text)
+        assertEquals(sent.parts, projected.last().parts)
+        assertEquals(1, sent.parts.size)
+        draft.removeObject(book)
+        assertEquals(listOf(diary), draft.outgoingAnnotations())
+        draft.clearInput()
+        assertTrue(draft.isEmpty())
     }
 
     @Test(expected = CancellationException::class)

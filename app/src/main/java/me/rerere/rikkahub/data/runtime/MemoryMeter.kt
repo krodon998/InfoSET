@@ -68,13 +68,14 @@ class MemoryMeter(context: Context) {
         return id
     }
 
-    internal suspend fun finish(id: String, usage: TokenUsage?, failed: Boolean) = withContext(NonCancellable) {
+    internal suspend fun finish(id: String, usage: TokenUsage?, failed: Boolean,
+                                actualModelMismatch: Boolean = false) = withContext(NonCancellable) {
         change {
             active.remove(id)
             it.finish(id, usage?.promptTokens, usage?.completionTokens, usage?.cachedTokens,
                 usage?.reasoningTokens, failed, usage?.cacheWriteTokens,
                 usage?.cacheWriteTtlUsage?.ttl30mTokens, usage?.cacheWriteTtlUsage?.ttl12hTokens,
-                usage?.serviceTier, usage?.cacheReadReported, usage?.cacheWriteReported)
+                usage?.serviceTier, usage?.cacheReadReported, usage?.cacheWriteReported, actualModelMismatch)
         }
     }
 

@@ -33,6 +33,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.effectivePricing
 import me.rerere.ai.ui.ModelCallEvidence
+import me.rerere.ai.ui.passiveRecallUses
 import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
@@ -230,7 +231,18 @@ internal class AgentLoop(
                 hooks.finishStep(
                     generated.discardUnfinishedTools().protectVaultToolProtocol().discardUnfinishedTools(),
                     newPartsFrom = base.parts.size,
-                ).copy(finishedAt = now())
+                ).copy(
+                    finishedAt = now(),
+                    passiveRecallUses = if (generated.interruption == null) {
+                        val prior = base.passiveRecallUses
+                        val used = passiveRecallUses(params.contextBlocks, base.parts.size)
+                        prior + used.mapNotNull { use ->
+                            val seen = prior.filter { it.traceId == use.traceId }.flatMap { it.atomIds }.toSet()
+                            val novel = use.atomIds.filterNot { it in seen }
+                            use.copy(atomIds = novel).takeIf { novel.isNotEmpty() }
+                        }
+                    } else base.passiveRecallUses,
+                )
             )
             hooks.onStepCommitted(checkNotNull(message))
             return

@@ -91,8 +91,11 @@ class UsageRecorder(
 
     /** Use only an actual provider receipt; a missing response must remain unknown in the dispatch budget. */
     internal fun recordObservedUsage(tag: UsageTag, providerSetting: ProviderSetting,
-        params: TextGenerationParams, usage: TokenUsage, durationMs: Long) {
-        record(tag, providerSetting, params, usage, durationMs, null)
+        params: TextGenerationParams, usage: TokenUsage, durationMs: Long,
+        actualModel: String? = null, modelEvidenceSource: String? = null) {
+        record(tag, providerSetting, params, usage, durationMs, null,
+            providerReportedModel(actualModel, modelEvidenceSource),
+            invalidReportedModel(actualModel, modelEvidenceSource))
     }
 
     private fun record(
@@ -102,11 +105,14 @@ class UsageRecorder(
         usage: TokenUsage,
         durationMs: Long,
         prefix: RequestPrefixEvidence?,
+        actual: ProviderReportedModel? = null,
+        contradictoryModelEvidence: Boolean = false,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
         val officialExplicit = providerSetting.isOfficialOpenAI() && providerSetting is ProviderSetting.OpenAI &&
             providerSetting.useResponseApi && supportsExplicitResponseCache(params.model.modelId)
-        val estimatedCost = usageReceiptEstimateMicros(providerSetting, params, usage)
+        val estimatedCost = if (contradictoryModelEvidence) null
+            else usageReceiptEstimateMicros(providerSetting, params, usage, actualModel = actual?.name)
         if (providerSetting.isOfficialOpenAI()) {
             usageDiagnostic { Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice") }
         }
@@ -123,6 +129,8 @@ class UsageRecorder(
             providerId = providerSetting.id.toString(),
             modelId = params.model.id.toString(),
             modelName = params.model.modelId,
+            actualModelName = actual?.name?.takeUnless { contradictoryModelEvidence },
+            actualModelEvidenceSource = actual?.source?.takeUnless { contradictoryModelEvidence },
             assistantId = tag.assistantId?.toString(),
             conversationId = tag.conversationId?.toString(),
             promptTokens = usage.promptTokens,
@@ -192,7 +200,9 @@ class UsageRecorder(
             val started = TimeSource.Monotonic.markNow()
             return delegate.generateText(providerSetting, messages, params).also { result ->
                 result.usage?.let {
-                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence)
+                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
+                        providerReportedModel(result.model, result.modelEvidenceSource),
+                        invalidReportedModel(result.model, result.modelEvidenceSource))
                 }
             }
         }
@@ -206,15 +216,25 @@ class UsageRecorder(
             return flow {
                 // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
                 var usage: TokenUsage? = null
+                var actual: ProviderReportedModel? = null
+                var contradictory = false
                 val evidence = prefix(tag, providerSetting, params, messages)
                 val started = TimeSource.Monotonic.markNow()
                 try {
                     upstream.collect { chunk ->
                         if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                        if (chunk is StreamChunk.Finish) {
+                            if (invalidReportedModel(chunk.model, chunk.modelEvidenceSource)) contradictory = true
+                            providerReportedModel(chunk.model, chunk.modelEvidenceSource)?.let { observed ->
+                                if (actual != null && actual != observed) contradictory = true
+                                actual = observed
+                            }
+                        }
                         emit(chunk)
                     }
                 } finally {
-                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence) }
+                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence,
+                        actual, contradictory) }
                 }
             }
         }
@@ -233,7 +253,9 @@ internal fun usageReceiptEstimateMicros(
     params: TextGenerationParams,
     usage: TokenUsage,
     nowEpochMillis: Long = System.currentTimeMillis(),
+    actualModel: String? = null,
 ): Long? {
+    if (actualModel != null && actualModel != params.model.modelId) return null
     val official = provider.isOfficialOpenAI()
     val flex = official && usage.serviceTier == "flex" && params.model.supportsOfficialFlex()
     if (official && usage.serviceTier !in setOf("default", "standard") && !flex) return null
@@ -275,3 +297,19 @@ internal fun usageReceiptEstimateMicros(
     // Round the half-micro result upward instead of silently dropping a billable half unit.
     return if (flex) standard / 2 + standard % 2 else standard
 }
+
+/** A provider's explicit response model field, not the requested name or a behavior guess.
+ * A compatible endpoint's receipt is what that endpoint reports, not independent attestation of weights. */
+internal data class ProviderReportedModel(val name: String, val source: String)
+internal fun providerReportedModel(name: String?, source: String?): ProviderReportedModel? {
+    if (source != "response.model") return null
+    val safe = name?.takeIf { it.matches(Regex("[A-Za-z0-9._:/@+\\-]{1,160}")) &&
+        !it.startsWith("sk-", ignoreCase = true) && !it.startsWith("Bearer", ignoreCase = true) } ?: return null
+    return ProviderReportedModel(safe, source)
+}
+
+internal fun invalidReportedModel(name: String?, source: String?): Boolean =
+    source == "response.model" && !name.isNullOrBlank() && providerReportedModel(name, source) == null
+
+internal fun reportedModelDiffers(name: String?, source: String?, configured: String): Boolean =
+    source == "response.model" && !name.isNullOrBlank() && name != configured

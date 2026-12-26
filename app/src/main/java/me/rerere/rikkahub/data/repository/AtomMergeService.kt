@@ -229,14 +229,20 @@ internal class AtomMergeService(
         memoryId: String,
         ids: List<String>,
         edit: suspend (String) -> Unit,
-    ): String = database.withTransaction {
+    ): String = editSelectionScoped(memoryId, ids, "memory_atom_batch", edit)
+
+    internal suspend fun editGalaxyRemovalSelection(memoryId: String, ids: List<String>, edit: suspend (String) -> Unit): String =
+        editSelectionScoped(memoryId, ids, "memory_atom_galaxy_removal", edit)
+
+    private suspend fun editSelectionScoped(memoryId: String, ids: List<String>, action: String,
+        edit: suspend (String) -> Unit): String = database.withTransaction {
         require(ids.size in 1..500 && ids.distinct() == ids)
         val before = capture(memoryId, ids)
         require(before.values.none {
             it.revision.atom.state == MemoryAtomState.TOMBSTONED ||
                 it.revision.atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE
         })
-        recordChange(memoryId, ids.first(), "memory_atom_batch", ids, before) { _ ->
+        recordChange(memoryId, ids.first(), action, ids, before) { _ ->
             ids.forEach { edit(it) }
             ids
         }
@@ -394,7 +400,7 @@ internal class AtomMergeService(
     /** Used only by the user-facing recycle operation after its receipt is verified. */
     internal suspend fun finalizeRecycleBatch(memoryId: String, reference: String) {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
-        check(receipt.action == "memory_atom_batch" && receipt.result == "SUCCEEDED")
+        check(receipt.action in setOf("memory_atom_batch", "memory_atom_galaxy_removal") && receipt.result == "SUCCEEDED")
         audit.upsertAuditEvent(receipt.copy(result = "FINALIZED"))
     }
 
@@ -407,7 +413,18 @@ internal class AtomMergeService(
         validateSource: (
             suspend (String, String) -> Unit
         )? = null
-    ): String = database.withTransaction {
+    ): String {
+        require(expectedAction != "memory_atom_galaxy_removal")
+        return undoScoped(memoryId, reference, expectedAction, null, validateSource)
+    }
+
+    internal suspend fun undoGalaxyRemoval(memoryId: String, reference: String,
+        validateRevision: suspend (AtomRevision) -> Unit, validateSource: suspend (String, String) -> Unit): String =
+        undoScoped(memoryId, reference, "memory_atom_galaxy_removal", validateRevision, validateSource)
+
+    private suspend fun undoScoped(memoryId: String, reference: String, expectedAction: String,
+        validateRevision: (suspend (AtomRevision) -> Unit)?, validateSource: (suspend (String, String) -> Unit)?): String =
+        database.withTransaction {
         val receipt = requireNotNull(audit.atomOperationReceipt(memoryId, DADDY_ACTOR_ID, reference))
         require(
             expectedAction in
@@ -416,7 +433,8 @@ internal class AtomMergeService(
                     "memory_atom_split",
                     "memory_atom_batch",
                     "memory_atom_import",
-                    "memory_atom_provenance"
+                    "memory_atom_provenance",
+                    "memory_atom_galaxy_removal"
                 )
         )
         require(receipt.action == expectedAction && receipt.result == "SUCCEEDED")
@@ -426,6 +444,7 @@ internal class AtomMergeService(
         check(snapshot.after.isNotEmpty() && snapshot.after.keys.containsAll(snapshot.before.keys))
         val current = capture(memoryId, snapshot.after.keys)
         check(current == snapshot.after) { "Atoms, sources or galaxy membership changed since merge" }
+        if (validateRevision != null) for (saved in snapshot.before.values) validateRevision(saved.revision)
         if (expectedAction == "memory_atom_provenance" || validateSource != null) {
             for ((id, saved) in snapshot.before) {
                 for ((kind, ref) in saved.revision.sources - current.getValue(id).revision.sources) {

@@ -51,6 +51,21 @@ class MemoryDecisionPolicyTest {
         assertTrue(body.contains("已失效"))
     }
 
+    @Test fun canonicalCoverageRefusesStaleUnselectedInputEvenWhenAllSelectedFactsStillExist() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val row = LedgerCoverageGalaxy("g", "galaxy", listOf(a), listOf(a.ref))
+        val coverage = ledgerCoverage(listOf(row), emptyList())
+        val oldTotal = parseLedger(ledgerDocument("total", "basis", listOf(a), coverage))!!
+        val oldDecision = parseLedger(ledgerDocument("decision", "basis", listOf(a), coverage))!!
+        assertTrue(hasCanonicalCoverage(oldTotal, oldDecision, coverage))
+        val changed = ledgerCoverage(listOf(row.copy(eligible = listOf(a, b))), emptyList())
+        assertFalse(hasCanonicalCoverage(oldTotal, oldDecision, changed))
+        assertFalse(hasCanonicalCoverage(oldTotal.copy(coverage = null), oldDecision, coverage))
+        assertFalse(hasCanonicalCoverage(oldTotal, oldDecision.copy(coverage = null), coverage))
+        assertEquals(changed, ledgerCoverage(listOf(row.copy(eligible = listOf(b, a))), emptyList()))
+    }
+
     @Test fun scopedReviewNeverBlessesOrRegeneratesUnrelatedDirtySibling() {
         val a = atom(1).ledgerFact()!!
         val b = atom(2).ledgerFact()!!

@@ -337,7 +337,7 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
                 scope.launch {
                     try {
                         withContext(Dispatchers.IO) {
-                            chosen.forEach { if (confirmFinal) deletion.finalize(library, it.id) else deletion.restore(library, it.id) }
+                            chosen.forEach { if (confirmFinal) deletion.finalize(library, it.id, assistant.id.toString()) else deletion.restore(library, it.id, assistant.id.toString()) }
                         }
                         selected = emptySet(); confirmFinal = false
                     } catch (e: CancellationException) { throw e }
@@ -1150,7 +1150,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         } },
         confirmButton = { TextButton(onClick = {
             if (deleteStep == 1) deleteStep = 2 else launchChange {
-                withContext(Dispatchers.IO) { deletion.remove(library, source.id, source.revision, deleteAtoms) }
+                withContext(Dispatchers.IO) { deletion.remove(library, source.id, source.revision, deleteAtoms, assistant.id.toString()) }
                 deleteStep = 0; exit("已移入最近删除")
             }
         }, enabled = !busy && !pause && !running) { Text(if (deleteStep == 1) "继续" else "确认") } },

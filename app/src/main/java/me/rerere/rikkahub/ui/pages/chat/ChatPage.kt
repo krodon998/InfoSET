@@ -200,6 +200,8 @@ fun ChatPage(
     pendingLetters: Map<String, String> = emptyMap(),
     onLettersAttached: () -> Unit = {},
     viewportRouteActive: Boolean = true,
+    pendingObjects: List<UIMessageAnnotation.ChatObjectReference> = emptyList(),
+    onObjectsAttached: () -> Unit = {},
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -244,6 +246,12 @@ fun ChatPage(
         if (pendingLetters.isNotEmpty()) {
             pendingLetters.forEach { (key, text) -> inputState.attachLetter(key, text) }
             onLettersAttached()
+        }
+    }
+    LaunchedEffect(inputState, pendingObjects) {
+        if (pendingObjects.isNotEmpty()) {
+            pendingObjects.forEach(inputState::attachObject)
+            onObjectsAttached()
         }
     }
     LaunchedEffect(inputState, pendingMomentIds) {

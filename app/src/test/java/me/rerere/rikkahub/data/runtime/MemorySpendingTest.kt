@@ -42,6 +42,18 @@ class MemorySpendingTest {
         assertEquals(settled, duplicate)
     }
 
+    @Test fun reportedDifferentModelKeepsReceiptButRequiresPriceVerification() {
+        val held = ledger.reserve(row("rerouted", 200))
+        val settled = held.finish("rerouted", 100, 10, 0, 0, false, actualModelMismatch = true)
+        val receipt = settled.charges.single()
+        assertEquals(100, receipt.input)
+        assertEquals(10, receipt.output)
+        assertEquals(200L, receipt.reserved)
+        assertEquals("费率待核", receipt.status)
+        assertNull(receipt.counted)
+        assertThrows(MemoryBudgetStop::class.java) { settled.reserve(row("next", 1)) }
+    }
+
     @Test fun unknownServiceRateFailsClosedAndOverrunBlocksNextReservation() {
         val policy = MemoryCostPolicy(official = true, explicitWrite = true, flexEligible = true)
         val held = ledger.reserve(row("a", 100).copy(pricing = policy))

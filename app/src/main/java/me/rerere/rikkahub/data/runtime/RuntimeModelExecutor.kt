@@ -242,15 +242,18 @@ class RuntimeModelExecutor(
                     attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = false)
                 var usage: TokenUsage? = null
                 var done = false
+                var differentActualModel = false
                 try {
                     return recorded.generateText(providerSetting, input, bounded).also {
                         usage = it.usage
+                        differentActualModel = me.rerere.rikkahub.data.ai.reportedModelDiffers(
+                            it.model, it.modelEvidenceSource, bounded.model.modelId)
                         done = true
                         MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, it.message)
                     }
                 } finally {
                     if (!done) MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = true)
-                    spending.finish(key, usage, !done)
+                    spending.finish(key, usage, !done, differentActualModel)
                 }
             }
 
@@ -285,16 +288,20 @@ class RuntimeModelExecutor(
                         attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = true)
                     var usage: TokenUsage? = null
                     var done = false
+                    var differentActualModel = false
                     try {
                         recorded.streamText(providerSetting, input, bounded).collect { chunk ->
                             if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                            if (chunk is StreamChunk.Finish && me.rerere.rikkahub.data.ai.reportedModelDiffers(
+                                    chunk.model, chunk.modelEvidenceSource, bounded.model.modelId))
+                                differentActualModel = true
                             MemoryWorkObserver.delta(observed, settingsStore.settingsFlow.value, chunk)
                             emit(chunk)
                         }
                         done = true
                     } finally {
                         MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = !done)
-                        spending.finish(key, usage, !done)
+                        spending.finish(key, usage, !done, differentActualModel)
                     }
                 }
             }

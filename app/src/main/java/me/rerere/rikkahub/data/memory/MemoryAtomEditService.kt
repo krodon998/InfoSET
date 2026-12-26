@@ -107,7 +107,7 @@ internal class MemoryAtomEditService(
         database.daddyHomeDao().upsertAuditEvent(ActorAuditEventEntity(
             id = UUID.randomUUID().toString(), actorId = USER_ACTOR_ID, action = "memory_atom_create",
             capability = DaddyCapability.MEMORY_WRITE.name, executionSource = EXECUTION_SOURCE,
-            sourceRef = library, targetRef = id, result = "SUCCEEDED", detail = null, occurredAt = now,
+            sourceRef = library, targetRef = id, result = "SUCCEEDED", detail = owner, occurredAt = now,
         ))
         saved
     }
@@ -258,6 +258,20 @@ internal class MemoryAtomEditService(
         }
     }
 
+    /** Only a real local manual creation by this owner is a non-chat source.
+     * Merged/foreign manual source IDs cannot borrow this proof. */
+    internal suspend fun manualSourceProof(library: String, owner: String, revision: AtomRevision): String {
+        requireRecycleOwner(library, owner)
+        val atom = revision.atom
+        require(atom.memoryId == library && atom.sourceKind == "MANUAL" && atom.sourceRef == atom.id &&
+            ("MANUAL" to atom.id) in revision.sources && revision.sources.count { it.first == "MANUAL" } == 1)
+        require(database.daddyHomeDao().hasManualAtomCreation(library, atom.id, owner)) {
+            "手写来源的拥有者无法确认"
+        }
+        require(!me.rerere.rikkahub.data.ai.RecallIntent("").maintenanceRestricted(atom))
+        return atomDigest("${atom.id}/${atom.sourceExcerpt.orEmpty()}")
+    }
+
     // Recompute from actual eligible messages, never revive a snapshot after the
     // original was edited, moved into an archive-only branch, hidden or withdrawn.
     private suspend fun recycleProof(library: String, owner: String, revision: AtomRevision): AtomRecycleProof {
@@ -279,7 +293,7 @@ internal class MemoryAtomEditService(
             // local source note. Foreign manual IDs still cannot be restored.
             if (kind == "MANUAL" && ref == revision.atom.id && revision.atom.sourceKind == "MANUAL" &&
                 revision.atom.sourceRef == ref) {
-                sourceProof["MANUAL:$ref"] = atomDigest("$ref/${revision.atom.sourceExcerpt.orEmpty()}")
+                sourceProof["MANUAL:$ref"] = manualSourceProof(library, owner, revision)
                 continue
             }
             require(kind == AtomicMemoryRepository.CHAT_SOURCE && '#' in ref && ref.substringBefore('#') !in excluded)

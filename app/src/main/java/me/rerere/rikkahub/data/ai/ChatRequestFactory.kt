@@ -158,6 +158,8 @@ class ChatRequestFactory(
     workspaceRepository: WorkspaceRepository,
     dynamicPostRepository: DynamicPostRepository,
     private val memoryMeter: me.rerere.rikkahub.data.runtime.MemoryMeter? = null,
+    objectReferences: me.rerere.rikkahub.data.repository.ObjectReferenceRepository? = null,
+    readingRepository: me.rerere.rikkahub.data.repository.ReadingRepository? = null,
 ) {
     private val consumedOnceSlots = ConcurrentHashMap.newKeySet<String>()
     private val projectionTransformers: List<InputMessageTransformer> = listOf(
@@ -167,7 +169,7 @@ class ChatRequestFactory(
         OcrTransformer,
         templateTransformer,
         // Keep user-shared post excerpts out of placeholder/template evaluation.
-        MomentReferenceTransformer(dynamicPostRepository),
+        MomentReferenceTransformer(dynamicPostRepository, objectReferences, readingRepository),
     )
     private val workspaceContextTransformer = WorkspaceReminderTransformer(workspaceRepository)
     private val archiveRawRecallEngine = ArchiveRawRecallEngine(conversationRepository)
@@ -1297,7 +1299,7 @@ class ChatRequestFactory(
                         }?.let { "${assistant.memoryId}|$it" }
                         add(
                             ContextComposer.item(
-                                id = "atomic:${atom.id}",
+                                id = "atomic:${turn.passiveSurface?.traceId}:${atom.id}",
                                 content = atom.statement,
                                 sourceTimestamp = atom.updatedAt,
                                 layer = ContextLayerKind.RETRIEVED_EVIDENCE,
