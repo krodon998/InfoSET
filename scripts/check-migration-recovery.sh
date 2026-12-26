@@ -85,6 +85,7 @@ run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheT
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport' both
 run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart' both
 run_case me.rerere.rikkahub.data.repository.GalaxyLedgerRoomTest both
+run_case 'me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest#ledgerEvidenceQueryReturnsOnlyOwningLibraryAtomSources' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#ledgerRecallSearchRevealsIndependentSwitch' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredBooksKeepVersionsOrderAndOwnership' both
