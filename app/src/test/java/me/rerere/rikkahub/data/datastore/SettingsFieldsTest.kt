@@ -120,6 +120,37 @@ class SettingsFieldsTest {
     }
 
     @Test
+    fun assistantContextEditsPersistIndependentlyAndLegacySettingsStillInherit() {
+        val first = Assistant(id = id(20))
+        val second = Assistant(id = id(21))
+        val shared = ContextConfiguration(slots = listOf(ContextSlot(id = "shared", content = "shared")))
+        val firstLayout = shared.copy(slots = listOf(ContextSlot(id = "first", content = "first only")))
+        val secondLayout = shared.copy(slots = listOf(ContextSlot(id = "second", content = "second only")))
+        val old = Settings(assistantId = first.id, assistants = listOf(first, second), contextConfiguration = shared)
+        val prefs = mutablePreferencesOf().apply { putSettings(old) }
+        // Existing installations have no scoped setting; keep following the original global layout.
+        prefs.remove(SettingsStore.ASSISTANT_CONTEXTS)
+        val inherited = prefs.toSettings()
+        assertEquals(shared, inherited.contextFor(first.id))
+        assertEquals(shared, inherited.contextFor(second.id))
+
+        val firstEdit = inherited.saveContextFor(first.id, firstLayout)
+        prefs.putSettings(firstEdit, persisted = inherited)
+        val restored = prefs.toSettings()
+        assertEquals(shared, restored.contextConfiguration)
+        assertEquals(firstLayout, restored.contextFor(first.id))
+        assertEquals(shared, restored.contextFor(second.id))
+
+        val secondEdit = restored.saveContextFor(second.id, secondLayout)
+        prefs.putSettings(secondEdit, persisted = restored)
+        val reopened = prefs.toSettings()
+        assertEquals(shared, reopened.contextConfiguration)
+        assertEquals(firstLayout, reopened.contextFor(first.id))
+        assertEquals(secondLayout, reopened.contextFor(second.id))
+        assertEquals(secondEdit, reopened)
+    }
+
+    @Test
     fun activePresetRoundTripsAndMatchesRequestWithoutOverwritingBaseControls() {
         val base = ContextSlot(id = "preset-test", order = 50, enabled = false, tokenBudget = 60)
         val preset = ContextPreset(name = "命名预设", slots = listOf(
@@ -200,6 +231,7 @@ class SettingsFieldsTest {
         assertEquals(emptyMap<String, Long>(), settings.memoryUniverseCalibrationSummaryReadAt)
         assertEquals(true, settings.memoryUniverseV2)
         assertEquals(false, settings.memoryUniverseSafeView)
+        assertEquals(emptyMap<String, ContextConfiguration>(), settings.assistantContexts)
         assertEquals(null, settings.memoryModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
@@ -292,6 +324,9 @@ private val SAMPLE = Settings(
     habitatSetting = HabitatSetting(compactObjectLabels = true),
     styleProfile = StyleProfile(warmth = 0.2f, relationshipTone = "close"),
     contextConfiguration = ContextConfiguration(slots = listOf(ContextSlot(id = "sample", content = "sample"))),
+    assistantContexts = mapOf(id(20).toString() to ContextConfiguration(
+        slots = listOf(ContextSlot(id = "scoped", content = "assistant-specific fixture")),
+    )),
     displaySetting = DisplaySetting(userNickname = "me"),
     networkSetting = NetworkSetting(userAgent = "agent"),
     favoriteModels = listOf(id(30)),
@@ -426,5 +461,6 @@ private val STORED_KEYS = setOf(
     "autonomous_activity_policy",
     "style_profile",
     "context_configuration",
+    "assistant_contexts",
     "sponsor_alert_dismissed_at",
 )

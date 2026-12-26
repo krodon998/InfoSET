@@ -212,6 +212,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(MEMORY_UNIVERSE_V2, Settings::memoryUniverseV2) { copy(memoryUniverseV2 = it) },
         plain(MEMORY_UNIVERSE_SAFE_VIEW, Settings::memoryUniverseSafeView) { copy(memoryUniverseSafeView = it) },
         json(CONTEXT_CONFIGURATION, Settings::contextConfiguration) { copy(contextConfiguration = it) },
+        json(ASSISTANT_CONTEXTS, Settings::assistantContexts) { copy(assistantContexts = it) },
 
         // 赞助提醒
         plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },

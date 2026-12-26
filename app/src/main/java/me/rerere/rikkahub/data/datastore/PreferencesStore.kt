@@ -202,6 +202,7 @@ class SettingsStore internal constructor(
         val MEMORY_UNIVERSE_V2 = booleanPreferencesKey("memory_universe_v2")
         val MEMORY_UNIVERSE_SAFE_VIEW = booleanPreferencesKey("memory_universe_safe_view")
         val CONTEXT_CONFIGURATION = stringPreferencesKey("context_configuration")
+        val ASSISTANT_CONTEXTS = stringPreferencesKey("assistant_contexts")
 
         // 统计
         val LAUNCH_COUNT = intPreferencesKey("launch_count")
