@@ -428,7 +428,8 @@ internal fun ShelfScene(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
         ) {
             val zoom = LocalDensity.current.fontScale
-            val narrow = maxWidth.value < 264 + 72 * zoom
+            val availableWidth = maxWidth.value
+            val narrow = availableWidth < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
             val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(
@@ -457,7 +458,7 @@ internal fun ShelfScene(
                         val title = if (settings) "设置" else if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
                         val heading = if (secondary) title else "$title · " + books.size
                         val room =
-                            maxWidth.value - 74 - (if (secondary) 0 else if (spine && !compactSpine) 2 else 1) * 46
+                            availableWidth - 74 - (if (secondary) 0 else if (spine && !compactSpine) 2 else 1) * 46
                         val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
                         Column(Modifier.fillMaxSize()) {
                     Row(
