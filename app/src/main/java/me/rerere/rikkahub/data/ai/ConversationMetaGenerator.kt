@@ -1,86 +1,104 @@
 package me.rerere.rikkahub.data.ai
 
-import android.content.Context
-import me.rerere.ai.provider.Model
-import me.rerere.ai.provider.ProviderManager
-import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessage
-import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.utils.applyPlaceholders
 import java.util.Locale
 
-/** 用快速模型生成会话的标题和聊天建议，只负责请求模型，写回会话由调用方处理 */
+/** 用 Runtime 候选池生成会话标题和聊天建议；业务写回完成后再推进任务。 */
 class ConversationMetaGenerator(
-    private val context: Context,
-    private val providerManager: ProviderManager,
-    private val usageRecorder: UsageRecorder,
+    private val runtimeModelExecutor: RuntimeModelExecutor,
 ) {
-    /** 快速模型或它的提供商找不到时抛出异常，提示用户检查设置 */
-    suspend fun generateTitle(settings: Settings, conversation: Conversation): String {
-        val model = settings.findModelById(settings.fastModelId)
-            ?: throw IllegalStateException(context.getString(R.string.error_fast_model_not_found))
-        val provider = model.findProvider(settings.providers)
-            ?: throw IllegalStateException(context.getString(R.string.error_fast_model_provider_not_found))
-        return generate(
-            settings,
-            model,
-            provider,
-            conversation,
-            settings.titlePrompt,
-            recentMessages = 4,
-            UsageSource.TITLE
-        )
-            .trim()
-    }
-
-    /** 没有配置快速模型时返回 null */
-    suspend fun generateSuggestions(settings: Settings, conversation: Conversation): List<String>? {
-        val model = settings.findModelById(settings.fastModelId) ?: return null
-        val provider = model.findProvider(settings.providers) ?: return null
-        return generate(
-            settings,
-            model,
-            provider,
-            conversation,
-            settings.suggestionPrompt,
-            recentMessages = 8,
-            UsageSource.SUGGESTION,
-        )
-            .split("\n")
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .take(10)
-    }
-
-    private suspend fun generate(
+    suspend fun generateTitle(
         settings: Settings,
-        model: Model,
-        provider: ProviderSetting,
         conversation: Conversation,
+        commit: suspend (String) -> Unit = {},
+    ): String = runMeta(
+        settings = settings,
+        conversation = conversation,
+        operation = ModelOperation.TITLE,
+        source = UsageSource.TITLE,
+        prompt = settings.titlePrompt,
+        recentMessages = 4,
+        parse = { it.trim() },
+        commit = commit,
+    )
+
+    suspend fun generateSuggestions(
+        settings: Settings,
+        conversation: Conversation,
+        commit: suspend (List<String>) -> Unit = {},
+    ): List<String> = runMeta(
+        settings = settings,
+        conversation = conversation,
+        operation = ModelOperation.SUGGESTION,
+        source = UsageSource.SUGGESTION,
+        prompt = settings.suggestionPrompt,
+        recentMessages = 8,
+        parse = { raw ->
+            raw.split("\n")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .take(10)
+        },
+        commit = commit,
+    )
+
+    private suspend fun <T> runMeta(
+        settings: Settings,
+        conversation: Conversation,
+        operation: ModelOperation,
+        source: UsageSource,
         prompt: String,
         recentMessages: Int,
-        source: UsageSource,
-    ): String {
-        val result = usageRecorder.wrap(
-            providerManager.getProviderByType(provider),
-            UsageTag(source, conversation.assistantId, conversation.id),
-        ).generateText(
-            providerSetting = provider,
-            messages = listOf(
-                UIMessage.user(
-                    prompt.applyPlaceholders(
-                        "locale" to Locale.getDefault().displayName,
-                        "content" to conversation.currentMessages
-                            .takeLast(recentMessages).joinToString("\n\n") { it.summaryAsText(maxLength = 500) },
-                    )
-                ),
-            ),
-            params = backgroundTextGenerationParams(model, conversation.id, settings.fastModelReasoningLevel),
+        parse: (String) -> T,
+        commit: suspend (T) -> Unit,
+    ): T {
+        val preferredModel = settings.findModelById(settings.fastModelId)
+        val preferredProvider = preferredModel?.findProvider(settings.providers)
+        val preferred = if (preferredModel != null && preferredProvider != null) {
+            ModelCandidateRef(preferredProvider.id, preferredModel.id)
+        } else {
+            null
+        }
+        val tail = conversation.currentMessages.lastOrNull()?.id?.toString() ?: "empty"
+        val checkpoint = "meta:${operation.name.lowercase()}:${conversation.id}:$tail"
+        return runtimeModelExecutor.executeSingleStep(
+            taskId = checkpoint,
+            operation = operation,
+            checkpointRef = checkpoint,
+            usageTag = UsageTag(source, conversation.assistantId, conversation.id),
+            preferredCandidate = preferred,
+            request = { prepared ->
+                val params = backgroundTextGenerationParams(
+                    prepared.model,
+                    conversation.id,
+                    settings.fastModelReasoningLevel,
+                )
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                val result = prepared.provider.generateText(
+                    providerSetting = prepared.providerSetting,
+                    messages = listOf(
+                        UIMessage.user(
+                            prompt.applyPlaceholders(
+                                "locale" to Locale.getDefault().displayName,
+                                "content" to conversation.currentMessages
+                                    .takeLast(recentMessages)
+                                    .joinToString("\n\n") { it.summaryAsText(maxLength = 500) },
+                            )
+                        ),
+                    ),
+                    params = params,
+                )
+                parse(result.message.toText())
+            },
+            commit = commit,
         )
-        return result.message.toText()
     }
 }

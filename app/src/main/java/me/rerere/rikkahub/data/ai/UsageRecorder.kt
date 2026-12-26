@@ -17,6 +17,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.estimatedCostMicros
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
+import me.rerere.rikkahub.data.runtime.RuntimeBillingSource
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import java.net.URI
 import kotlin.uuid.Uuid
 import kotlin.time.TimeSource
 
@@ -38,6 +41,7 @@ data class UsageTag(
     val source: UsageSource,
     val assistantId: Uuid? = null,
     val conversationId: Uuid? = null,
+    val runtimeAttemptId: String? = null,
 )
 
 /**
@@ -49,6 +53,7 @@ data class UsageTag(
 class UsageRecorder(
     private val dao: UsageRecordDAO,
     private val scope: CoroutineScope,
+    private val runtimeFacts: RuntimeFactStore,
 ) {
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
@@ -61,6 +66,7 @@ class UsageRecorder(
         durationMs: Long,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
+        val estimatedCost = usage.estimatedCostMicros(params.model.effectivePricing())
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,
@@ -75,15 +81,39 @@ class UsageRecorder(
             cacheWriteTokens = usage.cacheWriteTokens,
             reasoningTokens = usage.reasoningTokens,
             durationMs = durationMs,
-            estimatedCostMicros = usage.estimatedCostMicros(params.model.effectivePricing()) ?: 0,
+            estimatedCostMicros = estimatedCost ?: 0,
             reasoningLevel = params.reasoningLevel.name,
         )
-        // Room 的 suspend 写入自己会切到后台线程
         scope.launch {
-            runCatching { dao.insert(record) }
-                .onFailure { Log.w(TAG, "Failed to record usage", it) }
+            runCatching {
+                val recordId = dao.insert(record)
+                tag.runtimeAttemptId?.let { attemptId ->
+                    runtimeFacts.linkUsage(
+                        attemptId = attemptId,
+                        usageRecordId = recordId,
+                        estimatedCostMicros = estimatedCost,
+                        billingSource = providerSetting.runtimeBillingSource(estimatedCost),
+                    )
+                }
+            }.onFailure { Log.w(TAG, "Failed to record usage", it) }
         }
     }
+
+    private fun ProviderSetting.runtimeBillingSource(
+        estimatedCostMicros: Long?,
+    ): RuntimeBillingSource = when {
+        this is ProviderSetting.Account -> RuntimeBillingSource.SUBSCRIPTION
+        this is ProviderSetting.ApiKey && isLoopbackEndpoint(baseUrl) -> RuntimeBillingSource.LOCAL
+        estimatedCostMicros != null -> RuntimeBillingSource.API_ESTIMATE
+        else -> RuntimeBillingSource.UNKNOWN
+    }
+
+    private fun isLoopbackEndpoint(baseUrl: String): Boolean = runCatching {
+        when (URI(baseUrl.trim()).host?.lowercase()) {
+            "localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0" -> true
+            else -> false
+        }
+    }.getOrDefault(false)
 
     private inner class UsageRecordingProvider<T : ProviderSetting>(
         private val delegate: Provider<T>,

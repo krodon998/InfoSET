@@ -35,7 +35,7 @@ class Migration_44_45_Test {
         try {
             room.openHelper.writableDatabase.query("PRAGMA user_version").use { cursor ->
                 cursor.moveToFirst()
-                assertEquals(47, cursor.getInt(0))
+                assertEquals(50, cursor.getInt(0))
             }
             for (table in listOf(
                 "reminder_schedule",

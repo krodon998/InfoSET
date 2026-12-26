@@ -4,6 +4,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.asPermanentDeleteTombstone
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.withStablePartIds
 import org.junit.Assert.assertEquals
@@ -143,6 +144,22 @@ class ReplyReferenceTransformerTest {
             (first.parts.first() as UIMessagePart.Text).text,
         )
         assertFalse(reply.toText().contains("Replying to"))
+    }
+
+    @Test
+    fun `permanent tombstone overrides a stale persisted reply snapshot`() {
+        val target = UIMessage.assistant("敏感原文")
+        val reference = replyTo(target, partIndex = null, snapshot = "敏感原文旧快照")
+        val reply = UIMessage.user("继续").copy(annotations = listOf(reference))
+
+        val projected = projectReplyReferences(listOf(target.asPermanentDeleteTombstone(), reply))
+        val prefix = projected.last().parts.first() as UIMessagePart.Text
+
+        assertEquals(
+            quoted(target.id, "whole", "原文已删除"),
+            prefix.text,
+        )
+        assertFalse(prefix.text.contains("敏感原文"))
     }
 
     @Test

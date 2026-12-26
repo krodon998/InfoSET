@@ -101,6 +101,10 @@ fun buildActiveMemoryRecallTools(
                     sourceRef = conversationFilter,
                 ),
             )
+            val selectedAtoms = atomResult.candidates.filter { it.injected }.take(limit)
+            val sourcesByAtom = selectedAtoms.associate { candidate ->
+                candidate.atom.id to repository.sourcesOf(memoryId, candidate.atom.id)
+            }
             val archive = searchArchive(
                 conversationRepository = conversationRepository,
                 assistantId = assistantId,
@@ -120,7 +124,7 @@ fun buildActiveMemoryRecallTools(
                         put("mode", "ACTIVE_RECALL")
                         put("trace_id", atomResult.traceId)
                         put("atoms", buildJsonArray {
-                            atomResult.candidates.filter { it.injected }.take(limit).forEach { candidate ->
+                            selectedAtoms.forEach { candidate ->
                                 val atom = candidate.atom
                                 add(buildJsonObject {
                                     put("atom_id", atom.id)
@@ -128,11 +132,15 @@ fun buildActiveMemoryRecallTools(
                                     atom.occurredAt?.let {
                                         put("occurred_at", Instant.ofEpochMilli(it).toString())
                                     }
-                                    put("source", buildJsonObject {
-                                        atom.sourceKind?.let { put("kind", it) }
-                                        atom.sourceRef?.let { put("ref", it) }
-                                        atom.sourceExcerpt?.let { put("excerpt", it) }
+                                    put("sources", buildJsonArray {
+                                        sourcesByAtom[atom.id].orEmpty().forEach { (kind, ref) ->
+                                            add(buildJsonObject {
+                                                put("kind", kind)
+                                                put("ref", ref)
+                                            })
+                                        }
                                     })
+                                    atom.sourceExcerpt?.let { put("source_excerpt", it) }
                                 })
                             }
                         })

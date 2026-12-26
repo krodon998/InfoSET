@@ -51,6 +51,10 @@ class SettingCatalogTest {
             SettingCatalog.search("Aire 与智能", emptyResolver).first().destination,
         )
         assertEquals(
+            SettingDestination.AUTONOMOUS_ACTIVITY,
+            SettingCatalog.search("heartbeat", emptyResolver).first().destination,
+        )
+        assertEquals(
             SettingDestination.APPS_SERVICES,
             SettingCatalog.search("App 与服务", emptyResolver).first().destination,
         )

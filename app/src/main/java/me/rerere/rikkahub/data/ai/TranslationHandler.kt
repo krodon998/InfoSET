@@ -9,93 +9,107 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.CustomBody
-import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import me.rerere.rikkahub.utils.applyPlaceholders
 import java.util.Locale
+import kotlin.uuid.Uuid
 
 class TranslationHandler(
-    private val providerManager: ProviderManager,
-    private val usageRecorder: UsageRecorder,
+    private val runtimeModelExecutor: RuntimeModelExecutor,
 ) {
     fun translateText(
         settings: Settings,
         sourceText: String,
         targetLanguage: Locale,
+        conversationId: Uuid? = null,
+        messageId: Uuid? = null,
         onStreamUpdate: ((String) -> Unit)? = null,
+        commitTranslation: suspend (String) -> Unit = {},
     ): Flow<String> = flow {
-        val model = settings.providers.findModelById(settings.translateModeId)
-            ?: error("Translation model not found")
-        val provider = model.findProvider(settings.providers)
-            ?: error("Translation provider not found")
-
-        val providerHandler = usageRecorder.wrap(
-            providerManager.getProviderByType(provider),
-            UsageTag(UsageSource.TRANSLATION),
-        )
-
-        if (!ModelRegistry.QWEN_MT.match(model.modelId)) {
-            // Use regular translation with prompt
-            val prompt = settings.translatePrompt.applyPlaceholders(
-                "source_text" to sourceText,
-                "target_lang" to targetLanguage.toString(),
-            )
-
-            var messages = listOf(UIMessage.user(prompt))
-            val streamChunkHandler = StreamChunkHandler(model)
-
-            providerHandler.streamText(
-                providerSetting = provider,
-                messages = messages,
-                params = TextGenerationParams(
-                    model = model,
-                    reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
-                ),
-            ).collect { chunk ->
-                messages = streamChunkHandler.handle(messages, chunk)
-                val translatedText = messages.lastOrNull()?.toText() ?: ""
-
-                if (translatedText.isNotBlank()) {
-                    onStreamUpdate?.invoke(translatedText)
-                    emit(translatedText)
-                }
-            }
+        val preferredModel = settings.providers.findModelById(settings.translateModeId)
+        val preferredProvider = preferredModel?.findProvider(settings.providers)
+        val preferred = if (preferredModel != null && preferredProvider != null) {
+            ModelCandidateRef(preferredProvider.id, preferredModel.id)
         } else {
-            // Use Qwen MT model with special translation options
-            val messages = listOf(UIMessage.user(sourceText))
-            val result = providerHandler.generateText(
-                providerSetting = provider,
-                messages = messages,
-                params = TextGenerationParams(
-                    model = model,
-                    temperature = 0.3f,
-                    topP = 0.95f,
-                    customBody = listOf(
-                        CustomBody(
-                            key = "translation_options",
-                            value = buildJsonObject {
-                                put("source_lang", JsonPrimitive("auto"))
-                                put(
-                                    "target_lang",
-                                    JsonPrimitive(targetLanguage.getDisplayLanguage(Locale.ENGLISH)),
-                                )
-                            },
-                        )
-                    ),
-                ),
-            )
-            val translatedText = result.message.toText()
-
-            if (translatedText.isNotBlank()) {
-                onStreamUpdate?.invoke(translatedText)
-                emit(translatedText)
-            }
+            null
         }
+        val sourceKey = messageId?.toString() ?: sourceText.hashCode().toString()
+        val checkpoint = "translation:${conversationId ?: "global"}:$sourceKey:${targetLanguage.toLanguageTag()}"
+
+        runtimeModelExecutor.executeSingleStep(
+            taskId = checkpoint,
+            operation = ModelOperation.TRANSLATION,
+            checkpointRef = checkpoint,
+            usageTag = UsageTag(UsageSource.TRANSLATION, conversationId = conversationId),
+            preferredCandidate = preferred,
+            request = { prepared ->
+                if (!ModelRegistry.QWEN_MT.match(prepared.model.modelId)) {
+                    val prompt = settings.translatePrompt.applyPlaceholders(
+                        "source_text" to sourceText,
+                        "target_lang" to targetLanguage.toString(),
+                    )
+                    var messages = listOf(UIMessage.user(prompt))
+                    var translatedText = ""
+                    val streamChunkHandler = StreamChunkHandler(prepared.model)
+                    val params = TextGenerationParams(
+                        model = prepared.model,
+                        reasoningLevel = ReasoningLevel.fromBudgetTokens(settings.translateThinkingBudget),
+                    )
+                    runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                    prepared.provider.streamText(
+                        providerSetting = prepared.providerSetting,
+                        messages = messages,
+                        params = params,
+                    ).collect { chunk ->
+                        messages = streamChunkHandler.handle(messages, chunk)
+                        translatedText = messages.lastOrNull()?.toText().orEmpty()
+                        if (translatedText.isNotBlank()) {
+                            onStreamUpdate?.invoke(translatedText)
+                            emit(translatedText)
+                        }
+                    }
+                    translatedText.ifBlank { error("Translation returned empty") }
+                } else {
+                    val messages = listOf(UIMessage.user(sourceText))
+                    val params = TextGenerationParams(
+                        model = prepared.model,
+                        temperature = 0.3f,
+                        topP = 0.95f,
+                        customBody = listOf(
+                            CustomBody(
+                                key = "translation_options",
+                                value = buildJsonObject {
+                                    put("source_lang", JsonPrimitive("auto"))
+                                    put(
+                                        "target_lang",
+                                        JsonPrimitive(targetLanguage.getDisplayLanguage(Locale.ENGLISH)),
+                                    )
+                                },
+                            )
+                        ),
+                    )
+                    runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                    val result = prepared.provider.generateText(
+                        providerSetting = prepared.providerSetting,
+                        messages = messages,
+                        params = params,
+                    )
+                    result.message.toText().ifBlank { error("Translation returned empty") }.also {
+                        onStreamUpdate?.invoke(it)
+                        emit(it)
+                    }
+                }
+            },
+            commit = commitTranslation,
+        )
     }.flowOn(Dispatchers.IO)
 }

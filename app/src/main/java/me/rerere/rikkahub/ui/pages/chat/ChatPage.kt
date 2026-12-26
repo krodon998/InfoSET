@@ -2,11 +2,14 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -16,10 +19,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -47,6 +52,8 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.infoSetQuestionnaireAnswerOrNull
+import me.rerere.ai.ui.infoSetQuestionnaireOrNull
 import me.rerere.ai.ui.partIdAt
 import me.rerere.ai.ui.partIndexOf
 import me.rerere.ai.ui.stickerMetadata
@@ -63,8 +70,13 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.locateMomentOrigin
 import me.rerere.rikkahub.data.model.locateReplyTarget
+import me.rerere.rikkahub.data.db.entity.SharedStateKinds
+import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.SessionActivity
@@ -77,6 +89,8 @@ import me.rerere.rikkahub.ui.components.ai.SearchMode
 import me.rerere.rikkahub.ui.components.ai.StickerPickerSheet
 import me.rerere.rikkahub.ui.components.ai.completion.WorkspaceCompletionProvider
 import me.rerere.rikkahub.ui.components.ai.rememberChatAttachmentPickerActions
+import me.rerere.rikkahub.ui.components.message.ChatQuestionnaireHandler
+import me.rerere.rikkahub.ui.components.message.LocalChatQuestionnaireHandler
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalToaster
 import me.rerere.rikkahub.ui.context.Navigator
@@ -97,6 +111,8 @@ fun ChatPage(
     nodeId: Uuid? = null,
     messageId: Uuid? = null,
     partId: Uuid? = null,
+    momentOrigin: Uuid? = null,
+    onMomentOriginHandled: () -> Unit = {},
 ) {
     val vm: ChatVM = koinViewModel(
         parameters = {
@@ -111,6 +127,7 @@ fun ChatPage(
     val conversation by vm.conversation.collectAsStateWithLifecycle()
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
+    val activeRequestModel by vm.activeRequestModel.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val errors by vm.errors.collectAsStateWithLifecycle()
@@ -155,7 +172,24 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
+    LaunchedEffect(momentOrigin, conversation.id, conversation.messageNodes.isNotEmpty()) {
+        val origin = momentOrigin ?: return@LaunchedEffect
+        if (conversation.id != id || conversation.messageNodes.isEmpty()) return@LaunchedEffect
+        val location = conversation.locateMomentOrigin(id, origin)
+        if (location == null) {
+            vm.chatListInitialized = true
+            onMomentOriginHandled()
+            return@LaunchedEffect
+        }
+        if (conversation.messageNodes[location.nodeIndex].selectIndex != location.branchIndex) {
+            vm.selectMessageNode(location.nodeId, location.branchIndex)
+        }
+        chatListState.scrollToItem(location.nodeIndex)
+        vm.chatListInitialized = true
+        onMomentOriginHandled()
+    }
     LaunchedEffect(nodeId, messageId, partId, conversation.messageNodes.size) {
+        if (momentOrigin != null) return@LaunchedEffect
         if (conversation.messageNodes.isEmpty()) return@LaunchedEffect
         val hasExplicitTarget = messageId != null || nodeId != null
         if (hasExplicitTarget || !vm.chatListInitialized) {
@@ -192,6 +226,7 @@ fun ChatPage(
         inputState = inputState,
         loadingJob = loadingJob,
         processingStatus = processingStatus,
+        activeRequestModel = activeRequestModel,
         setting = setting,
         conversation = conversation,
         navController = navController,
@@ -213,6 +248,7 @@ private fun ChatPageContent(
     inputState: ChatInputState,
     loadingJob: Job?,
     processingStatus: String? = null,
+    activeRequestModel: ActiveChatRequestModel? = null,
     setting: Settings,
     conversation: Conversation,
     navController: Navigator,
@@ -231,6 +267,35 @@ private fun ChatPageContent(
     val workspaceRepository: WorkspaceRepository = koinInject()
     val filesManager: FilesManager = koinInject()
     val sessionActivity by vm.sessionActivity.collectAsStateWithLifecycle()
+    val sharedStateRepository: SharedStateRepository = koinInject()
+    val assistantActorId = assistant.id.toString()
+    val assistantStateRows by remember(sharedStateRepository, assistantActorId) {
+        sharedStateRepository.observeHistory(assistantActorId, limit = 20)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var sharedStateNow by remember { mutableStateOf(System.currentTimeMillis()) }
+    fun activeAssistantState(kind: String) = assistantStateRows.firstOrNull {
+        it.kind == kind &&
+            it.endedAt == null &&
+            it.expectedEndAt > sharedStateNow &&
+            it.visibleToPartner
+    }
+    val aireMoodEvent = activeAssistantState(SharedStateKinds.MOOD)
+    val aireMomentEvent = activeAssistantState(SharedStateKinds.MOMENT)
+    val nextSharedStateExpiry = listOfNotNull(
+        aireMoodEvent?.expectedEndAt,
+        aireMomentEvent?.expectedEndAt,
+    ).minOrNull()
+    LaunchedEffect(nextSharedStateExpiry) {
+        val target = nextSharedStateExpiry ?: return@LaunchedEffect
+        delay((target - System.currentTimeMillis()).coerceAtLeast(1L))
+        sharedStateNow = System.currentTimeMillis()
+    }
+    val aireMood = aireMoodEvent?.let { state ->
+        listOfNotNull(state.emoji, state.value.takeIf { it.isNotBlank() }).joinToString(" ")
+    }?.takeIf { it.isNotBlank() }
+    val aireMoment = aireMomentEvent?.value?.takeIf { it.isNotBlank() }
+    var lifecycleTarget by remember { mutableStateOf<UIMessage?>(null) }
+    var permanentDeleteTarget by remember { mutableStateOf<UIMessage?>(null) }
 
     val selectionState = rememberChatSelectionState()
     val hazeState = rememberHazeState()
@@ -259,8 +324,85 @@ private fun ChatPageContent(
     val listScrolledUnderTopBar by remember(chatListState) {
         derivedStateOf { chatListState.canScrollBackward }
     }
+    val questionnaireAnswers = remember(conversation.currentMessages) {
+        conversation.currentMessages
+            .asSequence()
+            .flatMap { it.parts.asSequence() }
+            .filterIsInstance<UIMessagePart.Notice>()
+            .mapNotNull { it.infoSetQuestionnaireAnswerOrNull() }
+            .associateBy { it.questionnaireId }
+    }
+    val questionnairePrompts = remember(conversation.currentMessages) {
+        conversation.currentMessages
+            .asSequence()
+            .flatMap { it.parts.asSequence() }
+            .filterIsInstance<UIMessagePart.Notice>()
+            .mapNotNull { it.infoSetQuestionnaireOrNull() }
+            .associateBy { it.id }
+    }
+    val questionnaireHandler = remember(vm, questionnaireAnswers, questionnairePrompts) {
+        ChatQuestionnaireHandler(
+            answerFor = questionnaireAnswers::get,
+            promptFor = questionnairePrompts::get,
+            onSubmit = { questionnaire, answer ->
+                vm.handleQuestionnaireAnswer(questionnaire, answer)
+            },
+            onCommitDraft = { questionnaire ->
+                vm.handleQuestionnaire(questionnaire, requestResponse = false)
+            },
+        )
+    }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
+
+    lifecycleTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { lifecycleTarget = null },
+            title = { Text("处理这条消息") },
+            text = {
+                Text("隐藏后只从普通时间线移走，Archive 与模型历史仍保留；永久删除会清除正文、附件和引用快照。")
+            },
+            confirmButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            lifecycleTarget = null
+                            vm.hideMessage(target)
+                        }
+                    ) { Text("隐藏") }
+                    TextButton(
+                        onClick = {
+                            lifecycleTarget = null
+                            permanentDeleteTarget = target
+                        }
+                    ) { Text("永久删除…") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lifecycleTarget = null }) { Text("取消") }
+            },
+        )
+    }
+    permanentDeleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { permanentDeleteTarget = null },
+            title = { Text("永久删除这条消息？") },
+            text = {
+                Text("正文与附件会被清除，普通搜索和 Archive 不再返回；稳定 messageId 墓碑会留下，旧引用只显示“原文已删除”。")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        permanentDeleteTarget = null
+                        vm.permanentlyDeleteMessage(target)
+                    }
+                ) { Text("永久删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { permanentDeleteTarget = null }) { Text("取消") }
+            },
+        )
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -277,6 +419,11 @@ private fun ChatPageContent(
                     showCapsuleBackground = listScrolledUnderTopBar,
                     loading = loadingJob != null,
                     processingStatus = processingStatus,
+                    activeRequestModel = activeRequestModel,
+                    currentChatModel = currentChatModel,
+                    aireMood = aireMood,
+                    aireMoment = aireMoment,
+                    onOpenMoment = { navController.navigate(Screen.SetMoments) },
                     onOpenSettings = {
                         navController.navigate(Screen.ChatSettings(assistant.id.toString()))
                     },
@@ -339,10 +486,16 @@ private fun ChatPageContent(
                     },
                     onLongSendClick = {
                         if (inputState.isEditing()) {
-                            vm.handleMessageEdit(
-                                parts = inputState.getContents(),
-                                messageId = inputState.editingMessage!!,
-                            )
+                            val editingMessageId = inputState.editingMessage!!
+                            val editedParts = inputState.getContents()
+                            inputState.clearInput()
+                            scope.launch {
+                                val fork = vm.forkEditedMessage(
+                                    messageId = editingMessageId,
+                                    parts = editedParts,
+                                )
+                                navigateToChatPage(navController, chatId = fork.id)
+                            }
                         } else {
                             vm.handleMessageSend(
                                 content = inputState.getContents(),
@@ -352,8 +505,8 @@ private fun ChatPageContent(
                             scope.launch {
                                 chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
                             }
+                            inputState.clearInput()
                         }
-                        inputState.clearInput()
                     },
                     onUpdateChatModel = vm::setChatModel,
                     onUpdateAssistant = vm::updateAssistant,
@@ -367,31 +520,32 @@ private fun ChatPageContent(
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
-            ChatList(
-                innerPadding = innerPadding,
-                conversation = conversation,
-                state = chatListState,
-                selectionState = selectionState,
-                loading = loadingJob != null,
-                compressing = sessionActivity == SessionActivity.Compressing,
-                processingStatus = processingStatus,
-                settings = setting,
-                hazeState = hazeState,
-                errors = errors,
-                focusMessageId = focusMessageId,
-                focusPartId = focusPartId,
-                onDismissError = onDismissError,
-                onClearAllErrors = onClearAllErrors,
-                onRegenerate = {
-                    vm.regenerateAtMessage(it)
-                },
-                onEdit = {
-                    inputState.editingMessage = it.id
-                    inputState.setContents(it.parts)
-                },
-                onForkMessage = {
+            CompositionLocalProvider(LocalChatQuestionnaireHandler provides questionnaireHandler) {
+                ChatList(
+                    innerPadding = innerPadding,
+                    conversation = conversation,
+                    state = chatListState,
+                    selectionState = selectionState,
+                    loading = loadingJob != null,
+                    compressing = sessionActivity == SessionActivity.Compressing,
+                    processingStatus = processingStatus,
+                    settings = setting,
+                    hazeState = hazeState,
+                    errors = errors,
+                    focusMessageId = focusMessageId,
+                    focusPartId = focusPartId,
+                    onDismissError = onDismissError,
+                    onClearAllErrors = onClearAllErrors,
+                    onRegenerate = {
+                        vm.regenerateAtMessage(it)
+                    },
+                    onEdit = {
+                        inputState.editingMessage = it.id
+                        inputState.setContents(it.parts)
+                    },
+                onForkMessage = { message, throughPartId ->
                     scope.launch {
-                        val fork = vm.forkMessage(message = it)
+                        val fork = vm.forkMessage(message = message, throughPartId = throughPartId)
                         navigateToChatPage(navController, chatId = fork.id)
                     }
                 },
@@ -399,9 +553,10 @@ private fun ChatPageContent(
                     if (loadingJob != null) {
                         vm.showDeleteBlockedWhileGeneratingError()
                     } else {
-                        vm.deleteMessage(it)
+                        lifecycleTarget = it
                     }
                 },
+                onRestoreHidden = vm::restoreHiddenMessage,
                 onReply = { message, partIndex, segmentIndex ->
                     val speaker = when (message.role) {
                         me.rerere.ai.core.MessageRole.USER -> setting.displaySetting.userNickname.ifBlank { "自己" }
@@ -444,6 +599,24 @@ private fun ChatPageContent(
                 onClearTranslation = { message ->
                     vm.clearTranslationField(message.id)
                 },
+                onToggleReaction = { node, targetPartId, emoji ->
+                    vm.toggleMessageReaction(
+                        nodeId = node.id,
+                        messageId = node.currentMessage.id,
+                        partId = targetPartId,
+                        actorId = INFOSET_USER_ACTOR_ID,
+                        actorLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                        emoji = emoji,
+                    )
+                },
+                onTapAssistant = {
+                    vm.handleTap(
+                        senderLabel = setting.displaySetting.userNickname.ifBlank { "我" },
+                        targetLabel = assistant.name.ifBlank { "Aire" },
+                        senderId = INFOSET_USER_ACTOR_ID,
+                        targetId = assistant.id.toString(),
+                    )
+                },
                 onToolApproval = { toolCallId, approved, reason ->
                     vm.handleToolApproval(toolCallId, approved, reason)
                 },
@@ -456,7 +629,8 @@ private fun ChatPageContent(
                 onConversationSystemPromptChange = { newPrompt ->
                     vm.updateConversationSystemPrompt(newPrompt)
                 },
-            )
+                )
+            }
         }
 
         if (showFilesSheet) {
@@ -577,32 +751,76 @@ private fun TopBar(
     showCapsuleBackground: Boolean,
     loading: Boolean,
     processingStatus: String?,
+    activeRequestModel: ActiveChatRequestModel?,
+    currentChatModel: Model?,
+    aireMood: String?,
+    aireMoment: String?,
+    onOpenMoment: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var vaultOpen by remember(assistant.id) { mutableStateOf(false) }
+    var sharedStateOpen by remember(assistant.id) { mutableStateOf(false) }
     if (vaultOpen) ProtectedVaultReader(VaultEntrance.CHAT, actorControls = { home, grant ->
         me.rerere.rikkahub.ui.pages.home.VaultActorControls(vaultBrain, home, grant)
     }, onClose = { vaultOpen = false })
+    if (sharedStateOpen) {
+        AlertDialog(
+            onDismissRequest = { sharedStateOpen = false },
+            title = { Text(assistant.name.ifBlank { "Aire" } + " · 此刻") },
+            text = {
+                Column {
+                    Text(aireMood?.let { "Mood · $it" } ?: "Mood · 暂无")
+                    Text(aireMoment?.let { "Moment · $it" } ?: "Moment · 暂无")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        sharedStateOpen = false
+                        onOpenMoment()
+                    },
+                ) { Text("前往此刻") }
+            },
+            dismissButton = {
+                TextButton(onClick = { sharedStateOpen = false }) { Text("关闭") }
+            },
+        )
+    }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         title = {
-            Column {
+            Column(Modifier.clickable { sharedStateOpen = true }) {
                 Text(
                     text = assistant.name.ifBlank { "Aire" },
                     maxLines = 1,
                     style = MaterialTheme.typography.titleMedium,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val status = processingStatus ?: if (loading) "正在输入…" else ""
-                if (status.isNotEmpty()) {
-                    Text(
+                val running = processingStatus ?: if (loading) "正在输入…" else ""
+                val sharedState = listOfNotNull(
+                    aireMood,
+                    aireMoment?.let { "Moment · $it" },
+                ).joinToString(" · ")
+                val activeModelLabel = activeRequestModel?.let {
+                    listOf(it.modelDisplayName, it.providerName)
+                        .filter(String::isNotBlank)
+                        .distinct()
+                        .joinToString(" · ")
+                }
+                val status = when {
+                    running.isNotEmpty() && !activeModelLabel.isNullOrBlank() -> "$activeModelLabel · $running"
+                    running.isNotEmpty() && currentChatModel != null -> "${currentChatModel.displayName} · $running"
+                    running.isNotEmpty() -> running
+                    sharedState.isNotEmpty() -> sharedState
+                    else -> "查看此刻状态"
+                }
+                Text(
                         text = status,
                         maxLines = 1,
                         color = LocalContentColor.current.copy(alpha = 0.62f),
                         style = MaterialTheme.typography.labelSmall,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
             }
         },
         actions = {

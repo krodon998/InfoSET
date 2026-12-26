@@ -483,6 +483,12 @@ fun InfoOsSettingsPage(
                 InfoOsSettingSection.AIRE_INTELLIGENCE -> item {
                     CardGroup {
                         item(
+                            onClick = { navController.navigate(Screen.AutonomousActivity) },
+                            headlineContent = { Text(stringResource(R.string.infoos_settings_autonomous_activity)) },
+                            supportingContent = { Text("heartbeat · 活跃时段 · 暂停与每日额度") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
                             onClick = { navController.navigate(Screen.Assistant) },
                             headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },
@@ -492,6 +498,12 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.SettingModels) },
                             headlineContent = { Text(stringResource(R.string.setting_page_default_model)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_default_model_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.SettingModelRouting) },
+                            headlineContent = { Text(stringResource(R.string.setting_model_routing_title)) },
+                            supportingContent = { Text(stringResource(R.string.setting_model_routing_desc)) },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
@@ -539,6 +551,18 @@ fun InfoOsSettingsPage(
                             onClick = { navController.navigate(Screen.SettingWeb) },
                             headlineContent = { Text(stringResource(R.string.setting_page_web_server)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.MailboxSettings()) },
+                            headlineContent = { Text("信箱") },
+                            supportingContent = { Text("数据管理、生命周期与通知") },
+                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+                        )
+                        item(
+                            onClick = { navController.navigate(Screen.HabitatSettings) },
+                            headlineContent = { Text("栖所") },
+                            supportingContent = { Text("通知、数据管理、房间与 Activity Journal 显示偏好") },
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                     }
@@ -983,23 +1007,7 @@ fun InfoOsSettingsPage(
                         switchItem(
                             checked = preference.enabled,
                             onCheckedChange = { value ->
-                                if (detail == "chat") {
-                                    vm.updateSettings { latest ->
-                                        val current = latest.infoOsSettings.notifications[detail]
-                                            ?: InfoOsNotificationPreference()
-                                        latest.copy(
-                                            displaySetting = latest.displaySetting.copy(
-                                                enableNotificationOnMessageGeneration = value,
-                                            ),
-                                            infoOsSettings = latest.infoOsSettings.copy(
-                                                notifications = latest.infoOsSettings.notifications +
-                                                    (detail to current.copy(enabled = value)),
-                                            ),
-                                        )
-                                    }
-                                } else {
-                                    updatePreference { it.copy(enabled = value) }
-                                }
+                                updatePreference { it.copy(enabled = value) }
                             },
                             headlineContent = { Text(stringResource(R.string.infoos_settings_allow_notifications)) },
                         )

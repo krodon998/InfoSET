@@ -43,6 +43,8 @@ data class Settings(
     // 记忆整理用的模型，没设置时用快速模型
     val memoryModelId: Uuid? = null,
     val memoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
+    /** Versioned allowed-model pools used by Runtime. Existing role model fields remain compatibility defaults. */
+    val modelRoutingPolicy: ModelRoutingPolicy = ModelRoutingPolicy(),
     val imageGenerationModelId: Uuid = Uuid.random(),
     val enableAutoTitle: Boolean = true,
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,
@@ -87,6 +89,8 @@ data class Settings(
     val webServerAccessPassword: String = "",
     val webServerLocalhostOnly: Boolean = false,
     val backupReminderConfig: BackupReminderConfig = BackupReminderConfig(),
+    val autonomousActivityPolicy: AutonomousActivityPolicy = AutonomousActivityPolicy(),
+    val habitatSetting: HabitatSetting = HabitatSetting(),
     val infoOsSettings: InfoOsSettings = InfoOsSettings(),
     val sponsorAlertDismissedAt: Int = 0,
 ) {
@@ -95,6 +99,38 @@ data class Settings(
         fun dummy() = Settings(init = true)
     }
 }
+
+@Serializable
+enum class AutonomousActivityKind {
+    PLAY,
+    ORGANIZE,
+    CREATE,
+    MAINTAIN,
+}
+
+@Serializable
+data class AutonomousActivityPolicy(
+    /** Master switch. Runtime stays silent while disabled. */
+    val enabled: Boolean = false,
+    /** A persisted pause chosen by Aire or the user; it survives restarts. */
+    val paused: Boolean = false,
+    /** Heartbeat is only an internal opportunity to act, never an Android notification cadence. */
+    val heartbeatIntervalMinutes: Int = 120,
+    /** Local wall-clock active window; end <= start means the window crosses midnight. */
+    val activeStartMinutes: Int = 8 * 60,
+    val activeEndMinutes: Int = 23 * 60,
+    /** Completed autonomous activities. Choosing to rest does not consume this budget. */
+    val maxActivitiesPerDay: Int = 4,
+    val allowedKinds: Set<AutonomousActivityKind> = AutonomousActivityKind.entries.toSet(),
+)
+
+@Serializable
+data class HabitatSetting(
+    val compactObjectLabels: Boolean = false,
+    val showObjectSourceStatus: Boolean = true,
+    val journalShowSummaries: Boolean = true,
+    val journalShowPeriodComparison: Boolean = true,
+)
 
 @Serializable
 data class InfoOsSettings(
@@ -232,12 +268,20 @@ data class InfoOsNotificationPreference(
     val floating: Boolean = true,
     val badge: Boolean = true,
     val showDetails: Boolean = true,
-)
+    /** App-internal categories. They never mutate Android NotificationChannel state. */
+    val categories: Map<String, Boolean> = emptyMap(),
+    /** Last explicit read time for the app-internal notification list. */
+    val lastSeenAt: Long = 0L,
+) {
+    fun categoryEnabled(key: String): Boolean = categories[key] ?: true
+}
 
 private fun defaultInfoOsNotifications() = mapOf(
     "chat" to InfoOsNotificationPreference(),
     "memory" to InfoOsNotificationPreference(),
     "mailbox" to InfoOsNotificationPreference(),
+    "now" to InfoOsNotificationPreference(),
+    "habitat" to InfoOsNotificationPreference(),
     "settings" to InfoOsNotificationPreference(),
 )
 

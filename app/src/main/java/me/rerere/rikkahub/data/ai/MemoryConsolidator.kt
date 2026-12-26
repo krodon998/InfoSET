@@ -11,13 +11,13 @@ import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.AgentHooks
 import me.rerere.ai.agent.AgentRequest
+import me.rerere.ai.agent.RetryPolicy
 import me.rerere.ai.agent.StepRequest
 import me.rerere.ai.agent.runAgent
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
-import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.infoSetMemoryCandidateText
@@ -27,10 +27,15 @@ import me.rerere.rikkahub.data.ai.prompts.MemoryConsolidationConversation
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationInput
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryConsolidationPrompt
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
+import me.rerere.rikkahub.data.ai.tools.buildMemoryConsolidationAtomTools
+import me.rerere.rikkahub.data.ai.tools.buildMemoryGalaxyTools
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.createMemoryConversationTools
 import me.rerere.rikkahub.data.ai.tools.dialogueMessages
+import me.rerere.rikkahub.data.ai.tools.memoryAtomWriteId
 import me.rerere.rikkahub.data.ai.tools.memoryWritePath
+import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
@@ -42,8 +47,13 @@ import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimePreparedModelStep
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.repository.memoryId
 import kotlin.uuid.Uuid
 
@@ -72,9 +82,10 @@ private const val PENDING_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
  * 什么时候整理由 [MemoryConsolidationScheduler] 决定。
  */
 class MemoryConsolidator(
-    private val providerManager: ProviderManager,
-    private val usageRecorder: UsageRecorder,
+    private val runtimeModelExecutor: RuntimeModelExecutor,
     private val memoryRepository: MemoryRepository,
+    private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val conversationRepo: ConversationRepository,
     private val consolidationDao: MemoryConsolidationDAO,
     private val settingsStore: SettingsStore,
@@ -173,35 +184,118 @@ class MemoryConsolidator(
         // 没有新的轮次时，只有手动清理且记忆库里有东西才值得调用模型
         if (batches.isEmpty() && (!fullReview || files.isEmpty())) return null
 
-        val (model, reasoningLevel) = settings.consolidationModel(
+        val legacySelection = settings.consolidationModel(
             batches.firstOrNull()?.conversation,
-            assistants.first()
+            assistants.first(),
         )
-            ?: error("No model available")
-        val providerSetting = model.findProvider(settings.providers) ?: error("Provider not found")
-        // 自动整理只增改；删文件只在用户手动要求清理整个记忆库时才允许
-        val tools = buildMemoryTools(memoryRepository, memoryId)
-            .filter { fullReview || it.name != MemoryToolNames.DELETE } +
+        val preferredModel = legacySelection?.first
+        val preferredProvider = preferredModel?.findProvider(settings.providers)
+        val preferredCandidate = if (preferredModel != null && preferredProvider != null) {
+            ModelCandidateRef(preferredProvider.id, preferredModel.id)
+        } else {
+            null
+        }
+        val reasoningLevel = legacySelection?.second ?: settings.memoryModelReasoningLevel
+        val chatSourcesByMessageId = batches
+            .flatMap { batch ->
+                batch.pending.turns.flatMap { turn ->
+                    turn.messages.map { indexed ->
+                        indexed.value.id.toString() to AtomicMemoryRepository.chatSourceRef(
+                            batch.conversation.id.toString(),
+                            indexed.value.id.toString(),
+                        )
+                    }
+                }
+            }
+            .toMap()
+        // MemoryAtom is canonical. Markdown remains a compatibility/manual-review adapter.
+        val tools = buildMemoryConsolidationAtomTools(
+            repository = atomicMemoryRepository,
+            memoryId = memoryId,
+            chatSourcesByMessageId = chatSourcesByMessageId,
+        ) +
+            buildMemoryGalaxyTools(
+                assistant = assistants.first(),
+                repository = memoryGalaxyRepository,
+                atoms = atomicMemoryRepository,
+                allowStructureChanges = false,
+            ) +
+            buildMemoryTools(memoryRepository, memoryId)
+                .filter { fullReview || it.name !in MemoryToolNames.WRITES } +
             createMemoryConversationTools(conversationRepo, assistantIds)
         val systemPrompt = buildMemoryConsolidationPrompt(fullReview)
-        // 整次整理的每一步用同一个会话 ID，服务端才能命中前面几步的缓存
-        val params = backgroundTextGenerationParams(model, Uuid.random(), reasoningLevel)
+
+        // Each agent model boundary is its own durable Runtime task. Consolidation business progress
+        // stays authoritative in memory_consolidation, so a process restart can safely restart the
+        // agent while every Provider request still gets pool fallback and call facts.
+        val progressSignature = batches.joinToString("|") { batch ->
+            "${batch.conversation.id}:${batch.pending.consolidatedThrough ?: 0L}"
+        }
+        val runtimeRunKey =
+            "memory:$memoryId:${progressSignature.hashCode()}:${if (fullReview) 1 else 0}"
+        val runtimeSessionId = Uuid.random()
+        val usageTag = UsageTag(
+            source = UsageSource.MEMORY,
+            assistantId = assistants.first().id,
+            conversationId = batches.firstOrNull()?.conversation?.id,
+        )
+        var routedStepIndex = 0
+        var routedPrepared: RuntimePreparedModelStep? = null
+
+        suspend fun prepareRoutedStep(): RuntimePreparedModelStep {
+            val taskId = "$runtimeRunKey:model:$routedStepIndex"
+            return runtimeModelExecutor.prepareStep(
+                taskId = taskId,
+                operation = ModelOperation.MEMORY,
+                stepKey = "model:0",
+                checkpointRef = taskId,
+                usageTag = usageTag,
+                preferredCandidate = preferredCandidate,
+                requiredAbilities = setOf(ModelAbility.TOOL),
+            )
+        }
+
+        val firstPrepared = prepareRoutedStep()
+        routedPrepared = firstPrepared
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
-                val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(model, messages) })
+                val prepared = routedPrepared ?: prepareRoutedStep().also { routedPrepared = it }
+                val requestModel = prepared.model.copy(tools = emptySet())
+                val params = backgroundTextGenerationParams(requestModel, runtimeSessionId, reasoningLevel)
+                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                val system = (listOf(systemPrompt) + tools.map { it.systemPrompt(requestModel, messages) })
                     .filter { it.isNotBlank() }
                     .joinToString("\n")
-                return StepRequest(messages = listOf(UIMessage.system(system)) + messages, params = params)
+                return StepRequest(
+                    messages = listOf(UIMessage.system(system)) + messages,
+                    params = params,
+                    provider = prepared.provider,
+                    providerSetting = prepared.providerSetting,
+                )
+            }
+
+            override suspend fun onStepRequestFailed(error: Throwable): Boolean {
+                val prepared = routedPrepared ?: return false
+                runtimeModelExecutor.finishFailed(prepared.attempt.id, error)
+                routedPrepared = null
+                return true
+            }
+
+            override suspend fun onStepCommitted(message: UIMessage) {
+                val prepared = routedPrepared ?: return
+                runtimeModelExecutor.finishSingleStepSucceeded(
+                    taskId = prepared.execution.taskId,
+                    attemptId = prepared.attempt.id,
+                )
+                routedPrepared = null
+                routedStepIndex += 1
             }
         }
 
         val finished = runAgent(
             request = AgentRequest(
-                provider = usageRecorder.wrap(
-                    providerManager.getProviderByType(providerSetting),
-                    UsageTag(UsageSource.MEMORY),
-                ),
-                providerSetting = providerSetting,
+                provider = firstPrepared.provider,
+                providerSetting = firstPrepared.providerSetting,
                 messages = listOf(
                     UIMessage.user(
                         buildMemoryConsolidationInput(
@@ -213,7 +307,7 @@ class MemoryConsolidator(
                 tools = tools,
                 stream = false,
                 maxSteps = MAX_STEPS,
-                retry = settings.retryPolicy(),
+                retry = RetryPolicy.NONE,
             ),
             hooks = hooks,
         ).filterIsInstance<AgentEvent.Finished>().single()
@@ -230,6 +324,7 @@ class MemoryConsolidator(
         val touched = steps.mapNotNull { it.memoryWritePath() }
             .map { MemoryFile.normalizePath(it) ?: it }
             .distinct()
+        val changedAtomIds = steps.mapNotNull { it.memoryAtomWriteId() }.distinct()
         val remaining = memoryRepository.getFiles(memoryId).associateBy { it.path }
         return MemoryConsolidationRun(
             memoryId = memoryId,
@@ -238,6 +333,7 @@ class MemoryConsolidator(
             changedPaths = touched.filter { it in remaining },
             deletedPaths = touched.filterNot { it in remaining },
             titles = touched.mapNotNull { path -> remaining[path]?.let { path to it.title } }.toMap(),
+            changedAtomIds = changedAtomIds,
             advancedConversations = advanced.map { it.conversation.id }.toSet(),
         )
     }
@@ -354,7 +450,9 @@ internal class PendingMemoryTurns(
 // 普通运行时通知仍跳过；InfoSET 结构化生活事件可显式标记为记忆候选。
 // 通知并进上一轮的话，没等到回复的通知会让上一轮一直算没结束。
 private fun memoryTurnsOf(messages: List<UIMessage>): List<MemoryTurn> {
-    val indexed = messages.withIndex().filterNot { it.value.isContextCheckpoint }
+    val indexed = messages.mapIndexed { index, message ->
+        IndexedValue(index, message.forOrdinaryChat())
+    }.filterNot { it.value.isContextCheckpoint }
     val starts = indexed.indices.filter { indexed[it].value.role == MessageRole.USER }
     return starts.mapIndexed { i, start ->
         MemoryTurn(indexed.subList(start, starts.getOrElse(i + 1) { indexed.size }))
@@ -445,20 +543,22 @@ internal fun pendingMemoryTurns(
  * 主对话里按用户要求改过记忆的地方单独标一行，整理器要以用户的明确修改为准。
  */
 internal fun List<IndexedValue<UIMessage>>.toMemoryTranscript(userLength: Int, assistantLength: Int): String =
-    flatMap { (position, message) ->
+    flatMap { indexed ->
+        val position = indexed.index
+        val message = indexed.value.forOrdinaryChat()
         val maxLength = if (message.role == MessageRole.USER) userLength else assistantLength
         val text = message.toText().trim().let { if (it.length > maxLength) it.take(maxLength) + "..." else it }
         val notices = message.parts.asSequence().flatMap { it.structuredNotices() }.toList()
         val lifeEvents = notices
             .mapNotNull { it.infoSetMemoryCandidateText() }
-            .map { "[${message.role.name} #$position life_event]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id} life_event]: $it" }
         val questionnaireAnswers = notices
             .mapNotNull { it.infoSetQuestionnaireMemoryCandidateText() }
-            .map { "[${message.role.name} #$position questionnaire_answer]: $it" }
+            .map { "[${message.role.name} #$position message_id=${message.id} questionnaire_answer]: $it" }
         val memoryWrites = message.getTools().mapNotNull { tool ->
             tool.memoryWritePath()?.let { "[assistant updated memory: ${tool.toolName} $it]" }
         }
-        listOfNotNull("[${message.role.name} #$position]: $text".takeIf { text.isNotEmpty() }) +
+        listOfNotNull("[${message.role.name} #$position message_id=${message.id}]: $text".takeIf { text.isNotEmpty() }) +
             lifeEvents +
             questionnaireAnswers +
             memoryWrites

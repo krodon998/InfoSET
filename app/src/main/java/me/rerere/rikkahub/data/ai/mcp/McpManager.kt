@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.data.ai.mcp
 
+import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import android.content.Context
 import androidx.core.net.toUri
@@ -175,7 +176,10 @@ class McpManager(
                     failure = e,
                 )
             }
-            return listOf(UIMessagePart.Text("Failed to execute MCP tool: ${e.message ?: e.javaClass.name}"))
+            throw ToolUnavailableException(
+                toolKey = mcpRuntimeToolKey(serverId, toolName),
+                safeReason = e.message ?: "mcp_client_unavailable",
+            )
         } catch (e: Exception) {
             authorizedCall?.let { call ->
                 githubCallGuard.complete(
@@ -183,6 +187,13 @@ class McpManager(
                     result = ActivityResult.FAILED,
                     waitingDurationMs = System.currentTimeMillis() - startedAt,
                     failure = e,
+                )
+            }
+            val status = statusStore.status.value[serverId]
+            if (status != null && status !is McpStatus.Connected) {
+                throw ToolUnavailableException(
+                    toolKey = mcpRuntimeToolKey(serverId, toolName),
+                    safeReason = "mcp_not_connected",
                 )
             }
             throw e
@@ -227,6 +238,9 @@ class McpManager(
         return UIMessagePart.Image(url = filesManager.getFile(entity).toUri().toString())
     }
 }
+
+internal fun mcpRuntimeToolKey(serverId: Uuid, toolName: String): String =
+    "mcp:$serverId:$toolName"
 
 internal fun McpServerConfig.isOfficialGitHubMcp(): Boolean =
     serverUrl.trimEnd('/') == GitHubAuth.MCP_ENDPOINT.trimEnd('/')

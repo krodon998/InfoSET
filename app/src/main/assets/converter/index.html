@@ -21,10 +21,14 @@
         margin: 0;
         overflow: hidden;
       }
+      html, body { min-height: 100vh; touch-action: none; }
+      dialog { touch-action: auto; }
       body {
         background: #28302d;
       }
       canvas {
+        position: fixed;
+        inset: 0;
         display: block;
         touch-action: none;
         outline: 0;

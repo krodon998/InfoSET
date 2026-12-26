@@ -11,6 +11,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import me.rerere.rikkahub.ui.pages.software.selectedSetMemoryLibrary
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +53,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import me.rerere.rikkahub.ui.pages.software.SetAxis
+import me.rerere.rikkahub.ui.pages.software.SetAxisFrame
+import me.rerere.rikkahub.ui.pages.software.SetDirectoryPage
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -105,9 +114,13 @@ import me.rerere.rikkahub.ui.pages.chat.ChatSettingsPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetDesktopPage
 import me.rerere.rikkahub.ui.pages.desktop.InfoSetLockScreenPage
+import me.rerere.rikkahub.ui.components.message.LocalOpenChatMoment
 import me.rerere.rikkahub.ui.pages.software.ConverterOpening
 import me.rerere.rikkahub.ui.pages.software.MomentDetailPage
+import me.rerere.rikkahub.ui.pages.software.MomentPage
 import me.rerere.rikkahub.ui.pages.software.SoftwareHomePage
+import me.rerere.rikkahub.ui.pages.software.NavObjectContinuity
+import me.rerere.rikkahub.ui.pages.software.systemReducedMotion
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.PromptPage
 import me.rerere.rikkahub.ui.pages.extensions.QuickMessagesPage
@@ -130,11 +143,13 @@ import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
 import me.rerere.rikkahub.ui.pages.log.LogPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxLetterPage
 import me.rerere.rikkahub.ui.pages.mailbox.MailboxPage
+import me.rerere.rikkahub.ui.pages.mailbox.MailboxSettingsPage
 import me.rerere.rikkahub.ui.pages.navigation.CrossAppRoutePage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationPage
 import me.rerere.rikkahub.ui.pages.mediacreation.MediaCreationSessionsPage
 import me.rerere.rikkahub.ui.pages.search.SearchPage
 import me.rerere.rikkahub.ui.pages.setting.SettingAboutPage
+import me.rerere.rikkahub.ui.pages.setting.AutonomousActivitySettingsPage
 import me.rerere.rikkahub.ui.pages.setting.InfoOsSettingsPage
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferencePage
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationPage
@@ -151,6 +166,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingFilesPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingMcpPage
 import me.rerere.rikkahub.ui.pages.setting.SettingModelPage
+import me.rerere.rikkahub.ui.pages.setting.SettingModelRoutingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderDetailPage
 import me.rerere.rikkahub.ui.pages.setting.SettingProviderPage
@@ -163,6 +179,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.quickstart.QuickStartPage
 import me.rerere.rikkahub.ui.pages.share.handler.ShareHandlerPage
 import me.rerere.rikkahub.ui.pages.stats.StatsPage
+import me.rerere.rikkahub.ui.pages.stats.RuntimeTaskCostPage
 import me.rerere.rikkahub.ui.pages.translator.TranslatorPage
 import me.rerere.rikkahub.ui.pages.webview.WebViewPage
 import me.rerere.rikkahub.ui.theme.RikkahubTheme
@@ -353,7 +370,39 @@ class RouteActivity : ComponentActivity() {
             Screen.Chat(id = primaryChatId)
         }
 
-        val backStack = rememberNavBackStack(Screen.LockScreen)
+        val shellStack = rememberNavBackStack(Screen.LockScreen)
+        val inSet = shellStack.contains(Screen.SoftwareHome)
+        var axis by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf(SetAxis.HOME) }
+        var axisOrigin by rememberSaveable(inSet, settings.assistantId.toString()) { mutableStateOf<SetAxis?>(null) }
+        fun returnFromAxis() {
+            axis = axisOrigin ?: SetAxis.HOME
+            axisOrigin = null
+        }
+        val selectedMemoryLibrary = settings.selectedSetMemoryLibrary()
+        val stacks = buildMap {
+            put(SetAxis.HOME, shellStack)
+            if (inSet) androidx.compose.runtime.key(settings.assistantId.toString()) {
+                put(SetAxis.CHAT, rememberNavBackStack(Screen.SoftwareHome, Screen.SetChatStart))
+                androidx.compose.runtime.key(selectedMemoryLibrary) {
+                    put(SetAxis.MEMORY, rememberNavBackStack(Screen.SoftwareHome, Screen.AssistantMemory(settings.assistantId.toString())))
+                }
+                put(SetAxis.CORE, rememberNavBackStack(Screen.SoftwareHome, Screen.DaddyHome))
+                put(SetAxis.ARMILLARY, rememberNavBackStack(Screen.SoftwareHome, Screen.SetArmillary))
+            }
+        }
+        val backStack = stacks.getValue(axis)
+        LaunchedEffect(axis, backStack.size) {
+            if (axis != SetAxis.HOME && backStack.size == 1) {
+                backStack.add(when (axis) {
+                    SetAxis.CHAT -> Screen.SetChatStart
+                    SetAxis.MEMORY -> Screen.AssistantMemory(settings.assistantId.toString())
+                    SetAxis.CORE -> Screen.DaddyHome
+                    SetAxis.ARMILLARY -> Screen.SetArmillary
+                    SetAxis.HOME -> return@LaunchedEffect
+                })
+                returnFromAxis()
+            }
+        }
         LaunchedEffect(backStack.lastOrNull()) {
             val route = backStack.lastOrNull() as? Screen.CrossAppRoute ?: return@LaunchedEffect
             runCatching {
@@ -391,46 +440,7 @@ class RouteActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }
                         .background(MaterialTheme.colorScheme.background)
                 ) {
-                    NavDisplay(
-                        backStack = backStack,
-                        entryDecorators = listOf(
-                            rememberSaveableStateHolderNavEntryDecorator(),
-                            rememberViewModelStoreNavEntryDecorator(),
-                        ),
-                        modifier = Modifier.fillMaxSize(),
-                        // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
-                        onBack = {
-                            if (backStack.size > 1) {
-                                if (backStack.lastOrNull().isPresentationRoot()) {
-                                    shellUnlocked = false
-                                }
-                                val removed = backStack.removeLastOrNull()
-                                if (removed is Screen.CrossAppRoute) {
-                                    lifecycleScope.launch {
-                                        navigationOriginRepository.complete(
-                                            removed.originId,
-                                            INFOSET_USER_ACTOR_ID,
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        transitionSpec = {
-                            if (backStack.size == 1) fadeIn() togetherWith fadeOut()
-                            else {
-                                slideInHorizontally { it } togetherWith
-                                    slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
-                            }
-                        },
-                        popTransitionSpec = {
-                            slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                slideOutHorizontally { it }
-                        },
-                        predictivePopTransitionSpec = {
-                            slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
-                                slideOutHorizontally { it }
-                        },
-                        entryProvider = entryProvider {
+                    val provider = entryProvider<NavKey> {
                             entry<Screen.LockScreen>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
@@ -528,37 +538,157 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.SoftwareHome>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                             ) {
-                                SoftwareHomePage(
-                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                    onOpenHabitat = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
-                                    },
-                                    onOpenMailbox = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
-                                    },
-                                    onOpenMoment = { id ->
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
-                                    },
-                                    onOpenChat = {
-                                        if (backStack.lastOrNull() == Screen.SoftwareHome) {
-                                            backStack.add(initialChatScreen)
-                                        }
-                                    },
-                                )
+                                NavObjectContinuity {
+                                    SoftwareHomePage(
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        onOpenHabitat = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Habitat)
+                                        },
+                                        onOpenMailbox = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Mailbox)
+                                        },
+                                        onOpenMoments = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SetMoments)
+                                        },
+                                        onOpenMoment = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id))
+                                        },
+                                        onOpenMomentFrom = { id, source ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.SoftwareMoment(id, source))
+                                        },
+                                        onOpenConversation = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                val chatStack = stacks.getValue(SetAxis.CHAT)
+                                                while (chatStack.size > 1) chatStack.removeLastOrNull()
+                                                chatStack.add(Screen.Chat(id))
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CHAT
+                                            }
+                                        },
+                                        onOpenLetter = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.MailboxLetter(id))
+                                        },
+                                        onOpenActivity = { id ->
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.ActivityDetail(id))
+                                        },
+                                        onOpenPending = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.CrossAppOperations)
+                                        },
+                                        onOpenRuntime = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CORE
+                                            }
+                                        },
+                                        onOpenArmillary = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.ARMILLARY
+                                            }
+                                        },
+                                        onOpenSettings = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.Setting)
+                                        },
+                                        onOpenChat = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.CHAT
+                                            }
+                                        },
+                                        onOpenMemory = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) {
+                                                axisOrigin = SetAxis.HOME
+                                                axis = SetAxis.MEMORY
+                                            }
+                                        },
+                                        onOpenDaddyHome = {
+                                            if (backStack.lastOrNull() == Screen.SoftwareHome) backStack.add(Screen.DaddyHome)
+                                        },
+                                    )
+                                }
                             }
 
-                            entry<Screen.SoftwareMoment> { key ->
-                                MomentDetailPage(
-                                    postId = key.postId,
-                                    authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
-                                    onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
-                                )
+                            entry<Screen.TaskSource> { key ->
+                                me.rerere.rikkahub.ui.pages.software.MomentTaskSource(key.postId, key.taskId) {
+                                    if (backStack.lastOrNull() == key) backStack.removeLastOrNull()
+                                }
+                            }
+                            entry<Screen.Todo> { me.rerere.rikkahub.ui.pages.software.TaskPage() }
+
+                            entry<Screen.SetMoments> {
+                                NavObjectContinuity {
+                                    MomentPage(
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        onOpenMoment = { id, source -> backStack.add(Screen.SoftwareMoment(id, source)) },
+                                        onOpenChat = { axisOrigin = axis; axis = SetAxis.CHAT },
+                                        onOpenHabitat = { backStack.add(Screen.Habitat) },
+                                        onOpenMailbox = { backStack.add(Screen.Mailbox) },
+                                    )
+                                }
                             }
 
+                            // 此刻 detail: the source page stays under while the panel and photo fly
+                            // (shared objects); back / predictive back reverses the same transition.
+                            entry<Screen.SoftwareMoment>(
+                                metadata = NavDisplay.transitionSpec {
+                                    fadeIn(tween(if (systemReducedMotion()) 0 else 200)) togetherWith ExitTransition.KeepUntilTransitionsFinished
+                                } + NavDisplay.popTransitionSpec {
+                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                } + NavDisplay.predictivePopTransitionSpec {
+                                    EnterTransition.None togetherWith fadeOut(tween(if (systemReducedMotion()) 0 else 280))
+                                }
+                            ) { key ->
+                                NavObjectContinuity {
+                                    MomentDetailPage(
+                                        postId = key.postId,
+                                        authorLabel = settings.displaySetting.userNickname.ifBlank { "我" },
+                                        onBack = { if (backStack.lastOrNull() == key) backStack.removeLastOrNull() },
+                                        onOpenTask = { id -> backStack.add(Screen.TaskSource(key.postId, id)) },
+                                        source = key.source,
+                                        backLabel = when (key.source) {
+                                            "chat" -> "聊天"
+                                            "moment" -> "此刻"
+                                            else -> "此间"
+                                        },
+                                    )
+                                }
+                            }
+
+                            entry<Screen.SetChatStart> {
+                                val conversations = koinInject<ConversationRepository>()
+                                LaunchedEffect(settings.assistantId) {
+                                    val owner = settings.assistantId
+                                    val saved = readStringPreference("infoset.primaryConversationId.$owner")
+                                    val candidates = listOfNotNull(saved, initialChatScreen.id).distinct()
+                                    val existing = candidates.firstOrNull { candidate ->
+                                        val id = runCatching { Uuid.parse(candidate) }.getOrNull()
+                                        id != null && conversations.getConversationById(id)?.assistantId == owner
+                                    }
+                                    val id = existing ?: conversations.getConversationsOfAssistantPage(owner, 0, 1)
+                                        .items.firstOrNull()?.id?.toString() ?: Uuid.random().toString()
+                                    if (backStack.lastOrNull() == Screen.SetChatStart) {
+                                        writeStringPreference("infoset.primaryConversationId.$owner", id)
+                                        backStack[backStack.lastIndex] = Screen.Chat(id)
+                                    }
+                                }
+                            }
+                            // Legacy SetCore route now lands on the real 星核 / Daddy Home surface.
+                            entry<Screen.SetCore> {
+                                me.rerere.rikkahub.ui.pages.home.DaddyHomePage()
+                            }
+                            entry<Screen.SetArmillary> {
+                                SetDirectoryPage(SetAxis.ARMILLARY, { backStack.add(it) }, {
+                                    axisOrigin = SetAxis.ARMILLARY
+                                    axis = it
+                                })
+                            }
                             entry<Screen.Habitat> { me.rerere.rikkahub.ui.pages.home.HabitatPage() }
+                            entry<Screen.HabitatSettings> { me.rerere.rikkahub.ui.pages.home.HabitatSettingsPage() }
+                            entry<Screen.HabitatMaintenance> { me.rerere.rikkahub.ui.pages.home.HabitatMaintenancePage() }
 
                             entry<Screen.Mailbox> {
                                 MailboxPage(
+                                    outgoingRecipientId = settings.assistantId.toString().takeIf { Screen.SoftwareHome in backStack },
                                     onOpenLetter = { id -> backStack.add(Screen.MailboxLetter(id)) }
                                 )
                             }
@@ -567,18 +697,35 @@ class RouteActivity : ComponentActivity() {
                                 MailboxLetterPage(id = key.id)
                             }
 
+                            entry<Screen.MailboxSettings> { key ->
+                                MailboxSettingsPage(section = key.section)
+                            }
+
                             entry<Screen.Chat>(
                                 metadata = NavDisplay.transitionSpec { fadeIn() togetherWith fadeOut() }
                                     + NavDisplay.popTransitionSpec { fadeIn() togetherWith fadeOut() }
                             ) { key ->
-                                ChatPage(
-                                    id = Uuid.parse(key.id),
-                                    text = key.text,
-                                    files = key.files.map { it.toUri() },
-                                    nodeId = key.nodeId?.let { Uuid.parse(it) },
-                                    messageId = key.messageId?.let { Uuid.parse(it) },
-                                    partId = key.partId?.let { Uuid.parse(it) },
-                                )
+                                var returnedFromMoment by rememberSaveable(key.id) { mutableStateOf(false) }
+                                var originMessage by rememberSaveable(key.id) { mutableStateOf<String?>(null) }
+                                val openMoment: ((String, String) -> Unit)? = if (Screen.SoftwareHome in backStack) ({ id, message ->
+                                    if (backStack.lastOrNull() == key) {
+                                        returnedFromMoment = true
+                                        originMessage = message
+                                        backStack.add(Screen.SoftwareMoment(id, "chat"))
+                                    }
+                                }) else null
+                                CompositionLocalProvider(LocalOpenChatMoment provides openMoment) {
+                                    ChatPage(
+                                        id = Uuid.parse(key.id),
+                                        text = key.text,
+                                        files = key.files.map { it.toUri() },
+                                        nodeId = key.nodeId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        messageId = key.messageId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        partId = key.partId?.takeUnless { returnedFromMoment }?.let { Uuid.parse(it) },
+                                        onMomentOriginHandled = { originMessage = null },
+                                        momentOrigin = originMessage?.takeIf { backStack.lastOrNull() == key }?.let { Uuid.parse(it) },
+                                    )
+                                }
                             }
 
                             entry<Screen.ChatSettings> { key ->
@@ -617,15 +764,21 @@ class RouteActivity : ComponentActivity() {
                             }
 
                             entry<Screen.AssistantMemory> { key ->
-                                AssistantMemoryPage(key.id)
+                                if (axis != SetAxis.MEMORY || (selectedMemoryLibrary != null && key.id == settings.assistantId.toString())) {
+                                    AssistantMemoryPage(key.id, selectedMemoryLibrary.takeIf { axis == SetAxis.MEMORY })
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.MemoryFile> { key ->
-                                MemoryFilePage(memoryId = key.memoryId, path = key.path)
+                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
+                                    MemoryFilePage(memoryId = key.memoryId, path = key.path)
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.MemoryRecallInspector> { key ->
-                                MemoryRecallInspectorPage(memoryId = key.memoryId)
+                                if (axis != SetAxis.MEMORY || key.memoryId == selectedMemoryLibrary) {
+                                    MemoryRecallInspectorPage(memoryId = key.memoryId)
+                                } else Text("记忆来源暂不可用")
                             }
 
                             entry<Screen.AssistantRequest> { key ->
@@ -656,12 +809,20 @@ class RouteActivity : ComponentActivity() {
                                 DaddyHomePage()
                             }
 
+                            entry<Screen.AutonomousActivity> {
+                                AutonomousActivitySettingsPage()
+                            }
+
                             entry<Screen.ActivityJournal> {
                                 ActivityJournalPage()
                             }
 
                             entry<Screen.ActivityDetail> { key ->
                                 ActivityDetailPage(key.activityId)
+                            }
+
+                            entry<Screen.RuntimeTaskCost> { key ->
+                                RuntimeTaskCostPage(key.taskId)
                             }
 
                             entry<Screen.InfoOsSetting> { key ->
@@ -751,6 +912,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.SettingModels> {
                                 SettingModelPage()
+                            }
+
+                            entry<Screen.SettingModelRouting> {
+                                SettingModelRoutingPage()
                             }
 
                             entry<Screen.SettingAbout> {
@@ -861,8 +1026,64 @@ class RouteActivity : ComponentActivity() {
                             entry<Screen.Stats> {
                                 StatsPage()
                             }
+                    }
+                    val entries = stacks.mapValues { (tab, stack) ->
+                        androidx.compose.runtime.key(tab, if (tab == SetAxis.HOME) "" else settings.assistantId.toString()) {
+                            rememberDecoratedNavEntries(stack, listOf(
+                                rememberSaveableStateHolderNavEntryDecorator(),
+                                rememberViewModelStoreNavEntryDecorator()
+                            ), provider)
                         }
-                    )
+                    }
+                    val visibleEntries = if (axis == SetAxis.HOME) entries.getValue(axis)
+                        else entries.getValue(SetAxis.HOME) + entries.getValue(axis).drop(1)
+                    val primaryVisible = inSet && when (axis) {
+                        SetAxis.HOME -> backStack.lastOrNull() == Screen.SoftwareHome
+                        SetAxis.CHAT -> backStack.size == 2 && (backStack.last() is Screen.Chat || backStack.last() == Screen.SetChatStart)
+                        SetAxis.MEMORY -> backStack.size == 2 && backStack.last() is Screen.AssistantMemory
+                        SetAxis.CORE -> backStack.lastOrNull() == Screen.DaddyHome
+                        SetAxis.ARMILLARY -> backStack.lastOrNull() == Screen.SetArmillary
+                    }
+                    SetAxisFrame(axis, primaryVisible, { axisOrigin = null; axis = it }) {
+                        NavDisplay(
+                            entries = visibleEntries,
+                            modifier = Modifier.fillMaxSize(),
+                            // 同一帧内连续两次返回时 NavDisplay 的返回状态还没更新，会多回调一次，不加判断会把栈弹空
+                            onBack = {
+                                if (axis != SetAxis.HOME && backStack.size == 2) {
+                                    returnFromAxis()
+                                } else if (backStack.size > 1) {
+                                    if (backStack.lastOrNull().isPresentationRoot()) {
+                                        shellUnlocked = false
+                                    }
+                                    val removed = backStack.removeLastOrNull()
+                                    if (removed is Screen.CrossAppRoute) {
+                                        lifecycleScope.launch {
+                                            navigationOriginRepository.complete(
+                                                removed.originId,
+                                                INFOSET_USER_ACTOR_ID,
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            transitionSpec = {
+                                if (backStack.size == 1) fadeIn() togetherWith fadeOut()
+                                else {
+                                    slideInHorizontally { it } togetherWith
+                                        slideOutHorizontally { -it / 2 } + scaleOut(targetScale = 0.7f) + fadeOut()
+                                }
+                            },
+                            popTransitionSpec = {
+                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                    slideOutHorizontally { it }
+                            },
+                            predictivePopTransitionSpec = {
+                                slideInHorizontally { -it / 2 } + scaleIn(initialScale = 0.7f) + fadeIn() togetherWith
+                                    slideOutHorizontally { it }
+                            },
+                        )
+                    }
                     if (BuildConfig.DEBUG && backStack.lastOrNull() !in setOf(
                             Screen.LockScreen,
                             Screen.Desktop,
@@ -930,17 +1151,33 @@ sealed interface Screen : NavKey {
     @Serializable
     data object SoftwareHome : Screen
 
+    @Serializable data object SetChatStart : Screen
+    @Serializable data class TaskSource(val postId: String, val taskId: String) : Screen
+    @Serializable data object Todo : Screen
+    @Serializable data object SetMoments : Screen
+    @Serializable data object SetCore : Screen
+    @Serializable data object SetArmillary : Screen
+
     @Serializable
-    data class SoftwareMoment(val postId: String) : Screen
+    data class SoftwareMoment(val postId: String, val source: String = "timeline") : Screen
 
     @Serializable
     data object Habitat : Screen
+
+    @Serializable
+    data object HabitatSettings : Screen
+
+    @Serializable
+    data object HabitatMaintenance : Screen
 
     @Serializable
     data object Mailbox : Screen
 
     @Serializable
     data class MailboxLetter(val id: String) : Screen
+
+    @Serializable
+    data class MailboxSettings(val section: String = "") : Screen
 
     @Serializable
     data class Chat(
@@ -1008,10 +1245,16 @@ sealed interface Screen : NavKey {
     data object DaddyHome : Screen
 
     @Serializable
+    data object AutonomousActivity : Screen
+
+    @Serializable
     data object ActivityJournal : Screen
 
     @Serializable
     data class ActivityDetail(val activityId: String) : Screen
+
+    @Serializable
+    data class RuntimeTaskCost(val taskId: String) : Screen
 
     @Serializable
     data class InfoOsSetting(val section: String, val detail: String = "") : Screen
@@ -1075,6 +1318,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingModels : Screen
+
+    @Serializable
+    data object SettingModelRouting : Screen
 
     @Serializable
     data object SettingAbout : Screen

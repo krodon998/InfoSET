@@ -3,6 +3,7 @@ package me.rerere.rikkahub.data.repository
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -59,6 +60,7 @@ object CrossAppConfirmationStatuses {
 
 object MaintenanceIncidentStatuses {
     const val OPEN = "OPEN"
+    const val NEEDS_VERIFICATION = "NEEDS_VERIFICATION"
     const val RESOLVED_NOT_REPRODUCED = "RESOLVED_NOT_REPRODUCED"
     const val RESOLVED_REPAIRED = "RESOLVED_REPAIRED"
     const val NEEDS_MANUAL = "NEEDS_MANUAL"
@@ -108,13 +110,29 @@ data class CrossAppOperationPlan(
 
 object CrossAppOperationPolicy {
     const val SAFE_MAX_ATTEMPTS = 2
+    const val IRREVERSIBLE_CONFIRM_FIRST_SUFFIX = "::irreversible-confirm-1"
+    const val IRREVERSIBLE_CONFIRM_SECOND_SUFFIX = "::irreversible-confirm-2"
 
     fun maxAttempts(steps: List<CrossAppOperationStep>): Int {
         require(steps.isNotEmpty())
         return if (steps.all { it.riskLevel.allowsAutomaticRetry }) SAFE_MAX_ATTEMPTS else 1
     }
 
+    fun confirmationKeysForStep(step: CrossAppOperationStep): List<String> = when (step.riskLevel) {
+        OperationRiskLevel.REVERSIBLE_LOW -> emptyList()
+        OperationRiskLevel.REVERSIBLE_HIGH -> listOf(step.key)
+        OperationRiskLevel.IRREVERSIBLE -> listOf(
+            step.key + IRREVERSIBLE_CONFIRM_FIRST_SUFFIX,
+            step.key + IRREVERSIBLE_CONFIRM_SECOND_SUFFIX,
+        )
+    }
+
     fun confirmationKeys(steps: List<CrossAppOperationStep>): Set<String> = steps
+        .flatMap(::confirmationKeysForStep)
+        .toCollection(linkedSetOf())
+
+    /** Upgrade compatibility for operations created before irreversible actions required two approvals. */
+    fun legacyConfirmationKeys(steps: List<CrossAppOperationStep>): Set<String> = steps
         .filter { it.riskLevel.needsExplicitConfirmation }
         .mapTo(linkedSetOf()) { it.key }
 }
@@ -154,6 +172,8 @@ class CrossAppOperationRepository(
 
     fun observeIncidents(): Flow<List<HomeMaintenanceIncidentEntity>> = dao.observeIncidents()
 
+    fun observeWaitingForHumanCount(): Flow<Int> = dao.observeWaitingForHumanCount()
+
     fun observeConfirmations(): Flow<List<CrossAppConfirmationEntity>> = dao.observeConfirmations()
 
     suspend fun listActorOperations(actorId: String): List<CrossAppOperationEntity> =
@@ -182,7 +202,11 @@ class CrossAppOperationRepository(
         val normalized = request.normalized()
         val plan = handlers.require(normalized.actionKey).plan(normalized).validated()
         val operationId = UUID.randomUUID().toString()
-        val confirmationSteps = plan.steps.filter { it.riskLevel.needsExplicitConfirmation }
+        val confirmationRequests = plan.steps.flatMap { step ->
+            CrossAppOperationPolicy.confirmationKeysForStep(step).map { confirmationKey ->
+                step to confirmationKey
+            }
+        }
         val maxAttempts = CrossAppOperationPolicy.maxAttempts(plan.steps)
         val operation = CrossAppOperationEntity(
             id = operationId,
@@ -193,7 +217,7 @@ class CrossAppOperationRepository(
             actionKey = normalized.actionKey,
             payloadJson = normalized.payloadJson,
             title = plan.title,
-            status = if (confirmationSteps.isEmpty()) {
+            status = if (confirmationRequests.isEmpty()) {
                 CrossAppOperationStatuses.PENDING
             } else {
                 CrossAppOperationStatuses.WAITING_CONFIRMATION
@@ -205,10 +229,10 @@ class CrossAppOperationRepository(
         )
         dao.createOperation(
             operation,
-            confirmationSteps.map { step ->
+            confirmationRequests.map { (step, confirmationKey) ->
                 CrossAppConfirmationEntity(
                     operationId = operationId,
-                    stepKey = step.key,
+                    stepKey = confirmationKey,
                     targetAppId = step.targetAppId,
                     riskLevel = step.riskLevel.name,
                     status = CrossAppConfirmationStatuses.PENDING,
@@ -216,7 +240,7 @@ class CrossAppOperationRepository(
                 )
             },
         )
-        return if (confirmationSteps.isEmpty()) {
+        return if (confirmationRequests.isEmpty()) {
             execute(operationId, requestingActorId)
         } else {
             snapshot(operationId, requestingActorId)
@@ -290,8 +314,10 @@ class CrossAppOperationRepository(
 
         val request = operation.toRequest()
         val plan = handlers.require(operation.actionKey).plan(request).validated()
+        val actualConfirmationKeys = confirmations.map { it.stepKey }.toSet()
         val requiredConfirmationKeys = CrossAppOperationPolicy.confirmationKeys(plan.steps)
-        check(confirmations.map { it.stepKey }.toSet() == requiredConfirmationKeys) {
+        val legacyConfirmationKeys = CrossAppOperationPolicy.legacyConfirmationKeys(plan.steps)
+        check(actualConfirmationKeys == requiredConfirmationKeys || actualConfirmationKeys == legacyConfirmationKeys) {
             "Operation plan changed after confirmation"
         }
 
@@ -438,12 +464,7 @@ class CrossAppOperationRepository(
             diagnosed++
             when (diagnosis.status) {
                 MaintenanceDiagnosticStatuses.NOT_REPRODUCED -> {
-                    dao.finishIncident(
-                        incident.id,
-                        MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED,
-                        now,
-                        now,
-                    )
+                    check(dao.markIncidentNeedsVerification(incident.id, now) == 1)
                     notReproduced++
                 }
                 MaintenanceDiagnosticStatuses.BLOCKED -> {
@@ -503,12 +524,7 @@ class CrossAppOperationRepository(
                             }.getOrNull()
                             val finishedAt = System.currentTimeMillis()
                             if (recovered?.operation?.status == CrossAppOperationStatuses.SUCCEEDED) {
-                                dao.finishIncident(
-                                    incident.id,
-                                    MaintenanceIncidentStatuses.RESOLVED_REPAIRED,
-                                    finishedAt,
-                                    finishedAt,
-                                )
+                                check(dao.markIncidentNeedsVerification(incident.id, finishedAt) == 1)
                                 repaired++
                             } else {
                                 dao.finishIncident(
@@ -531,6 +547,32 @@ class CrossAppOperationRepository(
             repaired = repaired,
             needsManual = needsManual,
         )
+    }
+
+    suspend fun verifyIncidentResolved(
+        incidentId: String,
+        now: Long = System.currentTimeMillis(),
+    ): HomeMaintenanceIncidentEntity {
+        val incident = requireNotNull(dao.getIncidentById(incidentId)) { "Incident not found" }
+        check(incident.status == MaintenanceIncidentStatuses.NEEDS_VERIFICATION) {
+            "Incident is not waiting for verification"
+        }
+        val finalStatus = when (incident.diagnosticStatus) {
+            MaintenanceDiagnosticStatuses.NOT_REPRODUCED ->
+                MaintenanceIncidentStatuses.RESOLVED_NOT_REPRODUCED
+            MaintenanceDiagnosticStatuses.STILL_PRESENT -> {
+                val operation = requireNotNull(dao.getOperation(incident.operationId)) { "Operation not found" }
+                check(incident.recoveryAttemptCount == 1 && operation.status == CrossAppOperationStatuses.SUCCEEDED) {
+                    "Repair has not succeeded"
+                }
+                MaintenanceIncidentStatuses.RESOLVED_REPAIRED
+            }
+            else -> error("Incident has no verifiable result")
+        }
+        check(dao.verifyIncident(incidentId, finalStatus, now, now) == 1) {
+            "Incident changed before verification"
+        }
+        return requireNotNull(dao.getIncidentById(incidentId))
     }
 
     suspend fun consumeOriginResult(

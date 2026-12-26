@@ -121,13 +121,15 @@ private val MEMORY_CONSOLIDATION_WORKFLOW = """
     ## Workflow
 
     1. List the facts the user stated in <new_turns> that pass the [stated] test and the staleness test. Extract only from what the user said; what the assistant said only helps you understand what the user was responding to. <recent_context> is for understanding only.
-    2. Drop anything the memory store already has (a rephrasing counts as already there).
-    3. Group the rest by target file: one write operation per file; sensitive facts get their own operation, last.
-    4. For existing files: memory_read first, then memory_str_replace or memory_append. For new files: memory_write with if_version="new". The version attribute on profile and preferences can be passed as if_version directly.
-    5. Only touch files you are adding new facts to. While you are in such a file you may also merge lines that say the same thing and correct lines the new turns made outdated. Leave every other file alone.
+    2. For every durable fact, call memory_atom_find first. A rephrasing of an existing atom counts as already recorded.
+    3. Write the surviving facts with memory_atom_consolidate. Every write must cite the exact source_message_id shown beside the statement in <new_turns>. Create one concise atom per fact; update a known atom only when later user evidence changes that same fact.
+    4. After writing atoms, call memory_galaxy_manage with action=list. For each new or updated atom, use memory_galaxy_assign when one or more existing galaxies clearly fit. Multi-membership is allowed. Leave it unassigned when none clearly fit; background organization must not create, rename, or delete galaxies.
+    5. MemoryAtom is the canonical long-term fact store. Do not copy a newly consolidated fact into Markdown as a second source of truth.
+    6. Markdown memory files are compatibility material for legacy imports and manual full-review organization. During an ordinary automatic run, leave them alone unless the conversation contains an explicit user-requested Markdown memory edit that is already being reconciled.
 
     ## Reading the conversations
 
+    - Every transcript label includes message_id=<stable id>. Use that exact id as source_message_id when memory_atom_consolidate writes a fact from that message.
     - A line like "[assistant updated memory: memory_str_replace /topics/food.md]" is a change the user explicitly asked for during the conversation. It is already done: do not undo it and do not record the same thing again.
     - A message ending in "..." was cut off. Call conversation_read when the missing part matters.
     - conversation_search looks through the user's earlier conversations. Use it to check whether a taste or hobby came up before (see Calibration), not to mine old conversations for more facts.

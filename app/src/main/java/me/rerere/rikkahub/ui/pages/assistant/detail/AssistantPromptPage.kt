@@ -344,7 +344,7 @@ private fun AssistantPromptContent(
                             it.fastForEach { message ->
                                 ChatMessage(
                                     node = message.toMessageNode(),
-                                    onFork = {},
+                                    onFork = { _ -> },
                                     onRegenerate = {},
                                     onEdit = {},
                                     onShare = {},

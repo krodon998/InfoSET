@@ -161,6 +161,21 @@ class MemoryRepositoryTest {
     }
 
     @Test
+    fun `same path in two assistant stores keeps each body when either store is reopened`() = runBlocking {
+        val path = "/profile.md"
+        create(path, "synthetic alpha")
+        val other = repository.writeFile("other", path, "synthetic beta", MemoryRepository.NEW_FILE_VERSION)
+        assertTrue(other is MemoryWriteResult.Success)
+
+        val reopened = MemoryRepository(dao)
+        assertEquals("synthetic alpha", reopened.getFile(assistant, path)?.content)
+        assertEquals("synthetic beta", reopened.getFile("other", path)?.content)
+        reopened.deleteFilesOfAssistant("other")
+        assertNull(reopened.getFile("other", path))
+        assertEquals("synthetic alpha", reopened.getFile(assistant, path)?.content)
+    }
+
+    @Test
     fun `description and aliases come from the frontmatter`() = runBlocking {
         val file = create(
             "/people/mom.md",

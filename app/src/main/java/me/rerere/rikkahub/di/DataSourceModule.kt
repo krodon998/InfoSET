@@ -42,6 +42,13 @@ import me.rerere.rikkahub.data.remote.RemoteFileStore
 import me.rerere.rikkahub.data.remote.RikkaHubAPI
 import me.rerere.rikkahub.data.remote.SettingsProxyAuthenticator
 import me.rerere.rikkahub.data.remote.SettingsProxySelector
+import me.rerere.rikkahub.data.runtime.ModelRoutingEngine
+import me.rerere.rikkahub.data.runtime.ProviderAvailabilityRepository
+import me.rerere.rikkahub.data.runtime.ProviderRuntimeQuotaRepository
+import me.rerere.rikkahub.data.runtime.RuntimeExecutionStore
+import me.rerere.rikkahub.data.runtime.RuntimeFactStore
+import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
+import me.rerere.rikkahub.data.runtime.RuntimeReconcileCoordinator
 import me.rerere.rikkahub.data.remote.SettingsSocks5Authenticator
 import me.rerere.rikkahub.data.remote.SponsorAPI
 import me.rerere.rikkahub.data.sync.BackupManager
@@ -99,6 +106,10 @@ val dataSourceModule = module {
 
     single {
         get<AppDatabase>().memoryAtomDao()
+    }
+
+    single {
+        get<AppDatabase>().memoryGalaxyDao()
     }
 
     single {
@@ -173,10 +184,16 @@ val dataSourceModule = module {
         get<AppDatabase>().recoveryScheduleDao()
     }
 
+    single {
+        get<AppDatabase>().habitatRoomDao()
+    }
+
     single { DaddyHomeRepository(dao = get()) }
 
+    single { RuntimeFactStore(database = get(), usageDao = get()) }
+
     single {
-        UsageRecorder(dao = get(), scope = get<AppScope>())
+        UsageRecorder(dao = get(), scope = get<AppScope>(), runtimeFacts = get())
     }
 
     single {
@@ -195,9 +212,10 @@ val dataSourceModule = module {
 
     single {
         MemoryConsolidator(
-            providerManager = get(),
-            usageRecorder = get(),
+            runtimeModelExecutor = get(),
             memoryRepository = get(),
+            atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
             conversationRepo = get(),
             consolidationDao = get(),
             settingsStore = get(),
@@ -214,11 +232,11 @@ val dataSourceModule = module {
     }
 
     single {
-        TranslationHandler(providerManager = get(), usageRecorder = get())
+        TranslationHandler(runtimeModelExecutor = get())
     }
 
     single {
-        ConversationMetaGenerator(context = get(), providerManager = get(), usageRecorder = get())
+        ConversationMetaGenerator(runtimeModelExecutor = get())
     }
 
     single<OkHttpClient> {
@@ -318,6 +336,39 @@ val dataSourceModule = module {
 
     single { ProviderCredentialVault.create(get()) }
     single { GitHubCredentialVault.create(get()) }
+
+    single { RuntimeExecutionStore.create(get()) }
+    single { ProviderAvailabilityRepository(accounts = get()) }
+    single { ProviderRuntimeQuotaRepository(providerManager = get()) }
+    single {
+        ModelRoutingEngine(
+            settingsStore = get(),
+            availability = get(),
+            quota = get(),
+            usageDao = get(),
+            runtimeStore = get(),
+            runtimeFacts = get(),
+            daddyHome = get(),
+        )
+    }
+    single {
+        RuntimeReconcileCoordinator(
+            scope = get(),
+            settingsStore = get(),
+            accounts = get(),
+            mcpManager = get(),
+            daddyHome = get(),
+            engine = get(),
+        )
+    }
+    single {
+        RuntimeModelExecutor(
+            providerManager = get(),
+            usageRecorder = get(),
+            routingEngine = get(),
+            runtimeFacts = get(),
+        )
+    }
 
     single {
         GitHubAccountManager(

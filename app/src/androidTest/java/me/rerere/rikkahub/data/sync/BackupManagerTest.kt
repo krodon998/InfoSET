@@ -267,9 +267,11 @@ class BackupManagerTest {
 
     @Test(timeout = 120_000) fun vaultBodyAbsentFromMarkdownWebAndUnzippedChatDatabase() = runBlocking {
         val secret = "vaultfixtureexportquartz"
+        val mailSecret = "mailfixturesealedquartz"
         val publicWord = "ordinaryorchardreply"
         val mixed = UIMessage.assistant(publicWord).copy(parts = listOf(
             UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("mail", "mailbox_write_letter", """{"unlock_at":1,"body":"$mailSecret"}""", listOf(UIMessagePart.Text(mailSecret))),
             UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
         ), translation = secret)
         val legacy = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
@@ -278,9 +280,11 @@ class BackupManagerTest {
         val markdown = writeMarkdownExport(context, conversation, node.messages, ExportOptions(includeReasoning = true))
         assertTrue(markdown.readText().contains(publicWord))
         assertFalse(markdown.readText().contains(secret))
+        assertFalse(markdown.readText().contains(mailSecret))
         val dto = JsonInstant.encodeToString(node.messages.map { it.toDto() })
         assertTrue(dto.contains(publicWord))
         assertFalse(dto.contains(secret))
+        assertFalse(dto.contains(mailSecret))
 
         val messages = JsonInstant.encodeToString(node.messages)
         val conversationId = conversation.id.toString()
@@ -301,6 +305,7 @@ class BackupManagerTest {
             for (entry in zip.entries().asSequence()) {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
                 assertFalse(entry.name, bytes.toString(Charsets.ISO_8859_1).contains(secret))
+                assertFalse(entry.name, bytes.toString(Charsets.ISO_8859_1).contains(mailSecret))
                 if (entry.name == DatabaseBackup.ARCHIVE_DATABASE) snapshot.writeBytes(bytes)
             }
             withRoom(snapshot) { exported ->
@@ -361,9 +366,9 @@ class BackupManagerTest {
         liveDatabase = AppDatabaseFactory.create(context)
 
         assertEquals("from-backup", liveDatabase.mailboxLetterDao()
-            .getUnlocked("mailbox-selected", Long.MAX_VALUE)!!.body)
+            .open("mailbox-selected", Long.MAX_VALUE)!!.body)
         assertEquals(null, liveDatabase.mailboxLetterDao()
-            .getUnlocked("mailbox-local", Long.MAX_VALUE))
+            .getReferenceAvailability("mailbox-local"))
         assertEquals(
             "after-backup",
             liveDatabase.dynamicPostDao().getPost("now-kept")!!.body,
@@ -455,7 +460,7 @@ class BackupManagerTest {
         dao.insert(letter)
         val upcoming = dao.observeUpcoming(unlockAt - 1).first().single()
         assertEquals(letter.id, upcoming.id)
-        assertEquals(null, dao.getUnlocked(letter.id, unlockAt - 1))
+        assertEquals(null, dao.getOpened(letter.id, unlockAt - 1))
 
         val archive = manager.createBackup(includeDatabase = true, includeFiles = false)
         manager.stageRestore(archive, includeDatabase = true, includeFiles = false)
@@ -464,8 +469,22 @@ class BackupManagerTest {
         liveDatabase = AppDatabaseFactory.create(context)
 
         val restoredDao = liveDatabase.mailboxLetterDao()
-        assertEquals(null, restoredDao.getUnlocked(letter.id, unlockAt - 1))
-        val restored = restoredDao.getUnlocked(letter.id, unlockAt)!!
+        assertEquals(null, restoredDao.getOpened(letter.id, unlockAt - 1))
+        assertEquals(null, restoredDao.getOpened(letter.id, unlockAt))
+        assertEquals(letter.id, restoredDao.observeReady(unlockAt).first().single().id)
+        val restored = restoredDao.open(letter.id, unlockAt)!!
+        assertEquals(unlockAt, restoredDao.open(letter.id, unlockAt + 100)?.openedAt)
+        restoredDao.sendFromUser("寄件人的合成原文", unlockAt + 10, "synthetic-recipient", now = unlockAt)
+        val sent = restoredDao.observeSentByUser().first().single()
+        val original = requireNotNull(restoredDao.getSentByUser(sent.id))
+        assertTrue(runCatching { restoredDao.insert(original.copy(body = "替换", unlockAt = unlockAt - 1)) }.isFailure)
+        assertEquals(original, restoredDao.getSentByUser(sent.id))
+        assertEquals("寄件人的合成原文", original.body)
+        assertEquals(null, restoredDao.open(sent.id, unlockAt + 11))
+        assertEquals(null, restoredDao.open(sent.id, unlockAt + 11, "synthetic-other"))
+        assertEquals(null, restoredDao.open(sent.id, unlockAt + 9, "synthetic-recipient"))
+        assertEquals("寄件人的合成原文", restoredDao.open(sent.id, unlockAt + 10, "synthetic-recipient")?.body)
+        assertEquals(null, restoredDao.getSentByUser(letter.id))
         assertEquals("monthly_life_letters", restored.source)
         assertEquals("完整且不可覆盖的生活信正文。", restored.body)
         assertEquals(letter.sourceRef, restored.sourceRef)

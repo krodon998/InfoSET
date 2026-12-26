@@ -16,6 +16,8 @@ import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.NavigationOriginRepository
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
@@ -50,8 +52,10 @@ class ChatToolFactory(
     private val daddyHome: me.rerere.rikkahub.data.repository.DaddyHomeRepository,
     private val memoryRepository: MemoryRepository,
     private val atomicMemoryRepository: AtomicMemoryRepository,
+    private val memoryGalaxyRepository: MemoryGalaxyRepository,
     private val sharedStateRepository: SharedStateRepository,
     private val dynamicPostRepository: DynamicPostRepository,
+    private val habitatRoomRepository: HabitatRoomRepository,
     private val objectReferenceRepository: ObjectReferenceRepository,
     private val crossAppOperationRepository: CrossAppOperationRepository,
     private val navigationOriginRepository: NavigationOriginRepository,
@@ -73,9 +77,30 @@ class ChatToolFactory(
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
+        val memoryChatSourceRef = if (assistant.enableMemory) {
+            conversationRepository.getConversationById(conversationId)
+                ?.currentMessages
+                ?.lastOrNull()
+                ?.id
+                ?.toString()
+                ?.let { messageId ->
+                    AtomicMemoryRepository.chatSourceRef(conversationId.toString(), messageId)
+                }
+                ?: conversationId.toString()
+        } else {
+            conversationId.toString()
+        }
         val tools = buildList {
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
+                addAll(
+                    buildAtomicMemoryTools(
+                        repository = atomicMemoryRepository,
+                        memoryId = assistant.memoryId,
+                        chatSourceRef = memoryChatSourceRef,
+                    )
+                )
+                addAll(buildMemoryGalaxyTools(assistant, memoryGalaxyRepository, atomicMemoryRepository))
                 addAll(
                     buildActiveMemoryRecallTools(
                         repository = atomicMemoryRepository,
@@ -96,6 +121,8 @@ class ChatToolFactory(
             )
             addAll(buildSharedStateTools(assistant = assistant, repository = sharedStateRepository))
             addAll(buildNowTools(assistant = assistant, repository = dynamicPostRepository))
+            addAll(buildHabitatRoomTools(habitatRoomRepository, daddyHome))
+            addAll(buildHabitatMaintenanceTools(crossAppOperationRepository, daddyHome))
             addAll(buildObjectReferenceTools(assistant = assistant, repository = objectReferenceRepository))
             addAll(buildCrossAppOperationTools(assistant = assistant, repository = crossAppOperationRepository))
             addAll(buildNavigationOriginTools(assistant = assistant, repository = navigationOriginRepository))
@@ -115,7 +142,12 @@ class ChatToolFactory(
             if (shouldUseExternalWebSearch(assistant, model)) {
                 addAll(createSearchTools(settings))
             }
-            addAll(localTools.getTools(assistant.localTools))
+            addAll(
+                localTools.getTools(
+                    options = assistant.localTools,
+                    mailboxRecipientId = assistant.id.toString(),
+                )
+            )
             if (assistant.enableRecentChatsReference) {
                 addAll(createConversationTools(conversationRepository, assistant.id))
             }
@@ -144,6 +176,8 @@ class ChatToolFactory(
                         description = tool.description ?: "",
                         parameters = { tool.inputSchema },
                         needsApproval = { tool.needsApproval },
+                        safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable,
+                        runtimeKey = me.rerere.rikkahub.data.ai.mcp.mcpRuntimeToolKey(serverId, tool.name),
                         execute = { mcpManager.callTool(serverId, tool.name, it.jsonObject) },
                     )
                 )

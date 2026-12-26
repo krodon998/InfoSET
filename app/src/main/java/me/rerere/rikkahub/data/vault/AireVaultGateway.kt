@@ -75,8 +75,8 @@ internal object AireVaultGateway {
         }
     }
 
-    suspend fun authorize(context: Context): VaultReadingGrant {
-        val token = authorizeScope(context, "read", READ)
+    suspend fun authorize(context: Context, entryHint: PrivateVaultRef? = null): VaultReadingGrant {
+        val token = authorizeScope(context, "read", READ, entryHint)
         return Grant(PrivateVaultRef(UUID.fromString(token.string("entry_id"))), expiry(token),
             token.string("access_token")).also { current.value = it }
     }
@@ -121,7 +121,12 @@ internal object AireVaultGateway {
         return System.currentTimeMillis() + seconds * 1000L
     }
 
-    private suspend fun authorizeScope(context: Context, scope: String, resource: String): JsonObject {
+    private suspend fun authorizeScope(
+        context: Context,
+        scope: String,
+        resource: String,
+        entryHint: PrivateVaultRef? = null,
+    ): JsonObject {
         val client = oauth.registerClient("$BASE/register", OAuthHttpClient.ClientRegistrationRequest(
             clientName = "InfoSET Private Vault", redirectUris = listOf(CALLBACK),
             grantTypes = listOf("authorization_code"), scope = scope,
@@ -134,7 +139,9 @@ internal object AireVaultGateway {
             val url = oauth.buildAuthorizationUrl(OAuthHttpClient.AuthorizationRequest(
                 authorizationEndpoint = CONSENT, clientId = client.clientId, redirectUri = CALLBACK,
                 pkce = pkce, state = state, scope = scope, resources = listOf(resource),
-                additionalParameters = if (scope != "archive") VaultObjectLink(context).resolve()?.let { mapOf("entry_hint" to it.id.toString()) }.orEmpty() else emptyMap(),
+                additionalParameters = if (scope != "archive") {
+                    entryHint?.let { mapOf("entry_hint" to it.id.toString()) }.orEmpty()
+                } else emptyMap(),
             ))
             withContext(Dispatchers.Main) { CustomTabsOAuthAuthorizationLauncher.launch(context, url) }
             val response = checkNotNull(session.awaitCallback(5.minutes))

@@ -46,6 +46,8 @@ data class UIMessage(
     val reasoningLevel: ReasoningLevel? = null,
     val contextSegmentId: String? = null,
     val contextBlocks: List<ContextBlockSnapshot> = emptyList(),
+    /** Stable task identity; detailed call facts are projected from RuntimeFactStore. */
+    val runtimeTaskId: String? = null,
     // 以生成当时的模型价格计算，单位为百万分之一美元（micro USD）
     val estimatedCostMicros: Long? = null,
     val translation: String? = null,
@@ -163,6 +165,70 @@ data class UIMessage(
         )
     }
 }
+
+val UIMessage.messageRevision: UIMessageAnnotation.MessageRevision?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageRevision>().lastOrNull()
+
+/** Apply a visible correction without changing message identity or pretending the historical model saw the corrected text. */
+fun UIMessage.withDirectCorrection(
+    correctedParts: List<UIMessagePart>,
+    revisedAtEpochMillis: Long = System.currentTimeMillis(),
+): UIMessage {
+    val existing = messageRevision
+    val revision = if (existing == null) {
+        UIMessageAnnotation.MessageRevision(
+            originalParts = parts,
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    } else {
+        existing.copy(
+            previousDisplayParts = existing.previousDisplayParts + listOf(parts),
+            revisedAtEpochMillis = revisedAtEpochMillis,
+        )
+    }
+    val keptAnnotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision }
+    return copy(
+        parts = correctedParts,
+        annotations = keptAnnotations + revision,
+    ).withStablePartIds()
+}
+
+/** Provider/context replay uses the pre-correction parts; the correction remains a UI/archive projection only. */
+fun UIMessage.asModelHistoryVersion(): UIMessage {
+    val revision = messageRevision ?: return this
+    return copy(
+        parts = revision.originalParts,
+        annotations = annotations.filterNot { it is UIMessageAnnotation.MessageRevision },
+    )
+}
+
+val UIMessage.lifecycleState: MessageLifecycleState?
+    get() = annotations.filterIsInstance<UIMessageAnnotation.MessageLifecycle>().lastOrNull()?.state
+
+val UIMessage.isHiddenFromTimeline: Boolean
+    get() = lifecycleState == MessageLifecycleState.HIDDEN
+
+val UIMessage.isPermanentlyDeleted: Boolean
+    get() = lifecycleState == MessageLifecycleState.DELETED
+
+fun UIMessage.withLifecycleState(state: MessageLifecycleState?): UIMessage {
+    val kept = annotations.filterNot { it is UIMessageAnnotation.MessageLifecycle }
+    return copy(
+        annotations = if (state == null) kept else kept + UIMessageAnnotation.MessageLifecycle(state),
+    )
+}
+
+/**
+ * Content-free permanent-delete tombstone. Stable message identity, role and timing remain so branches/references
+ * keep their structure; user content, attachments, translation and embedded reference snapshots are removed.
+ */
+fun UIMessage.asPermanentDeleteTombstone(): UIMessage = copy(
+    parts = emptyList(),
+    annotations = listOf(UIMessageAnnotation.MessageLifecycle(MessageLifecycleState.DELETED)),
+    translation = null,
+)
+
+fun List<UIMessage>.withoutPermanentlyDeleted(): List<UIMessage> = filterNot(UIMessage::isPermanentlyDeleted)
 
 fun String.asReplyReferenceExcerpt(): String =
     replace(Regex("\\s+"), " ").trim().truncateGraphemes(

@@ -20,6 +20,8 @@ import me.rerere.rikkahub.data.db.AppDatabaseFactory
 import me.rerere.rikkahub.data.db.entity.ConversationEntity
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.deleteMessage
+import me.rerere.rikkahub.data.model.hideMessage
 import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -130,6 +132,8 @@ class MessageFtsManagerTest {
     private fun fixture(): Conversation {
         val mixed = UIMessage.assistant(publicWord).copy(parts = listOf(
             UIMessagePart.Text(publicWord),
+            UIMessagePart.Tool("mail", "mailbox_write_letter", """{"unlock_at":1,"body":"mailboxsealedprobe"}""",
+                listOf(UIMessagePart.Text("mailboxsealedprobe"))),
             UIMessagePart.Tool("call", "infoset_vault_read", secret, listOf(UIMessagePart.Text(secret))),
         ), translation = secret)
         val untypedResult = UIMessage(role = MessageRole.TOOL, parts = listOf(UIMessagePart.Text(secret)))
@@ -138,6 +142,7 @@ class MessageFtsManagerTest {
 
     private suspend fun assertSearchBoundary(fixture: Conversation) {
         assertTrue(repository.searchMessages(secret).isEmpty())
+        assertTrue(repository.searchMessages("mailboxsealedprobe").isEmpty())
         val hit = repository.searchMessages(publicWord).single()
         assertEquals(fixture.messageNodes.first().messages.first().id.toString(), hit.messageId)
         assertTrue(hit.snippet.contains(publicWord, ignoreCase = true))
@@ -149,6 +154,7 @@ class MessageFtsManagerTest {
         val preview = repository.browseArchive(ArchiveBrowseKind.MESSAGE).single().preview
         assertTrue(preview.contains(publicWord))
         assertFalse(preview.contains(secret))
+        assertFalse(preview.contains("mailboxsealedprobe"))
         database.openHelper.readableDatabase.query("SELECT text FROM message_fts").use {
             while (it.moveToNext()) assertFalse(it.getString(0).contains(secret))
         }
@@ -167,6 +173,23 @@ class MessageFtsManagerTest {
         assertTrue(repository.searchMessages(secret).isNotEmpty())
         repository.updateConversation(fixture)
         assertSearchBoundary(fixture)
+    }
+
+    @Test(timeout = 90_000)
+    fun hiddenMessagesStaySearchableButPermanentTombstonesArePurged() = runBlocking {
+        val message = UIMessage.user("lifecyclecanary")
+        val original = conversation("lifecycle", message)
+        repository.insertConversation(original)
+
+        val hidden = original.hideMessage(message.id)!!
+        repository.updateConversation(hidden)
+        assertEquals(message.id.toString(), repository.searchMessages("lifecyclecanary").single().messageId)
+        assertEquals(message.id.toString(), repository.browseArchive(ArchiveBrowseKind.MESSAGE).single().messageId)
+
+        val deleted = hidden.deleteMessage(message.id)!!
+        repository.updateConversation(deleted)
+        assertTrue(repository.searchMessages("lifecyclecanary").isEmpty())
+        assertTrue(repository.browseArchive(ArchiveBrowseKind.MESSAGE).isEmpty())
     }
 
     @Test(timeout = 90_000)

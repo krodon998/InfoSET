@@ -54,6 +54,11 @@ internal fun Settings.withoutInvalidReferences(): Settings {
     val validLorebookIds = settings.lorebooks.map { it.id }.toSet()
     val validQuickMessageIds = settings.quickMessages.map { it.id }.toSet()
     val validModelIds by lazy { settings.providers.flatMap { it.models }.mapTo(HashSet()) { it.id } }
+    val validRoutingCandidates by lazy {
+        settings.providers.flatMap { provider ->
+            provider.models.map { model -> ModelCandidateRef(provider.id, model.id) }
+        }.toSet()
+    }
     val asrProviders = settings.asrProviders.distinctBy { it.id }
     val appLocalSearchStates = settings.infoOsSettings.appLocalSearchStates
         .asReversed()
@@ -100,6 +105,17 @@ internal fun Settings.withoutInvalidReferences(): Settings {
             ?.takeIf { id -> asrProviders.any { provider -> provider.id == id } }
             ?: asrProviders.firstOrNull()?.id,
         favoriteModels = settings.favoriteModels.filter { it in validModelIds }.distinct(),
+        modelRoutingPolicy = settings.modelRoutingPolicy.copy(
+            pools = settings.modelRoutingPolicy.pools
+                .distinctBy { it.operation }
+                .map { pool ->
+                    pool.copy(
+                        allowedCandidates = pool.allowedCandidates
+                            .filter { it in validRoutingCandidates }
+                            .distinct()
+                    )
+                }
+        ),
         modeInjections = settings.modeInjections.distinctBy { it.id },
         lorebooks = settings.lorebooks.distinctBy { it.id },
         quickMessages = settings.quickMessages.distinctBy { it.id },
@@ -113,6 +129,13 @@ private fun Settings.withValuesInRange(): Settings = copy(
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
     autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
     autoCompressTokenThreshold = autoCompressTokenThreshold.coerceIn(8_000, 1_000_000),
+    autonomousActivityPolicy = autonomousActivityPolicy.copy(
+        heartbeatIntervalMinutes = autonomousActivityPolicy.heartbeatIntervalMinutes.coerceIn(30, 720),
+        activeStartMinutes = autonomousActivityPolicy.activeStartMinutes.coerceIn(0, 23 * 60 + 59),
+        activeEndMinutes = autonomousActivityPolicy.activeEndMinutes.coerceIn(0, 23 * 60 + 59),
+        maxActivitiesPerDay = autonomousActivityPolicy.maxActivitiesPerDay.coerceIn(1, 12),
+        allowedKinds = autonomousActivityPolicy.allowedKinds.intersect(AutonomousActivityKind.entries.toSet()),
+    ),
 )
 
 /** 自动压缩触发比例的可选范围，设置页的滑块也用它 */

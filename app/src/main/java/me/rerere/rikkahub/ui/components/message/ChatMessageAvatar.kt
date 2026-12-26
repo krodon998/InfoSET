@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ fun ChatMessageAssistantAvatar(
     model: Model?,
     assistant: Assistant?,
     modifier: Modifier = Modifier,
+    onDoubleTap: (() -> Unit)? = null,
 ) {
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
@@ -66,7 +68,13 @@ fun ChatMessageAssistantAvatar(
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
+            modifier = modifier.then(
+                if (onDoubleTap != null) {
+                    Modifier.combinedClickable(onClick = {}, onDoubleClick = onDoubleTap)
+                } else {
+                    Modifier
+                }
+            )
         ) {
             if (useAssistantAvatar) {
                 if (showIcon) {

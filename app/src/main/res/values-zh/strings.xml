@@ -34,6 +34,7 @@
   <string name="cross_app_operation_attempts">尝试次数：%1$d / %2$d</string>
   <string name="cross_app_operation_in_repair_queue">已进入 Aire 维修队列</string>
   <string name="cross_app_operation_confirmation">确认 %1$s 的操作（%2$s）</string>
+  <string name="cross_app_operation_decision_failed">未能确认本次决定，请核对操作的当前状态。</string>
   <string name="cross_app_operation_deny">拒绝</string>
   <string name="cross_app_operation_approve">确认</string>
   <string name="infoset_desktop_chat">聊天</string>
@@ -2050,6 +2051,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_login_security">登录与安全</string>
   <string name="infoos_settings_general">通用</string>
   <string name="infoos_settings_aire_intelligence">Aire 与智能</string>
+  <string name="infoos_settings_autonomous_activity">自主活动</string>
   <string name="infoos_settings_apps_services">App 与服务</string>
   <string name="infoos_settings_software_update">软件更新</string>
   <string name="infoos_settings_automatic_updates">自动更新</string>
@@ -2165,4 +2167,20 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
     <string name="chat_page_reply_whole">回复整条消息</string>
     <string name="chat_page_reply_part">回复第 %1$d 个气泡</string>
     <string name="chat_page_reply_to">正在回复 %1$s</string>
+  <string name="setting_model_routing_title">模型调度</string>
+  <string name="setting_model_routing_desc">分别选择各操作允许使用的模型范围，由 Aire 在运行时决定调用顺序。</string>
+  <string name="setting_model_routing_policy_version">策略版本 %1$d</string>
+  <string name="setting_model_routing_inherited">尚未单独配置，当前沿用已有默认模型</string>
+  <string name="setting_model_routing_allowed_count">已允许 %1$d 个模型</string>
+  <string name="setting_model_routing_reset">沿用默认</string>
+  <string name="setting_model_routing_save">保存候选池</string>
+  <string name="runtime_status_waiting_model">正在等待模型…</string>
+  <string name="runtime_status_waiting_permission">正在等待权限…</string>
+  <string name="runtime_status_fallback_model">已切换备用模型：%1$s</string>
+  <string name="runtime_status_recovering">正在恢复…</string>
+  <string name="runtime_status_resumed">已恢复</string>
+  <string name="setting_mcp_page_safe_retry">断线后安全重试</string>
+  <string name="setting_mcp_page_safe_retry_desc">仅在重复执行幂等且安全时自动续办。</string>
+  <string name="runtime_status_waiting_tool">正在等待工具…</string>
+  <string name="runtime_status_waiting_confirmation">正在等待确认…</string>
 </resources>

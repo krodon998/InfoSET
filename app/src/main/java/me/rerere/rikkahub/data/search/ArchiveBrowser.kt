@@ -6,8 +6,9 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIdAt
-import me.rerere.rikkahub.data.vault.sealPrivateVaultParts
+import me.rerere.rikkahub.data.vault.forOrdinaryChat
 import me.rerere.rikkahub.data.model.Conversation
 
 enum class ArchiveBrowseKind {
@@ -27,6 +28,9 @@ data class ArchiveBrowseResult(
     val title: String,
     val createdAt: LocalDateTime,
     val preview: String,
+    val branchIndex: Int = 0,
+    val branchCount: Int = 1,
+    val selectedBranch: Boolean = true,
 )
 
 private val URL_REGEX = Regex("""https?://[^\s<>()\[\]{}]+""", RegexOption.IGNORE_CASE)
@@ -36,9 +40,9 @@ fun Conversation.projectArchive(
     date: LocalDate? = null,
 ): List<ArchiveBrowseResult> = buildList {
     messageNodes.forEach { node ->
-        node.messages.forEach messageLoop@ { raw ->
-            if (raw.role == MessageRole.TOOL) return@messageLoop
-            val message = raw.sealPrivateVaultParts()
+        node.messages.forEachIndexed messageLoop@ { branchIndex, raw ->
+            if (raw.isPermanentlyDeleted || raw.role == MessageRole.TOOL) return@messageLoop
+            val message = raw.forOrdinaryChat()
             if (date != null && message.createdAt.date != date) return@messageLoop
             when (kind) {
                 ArchiveBrowseKind.MESSAGE -> add(
@@ -48,6 +52,9 @@ fun Conversation.projectArchive(
                         kind = kind,
                         partId = message.partIdAt(0)?.toString(),
                         preview = message.archivePreview(),
+                        branchIndex = branchIndex,
+                        branchCount = node.messages.size,
+                        selectedBranch = node.selectIndex == branchIndex,
                     )
                 )
 
@@ -60,6 +67,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "图片 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "image"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -74,6 +84,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "视频 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "video"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -88,6 +101,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 part.fileName,
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
 
@@ -98,6 +114,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 message.partIdAt(index)?.toString(),
                                 "音频 · ${part.url.substringAfterLast('/').takeIf { it.isNotBlank() } ?: "audio"}",
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
 
@@ -116,6 +135,9 @@ fun Conversation.projectArchive(
                                         kind,
                                         message.partIdAt(index)?.toString(),
                                         match.value.trimEnd('.', ',', ';', '，', '。', '；'),
+                                    branchIndex,
+                                        node.messages.size,
+                                        node.selectIndex == branchIndex,
                                     )
                                 )
                             }
@@ -133,6 +155,9 @@ fun Conversation.projectArchive(
                                 kind,
                                 citationPartId,
                                 citation.url,
+                            branchIndex,
+                                node.messages.size,
+                                node.selectIndex == branchIndex,
                             )
                         )
                     }
@@ -150,6 +175,9 @@ private fun UIMessage.result(
     kind: ArchiveBrowseKind,
     partId: String?,
     preview: String,
+    branchIndex: Int,
+    branchCount: Int,
+    selectedBranch: Boolean,
 ) = ArchiveBrowseResult(
     kind = kind,
     conversationId = conversation.id.toString(),
@@ -159,6 +187,9 @@ private fun UIMessage.result(
     title = conversation.title,
     createdAt = createdAt,
     preview = preview,
+    branchIndex = branchIndex,
+    branchCount = branchCount,
+    selectedBranch = selectedBranch,
 )
 
 private fun UIMessage.archivePreview(): String {

@@ -9,6 +9,7 @@ import androidx.core.net.toUri
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -41,20 +42,52 @@ class FilesManager(
         displayName: String? = null,
         mimeType: String? = null,
     ): ManagedFileEntity = withContext(Dispatchers.IO) {
-        val resolvedName = displayName ?: getFileNameFromUri(uri) ?: "file"
-        val resolvedMime = mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
-        val target = createTargetFile(folder, resolvedName, resolvedMime)
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            target.outputStream().use { output ->
-                input.copyTo(output)
-            }
+        val video = folder == FileFolders.MOMENT_VIDEOS
+        if (video) {
+            require(uri.scheme == "content" && !uri.authority.isNullOrBlank())
+            require(getFileMimeType(uri) == "video/mp4")
         }
-        createManagedFileEntity(
-            folder = folder,
-            file = target,
-            displayName = resolvedName,
-            mimeType = resolvedMime,
-        )
+        val resolvedName = if (video) "此刻视频.mp4" else displayName ?: getFileNameFromUri(uri) ?: "file"
+        val resolvedMime = if (video) "video/mp4" else mimeType ?: getFileMimeType(uri) ?: "application/octet-stream"
+        val target = createTargetFile(folder, resolvedName, resolvedMime)
+        if (video) check(MomentVideoStorage.owns(context.filesDir, buildRelativePath(folder, target)))
+        val temporary = File.createTempFile("managed-import-", ".part", context.cacheDir)
+        try {
+            val stream = requireNotNull(context.contentResolver.openInputStream(uri)) { "Source cannot be opened" }
+            stream.use { input ->
+                if (video) {
+                    MomentVideoStorage.stage(input, temporary)
+                    val extractor = android.media.MediaExtractor()
+                    try {
+                        extractor.setDataSource(temporary.absolutePath)
+                        require((0 until extractor.trackCount).any { track ->
+                            val format = extractor.getTrackFormat(track)
+                            val transfer = android.media.MediaFormat.KEY_COLOR_TRANSFER
+                            format.getString(android.media.MediaFormat.KEY_MIME) == "video/avc" &&
+                                (!format.containsKey(transfer) || format.getInteger(transfer) !in setOf(
+                                    android.media.MediaFormat.COLOR_TRANSFER_ST2084, android.media.MediaFormat.COLOR_TRANSFER_HLG,
+                                ))
+                        }) { "Expected an SDR H.264 video track" }
+                    } finally {
+                        extractor.release()
+                    }
+                } else temporary.outputStream().use { output -> input.copyTo(output) }
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            withContext(kotlinx.coroutines.NonCancellable) {
+                check(temporary.renameTo(target)) { "Could not store managed file" }
+                try {
+                    createManagedFileEntity(
+                        folder = folder, file = target, displayName = resolvedName, mimeType = resolvedMime,
+                    )
+                } catch (error: Exception) {
+                    target.delete()
+                    throw error
+                }
+            }
+        } finally {
+            temporary.delete()
+        }
     }
 
     suspend fun saveManagedFromBytes(
@@ -96,6 +129,8 @@ class FilesManager(
         repository.listByFolder(folder).first()
 
     suspend fun get(id: Long): ManagedFileEntity? = repository.getById(id)
+
+    fun observeByRelativePath(relativePath: String) = repository.observeByPath(relativePath)
 
     suspend fun getByRelativePath(relativePath: String): ManagedFileEntity? = repository.getByPath(relativePath)
 
@@ -424,6 +459,48 @@ class FilesManager(
         SyncResult(inserted = inserted, removed = removed)
     }
 
+    /** Collection lookup only. A post reader must separately authorize the parent post and membership. */
+    internal suspend fun storedMomentVideo(path: String): File? = withContext(Dispatchers.IO) {
+        val row = repository.getByPath(path) ?: return@withContext null
+        try {
+            MomentVideoStorage.readable(context.filesDir, row)
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    fun readableMomentImage(image: ManagedFileEntity): File? {
+        if (image.folder != FileFolders.MOMENT_IMAGES) return null
+        val file = getFile(image)
+        return try {
+            val folder = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
+            if (image.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") return null
+            file.takeIf { it.canonicalFile.parentFile == folder && it.canonicalFile.name == it.name && it.isFile && it.canRead() }
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    /** A SET gallery removal unlinks the source and leaves existing post memberships intact. */
+    suspend fun removeMomentImage(image: ManagedFileEntity): Boolean = withContext(Dispatchers.IO) {
+        val current = repository.getById(image.id) ?: return@withContext true
+        if (current.folder != FileFolders.MOMENT_IMAGES || current.relativePath != image.relativePath) {
+            return@withContext false
+        }
+        val directory = File(context.filesDir.canonicalFile, FileFolders.MOMENT_IMAGES)
+        val file = getFile(current).canonicalFile
+        if (file.parentFile != directory || current.relativePath != "${FileFolders.MOMENT_IMAGES}/${file.name}") {
+            return@withContext false
+        }
+        if (file.exists() && (!file.isFile || !file.delete())) return@withContext false
+        repository.deleteById(current.id)
+        true
+    }
+
     suspend fun delete(id: Long, deleteFromDisk: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         val entity = repository.getById(id) ?: return@withContext false
         if (deleteFromDisk) {
@@ -586,6 +663,8 @@ data class SyncResult(
 )
 
 object FileFolders {
+    const val MOMENT_VIDEOS = "moment_videos"
+    const val MOMENT_IMAGES = "moment_images"
     const val UPLOAD = "upload"
     const val AVATARS = "avatars"
     const val WALLPAPERS = "wallpapers"

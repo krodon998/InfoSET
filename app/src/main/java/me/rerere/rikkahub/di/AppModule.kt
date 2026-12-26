@@ -38,7 +38,7 @@ val appModule = module {
     }
 
     single {
-        LocalTools(get(), get(), get(), get(), get(), get(), get())
+        LocalTools(get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single {
@@ -113,8 +113,10 @@ val appModule = module {
             context = get(),
             memoryRepository = get(),
             atomicMemoryRepository = get(),
+            memoryGalaxyRepository = get(),
             sharedStateRepository = get(),
             dynamicPostRepository = get(),
+            habitatRoomRepository = get(),
             objectReferenceRepository = get(),
             crossAppOperationRepository = get(),
             navigationOriginRepository = get(),
@@ -145,6 +147,7 @@ val appModule = module {
             memoryRepository = get(),
             atomicMemoryRepository = get(),
             sharedStateRepository = get(),
+            runtimeModelExecutor = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
         )
@@ -165,6 +168,8 @@ val appModule = module {
             filesManager = get(),
             folderRepository = get(),
             backgroundShellManager = get(),
+            runtimeModelExecutor = get(),
+            atomicMemoryRepository = get(),
         )
     }
 

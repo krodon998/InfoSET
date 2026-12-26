@@ -13,8 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,7 +20,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonElement
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Calendar03
@@ -40,7 +37,7 @@ private val MAILBOX_TOOL_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPa
 
 /**
  * Future mailbox letters contain their private body in the tool arguments. This renderer is the
- * privacy boundary for chat history: before delivery it never mounts the generic JSON preview,
+ * privacy boundary for chat history: it never mounts the generic JSON preview,
  * so code-block copy/download actions cannot expose the sealed payload either.
  */
 object MailboxWriteToolUI : ToolUIRenderer {
@@ -51,14 +48,7 @@ object MailboxWriteToolUI : ToolUIRenderer {
 
     @Composable
     override fun title(context: ToolUIContext): String {
-        val unlockAt = remember(context.arguments) { parseMailboxToolUnlockAt(context.arguments) }
-        return stringResource(
-            if (rememberMailboxToolLocked(context.arguments, unlockAt)) {
-                R.string.mailbox_tool_locked_title
-            } else {
-                R.string.mailbox_tool_arrived
-            }
-        )
+        return stringResource(R.string.mailbox_tool_locked_title)
     }
 
     override fun hasSummary(context: ToolUIContext): Boolean = true
@@ -78,23 +68,8 @@ object MailboxWriteToolUI : ToolUIRenderer {
     @Composable
     override fun Preview(context: ToolUIContext, onDismissRequest: () -> Unit) {
         val unlockAt = remember(context.arguments) { parseMailboxToolUnlockAt(context.arguments) }
-        if (rememberMailboxToolLocked(context.arguments, unlockAt)) {
-            SealedMailboxToolPreview(unlockAt = unlockAt)
-        } else {
-            DefaultToolPreview(context = context)
-        }
+        SealedMailboxToolPreview(unlockAt)
     }
-}
-
-@Composable
-private fun rememberMailboxToolLocked(arguments: JsonElement, unlockAt: Long?): Boolean {
-    val now by produceState(initialValue = System.currentTimeMillis(), unlockAt) {
-        val target = unlockAt ?: return@produceState
-        val remaining = target - System.currentTimeMillis()
-        if (remaining > 0) delay(remaining)
-        value = System.currentTimeMillis()
-    }
-    return isMailboxToolLocked(arguments, now)
 }
 
 @Composable
@@ -144,9 +119,6 @@ private fun SealedMailboxToolPreview(unlockAt: Long?) {
         }
     }
 }
-
-internal fun isMailboxToolLocked(arguments: JsonElement, nowMillis: Long): Boolean =
-    parseMailboxToolUnlockAt(arguments)?.let { it > nowMillis } ?: true
 
 internal fun parseMailboxToolUnlockAt(arguments: JsonElement): Long? {
     val value = arguments.getStringContent("unlock_at")?.trim()?.takeIf { it.isNotEmpty() } ?: return null

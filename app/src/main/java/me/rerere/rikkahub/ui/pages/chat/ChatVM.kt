@@ -47,6 +47,7 @@ import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.service.ActiveChatRequestModel
 import me.rerere.rikkahub.service.ChatService
 import me.rerere.rikkahub.service.SessionActivity
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
@@ -95,6 +96,9 @@ class ChatVM(
     val processingStatus: StateFlow<String?> =
         chatService
             .getProcessingStatusFlow(_conversationId)
+
+    val activeRequestModel: StateFlow<ActiveChatRequestModel?> =
+        chatService.getActiveRequestModelFlow(_conversationId)
 
     val conversationJobs = chatService
         .getConversationJobs()
@@ -332,13 +336,54 @@ class ChatVM(
         }
     }
 
-    suspend fun forkMessage(message: UIMessage): Conversation {
-        return chatService.forkConversationAtMessage(_conversationId, message.id)
+    suspend fun forkMessage(message: UIMessage, throughPartId: Uuid? = null): Conversation {
+        return chatService.forkConversationAtMessage(_conversationId, message.id, throughPartId)
     }
 
-    fun deleteMessage(message: UIMessage) {
+    suspend fun forkEditedMessage(messageId: Uuid, parts: List<UIMessagePart>): Conversation {
+        return chatService.forkConversationAtEditedMessage(
+            conversationId = _conversationId,
+            messageId = messageId,
+            parts = parts,
+        )
+    }
+
+    fun hideMessage(message: UIMessage) {
+        viewModelScope.launch {
+            chatService.hideMessage(_conversationId, message.id)
+        }
+    }
+
+    fun restoreHiddenMessage(message: UIMessage) {
+        viewModelScope.launch {
+            chatService.restoreHiddenMessage(_conversationId, message.id)
+        }
+    }
+
+    fun permanentlyDeleteMessage(message: UIMessage) {
         viewModelScope.launch {
             chatService.deleteMessage(_conversationId, message)
+        }
+    }
+
+    fun toggleMessageReaction(
+        nodeId: Uuid,
+        messageId: Uuid,
+        partId: Uuid?,
+        actorId: String,
+        actorLabel: String,
+        emoji: String,
+    ) {
+        viewModelScope.launch {
+            chatService.toggleMessageReaction(
+                conversationId = _conversationId,
+                nodeId = nodeId,
+                messageId = messageId,
+                partId = partId,
+                actorId = actorId,
+                actorLabel = actorLabel,
+                emoji = emoji,
+            )
         }
     }
 
@@ -379,8 +424,14 @@ class ChatVM(
     }
 
     fun updateTitle(title: String) {
+        updateTitle(_conversationId, title)
+    }
+
+    fun updateTitle(conversationId: Uuid, title: String) {
+        val normalized = title.trim()
+        if (normalized.isEmpty()) return
         viewModelScope.launch {
-            chatService.updateTitle(_conversationId, title)
+            chatService.updateTitle(conversationId, normalized)
         }
     }
 

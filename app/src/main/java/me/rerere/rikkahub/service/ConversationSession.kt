@@ -23,6 +23,14 @@ import kotlin.uuid.Uuid
 private const val TAG = "ConversationSession"
 private const val IDLE_TIMEOUT_MS = 5_000L
 
+/** Exact model/provider resolved for the request currently occupying this chat session. */
+data class ActiveChatRequestModel(
+    val modelId: String,
+    val modelDisplayName: String,
+    val providerId: String,
+    val providerName: String,
+)
+
 /** 会话的持久化，由 ChatService 实现 */
 interface ConversationStore {
     /**
@@ -194,6 +202,7 @@ class ConversationSession(
             }
         }
         processingStatus.value = null
+        activeRequestModel.value = null
         replyMessageId.value = null
         generationStartedAt.value = null
     }
@@ -221,6 +230,9 @@ class ConversationSession(
 
     // 处理状态（如 OCR 识别中）
     val processingStatus = MutableStateFlow<String?>(null)
+
+    // 当前任务真正解析并交给 Provider 的模型；只在该请求存活期间存在。
+    val activeRequestModel = MutableStateFlow<ActiveChatRequestModel?>(null)
 
     // 最近一轮正在写的助手消息，这一轮还没有输出时为空。重新生成较早的消息时它不在会话末尾，
     // 生成期间那个节点还可能被切到别的分支，只能按 id 找
@@ -282,6 +294,7 @@ class ConversationSession(
                 // A replaced job must not clear or advance its successor.
                 if (_generationJob.compareAndSet(job, null)) {
                     _activity.value = null
+                    activeRequestModel.value = null
                     onGenerationFinished(id, cause)
                     if (refCount.get() <= 0) scheduleIdleCheck()
                 }

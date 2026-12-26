@@ -243,7 +243,9 @@ class DaddyHomeRepository(
                 sourceRef = sourceRef,
                 targetRef = targetRef,
                 result = result,
-                detail = detail,
+                // Audit is intentionally high-level: never persist credentials, Vault bodies,
+                // commands, prompts or Tool parameter payloads in the generic detail field.
+                detail = null,
                 occurredAt = System.currentTimeMillis(),
             )
         )

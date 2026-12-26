@@ -32,6 +32,56 @@ interface ObjectReferenceDAO {
     ): Flow<List<ObjectReferenceEdgeEntity>>
 
     @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_app_id = :ownerAppId " +
+            "AND owner_object_type = :ownerObjectType AND owner_object_id = :ownerObjectId " +
+            "ORDER BY created_at, id"
+    )
+    suspend fun getOwnerEdges(
+        ownerAppId: String,
+        ownerObjectType: String,
+        ownerObjectId: String,
+    ): List<ObjectReferenceEdgeEntity>
+
+    @Query(
+        "SELECT * FROM object_reference_edge WHERE owner_app_id = :ownerAppId " +
+            "AND owner_object_type = :ownerObjectType AND source_app_id = :sourceAppId " +
+            "AND source_object_type = :sourceObjectType AND source_object_id IN (:sourceObjectIds) " +
+            "ORDER BY owner_object_id, created_at, id"
+    )
+    suspend fun getOwnerEdgesBySources(
+        ownerAppId: String,
+        ownerObjectType: String,
+        sourceAppId: String,
+        sourceObjectType: String,
+        sourceObjectIds: List<String>,
+    ): List<ObjectReferenceEdgeEntity>
+
+    @Query(
+        "DELETE FROM object_reference_edge WHERE owner_app_id = :ownerAppId " +
+            "AND owner_object_type = :ownerObjectType AND owner_object_id = :ownerObjectId " +
+            "AND source_app_id = :sourceAppId AND source_object_type = :sourceObjectType " +
+            "AND source_object_id IN (:sourceObjectIds)"
+    )
+    suspend fun deleteOwnerSourceEdges(
+        ownerAppId: String,
+        ownerObjectType: String,
+        ownerObjectId: String,
+        sourceAppId: String,
+        sourceObjectType: String,
+        sourceObjectIds: List<String>,
+    ): Int
+
+    @Query(
+        "DELETE FROM object_reference_edge WHERE owner_app_id = :ownerAppId " +
+            "AND owner_object_type = :ownerObjectType AND owner_object_id = :ownerObjectId"
+    )
+    suspend fun deleteOwnerEdges(
+        ownerAppId: String,
+        ownerObjectType: String,
+        ownerObjectId: String,
+    ): Int
+
+    @Query(
         "SELECT * FROM object_reference_edge WHERE owner_actor_id = :ownerActorId " +
             "ORDER BY created_at DESC, id"
     )

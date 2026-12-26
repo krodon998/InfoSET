@@ -144,6 +144,7 @@ class CrossAppOperationDAOTest {
         val waiting = repository.submit(request("high_risk"), ACTOR)
         assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, waiting.operation.status)
         assertEquals(2, waiting.confirmations.size)
+        assertEquals(1, repository.observeWaitingForHumanCount().first())
         assertThrows(IllegalStateException::class.java) {
             runBlocking {
                 repository.decideConfirmation(
@@ -162,6 +163,7 @@ class CrossAppOperationDAOTest {
             INFOSET_USER_ACTOR_ID,
         )
         assertEquals(CrossAppOperationStatuses.WAITING_CONFIRMATION, stillWaiting.operation.status)
+        assertEquals(1, repository.observeWaitingForHumanCount().first())
         val failed = repository.decideConfirmation(
             waiting.operation.id,
             "delete_calendar_entry",
@@ -172,6 +174,7 @@ class CrossAppOperationDAOTest {
         assertEquals(CrossAppOperationStatuses.FAILED, failed.operation.status)
         assertEquals(1, failed.operation.attemptCount)
         assertEquals(2, executions)
+        assertEquals(0, repository.observeWaitingForHumanCount().first())
         assertTrue(failed.confirmations.all { it.status == CrossAppConfirmationStatuses.APPROVED })
     }
 
@@ -199,6 +202,7 @@ class CrossAppOperationDAOTest {
 
         assertEquals(CrossAppOperationStatuses.DENIED, denied.operation.status)
         assertEquals("DENIED", denied.result?.outcome)
+        assertEquals(0, repository.observeWaitingForHumanCount().first())
         assertNull(denied.incident)
     }
 

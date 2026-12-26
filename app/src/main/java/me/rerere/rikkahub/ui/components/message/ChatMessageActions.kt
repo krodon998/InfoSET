@@ -57,6 +57,7 @@ import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh03
+import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.MessageAdd01
 import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.StopCircle
@@ -305,6 +306,7 @@ internal fun ChatMessageContextMenu(
     onToggleFavorite: (() -> Unit)?,
     onRegenerate: () -> Unit,
     onReply: () -> Unit,
+    onReact: () -> Unit,
     onTranslate: (() -> Unit)?,
     onEdit: () -> Unit,
     onFork: () -> Unit,
@@ -388,12 +390,13 @@ internal fun ChatMessageContextMenu(
                     )
                 }
                 ListAction(HugeIcons.MessageAdd01, "引用", onClick = onReply)
+                ListAction(HugeIcons.Smile, "回应", onClick = onReact)
                 if (onTranslate != null) {
                     ListAction(HugeIcons.Translate, stringResource(R.string.translate), onClick = onTranslate)
                 }
                 ListAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit)
                 ListAction(HugeIcons.GitFork, stringResource(R.string.create_fork), onClick = onFork)
-                ListAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete)
+                ListAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete)
             }
         }
     }
@@ -494,7 +497,7 @@ fun ChatMessageActionsSheet(
                     )
                 )
             }
-            add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+            add(MessageSheetAction(HugeIcons.Delete01, "隐藏 / 删除", destructive = true, onClick = onDelete))
         }
 
         Column(

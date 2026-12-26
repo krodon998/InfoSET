@@ -19,8 +19,6 @@ data class UpcomingLetterProjection(
 
 data class ReadyLetterProjection(
     val id: String,
-    val title: String,
-    val summary: String?,
     @ColumnInfo("unlock_at") val unlockAt: Long,
 )
 
@@ -51,42 +49,76 @@ interface MailboxLetterDAO {
 
     @Query(
         "SELECT id, unlock_at FROM mailbox_letters " +
-            "WHERE opened_at IS NULL AND unlock_at > :now ORDER BY unlock_at, id"
+            "WHERE source != 'user_sent' AND opened_at IS NULL AND unlock_at > :now ORDER BY unlock_at, id"
     )
     fun observeUpcoming(now: Long): Flow<List<UpcomingLetterProjection>>
 
     @Query(
-        "SELECT id, title, summary, unlock_at FROM mailbox_letters " +
-            "WHERE opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE source != 'user_sent' AND opened_at IS NULL AND unlock_at <= :now ORDER BY unlock_at, id"
     )
     fun observeReady(now: Long): Flow<List<ReadyLetterProjection>>
 
+    /** Scheduler-safe projection: unread incoming letters expose only stable id + unlock time. */
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE source != 'user_sent' AND opened_at IS NULL ORDER BY unlock_at, id"
+    )
+    suspend fun getUnopenedReceived(): List<UpcomingLetterProjection>
+
     @Query(
         "SELECT id, title, summary, unlock_at, opened_at FROM mailbox_letters " +
-            "WHERE opened_at IS NOT NULL ORDER BY opened_at DESC"
+            "WHERE source != 'user_sent' AND opened_at >= unlock_at AND opened_at <= :now ORDER BY opened_at DESC"
     )
-    fun observeArchived(): Flow<List<ArchivedLetterProjection>>
+    fun observeArchived(now: Long = System.currentTimeMillis()): Flow<List<ArchivedLetterProjection>>
 
     @Query(
         "SELECT * FROM mailbox_letters " +
-            "WHERE id = :id AND unlock_at <= :now LIMIT 1"
+            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at >= unlock_at AND opened_at <= :now LIMIT 1"
     )
-    suspend fun getUnlocked(id: String, now: Long): MailboxLetterEntity?
+    suspend fun getOpened(id: String, now: Long, recipientId: String = "user:self"): MailboxLetterEntity?
 
     /** Safe resolver projection: locked letter text never crosses the DAO boundary. */
-    @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id LIMIT 1")
+    @Query("SELECT id, unlock_at FROM mailbox_letters WHERE id = :id AND source != 'user_sent' LIMIT 1")
     suspend fun getReferenceAvailability(id: String): LetterReferenceAvailability?
+
+    /** Safe projection for a future letter addressed to one assistant. No body crosses this query. */
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE id = :id AND source = 'user_sent' AND source_ref = :recipientId LIMIT 1"
+    )
+    suspend fun getRecipientAvailability(id: String, recipientId: String): LetterReferenceAvailability?
 
     @Query(
         "UPDATE mailbox_letters SET opened_at = :openedAt " +
-            "WHERE id = :id AND opened_at IS NULL AND unlock_at <= :openedAt"
+            "WHERE id = :id AND ((source != 'user_sent' AND :recipientId = 'user:self') OR (source = 'user_sent' AND source_ref = :recipientId AND :recipientId != 'user:self')) AND opened_at IS NULL AND unlock_at <= :openedAt"
     )
-    suspend fun markOpened(id: String, openedAt: Long): Int
+    suspend fun markOpened(id: String, openedAt: Long, recipientId: String): Int
 
     @Transaction
-    suspend fun open(id: String, now: Long): MailboxLetterEntity? {
-        val letter = getUnlocked(id, now) ?: return null
-        if (letter.openedAt == null) markOpened(id, now)
-        return letter.copy(openedAt = letter.openedAt ?: now)
+    suspend fun open(id: String, now: Long, recipientId: String = "user:self"): MailboxLetterEntity? {
+        markOpened(id, now, recipientId)
+        return getOpened(id, now, recipientId)
+    }
+
+    @Query("SELECT id, unlock_at FROM mailbox_letters WHERE source = 'user_sent' ORDER BY written_at DESC, id")
+    fun observeSentByUser(): Flow<List<UpcomingLetterProjection>>
+
+    @Query(
+        "SELECT id, unlock_at FROM mailbox_letters " +
+            "WHERE source = 'user_sent' AND source_ref = :recipientId ORDER BY written_at DESC, id"
+    )
+    fun observeSentByUserTo(recipientId: String): Flow<List<UpcomingLetterProjection>>
+
+    @Query("SELECT * FROM mailbox_letters WHERE source = 'user_sent' AND id = :id")
+    suspend fun getSentByUser(id: String): MailboxLetterEntity?
+
+    suspend fun sendFromUser(body: String, unlockAt: Long, recipientId: String, now: Long = System.currentTimeMillis()) {
+        require(body.isNotBlank() && unlockAt > now && recipientId.isNotBlank() && recipientId != "user:self")
+        insert(MailboxLetterEntity(
+            id = java.util.UUID.randomUUID().toString(), title = "未来信", summary = null,
+            salutation = null, body = body, signature = null, unlockAt = unlockAt,
+            writtenAt = now, openedAt = null, source = "user_sent", sourceRef = recipientId,
+        ))
     }
 }

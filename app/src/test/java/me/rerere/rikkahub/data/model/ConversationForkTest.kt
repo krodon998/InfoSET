@@ -5,6 +5,8 @@ import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.ui.partIdAt
+import me.rerere.ai.ui.withStablePartIds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -99,6 +101,28 @@ class ConversationForkTest {
         val source = Conversation.ofId(Uuid.random(), messages = listOf(UIMessage.user("hi").toMessageNode()))
 
         assertNull(source.fork(Uuid.random(), emptySet()) { error("Must not copy files") })
+    }
+
+    @Test
+    fun `fork through a stable part keeps only the selected branch prefix`() {
+        val first = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Text("one"),
+                UIMessagePart.Text("two"),
+                UIMessagePart.Text("three"),
+            ),
+        ).withStablePartIds()
+        val alternative = UIMessage.assistant("other branch")
+        val node = MessageNode(messages = listOf(first, alternative), selectIndex = 1)
+        val source = Conversation.ofId(Uuid.random(), messages = listOf(node))
+
+        val fork = source.fork(first.id, emptySet(), first.partIdAt(1)) { it }!!
+
+        assertEquals(1, fork.messageNodes.single().messages.size)
+        assertEquals(0, fork.messageNodes.single().selectIndex)
+        assertEquals(listOf("one", "two"), fork.currentMessages.single().parts.map { (it as UIMessagePart.Text).text })
+        assertNull(source.fork(first.id, emptySet(), Uuid.random()) { it })
     }
 
     @Test

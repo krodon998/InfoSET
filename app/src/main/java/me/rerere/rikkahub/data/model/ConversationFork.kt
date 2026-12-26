@@ -23,21 +23,42 @@ internal fun forkConversationTitle(sourceTitle: String, existingTitles: Set<Stri
 internal fun Conversation.fork(
     messageId: Uuid,
     existingTitles: Set<String>,
+    throughPartId: Uuid? = null,
     copyFile: (url: String) -> String,
 ): Conversation? {
     val nodeIndex = messageNodes.indexOfFirst { node -> node.messages.any { it.id == messageId } }
     if (nodeIndex == -1) return null
+    val targetNode = messageNodes[nodeIndex]
+    val targetMessage = targetNode.messages.first { it.id == messageId }
+    val targetPartIndex = throughPartId?.let { partId ->
+        targetMessage.parts.indexOfFirst { it.partId == partId }.takeIf { it >= 0 } ?: return null
+    }
     return Conversation(
         id = Uuid.random(),
         assistantId = assistantId,
         title = forkConversationTitle(title, existingTitles),
-        messageNodes = messageNodes.take(nodeIndex + 1).map { node ->
-            node.copy(
-                id = Uuid.random(),
-                messages = node.messages.map { message ->
-                    message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
-                },
-            )
+        messageNodes = messageNodes.take(nodeIndex + 1).mapIndexed { index, node ->
+            if (index == nodeIndex && targetPartIndex != null) {
+                val retained = targetMessage.copy(
+                    parts = targetMessage.parts.take(targetPartIndex + 1).map { it.mapLocalFileUrls(copyFile) },
+                )
+                val retainedPartIds = retained.parts.mapNotNullTo(HashSet()) { it.partId }
+                node.copy(
+                    id = Uuid.random(),
+                    messages = listOf(retained),
+                    selectIndex = 0,
+                    reactions = node.reactions.filter {
+                        it.messageId == retained.id && it.partId?.let(retainedPartIds::contains) != false
+                    },
+                )
+            } else {
+                node.copy(
+                    id = Uuid.random(),
+                    messages = node.messages.map { message ->
+                        message.copy(parts = message.parts.map { it.mapLocalFileUrls(copyFile) })
+                    },
+                )
+            }
         },
         customSystemPrompt = customSystemPrompt,
         modeInjectionIds = modeInjectionIds,

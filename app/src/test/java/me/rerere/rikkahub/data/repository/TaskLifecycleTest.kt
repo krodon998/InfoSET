@@ -1,0 +1,75 @@
+package me.rerere.rikkahub.data.repository
+
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import me.rerere.rikkahub.data.db.dao.TaskDAO
+import me.rerere.rikkahub.data.db.entity.TaskEntity
+import me.rerere.rikkahub.data.db.entity.TaskTransition
+import org.junit.Assert.*
+import org.junit.Test
+
+class TaskLifecycleTest {
+    private class Rows : TaskDAO() {
+        val tasks = linkedMapOf<String, TaskEntity>()
+        val history = mutableListOf<TaskTransition>()
+        override fun referenceChoices(actor: String) = error("unused")
+        override fun observeOwned(actor: String) = flowOf(tasks.values.filter { it.ownerId == actor })
+        override suspend fun edit(actor: String, id: String, title: String, scheduled: String?, due: Long?, zone: String) = error("unused")
+        override suspend fun owned(actor: String, id: String) = tasks[id]?.takeIf { it.ownerId == actor }
+        override suspend fun insert(task: TaskEntity): Long {
+            if (tasks.putIfAbsent(task.id, task) != null) return -1
+            return tasks.size.toLong()
+        }
+        override suspend fun update(task: TaskEntity) { tasks[task.id] = task }
+        override suspend fun append(event: TaskTransition) { history.add(event) }
+        override suspend fun children(actor: String, parent: String) = tasks.values.filter {
+            it.ownerId == actor && it.parentTaskId == parent && it.archivedAt == null && it.deletedAt == null
+        }
+    }
+
+    @Test fun manualAndDerivedTransitionsPreserveSiblingsDatesAndHistory() = runBlocking {
+        val db = Rows()
+        suspend fun add(id: String, parent: String?) = db.createTask(TaskEntity(id, "a", id, 1,
+            parentTaskId = parent, dueAt = 42, scheduledFor = "2026-12-01"))
+        add("root", null)
+        add("branch", "root")
+        add("left", "branch")
+        add("right", "branch")
+        assertTrue(runCatching { add("root", "left") }.isFailure)
+        assertTrue(runCatching { db.setCompleted("b", "root", true, 1) }.isFailure)
+        db.setCompleted("a", "left", true, 2)
+        db.setCompleted("a", "right", true, 3)
+        assertEquals(3L, db.tasks.getValue("root").completedAt)
+        assertEquals("child", db.history.last().source)
+        db.setCompleted("a", "left", false, 4)
+        assertNull(db.tasks.getValue("root").completedAt)
+        assertNull(db.tasks.getValue("branch").completedAt)
+        assertEquals(3L, db.tasks.getValue("right").completedAt)
+        db.setCompleted("a", "root", true, 5)
+        assertEquals("parent", db.history.last().source)
+        val count = db.history.size
+        db.setCompleted("a", "root", true, 6)
+        assertEquals(count, db.history.size)
+        assertEquals(42L, db.tasks.getValue("left").dueAt)
+        assertEquals("2026-12-01", db.tasks.getValue("left").scheduledFor)
+    }
+
+    @Test fun retiredAndForeignReferencesHaveNoTaskContent() = runBlocking {
+        val db = Rows()
+        val resolver = TaskObjectResolver(db)
+        val ref = ObjectRef("infoset.todo", "task", "stable")
+        for (delete in listOf(false, true)) {
+            db.tasks.clear()
+            db.createTask(TaskEntity("stable", "a", "Private synthetic title", 1))
+            assertEquals("Private synthetic title", resolver.resolve(ref, "a")?.title)
+            assertNull(resolver.resolve(ref, "b"))
+            assertTrue(runCatching { db.retire("b", "stable", delete, 2) }.isFailure)
+            db.retire("a", "stable", delete, 2)
+            val hidden = requireNotNull(resolver.resolve(ref, "a"))
+            assertEquals(if (delete) ObjectAvailability.DELETED else ObjectAvailability.RESTRICTED, hidden.availability)
+            assertNull(hidden.summary)
+            assertFalse(hidden.title.contains("synthetic"))
+            assertTrue(runCatching { db.setCompleted("a", "stable", true, 3) }.isFailure)
+        }
+    }
+}

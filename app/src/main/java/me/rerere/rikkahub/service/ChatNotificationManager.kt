@@ -72,7 +72,6 @@ class ChatNotificationManager(
         if (isForeground.value) return
         val settings = settingsStore.settingsFlow.value
         val displaySetting = settings.displaySetting
-        if (settings.infoOsSettings.notifications["chat"]?.enabled == false) return
         if (!displaySetting.enableNotificationOnMessageGeneration) return
         if (!displaySetting.enableLiveUpdateNotification) return
 
@@ -90,7 +89,6 @@ class ChatNotificationManager(
         val contentPreview = event.contentPreview ?: return
         if (isForeground.value) return
         val settings = settingsStore.settingsFlow.value
-        if (settings.infoOsSettings.notifications["chat"]?.enabled == false) return
         if (!settings.displaySetting.enableNotificationOnMessageGeneration) return
         sendGenerationDoneNotification(event.conversationId, event.senderName, contentPreview)
     }

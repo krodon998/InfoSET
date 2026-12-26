@@ -1,0 +1,249 @@
+package me.rerere.rikkahub.ui.pages.software.visual
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** BasicText with Infoset defaults. Material Text is avoided so nothing inherits MD3 colour. */
+@Composable
+fun IText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+) {
+    BasicText(
+        text,
+        modifier,
+        style = if (color != Color.Unspecified) style.copy(color = color) else style,
+        maxLines = maxLines,
+        overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else overflow,
+    )
+}
+
+/** Uppercase mono technical caption: `AIRE · ACTIVE · SINCE 08:31`. */
+@Composable
+fun Mono(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, micro: Boolean = false) {
+    val t = Infoset.type
+    IText(text.uppercase(), if (micro) t.micro else t.mono, modifier, color, maxLines = 1)
+}
+
+/** Identity: 隐 = cobalt, Aire = gold (Atlas §2.4). */
+@Composable
+fun IdentityDot(aire: Boolean, modifier: Modifier = Modifier, size: Dp = 6.dp) {
+    val p = Infoset.palette
+    Canvas(modifier.size(size).clearAndSetSemantics { }) {
+        val c = if (aire) p.gold else p.accent
+        drawCircle(c.copy(alpha = .28f), this.size.minDimension)
+        drawCircle(c, this.size.minDimension / 2)
+    }
+}
+
+/** Pressed feedback that starts on touch-down: a small sink, no ripple flood. */
+@Composable
+fun Modifier.pressSink(source: MutableInteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val reduce = Infoset.env.reducedMotion
+    return graphicsLayer {
+        val s = if (pressed && !reduce) .975f else 1f
+        scaleX = s
+        scaleY = s
+        alpha = if (pressed) .86f else 1f
+    }
+}
+
+/** "← 此间" glass pill used by every detail page; the destination name is always spelled out. */
+@Composable
+fun BackPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier
+            .heightIn(min = 40.dp)
+            .pressSink(source)
+            .focusRing(focused, shape)
+            .hairlineGlass(shape, p, elevation = 4.dp)
+            .clip(shape)
+            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .spokenAs("返回$label")
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        GlyphIcon(Glyph.Back, p.ink, size = 14.dp)
+        IText(label, t.title.copy(color = p.ink), Modifier.clearAndSetSemantics { })
+    }
+}
+
+/** A quiet text action with a 48dp target. */
+@Composable
+fun QuietAction(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    color: Color = Color.Unspecified,
+    onLongClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Row(
+        modifier
+            .heightIn(min = 44.dp)
+            .widthIn(min = 44.dp)
+            .pressSink(source)
+            .focusRing(focused)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(interactionSource = source, indication = null, enabled = enabled, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        leading?.invoke()
+        IText(label, t.action, color = if (!enabled) p.ink3 else if (color != Color.Unspecified) color else p.accent)
+    }
+}
+
+/** Primary action: a filled cobalt capsule. Used once per screen at most (send / publish). */
+@Composable
+fun PrimaryCapsule(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier
+            .heightIn(min = 44.dp)
+            .pressSink(source)
+            .focusRing(focused, shape)
+            .clip(shape)
+            .then(
+                if (enabled) Modifier.background(
+                    Brush.verticalGradient(listOf(Color(0xFF3557E8), p.accent, Color(0xFF1B33B4)))
+                ) else Modifier.background(p.ink4)
+            )
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        IText(label, t.title, color = Color.White)
+    }
+}
+
+/** Four-layer annotation: number (mono cobalt) → category (mono grey) → title (宋) → sub. */
+@Composable
+fun Annotation(
+    number: String,
+    category: String,
+    title: String,
+    sub: String?,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    accent: Color = Color.Unspecified,
+) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Row(
+        modifier
+            .heightIn(min = 48.dp)
+            .pressSink(source)
+            .focusRing(focused)
+            .clip(RoundedCornerShape(10.dp))
+            .then(
+                if (onClick != null) Modifier.clickable(source, indication = null, role = Role.Button, onClick = onClick)
+                else Modifier
+            )
+            .padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        IText(number, t.number, Modifier.width(22.dp).padding(top = 2.dp), color = if (accent != Color.Unspecified) accent else p.accent)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Mono(category, micro = true)
+            IText(title, t.body.copy(fontSize = t.body.fontSize * .98f, lineHeight = t.body.lineHeight * .82f), maxLines = 2)
+            sub?.let { IText(it, t.mono.copy(letterSpacing = t.mono.letterSpacing * .6f), maxLines = 2) }
+        }
+        trailing?.let {
+            Spacer(Modifier.width(8.dp))
+            it()
+        }
+    }
+}
+
+/** Section heading: 宋体 title + mono caption, with a metal rule above. */
+@Composable
+fun SectionHead(title: String, caption: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
+    val p = Infoset.palette
+    val t = Infoset.type
+    Column(modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(1.dp).clearAndSetSemantics { }) {
+            metalRule(Offset(0f, size.height / 2), Offset(size.width, size.height / 2), p)
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                IText(title, t.section, Modifier.semantics { heading() })
+                Mono(caption, micro = true)
+            }
+            trailing()
+        }
+    }
+}
+
+/** Decorative canvas helper that never enters the accessibility tree. */
+@Composable
+fun Ornament(modifier: Modifier, draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit) {
+    Canvas(modifier.clearAndSetSemantics { }, onDraw = draw)
+}
+
+/** A labelled region for screen readers that hides decorative children. */
+fun Modifier.described(text: String): Modifier = semantics { contentDescription = text }

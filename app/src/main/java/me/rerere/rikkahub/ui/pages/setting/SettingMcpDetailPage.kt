@@ -662,7 +662,15 @@ private fun McpToolsConfigure(
             McpToolCard(
                 tool = tool,
                 onEnableChange = { onToolChange(tool.copy(enable = it)) },
-                onNeedsApprovalChange = { onToolChange(tool.copy(needsApproval = it)) },
+                onNeedsApprovalChange = {
+                    onToolChange(
+                        tool.copy(
+                            needsApproval = it,
+                            safeToRetryAfterUnavailable = if (it) false else tool.safeToRetryAfterUnavailable,
+                        )
+                    )
+                },
+                onSafeRetryChange = { onToolChange(tool.copy(safeToRetryAfterUnavailable = it)) },
             )
         }
     }
@@ -673,6 +681,7 @@ private fun McpToolCard(
     tool: McpTool,
     onEnableChange: (Boolean) -> Unit,
     onNeedsApprovalChange: (Boolean) -> Unit,
+    onSafeRetryChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Card(
@@ -750,6 +759,29 @@ private fun McpToolCard(
                         text = tool.description,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.setting_mcp_page_safe_retry),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Text(
+                            text = stringResource(R.string.setting_mcp_page_safe_retry_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = tool.safeToRetryAfterUnavailable,
+                        onCheckedChange = onSafeRetryChange,
+                        enabled = !tool.needsApproval,
+                        size = SwitchSize.Small,
                     )
                 }
                 // 参数标签

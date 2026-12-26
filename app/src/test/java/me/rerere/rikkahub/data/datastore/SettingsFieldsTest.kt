@@ -169,6 +169,15 @@ private val SAMPLE = Settings(
     webServerAccessPassword = "secret",
     webServerLocalhostOnly = true,
     backupReminderConfig = BackupReminderConfig(enabled = true),
+    autonomousActivityPolicy = AutonomousActivityPolicy(
+        enabled = true,
+        paused = true,
+        heartbeatIntervalMinutes = 90,
+        activeStartMinutes = 9 * 60,
+        activeEndMinutes = 1 * 60,
+        maxActivitiesPerDay = 6,
+        allowedKinds = setOf(AutonomousActivityKind.ORGANIZE, AutonomousActivityKind.MAINTAIN),
+    ),
     sponsorAlertDismissedAt = 7,
 )
 
@@ -225,5 +234,6 @@ private val STORED_KEYS = setOf(
     "lorebooks",
     "quick_messages",
     "backup_reminder_config",
+    "autonomous_activity_policy",
     "sponsor_alert_dismissed_at",
 )

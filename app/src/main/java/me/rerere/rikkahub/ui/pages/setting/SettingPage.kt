@@ -528,6 +528,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.INFOOS_GENERAL -> Screen.InfoOsSetting(InfoOsSettingSection.GENERAL.name)
         SettingDestination.SOFTWARE_UPDATE -> Screen.InfoOsSetting(InfoOsSettingSection.SOFTWARE_UPDATE.name)
         SettingDestination.AIRE_INTELLIGENCE -> Screen.InfoOsSetting(InfoOsSettingSection.AIRE_INTELLIGENCE.name)
+        SettingDestination.AUTONOMOUS_ACTIVITY -> Screen.AutonomousActivity
         SettingDestination.APPS_SERVICES -> Screen.InfoOsSetting(InfoOsSettingSection.APPS_SERVICES.name)
         SettingDestination.DISPLAY_BRIGHTNESS -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.FONT -> Screen.InfoOsSetting(InfoOsSettingSection.FONT.name)
@@ -537,6 +538,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.INFOOS_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.NOTIFICATIONS.name)
         SettingDestination.CHAT_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "chat")
         SettingDestination.MAILBOX_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "mailbox")
+        SettingDestination.MAILBOX_SETTINGS -> Screen.MailboxSettings()
         SettingDestination.SETTINGS_NOTIFICATIONS -> Screen.InfoOsSetting(InfoOsSettingSection.APP_NOTIFICATION.name, "settings")
         SettingDestination.PREFERENCES -> Screen.InfoOsSetting(InfoOsSettingSection.DISPLAY_BRIGHTNESS.name)
         SettingDestination.THEME -> Screen.SettingPreferencesTheme
@@ -547,6 +549,7 @@ private val SettingDestination.screen: Screen
         SettingDestination.ASSISTANTS -> Screen.Assistant
         SettingDestination.EXTENSIONS -> Screen.Extensions
         SettingDestination.MODELS -> Screen.SettingModels
+        SettingDestination.MODEL_ROUTING -> Screen.SettingModelRouting
         SettingDestination.PROVIDERS -> Screen.SettingProvider
         SettingDestination.SEARCH_SERVICE -> Screen.SettingSearch
         SettingDestination.SPEECH -> Screen.SettingSpeech

@@ -51,6 +51,18 @@ class CrossAppNavigationTest {
         assertEquals(shell + Screen.Chat("new"), stack)
     }
 
+    @Test
+    fun restoredChildStateBelongsToTheExactSourceAndActor() {
+        val source = NavigationRoutes.objectReferences()
+        val letter = NavigationTarget("infoset.mailbox", NavigationRoutes.MAILBOX_LETTER, "letter", "synthetic-a")
+        val parent = record("parent", null, source, letter)
+        val child = record("child", "parent", letter, source)
+        assertEquals(true, parent.isSourceOf(child))
+        assertEquals(false, parent.isSourceOf(child.copy(entity = child.entity.copy(parentOriginId = "sibling"))))
+        assertEquals(false, parent.isSourceOf(child.copy(entity = child.entity.copy(actorId = "other"))))
+        assertEquals(false, parent.isSourceOf(child.copy(source = letter.copy(objectId = "synthetic-b"))))
+    }
+
     private fun record(
         id: String,
         parentId: String?,

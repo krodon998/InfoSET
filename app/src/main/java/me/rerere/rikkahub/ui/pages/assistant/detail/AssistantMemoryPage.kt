@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.text.format.DateUtils
+import android.widget.Toast
 import androidx.annotation.StringRes
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,11 +56,14 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.ai.MemoryConsolidationStatus
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
+import me.rerere.rikkahub.data.repository.ConversationRepository
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.ai.ModelField
@@ -66,6 +72,7 @@ import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -73,12 +80,16 @@ import me.rerere.rikkahub.ui.components.ui.PagerTabs
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.pages.memory.resultText
+import me.rerere.rikkahub.ui.pages.software.MemoryStarMap
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.ui.components.RikkaConfirmDialog
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import org.koin.core.parameter.parametersOf
+import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 // 总览先把原文档案、工作记忆和请求上下文分开；文件页继续负责直接编辑工作记忆。
 private enum class MemoryTab(
@@ -94,8 +105,9 @@ private enum class MemoryTab(
 }
 
 @Composable
-fun AssistantMemoryPage(id: String) {
+fun AssistantMemoryPage(id: String, libraryKey: String? = null) {
     val vm: AssistantDetailVM = koinViewModel(
+        key = libraryKey?.let { "set-memory/$id/$it" },
         parameters = {
             parametersOf(id)
         }
@@ -105,8 +117,11 @@ fun AssistantMemoryPage(id: String) {
     val providers by vm.providers.collectAsStateWithLifecycle()
     val memories by vm.memories.collectAsStateWithLifecycle()
     val memoryAtoms by vm.memoryAtoms.collectAsStateWithLifecycle()
+    val visibleMemoryAtoms = memoryAtoms.filter { it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED }
     val consolidation by vm.memoryConsolidation.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
+    val context = LocalContext.current
+    val conversationRepository = koinInject<ConversationRepository>()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pagerState = rememberPagerState { MemoryTab.entries.size }
     val scope = rememberCoroutineScope()
@@ -155,7 +170,10 @@ fun AssistantMemoryPage(id: String) {
                 when (MemoryTab.entries[page]) {
                     MemoryTab.OVERVIEW -> MemoryOverviewTab(
                         assistant = assistant,
-                        atomCount = memoryAtoms.size,
+                        memoryId = vm.memoryId,
+                        atoms = visibleMemoryAtoms,
+                        showStarMap = libraryKey != null,
+                        atomCount = visibleMemoryAtoms.size,
                         memoryCount = memories.size,
                         consolidation = consolidation.takeIf { assistant.enableMemory },
                         onOpenArchive = { navController.navigate(Screen.History) },
@@ -169,6 +187,29 @@ fun AssistantMemoryPage(id: String) {
                             scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
                         },
                         onOrganizeMemory = { vm.organizeMemory() },
+                        onOpenMarkdownSource = { path ->
+                            navController.navigate(Screen.MemoryFile(vm.memoryId, path))
+                        },
+                        onOpenChatSource = { conversationId, messageId ->
+                            scope.launch {
+                                val sourceId = runCatching { Uuid.parse(conversationId) }.getOrNull()
+                                val exists = sourceId?.let {
+                                    conversationRepository.getConversationById(it) != null
+                                } == true
+                                if (exists) {
+                                    navController.navigate(
+                                        Screen.Chat(
+                                            id = conversationId,
+                                            messageId = messageId,
+                                        )
+                                    )
+                                } else {
+                                    Toast.makeText(context, "来源聊天已不可用", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onUpdateAtom = vm::updateMemoryAtom,
+                        onDeleteAtom = vm::deleteMemoryAtom,
                     )
 
                     MemoryTab.FILES -> MemoryFilesTab(
@@ -198,6 +239,9 @@ fun AssistantMemoryPage(id: String) {
 @Composable
 private fun MemoryOverviewTab(
     assistant: Assistant,
+    memoryId: String,
+    atoms: List<MemoryAtom>,
+    showStarMap: Boolean,
     atomCount: Int,
     memoryCount: Int,
     consolidation: MemoryConsolidationStatus?,
@@ -206,6 +250,10 @@ private fun MemoryOverviewTab(
     onOpenRecall: () -> Unit,
     onOpenSettings: () -> Unit,
     onOrganizeMemory: () -> Unit,
+    onOpenMarkdownSource: (String) -> Unit,
+    onOpenChatSource: (conversationId: String, messageId: String?) -> Unit,
+    onUpdateAtom: (MemoryAtom) -> Unit,
+    onDeleteAtom: (MemoryAtom) -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -214,6 +262,18 @@ private fun MemoryOverviewTab(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (showStarMap) {
+            MemoryStarMap(
+                memoryId = memoryId,
+                atoms = atoms,
+                modifier = Modifier.fillMaxWidth(),
+                onOpenMarkdownSource = onOpenMarkdownSource,
+                onOpenChatSource = onOpenChatSource,
+                onUpdateAtom = onUpdateAtom,
+                onDeleteAtom = onDeleteAtom,
+            )
+        }
+
         CardGroup(
             title = { Text(stringResource(R.string.memory_universe_for_assistant, assistant.name)) },
         ) {
@@ -429,6 +489,111 @@ private fun MemorySettingsTab(
                 supportingContent = { Text(stringResource(R.string.assistant_page_recent_chats_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_recent_chats)) },
             )
+        }
+
+        CardGroup {
+            switchItem(
+                checked = settings.enableAutoCompress,
+                onCheckedChange = {
+                    onUpdateSettings(settings.copy(enableAutoCompress = it))
+                },
+                supportingContent = { Text("长聊达到预算阈值时生成派生检查点，Archive 原文保持不动") },
+                headlineContent = { Text("自动压缩与续接") },
+            )
+            if (settings.enableAutoCompress) {
+                formItem(
+                    headlineContent = { Text("上下文占用阈值") },
+                    supportingContent = { Text("达到模型上下文窗口的此比例时建立检查点") },
+                    trailingContent = {
+                        CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%")
+                    },
+                ) {
+                    Slider(
+                        value = settings.autoCompressThreshold,
+                        onValueChange = {
+                            val value = (it * 20).roundToInt() / 20f
+                            onUpdateSettings(settings.copy(autoCompressThreshold = value))
+                        },
+                        valueRange = AUTO_COMPRESS_THRESHOLD_RANGE,
+                        steps = 8,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                formItem(
+                    headlineContent = { Text("经济压缩阈值") },
+                    supportingContent = { Text("超大上下文模型也会在热历史到达此 token 数时建立检查点") },
+                    trailingContent = {
+                        CardGroupValue("${settings.autoCompressTokenThreshold / 1_000}K")
+                    },
+                ) {
+                    Slider(
+                        value = settings.autoCompressTokenThreshold.toFloat(),
+                        onValueChange = {
+                            val value = (it / 5_000).roundToInt() * 5_000
+                            onUpdateSettings(settings.copy(autoCompressTokenThreshold = value))
+                        },
+                        valueRange = 20_000f..120_000f,
+                        steps = 19,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        CardGroup {
+            val budgetOptions = listOf<Int?>(null, 32_000, 48_000, 64_000)
+            item(
+                headlineContent = { Text("请求上下文总预算") },
+                supportingContent = {
+                    Text("当前消息、最近原文、被动浮现、主动召回工具结果与必要系统上下文共同受此预算约束")
+                },
+                trailingContent = {
+                    TextButton(
+                        onClick = {
+                            val current = assistant.contextTokenBudgetOverride
+                            val next = budgetOptions[(budgetOptions.indexOf(current).takeIf { it >= 0 } ?: 0).let {
+                                (it + 1) % budgetOptions.size
+                            }]
+                            onUpdateAssistant(assistant.copy(contextTokenBudgetOverride = next))
+                        },
+                    ) {
+                        Text(assistant.contextTokenBudgetOverride?.let { "${it / 1_000}K" } ?: "Auto")
+                    }
+                },
+            )
+            formItem(
+                headlineContent = { Text("被动浮现预算") },
+                supportingContent = { Text("只控制每轮自动浮现的少量原子记忆；主动召回按工具结果进入统一总预算") },
+                trailingContent = { CardGroupValue("${assistant.contextRecallTokenBudget / 1_000.0}K") },
+            ) {
+                Slider(
+                    value = assistant.contextRecallTokenBudget.toFloat(),
+                    onValueChange = {
+                        val value = (it / 500).roundToInt() * 500
+                        onUpdateAssistant(assistant.copy(contextRecallTokenBudget = value))
+                    },
+                    valueRange = 1_000f..8_000f,
+                    steps = 13,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            formItem(
+                headlineContent = { Text("至少保留最近轮次") },
+                supportingContent = { Text("预算回落时仍完整保留的最近用户轮次") },
+                trailingContent = { CardGroupValue("${assistant.contextMinimumRecentTurns}") },
+            ) {
+                Slider(
+                    value = assistant.contextMinimumRecentTurns.toFloat(),
+                    onValueChange = {
+                        onUpdateAssistant(
+                            assistant.copy(contextMinimumRecentTurns = it.roundToInt().coerceIn(2, 12))
+                        )
+                    },
+                    valueRange = 2f..12f,
+                    steps = 9,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
 
         CardGroup {

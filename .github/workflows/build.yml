@@ -66,6 +66,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testGithubDebugUnitTest \
+            --tests me.rerere.rikkahub.data.files.MomentVideoStorageTest \
             --tests me.rerere.rikkahub.data.sync.BackupScopeTest \
             --tests me.rerere.rikkahub.ui.context.NavigatorTest \
             --tests me.rerere.rikkahub.ui.context.CrossAppNavigationTest \
@@ -117,19 +118,31 @@ jobs:
             --tests me.rerere.ai.provider.QuotaQueryRunnerTest
           ./gradlew :oauth:testDebugUnitTest \
             --tests me.rerere.oauth.OAuthLoopbackCallbackServerTest
-          ./gradlew assembleGithubDebugAndroidTest
+          ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+
+      - name: Stage device test APKs
+        run: |
+          mkdir -p device-apks
+          cp app/build/outputs/apk/github/debug/*x86_64*.apk device-apks/app.apk
+          cp app/build/outputs/apk/androidTest/github/debug/*.apk device-apks/tests.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debug-instrumentation-apks
+          path: device-apks
+          retention-days: 1
 
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
-          name: room-schema-v47
-          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/47.json
+          name: room-schema-v50
+          path: app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
           if-no-files-found: error
           retention-days: 3
 
       - name: Verify Room schema
         run: |
-          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/47.json
+          schema=app/schemas/me.rerere.rikkahub.data.db.AppDatabase/50.json
           test -f "$schema"
           test -z "$(git status --porcelain -- "$schema")"
 
@@ -203,27 +216,38 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: Prepare debug instrumentation before booting the device
+        id: prepare_device_tests
+        run: ./gradlew :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest --no-daemon
+
       - name: Run memory migration and restore tests
+        if: ${{ !cancelled() && steps.prepare_device_tests.outcome == 'success' }}
+        timeout-minutes: 15
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_6
           cores: 2
-          ram-size: 4096M
+          ram-size: 3072M
           disable-animations: true
           emulator-options: >-
             -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-            -camera-back none -camera-front none
+            -camera-back none -camera-front none -feature -Vulkan
           script: |
             mkdir -p app/build/outputs/software-preview
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.ui.software.ConverterJourneyTest || touch "$RUNNER_TEMP/converter-journey-failed"
-            cp -r app/build/outputs/androidTest-results/connected app/build/outputs/software-preview/converter
-            adb logcat -b crash -d > app/build/outputs/software-preview/emulator-crashes.txt
-            ./gradlew connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true
-            adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
-            test ! -e "$RUNNER_TEMP/converter-journey-failed"
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell settings put system screen_off_timeout 1800000
+            timeout --kill-after=30s 8m ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs=-Xmx1536m connectedGithubDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.rerere.rikkahub.data.memory.MemoryInstrumentationSuite -Pandroid.testInstrumentationRunnerArguments.captureSoftwareHome=true || touch "$RUNNER_TEMP/memory-suite-failed"
+            timeout 15s adb logcat -d -s TestRunner:I > app/build/outputs/software-preview/suite-steps.txt
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Home.png app/build/outputs/software-preview/InfoSET-Home.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-photo.png app/build/outputs/software-preview/InfoSET-Moment-photo.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Moment-missing.png app/build/outputs/software-preview/InfoSET-Moment-missing.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-sent.png app/build/outputs/software-preview/InfoSET-Mail-sent.png
+            timeout 15s adb pull /sdcard/Download/InfoSET-native-preview/InfoSET-Mail-inbox.png app/build/outputs/software-preview/InfoSET-Mail-inbox.png
+            test ! -e "$RUNNER_TEMP/memory-suite-failed"
 
       - name: Verify memory instrumentation result
         if: always()
@@ -260,7 +284,7 @@ jobs:
                   totals[key] += int(root.attrib.get(key, 0))
 
           print("memory instrumentation:", ", ".join(f"{key}={value}" for key, value in totals.items()))
-          if totals != {"tests": 73, "failures": 0, "errors": 0, "skipped": 0}:
+          if totals != {"tests": 77, "failures": 0, "errors": 0, "skipped": 0}:
               raise SystemExit("memory instrumentation did not execute the complete green suite")
           PY
 
@@ -276,3 +300,41 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+
+  set-journey:
+    name: SET API 35 / ${{ matrix.journey }}
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        journey: [converter, mailbox, video, video-ui, axis, wanxiang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: debug-instrumentation-apks
+          path: device-apks
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: ${{ (startsWith(matrix.journey, 'video') || matrix.journey == 'wanxiang') && 'default' || 'google_apis' }}
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          ram-size: 3072M
+          disable-animations: true
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: bash scripts/run-set-journey.sh ${{ matrix.journey }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: set-journey-${{ matrix.journey }}
+          path: journey-results
+          if-no-files-found: warn

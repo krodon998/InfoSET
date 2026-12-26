@@ -23,6 +23,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.Avatar
 import me.rerere.rikkahub.data.model.Tag
@@ -69,7 +70,8 @@ class AssistantDetailVM(
         .map { settings ->
             settings.assistants.find { it.id == assistantId } ?: Assistant()
         }.stateIn(
-            scope = viewModelScope, started = SharingStarted.Eagerly, initialValue = Assistant()
+            scope = viewModelScope, started = SharingStarted.Eagerly,
+            initialValue = settingsStore.settingsFlow.value.assistants.firstOrNull { it.id == assistantId } ?: Assistant()
         )
 
     val memories = assistant
@@ -232,6 +234,32 @@ class AssistantDetailVM(
     fun deleteMemory(memory: MemoryFile) {
         viewModelScope.launch {
             memoryRepository.deleteFile(memoryIdOf(assistant.value), memory.path)
+        }
+    }
+
+    fun deleteMemoryAtom(atom: MemoryAtom) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentMemoryId = memoryIdOf(assistant.value)
+            if (atom.memoryId != currentMemoryId) return@launch
+            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
+            atomicMemoryRepository.delete(atom.id)
+        }
+    }
+
+    fun updateMemoryAtom(atom: MemoryAtom) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentMemoryId = memoryIdOf(assistant.value)
+            if (atom.memoryId != currentMemoryId) return@launch
+            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) return@launch
+            val statement = atom.statement.trim()
+            if (statement.isEmpty()) return@launch
+            atomicMemoryRepository.upsert(
+                atom.copy(
+                    statement = statement,
+                    topic = atom.topic?.trim()?.takeIf { it.isNotEmpty() },
+                    updatedAt = System.currentTimeMillis(),
+                )
+            )
         }
     }
 

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.Serializable
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.partIdAt
@@ -29,6 +30,8 @@ import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.model.MessageReaction
+import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.search.ArchiveBrowseKind
 import me.rerere.rikkahub.data.search.ArchiveBrowseResult
 import me.rerere.rikkahub.data.search.projectArchive
@@ -345,6 +348,28 @@ class ConversationRepository(
         }
     }
 
+    /**
+     * Permanent deletion invalidates persisted reply snapshots in every other conversation/fork.
+     * This rare operation deliberately favors privacy over write cost.
+     */
+    suspend fun invalidateReplySnapshots(
+        targetMessageId: Uuid,
+        exceptConversationIds: Set<Uuid> = emptySet(),
+    ): Int {
+        var changed = 0
+        for (rawId in conversationDAO.getAllIds()) {
+            val id = runCatching { Uuid.parse(rawId) }.getOrNull() ?: continue
+            if (id in exceptConversationIds) continue
+            val conversation = getConversationById(id) ?: continue
+            val updated = conversation.invalidateReplySnapshots(targetMessageId)
+            if (updated !== conversation) {
+                updateConversation(updated)
+                changed++
+            }
+        }
+        return changed
+    }
+
     suspend fun deleteConversation(conversation: Conversation) {
         // 获取完整的 Conversation（包含 messageNodes）以正确清理文件
         val fullConversation = if (conversation.messageNodes.isEmpty()) {
@@ -595,13 +620,15 @@ class ConversationRepository(
                 }
                 if (page.isEmpty()) break
                 page.forEach { entity ->
-                    val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages).map { it.sealPrivateVaultParts() }
+                    val payload = decodeMessageNodePayload(entity.messages)
+                    val messages = payload.messages.map { it.sealPrivateVaultParts() }
                     val nodeId = Uuid.parse(entity.id)
                     nodes.add(
                         MessageNode(
                             id = nodeId,
                             messages = messages,
                             selectIndex = entity.selectIndex,
+                            reactions = payload.reactions,
                             isFavorite = favoriteNodeIds.contains(nodeId)
                         )
                     )
@@ -618,13 +645,43 @@ class ConversationRepository(
                 id = node.id.toString(),
                 conversationId = conversationId,
                 nodeIndex = index,
-                messages = JsonInstant.encodeToString(node.messages.map { it.sealPrivateVaultParts() }),
+                messages = encodeMessageNodePayload(
+                    messages = node.messages.map { it.sealPrivateVaultParts() },
+                    reactions = node.reactions,
+                ),
                 selectIndex = node.selectIndex
             )
         }
         messageNodeDAO.insertAll(entities)
     }
-}
+} 
+
+@Serializable
+internal data class PersistedMessageNodePayload(
+    val messages: List<UIMessage>,
+    val reactions: List<MessageReaction> = emptyList(),
+)
+
+internal fun encodeMessageNodePayload(
+    messages: List<UIMessage>,
+    reactions: List<MessageReaction>,
+): String = JsonInstant.encodeToString(
+    PersistedMessageNodePayload(
+        messages = messages,
+        reactions = reactions,
+    )
+)
+
+internal fun decodeMessageNodePayload(raw: String): PersistedMessageNodePayload =
+    runCatching {
+        JsonInstant.decodeFromString<PersistedMessageNodePayload>(raw)
+    }.getOrElse {
+        // Older archives stored a plain List<UIMessage> in this column.
+        PersistedMessageNodePayload(
+            messages = JsonInstant.decodeFromString<List<UIMessage>>(raw),
+            reactions = emptyList(),
+        )
+    }
 
 /**
  * 轻量级的会话查询结果，不包含 nodes 和 suggestions 字段

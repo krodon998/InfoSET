@@ -34,6 +34,7 @@
   <string name="cross_app_operation_attempts">Attempts: %1$d / %2$d</string>
   <string name="cross_app_operation_in_repair_queue">In Aire repair queue</string>
   <string name="cross_app_operation_confirmation">Confirm %1$s action (%2$s)</string>
+  <string name="cross_app_operation_decision_failed">Could not verify the result. Check the current operation status before trying again.</string>
   <string name="cross_app_operation_deny">Deny</string>
   <string name="cross_app_operation_approve">Approve</string>
   <string name="infoset_desktop_chat">Chat</string>
@@ -2048,6 +2049,7 @@
     <string name="infoos_settings_login_security">Login &amp; Security</string>
     <string name="infoos_settings_general">General</string>
     <string name="infoos_settings_aire_intelligence">Aire &amp; Intelligence</string>
+    <string name="infoos_settings_autonomous_activity">Autonomous Activity</string>
     <string name="infoos_settings_apps_services">Apps &amp; Services</string>
     <string name="infoos_settings_software_update">Software Update</string>
     <string name="infoos_settings_automatic_updates">Automatic Updates</string>
@@ -2164,4 +2166,20 @@
     <string name="chat_page_reply_part">Reply to bubble %1$d</string>
     <string name="chat_page_reply_to">Replying to %1$s</string>
     <string name="infoset_desktop_habitat">栖所</string>
+  <string name="setting_model_routing_title">Model routing</string>
+  <string name="setting_model_routing_desc">Choose the allowed model pool for each operation; Aire decides the order at runtime.</string>
+  <string name="setting_model_routing_policy_version">Policy version %1$d</string>
+  <string name="setting_model_routing_inherited">Using the existing default model until this pool is configured</string>
+  <string name="setting_model_routing_allowed_count">%1$d allowed models</string>
+  <string name="setting_model_routing_reset">Use default</string>
+  <string name="setting_model_routing_save">Save pool</string>
+  <string name="runtime_status_waiting_model">Waiting for a model…</string>
+  <string name="runtime_status_waiting_permission">Waiting for permission…</string>
+  <string name="runtime_status_fallback_model">Switched to fallback model: %1$s</string>
+  <string name="runtime_status_recovering">Resuming…</string>
+  <string name="runtime_status_resumed">Resumed</string>
+  <string name="setting_mcp_page_safe_retry">Safe outage retry</string>
+  <string name="setting_mcp_page_safe_retry_desc">Auto-resume only when repeating this tool is idempotent and safe.</string>
+  <string name="runtime_status_waiting_tool">Waiting for tool…</string>
+  <string name="runtime_status_waiting_confirmation">Waiting for confirmation…</string>
 </resources>

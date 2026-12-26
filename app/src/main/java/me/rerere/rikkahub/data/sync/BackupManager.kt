@@ -297,6 +297,8 @@ class BackupManager(
         internal val ATTACHMENT_FOLDERS =
             listOf(
                 FileFolders.UPLOAD,
+                FileFolders.MOMENT_IMAGES,
+                FileFolders.MOMENT_VIDEOS,
                 FileFolders.AVATARS,
                 FileFolders.WALLPAPERS,
                 FileFolders.STICKERS,

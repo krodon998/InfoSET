@@ -22,6 +22,9 @@ interface ManagedFileDAO {
     @Query("SELECT * FROM managed_files WHERE relative_path = :relativePath")
     suspend fun getByPath(relativePath: String): ManagedFileEntity?
 
+    @Query("SELECT * FROM managed_files WHERE relative_path = :relativePath")
+    fun observeByPath(relativePath: String): Flow<ManagedFileEntity?>
+
     @Query("SELECT * FROM managed_files WHERE folder = :folder ORDER BY created_at DESC")
     fun listByFolder(folder: String): Flow<List<ManagedFileEntity>>
 

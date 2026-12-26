@@ -1,24 +1,30 @@
 package me.rerere.rikkahub.di
 
+import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.db.AppDatabase
 import android.content.Context
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.CrossAppOperationHandlerRegistry
 import me.rerere.rikkahub.data.repository.CrossAppOperationRepository
+import me.rerere.rikkahub.data.repository.DynamicPostNotifier
 import me.rerere.rikkahub.data.repository.DynamicPostRepository
 import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.data.repository.FilesRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.data.repository.GenMediaRepository
+import me.rerere.rikkahub.data.repository.HabitatRoomRepository
 import me.rerere.rikkahub.data.repository.MediaCreationRepository
+import me.rerere.rikkahub.data.repository.MemoryGalaxyRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.MoveObjectReferenceOperationHandler
 import me.rerere.rikkahub.data.repository.DynamicPostObjectResolver
 import me.rerere.rikkahub.data.repository.MailboxLetterObjectResolver
 import me.rerere.rikkahub.data.repository.ObjectReferenceRepository
 import me.rerere.rikkahub.data.repository.ObjectSourceResolverRegistry
+import me.rerere.rikkahub.data.repository.MailboxLetterNotifier
 import me.rerere.rikkahub.data.repository.RecoveryAlarmScheduler
 import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.ReminderNotifier
@@ -40,6 +46,8 @@ import me.rerere.workspace.RootfsInstaller
 import me.rerere.workspace.WorkspaceBindMount
 import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.ssh.SshConnectionPool
+import me.rerere.rikkahub.service.AndroidDynamicPostNotifier
+import me.rerere.rikkahub.service.AndroidMailboxLetterNotifier
 import me.rerere.rikkahub.service.AndroidRecoveryAlarmScheduler
 import me.rerere.rikkahub.service.AndroidReminderNotifier
 import me.rerere.rikkahub.service.AndroidRuntimePermissionGate
@@ -48,6 +56,8 @@ import org.koin.dsl.onClose
 import java.io.File
 
 val repositoryModule = module {
+    single { me.rerere.rikkahub.data.repository.MomentTaskReferences(get(), get(), get()) }
+    single { TaskRepository(get<AppDatabase>().taskDao()) }
     single {
         ConversationRepository(get(), get(), get(), get(), get(), get())
     }
@@ -70,7 +80,15 @@ val repositoryModule = module {
     }
 
     single {
-        AtomicMemoryRepository(get())
+        AtomicMemoryRepository(get(), get())
+    }
+
+    single {
+        MemoryGalaxyRepository(get(), get())
+    }
+
+    single {
+        HabitatRoomRepository(get())
     }
 
     single {
@@ -85,6 +103,10 @@ val repositoryModule = module {
 
     single<ReminderNotifier> { AndroidReminderNotifier(get()) }
 
+    single<MailboxLetterNotifier> { AndroidMailboxLetterNotifier(get()) }
+
+    single<DynamicPostNotifier> { AndroidDynamicPostNotifier(get()) }
+
     single<RuntimePermissionGate> { AndroidRuntimePermissionGate(get()) }
 
     single {
@@ -92,14 +114,17 @@ val repositoryModule = module {
             database = get(),
             dao = get(),
             dynamicPostDao = get(),
+            mailboxLetterDao = get(),
             alarmScheduler = get(),
             notifier = get(),
+            mailboxNotifier = get(),
+            dynamicPostNotifier = get(),
             permissionGate = get(),
         )
     }
 
     single {
-        DynamicPostRepository(get(), get())
+        DynamicPostRepository(get(), get(), get())
     }
 
     single {
@@ -107,6 +132,7 @@ val repositoryModule = module {
             listOf(
                 DynamicPostObjectResolver(get()),
                 MailboxLetterObjectResolver(get()),
+                me.rerere.rikkahub.data.repository.TaskObjectResolver(get<AppDatabase>().taskDao()),
             )
         )
     }

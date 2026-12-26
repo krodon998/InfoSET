@@ -1,44 +1,40 @@
 package me.rerere.rikkahub.ui.pages.software
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.repository.INFOSET_USER_ACTOR_ID
+import me.rerere.rikkahub.ui.pages.software.visual.CommentUi
+import me.rerere.rikkahub.ui.pages.software.visual.DetailComposerState
+import me.rerere.rikkahub.ui.pages.software.visual.IText
+import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.MomentDetailScreen
+import me.rerere.rikkahub.ui.pages.software.visual.MomentUi
+import me.rerere.rikkahub.ui.pages.software.visual.ObjectSource
+import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
+
+/*
+ * 此刻 detail over the real DynamicPostRepository (comments, replies, counts) — the VM is
+ * shared with other entry points.
+ */
 
 @Composable
 fun MomentDetailPage(
@@ -46,93 +42,152 @@ fun MomentDetailPage(
     authorLabel: String,
     onBack: () -> Unit,
     vm: MomentDetailVM = koinViewModel(key = postId) { parametersOf(postId) },
+    onOpenTask: (String) -> Unit = {},
+    source: String = ObjectSource.TIMELINE,
+    backLabel: String = "此间",
 ) {
+    val density = LocalDensity.current
+    val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+    val keyboard = WindowInsets.ime.getBottom(density)
+    val navInset = with(density) { (maxOf(WindowInsets.navigationBars.getBottom(this), keyboard)).toDp() }
+    val list = rememberLazyListState()
     val state by vm.detail.collectAsStateWithLifecycle()
     val text by vm.text.collectAsStateWithLifecycle()
     val target by vm.target.collectAsStateWithLifecycle()
-    val date = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
     val focus = LocalFocusManager.current
-    val list = rememberLazyListState()
+    val editor = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val open = state as? MomentState.Open
-    val comments = open?.comments.orEmpty()
-    // In the list the post is item 0, followed by comments, then the editor.
-    LaunchedEffect(vm.sentId, comments) {
+    val lines = open?.comments.orEmpty()
+    var arrived by remember { mutableStateOf<String?>(null) }
+    // The post is item 0, comments follow. After sending, land on the new reply and light it.
+    LaunchedEffect(vm.sentId, lines) {
         val id = vm.sentId ?: return@LaunchedEffect
-        val index = comments.indexOfFirst { it.row.id == id }
+        val index = lines.indexOfFirst { it.row.id == id }
         if (index >= 0) {
             focus.clearFocus()
-            list.scrollToItem(index + 1)
+            list.animateScrollToItem(index + 1)
+            arrived = id
             vm.acknowledged()
         }
     }
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        Column(
-            Modifier.widthIn(max = 680.dp).fillMaxWidth()
-                .statusBarsPadding().navigationBarsPadding().imePadding()
-        ) {
-            TextButton(onClick = onBack) { Text("返回此间") }
-            if (open == null) {
-                Text(if (state == MomentState.Loading) "正在读取动态…" else "这条动态已无法查看。",
-                    modifier = Modifier.padding(22.dp))
-                return@Column
-            }
-            LazyColumn(
-                modifier = Modifier.testTag("software.discussion"),
-                state = list,
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item(key = "post") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("此刻", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
-                            fontFamily = FontFamily.Serif)
-                        Text(open.post.authorLabel, style = MaterialTheme.typography.titleSmall)
-                        open.post.publishedAt?.let { Text(date.format(Date(it)), style = MaterialTheme.typography.labelMedium) }
-                        Text(open.post.body?.takeIf { it.isNotBlank() } ?: "附件动态",
-                            style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Serif)
-                        HorizontalDivider()
-                        Text("评论", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                        if (comments.isEmpty()) Text("还没有评论。")
-                    }
-                }
-                items(comments, key = { "comment:" + it.row.id }) { line ->
-                    val row = line.row
-                    Column(Modifier.fillMaxWidth().padding(start = if (line.parent == null) 0.dp else 16.dp)) {
-                        val attribution = line.parent?.let { row.actorLabel + " 回复 " + it.actorLabel } ?: row.actorLabel
-                        Text(attribution, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(if (row.deletedAt == null) row.value.orEmpty() else "这条评论已删除")
-                        if (row.deletedAt == null) {
-                            TextButton(enabled = !vm.busy, onClick = {
-                                vm.choose(row.id)
-                                scope.launch { list.scrollToItem(comments.size + 1) }
-                            }) { Text("回复") }
-                        }
-                    }
-                }
-                item(key = "editor") {
-                    val parent = comments.firstOrNull { it.row.id == target }?.row
-                    val available = target == null || (parent != null && parent.deletedAt == null)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (target != null) {
-                            Text(if (available) "回复 " + parent?.actorLabel.orEmpty() else "原评论已无法回复")
-                            TextButton(onClick = { vm.choose(null) }, enabled = !vm.busy) { Text("取消回复") }
-                        }
-                        OutlinedTextField(
-                            value = text,
-                            onValueChange = vm::edit,
-                            readOnly = vm.busy,
-                            modifier = Modifier.fillMaxWidth().testTag("software.comment.editor"),
-                            label = { Text(if (target == null) "写评论" else "写回复") },
-                            maxLines = 5,
-                        )
-                        if (vm.error) Text("发送失败，文字已保留。", color = MaterialTheme.colorScheme.error)
-                        Button(onClick = { vm.send(authorLabel) }, enabled = available && !vm.busy && text.isNotBlank()) {
-                            Text(if (vm.busy) "发送中…" else "发送")
-                        }
-                    }
-                }
-            }
+    val depths = remember(lines) {
+        val byId = lines.associateBy { it.row.id }
+        lines.associate { line ->
+            var d = 0
+            var parent = line.parent
+            while (parent != null && d < 6) { d++; parent = byId[parent.id]?.parent }
+            line.row.id to d
         }
+    }
+    var deleteTarget by remember { mutableStateOf<CommentUi?>(null) }
+    val comments = lines.map { line ->
+        CommentUi(
+            id = line.row.id,
+            author = line.row.actorLabel,
+            aire = line.row.actorId != INFOSET_USER_ACTOR_ID,
+            createdAt = line.row.createdAt,
+            text = line.row.value,
+            deleted = line.row.deletedAt != null,
+            parentAuthor = line.parent?.actorLabel,
+            depth = depths[line.row.id] ?: 0,
+        )
+    }
+    val parent = lines.firstOrNull { it.row.id == target }?.row
+    val available = target == null || (parent != null && parent.deletedAt == null)
+    val moment = open?.post?.let { post ->
+        MomentUi(
+            id = post.id,
+            author = post.authorLabel,
+            aire = post.authorId != INFOSET_USER_ACTOR_ID,
+            publishedAt = post.publishedAt,
+            body = post.body,
+            photos = open.objects.momentPhotos(),
+            liked = open.reaction != null,
+            reaction = open.reaction,
+            likes = open.reactionCount,
+            favorite = open.favorite,
+            comments = comments.count { !it.deleted },
+        )
+    }
+    LaunchedEffect(vm.leftPublished) {
+        if (vm.leftPublished) {
+            vm.handledRemoval()
+            onBack()
+        }
+    }
+    SoftwareVisualHost {
+        deleteTarget?.let { target ->
+            androidx.compose.material3.AlertDialog(
+                containerColor = Infoset.palette.paper,
+                onDismissRequest = { if (!vm.changing) deleteTarget = null },
+                title = { IText("删除这条评论？", Infoset.type.title) },
+                text = { IText("正文会变成删除占位，原 commentId 和回复关系会保留。", Infoset.type.body) },
+                confirmButton = {
+                    QuietAction("删除", {
+                        vm.deleteComment(target.id)
+                        deleteTarget = null
+                    }, enabled = !vm.changing)
+                },
+                dismissButton = { QuietAction("取消", { deleteTarget = null }, enabled = !vm.changing) },
+            )
+        }
+        MomentDetailScreen(
+            moment = moment,
+            loading = state == MomentState.Loading,
+            unavailableMessage = when (state) {
+                MomentState.Deleted -> "动态已删除"
+                MomentState.Unrestored -> "动态尚未恢复"
+                MomentState.Restricted -> "当前没有权限查看这条动态"
+                MomentState.Unavailable -> "这条动态暂时无法读取"
+                else -> null
+            },
+            source = source,
+            backLabel = backLabel,
+            onBack = onBack,
+            comments = comments,
+            onReply = { c ->
+                vm.choose(c.id)
+                scope.launch { runCatching { editor.requestFocus() } }
+            },
+            onDeleteComment = if (vm.changing) null else ({ c -> deleteTarget = c }),
+            list = list,
+            composer = DetailComposerState(
+                text = text,
+                onText = vm::edit,
+                targetLabel = if (target == null) null else parent?.actorLabel.orEmpty(),
+                targetAvailable = available,
+                onCancelTarget = { vm.choose(null) },
+                busy = vm.busy,
+                error = vm.error,
+                onSend = { vm.send(authorLabel) },
+            ),
+            arrivedId = arrived,
+            statusInset = statusInset,
+            bottomInset = navInset,
+            onLike = if (vm.changing) null else ({ vm.react(authorLabel, "LIKE") }),
+            onReaction = if (vm.changing) null else ({ vm.react(authorLabel, it) }),
+            onFavorite = if (vm.changing) null else ({ vm.favorite(authorLabel) }),
+            videoAttachments = {
+                open?.objects?.filter { it.kind == "TASK" }?.forEach { member ->
+                    androidx.compose.runtime.key(member.id) {
+                        MomentTaskCard(postId, member.ref, onOpenTask)
+                    }
+                }
+                val files = LocalMomentFiles.current
+                if (open != null && files != null) {
+                    open.objects.filter { it.kind == "VIDEO" }.forEach { member ->
+                        androidx.compose.runtime.key(member.id) { MomentVideoMember(member, vm, files) }
+                    }
+                }
+            },
+            ownerActions = {
+                if (open != null && open.post.authorId == INFOSET_USER_ACTOR_ID) {
+                    MomentOwnerActions(!vm.changing, open.post.body, open.objects.isNotEmpty(), vm::editPublishedBody, vm::removePublished)
+                }
+            },
+            interactionFailed = vm.interactionFailed,
+            editorModifier = Modifier.focusRequester(editor),
+        )
     }
 }

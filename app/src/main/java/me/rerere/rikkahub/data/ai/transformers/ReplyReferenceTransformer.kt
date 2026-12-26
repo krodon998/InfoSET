@@ -4,7 +4,9 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.asReplyReferenceExcerpt
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.ai.ui.partIndexOf
+import me.rerere.rikkahub.data.model.DELETED_REPLY_PREVIEW
 
 /** Adds deterministic reply context to the provider projection without changing stored messages. */
 object ReplyReferenceTransformer : InputMessageTransformer {
@@ -23,10 +25,13 @@ internal fun projectReplyReferences(messages: List<UIMessage>): List<UIMessage> 
         val targetPartIndex = target?.let { messageTarget ->
             reference.targetPartId?.let(messageTarget::partIndexOf) ?: reference.targetPartIndex
         } ?: reference.targetPartIndex
-        val preview = target
-            ?.replyPreview(targetPartIndex, reference.targetSegmentIndex)
-            ?.takeIf { it.isNotBlank() }
-            ?: reference.previewSnapshot
+        val preview = when {
+            target?.isPermanentlyDeleted == true -> DELETED_REPLY_PREVIEW
+            target != null -> target.replyPreview(targetPartIndex, reference.targetSegmentIndex)
+                .takeIf { it.isNotBlank() }
+                ?: reference.previewSnapshot
+            else -> reference.previewSnapshot
+        }
         val stablePreview = preview.asReplyReferenceExcerpt()
         val scope = reference.effectiveScope.name.lowercase()
         val attributes = buildList {
