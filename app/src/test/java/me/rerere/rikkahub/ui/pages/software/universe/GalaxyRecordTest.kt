@@ -23,6 +23,22 @@ class GalaxyRecordTest {
     }
 
     @Test
+    fun lyricsResolveMultiSourceProofAndRejectReplacedOrScopedEvidence() {
+        val multi = a.copy(sourceKind = "CHAT", sourceRef = "thread#one")
+        val primary = "CHAT" to "thread#one"
+        val sources = setOf(primary, "CHAT" to "thread#two")
+        val selected = requireNotNull(multi.ledgerFact(sources))
+        val ledger = ledgerDocument("我们", "basis", listOf(selected, requireNotNull(b.ledgerFact())))
+        val members = listOf(multi, b)
+        assertEquals(members, recordLyrics(ledger, members, mapOf(multi.id to sources)))
+        assertEquals(listOf(b), recordLyrics(ledger, members))
+        assertEquals(listOf(b), recordLyrics(ledger, members, mapOf(multi.id to
+            setOf(primary, "CHAT" to "thread#three"))))
+        assertEquals(listOf(b), recordLyrics(ledger, members, mapOf(multi.id to sources),
+            scoped = setOf(multi.id)))
+    }
+
+    @Test
     fun recordFaceClaimsOnlyHorizontalTravelTowardTheOtherFace() {
         assertTrue(RecordTurnPolicy.claim(false, -80f, 15f))
         assertFalse(RecordTurnPolicy.claim(false, 80f, 15f))
