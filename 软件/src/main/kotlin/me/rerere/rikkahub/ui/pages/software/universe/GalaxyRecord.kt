@@ -121,11 +121,18 @@ internal fun Modifier.recordSwipe(record: GalaxyRecord) = pointerInput(record) {
     }
 }
 
-internal fun recordLyrics(content: String?, members: List<MemoryAtom>): List<MemoryAtom> {
+internal fun recordLyrics(
+    content: String?, members: List<MemoryAtom>,
+    evidence: Map<String, Set<Pair<String, String>>> = emptyMap(),
+    scoped: Set<String> = emptySet(),
+): List<MemoryAtom> {
     if (content == null || !content.contains("\n---\n")) return emptyList()
     val page = parseLedger(content) ?: return emptyList()
     if (page.refs.isEmpty()) return emptyList()
-    val live = members.mapNotNull { atom -> atom.ledgerFact()?.ref?.let { it to atom } }.toMap()
+    val live = members.mapNotNull { atom ->
+        if (atom.id in scoped) return@mapNotNull null
+        atom.ledgerFact(evidence[atom.id].orEmpty())?.ref?.let { it to atom }
+    }.toMap()
     return page.refs.mapNotNull(live::get)
 }
 

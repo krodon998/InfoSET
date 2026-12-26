@@ -27,6 +27,11 @@ import me.rerere.rikkahub.data.model.RecallWeights
 import java.security.MessageDigest
 import kotlin.uuid.Uuid
 
+internal data class LedgerEvidenceSnapshot(
+    val sources: Map<String, Set<Pair<String, String>>>,
+    val scoped: Set<String>,
+)
+
 class AtomicMemoryRepository(
     private val dao: MemoryAtomDAO,
     private val objectReferenceDao: ObjectReferenceDAO,
@@ -153,8 +158,19 @@ class AtomicMemoryRepository(
 
     /** A single local read of the library's source edges, not an N+1 query per ledger fact. */
     internal suspend fun ledgerSourceEdges(library: String): Map<String, Set<Pair<String, String>>> =
-        objectReferenceDao.libraryAtomSourceEdges(library).asSequence()
-            .filter { it.slotKey.startsWith("source_") }.mapNotNull { edge -> decodeSourceEdge(edge)?.let { edge.ownerObjectId to it } }
+        ledgerEdges(objectReferenceDao.libraryAtomSourceEdges(library))
+
+    internal fun observeLedgerEvidence(library: String): Flow<LedgerEvidenceSnapshot> =
+        objectReferenceDao.observeLibraryAtomLedgerEdges(library).map { rows ->
+            LedgerEvidenceSnapshot(
+                sources = ledgerEdges(rows),
+                scoped = rows.filter { it.slotKey == "recall_scope" }.mapTo(hashSetOf()) { it.ownerObjectId },
+            )
+        }
+
+    private fun ledgerEdges(rows: List<ObjectReferenceEdgeEntity>): Map<String, Set<Pair<String, String>>> =
+        rows.asSequence().filter { it.slotKey.startsWith("source_") }
+            .mapNotNull { edge -> decodeSourceEdge(edge)?.let { edge.ownerObjectId to it } }
             .groupBy({ it.first }, { it.second }).mapValues { (_, edges) -> edges.toSet() }
 
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =

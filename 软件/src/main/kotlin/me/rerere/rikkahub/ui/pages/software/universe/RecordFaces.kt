@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,8 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.ai.galaxyLedgerPath
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.repository.AtomicMemoryRepository
+import org.koin.compose.koinInject
 import me.rerere.rikkahub.ui.pages.assistant.detail.observedMemoryFile
 import me.rerere.rikkahub.ui.pages.memory.universe.UniverseGalaxy
 import me.rerere.rikkahub.ui.pages.software.visual.*
@@ -132,9 +135,19 @@ internal fun BoxScope.RecordFaces(
     if (turn > 0f || record.lyrics) {
         val path = remember(galaxy.id) { galaxyLedgerPath(galaxy.id) }
         val content = observedMemoryFile(galaxy.memoryId, path)?.content
-        val lines by key(galaxy.id, tracks, content) {
+        val repository = koinInject<AtomicMemoryRepository>()
+        // The observer is active only while the lyrics face is present. Source
+        // replacement can preserve the edge count and still revoke the old proof.
+        val evidence by key(galaxy.memoryId) {
+            remember(repository, galaxy.memoryId) {
+                repository.observeLedgerEvidence(galaxy.memoryId)
+            }.collectAsStateWithLifecycle(initialValue = null)
+        }
+        val lines by key(galaxy.id, tracks, content, evidence) {
             produceState<List<MemoryAtom>?>(null) {
-                value = withContext(Dispatchers.Default) { recordLyrics(content, tracks) }
+                // Wait for the scoped source snapshot; never fall back to primary-only.
+                val live = evidence ?: return@produceState
+                value = withContext(Dispatchers.Default) { recordLyrics(content, tracks, live.sources, live.scoped) }
             }
         }
         val visible = remember(lines, record.query) {
