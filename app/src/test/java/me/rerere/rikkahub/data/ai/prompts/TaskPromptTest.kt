@@ -33,6 +33,12 @@ class TaskPromptTest {
         assertEquals(buildCompressPrompt("", "zh"), buildCompressPrompt("", "zh", template = " "))
     }
 
+    @Test fun defaultCompressionExampleIsNotDuplicated() {
+        val prompt = buildCompressPrompt("", "zh")
+        assertEquals(1, prompt.lineSequence().count { it.trim() == "[Summary of previous conversation]" })
+        assertTrue(isStructuredSummary(prompt.substringAfter("empty section.").trim()))
+    }
+
     @Test fun assistantLayoutInheritsUntilFirstWriteAndKeepsScope() {
         val a = Assistant()
         val b = Assistant()

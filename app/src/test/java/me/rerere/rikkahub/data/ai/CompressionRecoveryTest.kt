@@ -71,10 +71,52 @@ class CompressionRecoveryTest {
                 draft().substringBefore("## Current State")
             }
         }.exceptionOrNull()
-        assertEquals(2, count)
+        assertEquals(3, count)
         assertEquals("compression_invalid_format", failure?.message)
         assertTrue(compressionOutputInterrupted("MAX_TOKENS"))
         assertFalse(compressionOutputInterrupted("content_filter"))
+    }
+
+    @Test fun outputTruncationSplitsUncommittedEvidenceWithoutDroppingCharacters() = runBlocking {
+        val source = "原话".repeat(4200)
+        val seen = StringBuilder()
+        var failures = 0
+        val result = recoverCompression(source, 8192, 2048, 200, String::length) { input, cap, pass ->
+            assertEquals(2048, cap)
+            val chunk = input.substringAfter("[continued transcript]\n")
+            if (chunk.length > 3000) {
+                failures++
+                throw CompressionOutputInterrupted()
+            }
+            assertEquals(CompressionPass.OUTPUT_RETRY, pass)
+            seen.append(chunk)
+            draft()
+        }
+        assertTrue(failures > 0)
+        assertEquals(source, seen.toString())
+        assertEquals(draft(), result)
+    }
+
+    @Test fun onlyKnownHigherCeilingCanIncreaseOutputAfterTruncation() = runBlocking {
+        val caps = mutableListOf<Int>()
+        val result = recoverCompression("source", 65536, 12000, 500, String::length) { input, cap, pass ->
+            caps.add(cap)
+            assertEquals("source", input)
+            if (pass == CompressionPass.SUMMARY) throw CompressionOutputInterrupted()
+            assertEquals(CompressionPass.OUTPUT_RETRY, pass)
+            draft()
+        }
+        assertEquals(listOf(8192, 12000), caps)
+        assertEquals(draft(), result)
+        val unknown = mutableListOf<Int>()
+        val failure = runCatching {
+            recoverCompression("source", 65536, null, 500, String::length) { _, cap, _ ->
+                unknown.add(cap)
+                throw CompressionOutputInterrupted()
+            }
+        }.exceptionOrNull()
+        assertTrue(failure is CompressionOutputInterrupted)
+        assertEquals(listOf(8192, 8192), unknown)
     }
 
     @Test fun providerDiagnosticsDoNotPersistEchoedSecrets() {
