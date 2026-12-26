@@ -59,13 +59,23 @@ import me.rerere.rikkahub.ui.hooks.ChatInputState
 import kotlin.uuid.Uuid
 
 /** Unsent drafts stay with their route, in memory, for the lifetime of the chat host. */
-internal class ChatBranchDrafts : androidx.lifecycle.ViewModel() {
+internal class ChatBranchDrafts(
+    private val savedState: androidx.lifecycle.SavedStateHandle = androidx.lifecycle.SavedStateHandle(),
+) : androidx.lifecycle.ViewModel() {
     private val drafts = mutableMapOf<Uuid, ChatInputState>()
     private val readingPositions = mutableMapOf<Pair<Uuid, Boolean>, ReadingPosition>()
 
     // The host outlives a transient NavDisplay destination during axis navigation.
     fun positionFor(id: Uuid, unified: Boolean): ReadingPosition =
-        readingPositions.getOrPut(id to unified) { ReadingPosition() }
+        readingPositions.getOrPut(id to unified) {
+            val key = "reading.$id.$unified"
+            val saved = savedState.get<Array<String?>>(key)
+            ReadingPosition { message, source, offset ->
+                savedState[key] = arrayOf(message, source, offset.toString())
+            }.apply {
+                if (saved?.size == 3) record(saved[0], saved[1], saved[2]?.toIntOrNull() ?: 0)
+            }
+        }
 
     private var keyboardTarget: Uuid? = null
     // The destination ViewModel owns the live input. Keep it only if a share replaces its route.

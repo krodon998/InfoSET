@@ -27,6 +27,28 @@ class TimelineCompassTest {
     }
 
     @Test
+    fun recreatedHostRetainsTheReadingIdSourceAndOffsetButNotTheIntent() {
+        val handle = androidx.lifecycle.SavedStateHandle()
+        val chat = Uuid.random()
+        val source = Uuid.random().toString()
+        val target = Uuid.random().toString()
+        val previous = ChatBranchDrafts(handle).positionFor(chat, true)
+        previous.record(target, source, 39)
+        val host = ChatBranchDrafts(handle)
+        val recovered = host.positionFor(chat, true)
+        assertTrue(recovered.recorded)
+        assertEquals(target, recovered.message)
+        assertEquals(source, recovered.source)
+        assertEquals(39, recovered.offset)
+        assertFalse(recovered.hasReaderIntent())
+        assertFalse(host.positionFor(chat, false).recorded)
+        recovered.record(null, null, 0)
+        val tail = ChatBranchDrafts(handle).positionFor(chat, true)
+        assertTrue(tail.recorded)
+        assertNull(tail.message)
+    }
+
+    @Test
     fun restoreFollowsTheOriginalWindowAcrossPrependAndEqualSizeRefresh() {
         val chat = Uuid.random()
         val source = Uuid.random()

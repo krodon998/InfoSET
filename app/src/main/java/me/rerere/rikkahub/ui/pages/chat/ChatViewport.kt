@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,11 +24,27 @@ import androidx.compose.foundation.interaction.DragInteraction
 import me.rerere.rikkahub.data.model.MessageNode
 import kotlin.uuid.Uuid
 
-internal class ReadingPosition {
+internal class ReadingPosition(
+    private val persist: (String?, String?, Int) -> Unit = { _, _, _ -> },
+) {
     var message: String? = null
+        private set
     var source: String? = null
+        private set
     var offset = 0
+        private set
     var recorded = false
+        private set
+
+    fun record(message: String?, source: String?, offset: Int) {
+        if (!recorded || this.message != message || this.source != source || this.offset != offset) {
+            this.message = message
+            this.source = source
+            this.offset = offset
+            recorded = true
+            persist(message, source, offset)
+        }
+    }
 
     // A reader's explicit scroll can start and finish in one Compose snapshot.
     // Retain its intent across lifecycle/refresh until a real layout is recorded.
@@ -109,6 +126,11 @@ internal fun RestoreChatViewport(
     initialized: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val activityLifecycle = (androidx.activity.compose.LocalActivity.current as? androidx.lifecycle.LifecycleOwner)
+        ?.lifecycle ?: lifecycle
+    val entryState by lifecycle.currentStateFlow.collectAsState()
+    val activityState by activityLifecycle.currentStateFlow.collectAsState()
+    val active by rememberUpdatedState(routeActive)
     val nodes by rememberUpdatedState(live)
     val follow by rememberUpdatedState(followReflow)
     var message by rememberSaveable(chatId.toString()) { mutableStateOf(memory.message) }
@@ -134,11 +156,15 @@ internal fun RestoreChatViewport(
         // Start during the incoming route transition, before RESUMED reveals a stale first page.
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var intentionalDrag by mutableStateOf(state.isScrollInProgress || memory.hasReaderIntent())
+            var readerMotionSinceRecord = state.isScrollInProgress || memory.hasReaderIntent()
             fun readerMoved() = intentionalDrag || memory.hasReaderIntent() || state.isScrollInProgress
             // A complete swipe can start and end between Room's refresh and its first layout.
             val watchDrag = launch(start = CoroutineStart.UNDISPATCHED) {
                 state.interactionSource.interactions.collect {
-                    if (it is DragInteraction.Start) intentionalDrag = true
+                    if (it is DragInteraction.Start) {
+                        intentionalDrag = true
+                        readerMotionSinceRecord = true
+                    }
                 }
             }
             // New timeline states already start at the tail. Do not post an eager
@@ -161,6 +187,7 @@ internal fun RestoreChatViewport(
             }
             val source = origin?.let { Uuid.parse(it) } ?: chatId
             var found = false
+            var restoreAttempts = 0
             while (!skipRestore && !readerMoved()) {
                 val snapshot = archive?.itemSnapshotList
                 val page = snapshot?.items.orEmpty()
@@ -204,7 +231,19 @@ internal fun RestoreChatViewport(
                         else -> !state.canScrollForward && layout.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
                     }
                 }.first { it }
-                if (snapshot === archive?.itemSnapshotList) break
+                if (snapshot === archive?.itemSnapshotList) {
+                    // Do not accept a newly composed row at the wrong offset as
+                    // a restored viewport. A new Activity can measure with old
+                    // insets before the final layout has arrived.
+                    val measured = state.layoutInfo.visibleItemsInfo.firstOrNull {
+                        row != null && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
+                    }
+                    if (found && measured != null && measured.size > offset &&
+                        measured.offset != -offset && state.canScrollForward && !readerMoved() &&
+                        restoreAttempts++ < 2
+                    ) continue
+                    break
+                }
             }
             initialized()
             var intentional = found || skipRestore || readerMoved()
@@ -213,8 +252,19 @@ internal fun RestoreChatViewport(
             var parkedRow: MessageNode? = null
             var parkedIndex = state.firstVisibleItemIndex
             var parkedOffset = state.firstVisibleItemScrollOffset
+            var waitingForReaderPage = false
+            var verifyRestoredAnchor = found && id != null && !skipRestore
+            var verificationAttempts = 0
             snapshotFlow<Triple<String?, String?, Int>?> {
+                // The outgoing Activity can still measure after ON_PAUSE, and a
+                // restored NavEntry can briefly START before its actual window.
+                // Neither intermediate layout is a user's new reading position.
+                if (!active || !activityState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    !entryState.isAtLeast(Lifecycle.State.RESUMED) || waitingForReaderPage
+                ) return@snapshotFlow null
                 if (readerMoved()) intentional = true
+                if (state.isScrollInProgress || memory.hasReaderIntent()) readerMotionSinceRecord = true
+                if (readerMotionSinceRecord) verifyRestoredAnchor = false
                 if (state.isScrollInProgress || memory.pendingReaderScrolls > 0) return@snapshotFlow null
                 if (archive?.loadState?.refresh is LoadState.Loading) return@snapshotFlow null
                 // requestScrollToItem publishes its new anchor before the next layout.
@@ -227,11 +277,22 @@ internal fun RestoreChatViewport(
                     history.getOrNull(anchor.index) ?: unifiedTail(history, nodes).getOrNull(anchor.index - history.size)
                 if (row != null && anchor.key != row.id &&
                     anchor.key != "archive-${row.sourceConversationId}-${row.id}") return@snapshotFlow null
+                val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+                val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
+                // Room may refresh AGAIN after Activity recreation has already
+                // restored its first page. Compose cannot keep a lazy row key
+                // that is absent from this new generation. Re-resolve the saved
+                // message before recording the replacement viewport.
+                val saved = message
+                val savedSource = origin
+                if ((changed || verifyRestoredAnchor) && saved != null && !readerMotionSinceRecord &&
+                    (row?.currentMessage?.id?.toString() != saved ||
+                        (row?.sourceConversationId ?: chatId).toString() != (savedSource ?: chatId.toString()) ||
+                        anchor.offset != -offset)
+                ) return@snapshotFlow Triple(saved, savedSource, Int.MIN_VALUE)
                 if (!intentional && state.canScrollForward) {
                     // A Paging refresh can replace a 64-row page with another 64-row
                     // page. Item count alone cannot distinguish it from a deliberate jump.
-                    val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
-                    val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
                     // Prepending (or a Room invalidation) and a backwards scroll can
                     // arrive in one frame. Only a genuinely displaced tail should
                     // follow; keep a deliberate move above the same stable message.
@@ -267,9 +328,36 @@ internal fun RestoreChatViewport(
                 }
                 Triple(visibleRow.currentMessage.id.toString(), (visibleRow.sourceConversationId ?: chatId).toString(), -visible.offset)
             }.collect { position ->
-                if (position == null) return@collect
+                if (position == null || !active || !activityLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) return@collect
                 lastCount = state.layoutInfo.totalItemsCount
                 lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+                if (position.third == Int.MIN_VALUE) {
+                    val id = Uuid.parse(requireNotNull(position.first))
+                    val source = position.second?.let { Uuid.parse(it) } ?: chatId
+                    val page = archive?.itemSnapshotList?.items.orEmpty()
+                    val index = timelineAnchorIndex(chatId, source, id, page,
+                        if (archive == null) nodes else unifiedTail(page, nodes))
+                    if (index >= 0) {
+                        if (!readerMotionSinceRecord && !state.isScrollInProgress && !memory.hasReaderIntent()) {
+                            // One final geometry correction on the resumed Activity,
+                            // with a bounded fallback for a shortened/deleted row.
+                            verifyRestoredAnchor = verificationAttempts++ < 2
+                            state.requestScrollToItem(index, offset)
+                        }
+                    } else if (archive != null) {
+                        val key = pageOf(source, id)
+                        if (!readerMotionSinceRecord && !state.isScrollInProgress && !memory.hasReaderIntent() &&
+                            active && activityLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            key != initialKey
+                        ) {
+                            waitingForReaderPage = true
+                            loadPage(key)
+                        }
+                    }
+                    return@collect
+                }
                 if (position.first == null) {
                     intentional = false
                     if (position.third == 0 && !state.isScrollInProgress && memory.pendingReaderScrolls == 0) {
@@ -284,11 +372,11 @@ internal fun RestoreChatViewport(
                 message = position.first
                 origin = position.second
                 offset = position.third
-                memory.message = message
-                memory.source = origin
-                memory.offset = offset
-                memory.recorded = true
+                memory.record(message, origin, offset)
                 memory.recordReaderIntent()
+                verifyRestoredAnchor = false
+                verificationAttempts = 0
+                readerMotionSinceRecord = false
             }
         }
     }
