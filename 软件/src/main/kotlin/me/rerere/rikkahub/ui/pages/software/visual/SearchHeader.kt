@@ -127,6 +127,7 @@ internal fun SearchCapsule(
     back: Modifier = Modifier,
     clearLabel: String? = null,
     closeLabel: String = "收起搜索",
+    showClose: Boolean = true,
     submit: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
 ) {
@@ -225,10 +226,12 @@ internal fun SearchCapsule(
             }
         }
         extra?.invoke()
-        RoundBack({
-            manager.clearFocus()
-            close()
-        }, closeLabel, back)
+        if (showClose) {
+            RoundBack({
+                manager.clearFocus()
+                close()
+            }, closeLabel, back)
+        }
     }
 }
 

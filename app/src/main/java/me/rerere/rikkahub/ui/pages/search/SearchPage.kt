@@ -244,6 +244,8 @@ fun SearchPage(vm: SearchVM = koinViewModel()) {
                         { if (selecting) selection.clear() else navController.popBackStack() },
                         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         active = vm.searchQuery.isBlank(),
+                        clearLabel = stringResource(R.string.skills_page_clear_search),
+                        showClose = false,
                         submit = { vm.search() },
                     )
                 }
