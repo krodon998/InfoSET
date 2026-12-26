@@ -33,19 +33,33 @@ class TimelineCompassTest {
         val source = Uuid.random().toString()
         val target = Uuid.random().toString()
         val previous = ChatBranchDrafts(handle).positionFor(chat, true)
-        previous.record(target, source, 39)
+        previous.record(target, source, 39, 335)
         val host = ChatBranchDrafts(handle)
         val recovered = host.positionFor(chat, true)
         assertTrue(recovered.recorded)
         assertEquals(target, recovered.message)
         assertEquals(source, recovered.source)
         assertEquals(39, recovered.offset)
+        assertEquals(335, recovered.viewportY)
         assertFalse(recovered.hasReaderIntent())
         assertFalse(host.positionFor(chat, false).recorded)
         recovered.record(null, null, 0)
         val tail = ChatBranchDrafts(handle).positionFor(chat, true)
         assertTrue(tail.recorded)
         assertNull(tail.message)
+    }
+
+    @Test
+    fun physicalReadingAnchorSurvivesContentOriginMovingByOneRow() {
+        val savedY = readingViewportY(-15, -350)
+        assertEquals(335, savedY)
+        // Restoring only the old 15px offset at the new padded origin
+        // would put the saved row at 207px, a visible one-row jump.
+        assertEquals(207, readingViewportY(-15, -222))
+        val request = readingScrollOffset(15, savedY, -222)
+        assertEquals(-113, request)
+        assertEquals(savedY, readingViewportY(-request, -222))
+        assertEquals(15, readingScrollOffset(15, null, -222))
     }
 
     @Test

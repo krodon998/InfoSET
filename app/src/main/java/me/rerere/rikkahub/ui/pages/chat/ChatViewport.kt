@@ -25,7 +25,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import kotlin.uuid.Uuid
 
 internal class ReadingPosition(
-    private val persist: (String?, String?, Int) -> Unit = { _, _, _ -> },
+    private val persist: (String?, String?, Int, Int?) -> Unit = { _, _, _, _ -> },
 ) {
     var message: String? = null
         private set
@@ -33,16 +33,20 @@ internal class ReadingPosition(
         private set
     var offset = 0
         private set
+    /** Absolute Y within the visible list rectangle, not its movable content padding. */
+    var viewportY: Int? = null
+        private set
     var recorded = false
         private set
 
-    fun record(message: String?, source: String?, offset: Int) {
-        if (!recorded || this.message != message || this.source != source || this.offset != offset) {
+    fun record(message: String?, source: String?, offset: Int, viewportY: Int? = null) {
+        if (!recorded || this.message != message || this.source != source || this.offset != offset || this.viewportY != viewportY) {
             this.message = message
             this.source = source
             this.offset = offset
+            this.viewportY = viewportY
             recorded = true
-            persist(message, source, offset)
+            persist(message, source, offset, viewportY)
         }
     }
 
@@ -66,6 +70,32 @@ internal class ReadingPosition(
     fun recordReaderIntent() {
         if (pendingReaderScrolls == 0) recordedIntentVersion = scrollIntentVersion
     }
+}
+
+// Lazy row offsets use the padded content origin. The reader sees the
+// physical viewport, whose origin stays put even when the top bar remeasures.
+internal fun readingViewportY(itemOffset: Int, viewportStartOffset: Int): Int =
+    itemOffset - viewportStartOffset
+
+internal fun readingScrollOffset(oldOffset: Int, viewportY: Int?, viewportStartOffset: Int): Int =
+    viewportY?.let { -it - viewportStartOffset } ?: oldOffset
+
+private data class ViewportUpdate(
+    val message: String?,
+    val source: String?,
+    val offset: Int,
+    val viewportY: Int? = null,
+)
+
+internal val ReadingViewportEvidenceKey =
+    androidx.compose.ui.semantics.SemanticsPropertyKey<() -> String>("ReadingViewportEvidence")
+
+internal fun ReadingPosition.evidence(state: LazyListState): String {
+    val view = state.layoutInfo
+    return "savedMessage=$message savedSource=$source savedOffset=$offset savedY=$viewportY " +
+        "firstIndex=${state.firstVisibleItemIndex} firstOffset=${state.firstVisibleItemScrollOffset} " +
+        "viewportStart=${view.viewportStartOffset} beforePadding=${view.beforeContentPadding} " +
+        "visible=${view.visibleItemsInfo.map { it.key to it.offset }}"
 }
 
 internal fun timelinePosition(historySize: Int, historyIndex: Int, tailIndex: Int, itemCount: Int): Int = when {
@@ -136,6 +166,7 @@ internal fun RestoreChatViewport(
     var message by rememberSaveable(chatId.toString()) { mutableStateOf(memory.message) }
     var origin by rememberSaveable(chatId.toString()) { mutableStateOf(memory.source) }
     var offset by rememberSaveable(chatId.toString()) { mutableStateOf(memory.offset) }
+    var viewportY by rememberSaveable(chatId.toString()) { mutableStateOf(memory.viewportY) }
 
     var followJump by remember(chatId) { mutableStateOf(false) }
     LaunchedEffect(lifecycle, chatId, owner, state, archive, explicitJump, routeActive) {
@@ -148,6 +179,7 @@ internal fun RestoreChatViewport(
             message = memory.message
             origin = memory.source
             offset = memory.offset
+            viewportY = memory.viewportY
         }
         if (explicitJump) {
             followJump = true
@@ -215,7 +247,8 @@ internal fun RestoreChatViewport(
                 if (row == null && !state.canScrollForward &&
                     layoutBeforeRequest.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
                 ) break // Already measured at the live end. No deferred jump remains to steal a scroll.
-                state.requestScrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
+                val desiredOffset = readingScrollOffset(offset, viewportY, layoutBeforeRequest.viewportStartOffset)
+                state.requestScrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) desiredOffset else 0)
                 // A prepend or same-size refresh can move the target between resolving
                 // it and measuring it. Re-resolve on a new snapshot, not on a timer.
                 snapshotFlow {
@@ -238,9 +271,9 @@ internal fun RestoreChatViewport(
                     val measured = state.layoutInfo.visibleItemsInfo.firstOrNull {
                         row != null && (it.key == row.id || it.key == "archive-${row.sourceConversationId}-${row.id}")
                     }
-                    if (found && measured != null && measured.size > offset &&
-                        measured.offset != -offset && state.canScrollForward && !readerMoved() &&
-                        restoreAttempts++ < 2
+                    if (found && measured != null &&
+                        measured.offset != -readingScrollOffset(offset, viewportY, state.layoutInfo.viewportStartOffset) &&
+                        state.canScrollForward && !readerMoved() && restoreAttempts++ < 2
                     ) continue
                     break
                 }
@@ -248,6 +281,7 @@ internal fun RestoreChatViewport(
             initialized()
             var intentional = found || skipRestore || readerMoved()
             var lastCount = state.layoutInfo.totalItemsCount
+            var lastViewportStart = state.layoutInfo.viewportStartOffset
             var lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
             var parkedRow: MessageNode? = null
             var parkedIndex = state.firstVisibleItemIndex
@@ -255,7 +289,7 @@ internal fun RestoreChatViewport(
             var waitingForReaderPage = false
             var verifyRestoredAnchor = found && id != null && !skipRestore
             var verificationAttempts = 0
-            snapshotFlow<Triple<String?, String?, Int>?> {
+            snapshotFlow<ViewportUpdate?> {
                 // The outgoing Activity can still measure after ON_PAUSE, and a
                 // restored NavEntry can briefly START before its actual window.
                 // Neither intermediate layout is a user's new reading position.
@@ -285,11 +319,24 @@ internal fun RestoreChatViewport(
                 // message before recording the replacement viewport.
                 val saved = message
                 val savedSource = origin
-                if ((changed || verifyRestoredAnchor) && saved != null && !readerMotionSinceRecord &&
-                    (row?.currentMessage?.id?.toString() != saved ||
-                        (row?.sourceConversationId ?: chatId).toString() != (savedSource ?: chatId.toString()) ||
-                        anchor.offset != -offset)
-                ) return@snapshotFlow Triple(saved, savedSource, Int.MIN_VALUE)
+                val viewportChanged = view.viewportStartOffset != lastViewportStart
+                if ((changed || viewportChanged || verifyRestoredAnchor) &&
+                    saved != null && !readerMotionSinceRecord
+                ) {
+                    // A different row can become firstVisible when padding changes,
+                    // even with an identical physical picture. Verify the saved
+                    // key anywhere it appears in the actual measured viewport.
+                    val tail = if (archive == null) nodes else unifiedTail(history, nodes)
+                    val savedIndex = timelineAnchorIndex(chatId, savedSource?.let { Uuid.parse(it) } ?: chatId,
+                        Uuid.parse(saved), history, tail)
+                    val savedRow = history.getOrNull(savedIndex) ?: tail.getOrNull(savedIndex - history.size)
+                    val measured = view.visibleItemsInfo.firstOrNull {
+                        savedRow != null && (it.key == savedRow.id || it.key == "archive-${savedRow.sourceConversationId}-${savedRow.id}")
+                    }
+                    if (measured == null || measured.offset != -readingScrollOffset(offset, viewportY, view.viewportStartOffset)) {
+                        return@snapshotFlow ViewportUpdate(saved, savedSource, Int.MIN_VALUE)
+                    }
+                }
                 if (!intentional && state.canScrollForward) {
                     // A Paging refresh can replace a 64-row page with another 64-row
                     // page. Item count alone cannot distinguish it from a deliberate jump.
@@ -305,7 +352,7 @@ internal fun RestoreChatViewport(
                     if ((changed || follow) && shouldRepinTimeline(
                             changed, parkedIndex, parkedOffset,
                             state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, relocated,
-                        )) return@snapshotFlow Triple(null, null, -1)
+                        )) return@snapshotFlow ViewportUpdate(null, null, -1)
                     intentional = true
                 }
                 val visible = view.visibleItemsInfo.firstOrNull { it.index >= state.firstVisibleItemIndex && it.size > 0 } ?: return@snapshotFlow null
@@ -315,7 +362,7 @@ internal fun RestoreChatViewport(
                     parkedRow = row
                     parkedIndex = state.firstVisibleItemIndex
                     parkedOffset = state.firstVisibleItemScrollOffset
-                    return@snapshotFlow Triple(null, null, 0)
+                    return@snapshotFlow ViewportUpdate(null, null, 0)
                 }
                 val first = visible.index
                 val visibleRow = if (archive == null) {
@@ -326,16 +373,19 @@ internal fun RestoreChatViewport(
                 if (visible.key != visibleRow.id && visible.key != "archive-${visibleRow.sourceConversationId}-${visibleRow.id}") {
                     return@snapshotFlow null
                 }
-                Triple(visibleRow.currentMessage.id.toString(), (visibleRow.sourceConversationId ?: chatId).toString(), -visible.offset)
+                ViewportUpdate(visibleRow.currentMessage.id.toString(),
+                    (visibleRow.sourceConversationId ?: chatId).toString(), -visible.offset,
+                    readingViewportY(visible.offset, view.viewportStartOffset))
             }.collect { position ->
                 if (position == null || !active || !activityLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) ||
                     !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
                 ) return@collect
                 lastCount = state.layoutInfo.totalItemsCount
+                lastViewportStart = state.layoutInfo.viewportStartOffset
                 lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
-                if (position.third == Int.MIN_VALUE) {
-                    val id = Uuid.parse(requireNotNull(position.first))
-                    val source = position.second?.let { Uuid.parse(it) } ?: chatId
+                if (position.offset == Int.MIN_VALUE) {
+                    val id = Uuid.parse(requireNotNull(position.message))
+                    val source = position.source?.let { Uuid.parse(it) } ?: chatId
                     val page = archive?.itemSnapshotList?.items.orEmpty()
                     val index = timelineAnchorIndex(chatId, source, id, page,
                         if (archive == null) nodes else unifiedTail(page, nodes))
@@ -344,7 +394,7 @@ internal fun RestoreChatViewport(
                             // One final geometry correction on the resumed Activity,
                             // with a bounded fallback for a shortened/deleted row.
                             verifyRestoredAnchor = verificationAttempts++ < 2
-                            state.requestScrollToItem(index, offset)
+                            state.requestScrollToItem(index, readingScrollOffset(offset, viewportY, state.layoutInfo.viewportStartOffset))
                         }
                     } else if (archive != null) {
                         val key = pageOf(source, id)
@@ -358,21 +408,22 @@ internal fun RestoreChatViewport(
                     }
                     return@collect
                 }
-                if (position.first == null) {
+                if (position.message == null) {
                     intentional = false
-                    if (position.third == 0 && !state.isScrollInProgress && memory.pendingReaderScrolls == 0) {
+                    if (position.offset == 0 && !state.isScrollInProgress && memory.pendingReaderScrolls == 0) {
                         intentionalDrag = false
                     }
-                    if (position.third == -1) {
+                    if (position.offset == -1) {
                         // Reflow can notify during measure. Queue the next pass instead of forcing a nested measure.
                         if (!readerMoved()) state.requestScrollToItem((lastCount - 1).coerceAtLeast(0))
                         return@collect
                     }
                 }
-                message = position.first
-                origin = position.second
-                offset = position.third
-                memory.record(message, origin, offset)
+                message = position.message
+                origin = position.source
+                offset = position.offset
+                viewportY = position.viewportY
+                memory.record(message, origin, offset, viewportY)
                 memory.recordReaderIntent()
                 verifyRestoredAnchor = false
                 verificationAttempts = 0

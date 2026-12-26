@@ -603,7 +603,12 @@ class ChatTimelineJourneyTest {
                 assertTrue("The reading offset must be non-zero",
                     target.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y < aligned - 1f)
             }
-            fun assertRestored(index: Int, expectedY: Float) {
+            fun viewportEvidence(): String {
+                val read = compose.onAllNodes(hasTestTag("chat.timeline")).fetchSemanticsNodes().singleOrNull()
+                    ?.config?.getOrNull(me.rerere.rikkahub.ui.pages.chat.ReadingViewportEvidenceKey)
+                return if (read != null) compose.runOnIdle { read() } else "No active timeline"
+            }
+            fun assertRestored(index: Int, expectedY: Float, beforeEvidence: String) {
                 // A composed item alone need not be inside the new viewport yet.
                 try {
                     compose.waitUntil(10_000) {
@@ -622,7 +627,7 @@ class ChatTimelineJourneyTest {
                     }).fetchSemanticsNodes().map {
                         "${it.config.getOrNull(SemanticsProperties.TestTag)?.let { tag -> tags[tag] }}@${it.positionInRoot.y}"
                     }
-                    throw AssertionError("Anchor $index expectedY=$expectedY actualY=$actual loadedIndex=$loaded narrationSelected=$selected timelineBounds=${timeline?.boundsInRoot} fixtureRows=$visible", failure)
+                    throw AssertionError("Anchor $index expectedY=$expectedY actualY=$actual loadedIndex=$loaded narrationSelected=$selected timelineBounds=${timeline?.boundsInRoot} fixtureRows=$visible before=$beforeEvidence after=${viewportEvidence()}", failure)
                 }
                 assertEquals(expectedY, compose.onNode(node(index)).assertIsDisplayed()
                     .fetchSemanticsNode().positionInRoot.y, 2f)
@@ -632,8 +637,9 @@ class ChatTimelineJourneyTest {
             readAt(158)
             val anchor = compose.onNode(node(158))
             val before = anchor.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+            val beforeEvidence = viewportEvidence()
             visitMemorySettings()
-            assertRestored(158, before)
+            assertRestored(158, before, beforeEvidence)
             // Leave the initial 64-row page. A new Pager starts at 136 again,
             // where the old local row index now points at a different message.
             list.performScrollToIndex(0)
@@ -643,10 +649,12 @@ class ChatTimelineJourneyTest {
             readAt(94)
             val older = compose.onNode(node(94))
             val olderTop = older.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+            val beforeSettingsEvidence = viewportEvidence()
             visitMemorySettings()
-            assertRestored(94, olderTop)
+            assertRestored(94, olderTop, beforeSettingsEvidence)
+            val beforeRecreateEvidence = viewportEvidence()
             scenario.recreate()
-            assertRestored(94, olderTop)
+            assertRestored(94, olderTop, beforeRecreateEvidence)
         }
     }
 
