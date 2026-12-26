@@ -38,6 +38,72 @@ internal suspend fun observeMemorySyncSchedule(context: Context, store: Settings
     }
 }
 
+// A dream and the periodic job can finish together. Serialize their read/compare/write
+// cycles and recheck the active library, time window, binding and categories at run time.
+private val syncRun = Mutex()
+private const val SYNC_LIBRARY = "dream_library"
+
+internal fun enqueueDreamSync(context: Context, library: String) =
+    WorkManager.getInstance(context).cancelUniqueWork("infoset-dream-sync/$library")
+
+private fun scheduleDreamSync(context: Context, library: String, delay: Long, mode: ExistingWorkPolicy) {
+    val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()
+        .setInitialDelay(delay, TimeUnit.SECONDS)
+        .setInputData(workDataOf(SYNC_LIBRARY to library))
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .build()
+    WorkManager.getInstance(context).enqueueUniqueWork(
+        "infoset-dream-sync/$library", mode, request,
+    )
+}
+
+internal fun gitBlobId(content: String): String {
+    val bytes = content.toByteArray()
+    val sha = MessageDigest.getInstance("SHA-1")
+    sha.update("blob ${bytes.size}\u0000".toByteArray())
+    return sha.digest(bytes).joinToString("") { "%02x".format(it) }
+}
+
+internal enum class MemorySyncAction { IDENTICAL, PUSH, PULL, CONFLICT }
+
+internal fun memorySyncAction(
+    oldLocal: String?, oldRemote: String?, local: String?, remote: String?,
+): MemorySyncAction = when {
+    local == remote || (local == oldLocal && remote == oldRemote) -> MemorySyncAction.IDENTICAL
+    local != null && remote == oldRemote && (remote != null || oldLocal == null) -> MemorySyncAction.PUSH
+    remote != null && local == oldLocal && (local != null || oldRemote == null) -> MemorySyncAction.PULL
+    else -> MemorySyncAction.CONFLICT
+}
+
+private fun encoded(atom: MemoryAtom) = JsonInstant.encodeToString(atom.copy(sourceExcerpt = null))
+private fun encoded(galaxy: MemoryGalaxy) = JsonInstant.encodeToString(galaxy.copy(atomIds = galaxy.atomIds.toSortedSet()))
+
+internal fun memoryGalaxyEligibleForV1Sync(galaxy: MemoryGalaxy): Boolean =
+    galaxy.status == "ACTIVE" || galaxy.status == "REVIEW"
+
+internal fun memorySyncCategoryRoot(
+    policy: MemorySyncPolicy,
+    library: String,
+    category: MemorySyncCategory,
+): String =
+    "${policy.root(library)}/" +
+        if (category == MemorySyncCategory.GALAXIES) GalaxySyncV2Layout.ROOT_LABEL else category.label
+
+internal enum class GalaxySyncV2PathKind {
+    GALAXY,
+    CHANGE,
+}
+
+internal fun galaxySyncV2PathKind(path: String): GalaxySyncV2PathKind? {
+    val parts = path.split('/')
+    if (parts.size != 2 || !parts[1].endsWith(".json") || parts[1].removeSuffix(".json").isBlank()) return null
+    return when (parts[0]) {
+        "galaxies" -> GalaxySyncV2PathKind.GALAXY
+        "changes" -> GalaxySyncV2PathKind.CHANGE
+        else -> null
+    }
+}
+
 internal fun appendOnlyGalaxyChangeAction(local: String?, remote: String?): MemorySyncAction =
     when {
         local == null && remote == null -> MemorySyncAction.IDENTICAL
