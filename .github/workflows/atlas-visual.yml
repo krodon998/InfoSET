@@ -1,0 +1,62 @@
+name: Atlas · Android visual regression
+on:
+  push:
+    branches: [design/atlas-motion-1227]
+permissions:
+  contents: read
+env:
+  INFOSET_CENTRAL_MIRROR: google
+jobs:
+  capture:
+    if: github.repository == 'krodon998/InfoSET'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web-ui/pnpm-lock.yaml
+      - working-directory: web-ui
+        run: pnpm install --frozen-lockfile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and check display, input and data boundaries
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:testGithubDebugUnitTest \
+            --tests '*GalaxyRecordTest' --tests '*SkyMotionTest' --tests '*GlassMotionTest' \
+            --tests '*StarDepthOpacityTest' --tests '*BubbleMotionTest' --tests '*BubbleVisibilityTest' \
+            --tests '*ModelEffortSliderTest' --tests '*CompressionRecoveryTest' --tests '*TaskPromptTest' \
+            --tests '*ChatInputStateTest' --tests '*ToolPresentationTest' --tests '*QuietInteractionHapticsTest' \
+            :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash scripts/capture-atlas.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: atlas-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build/atlas
+            build/software74-preview
+            app/build/test-results/testGithubDebugUnitTest/*.xml
+          retention-days: 14
