@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH
+import me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH
 import me.rerere.rikkahub.data.ai.RecallIntent
 import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.ai.galaxyLedgerPath
@@ -37,6 +38,14 @@ private fun splitManaged(content: String): ManagedSection {
     val last = end + CANONICAL_END.length
     return ManagedSection(content.substring(0, start), content.substring(start, last), content.substring(last))
 }
+
+/** Generated rows are portable canonical facts from another end, but never an independent
+ * source for the same installation which produced them from revocable chat evidence. */
+internal fun managedCanonicalEntries(text: String): List<LedgerEntry> =
+    splitManaged(text).body?.let { parseLedger(it) }.orEmpty()
+
+internal fun canonicalFactHash(text: String): String =
+    me.rerere.rikkahub.data.ai.memoryStamp(parseLedger("## 整理结果\n- $text").single().text)
 
 /** Three-way merge of the ONE canonical markdown. Human regions are never rewritten;
  * concurrent edits to the generated region are conflicts, not timestamp wins. */
@@ -89,7 +98,7 @@ internal class CanonicalLedgerSync(
         return if (local.isCurrentLedgerAt(revision)) "账本已核对" else "远端版本有变化，等本轮完成后合并"
     }
 
-    private data class Export(val versions: Map<String, String>, val facts: List<String>)
+    private data class Export(val versions: Map<String, String>, val facts: List<String>, val localFacts: Set<String>)
 
     private suspend fun export(library: String): Export {
         val assistants = store.awaitLoaded().assistants.filter { it.enableMemory && it.memoryId == library }
@@ -107,8 +116,13 @@ internal class CanonicalLedgerSync(
         val decision = requireNotNull(records.getFile(library, MEMORY_DECISION_PATH)) { "请先完成记忆决策" }
         val decisionPage = requireNotNull(parseSelection(decision.content))
         check(decisionPage.refs.all { ref -> liveFacts.values.any { it.ref == ref } }) { "决策证据已经变动，请先更新" }
-        val versions = linkedMapOf(MEMORY_DECISION_PATH to decision.version)
-        val selected = linkedSetOf<String>()
+        val total = requireNotNull(records.getFile(library, MEMORY_TOTAL_PATH)) { "请先完成长期总账本决策" }
+        val totalPage = requireNotNull(parseSelection(total.content))
+        check(totalPage.refs.all { ref -> liveFacts.values.any { it.ref == ref } } &&
+            decisionPage.refs.all { it in totalPage.refs }) { "总账本或注入证据已变动，请先更新" }
+        val versions = linkedMapOf(MEMORY_DECISION_PATH to decision.version, MEMORY_TOTAL_PATH to total.version)
+        val selected = totalPage.refs.toSet()
+        val galaxyRefs = linkedSetOf<String>()
         // Only selected, currently live galaxy facts, not the small conversational injection and not raw chat.
         for (row in db.memoryGalaxyDao().getGalaxies(library).filter { it.status == "ACTIVE" && !guard.sensitive(it.name) }.sortedBy { it.id }) {
             val ids = db.memoryGalaxyDao().getMembershipsForGalaxy(row.id).map { it.atomId }
@@ -120,12 +134,26 @@ internal class CanonicalLedgerSync(
             val page = requireNotNull(parseSelection(file.content))
             check(page.refs.all { it in facts }) { "星系证据已变动，请先整理" }
             versions[path] = file.version
-            selected += page.refs
+            galaxyRefs += page.refs
         }
+        val canonicalRefs = liveAtoms.filter { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
+            it.sourceRef == AIRE_LEDGER_LOCAL }.mapNotNull { liveFacts[it.id]?.ref }.toSet()
+        check(selected.all { it in galaxyRefs || it in canonicalRefs }) { "总账本含已不属于现行星系的证据，请重新决策" }
+        val previous = records.getFile(library, AIRE_LEDGER_LOCAL)
+        val remoteManaged = previous?.content?.substringAfter("\n---\n")?.let(::managedCanonicalEntries)
+            .orEmpty().mapTo(hashSetOf()) { it.text }
+        val own = previous?.localCanonicalHashes().orEmpty()
         val result = mutableListOf<String>()
+        val localFacts = linkedSetOf<String>()
         for (atom in liveAtoms.sortedWith(compareBy({ it.occurredAt ?: it.createdAt }, { it.id }))) {
             val fact = liveFacts[atom.id] ?: continue
-            if (fact.ref !in selected || atom.sourceKind != AtomicMemoryRepository.CHAT_SOURCE) continue
+            if (fact.ref !in selected) continue
+            if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE && atom.sourceRef == AIRE_LEDGER_LOCAL) {
+                if (atom.topic == "InfoSET 整理结果" && fact.text in remoteManaged &&
+                    canonicalFactHash(fact.text) !in own) result += fact.text
+                continue
+            }
+            if (atom.sourceKind != AtomicMemoryRepository.CHAT_SOURCE) continue
             val sources = edges[atom.id].orEmpty()
             if (sources.isEmpty() || sources.any { it.first != AtomicMemoryRepository.CHAT_SOURCE }) continue
             // Each supporting turn must still exist and belong to an eligible owner.
@@ -136,9 +164,12 @@ internal class CanonicalLedgerSync(
                 val owner = store.settingsFlow.value.getAssistantById(chat.assistantId) ?: return@all false
                 owner.memoryId == library && owner.enableMemory && AtomQueue.sourceText(chat, ref) != null
             }
-            if (valid) result += fact.text
+            if (valid) {
+                result += fact.text
+                localFacts += canonicalFactHash(fact.text)
+            }
         }
-        return Export(versions, result.distinct())
+        return Export(versions, result.distinct(), localFacts)
     }
 
     /** Explicit opt-in and the existing GitHub scoped grants are both required.
@@ -162,7 +193,7 @@ internal class CanonicalLedgerSync(
             records.getFile(library, AIRE_LEDGER_LOCAL)?.version == local.version &&
             export(library) == plan) { "账本或证据已经变动，请重新核对" }
         if (next == remote.text) {
-            ledger.install(library, UniverseActor.Aire("canonical-sync"), local, revision, remote)
+            ledger.install(library, UniverseActor.Aire("canonical-sync"), local, revision, remote, localHashes = plan.localFacts, totalVersion = plan.versions[MEMORY_TOTAL_PATH])
             return@withLock "总账本已一致"
         }
         home.requireCapability(DaddyCapability.GITHUB_DIRECT_MAIN, "${binding.owner}/${binding.repository}")
@@ -171,7 +202,7 @@ internal class CanonicalLedgerSync(
         val written = gateway.readTextFile(binding.id, path, commit)
         check(written.path == AIRE_LEDGER_REMOTE && written.text == next && gitBlobId(next) == written.sha)
         check(store.awaitLoaded().memorySync[library] == policy && gateway.memoryBinding() == binding)
-        ledger.install(library, UniverseActor.Aire("canonical-sync"), local, commit, written)
+        ledger.install(library, UniverseActor.Aire("canonical-sync"), local, commit, written, localHashes = plan.localFacts, totalVersion = plan.versions[MEMORY_TOTAL_PATH])
         "总账本同步完成"
     }
 }

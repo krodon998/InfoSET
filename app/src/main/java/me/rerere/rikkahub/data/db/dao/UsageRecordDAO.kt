@@ -9,7 +9,8 @@ import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
 interface UsageRecordDAO {
     @Query(
         "SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens), 0) AS inputTokens, " +
-            "COALESCE(SUM(cached_tokens), 0) AS hits, COALESCE(SUM(cache_write_tokens), 0) AS writes " +
+            "COALESCE(SUM(cached_tokens), 0) AS hits, COALESCE(SUM(cache_write_tokens), 0) AS writes, " +
+            "COALESCE(SUM(CASE WHEN cache_read_reported = 1 THEN 0 ELSE 1 END), 0) AS unknownReadRequests " +
             "FROM usage_record WHERE assistant_id = :assistant AND created_at >= :since"
     )
     fun observeCache(assistant: String, since: Long): kotlinx.coroutines.flow.Flow<CacheUsage>
@@ -26,7 +27,13 @@ interface UsageRecordDAO {
             "COALESCE(SUM(cached_tokens), 0) AS cachedTokens, " +
             "COALESCE(SUM(cache_write_tokens), 0) AS cacheWriteTokens, " +
             "COALESCE(SUM(reasoning_tokens), 0) AS reasoningTokens, " +
-            "COALESCE(SUM(estimated_cost_micros), 0) AS estimatedCostMicros " +
+            "COALESCE(SUM(estimated_cost_micros), 0) AS estimatedCostMicros, " +
+            "COALESCE(SUM(cache_write_30m_tokens), 0) AS cacheWrite30mTokens, " +
+            "COALESCE(SUM(CASE WHEN cache_read_reported = 1 THEN 0 ELSE 1 END), 0) AS unknownReadRequests, " +
+            "COALESCE(SUM(CASE WHEN cache_write_reported = 1 THEN 0 ELSE 1 END), 0) AS unknownWriteRequests, " +
+            "COALESCE(SUM(cache_write_12h_tokens), 0) AS cacheWrite12hTokens, " +
+            "COALESCE(SUM(CASE WHEN cache_write_tokens > 0 AND (cache_write_30m_tokens IS NULL OR cache_write_12h_tokens IS NULL) THEN 1 ELSE 0 END), 0) AS unknownWriteSplitRequests, " +
+            "COALESCE(SUM(CASE WHEN estimated_cost_known = 0 OR (estimated_cost_known IS NULL AND estimated_cost_micros = 0) THEN 1 ELSE 0 END), 0) AS unknownCostRequests " +
             "FROM usage_record WHERE created_at >= :since"
     )
     suspend fun getTotals(since: Long = 0): UsageTotals
@@ -36,7 +43,9 @@ interface UsageRecordDAO {
         "SELECT strftime(:format, created_at / 1000, 'unixepoch', 'localtime') AS bucket, " +
             "SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens, " +
             "SUM(cached_tokens) AS cachedTokens, SUM(cache_write_tokens) AS cacheWriteTokens, " +
-            "SUM(reasoning_tokens) AS reasoningTokens, SUM(estimated_cost_micros) AS estimatedCostMicros " +
+            "SUM(reasoning_tokens) AS reasoningTokens, SUM(estimated_cost_micros) AS estimatedCostMicros, " +
+            "SUM(CASE WHEN cache_read_reported = 1 THEN 0 ELSE 1 END) AS unknownReadRequests, " +
+            "SUM(CASE WHEN cache_write_reported = 1 THEN 0 ELSE 1 END) AS unknownWriteRequests " +
             "FROM usage_record WHERE created_at >= :since GROUP BY bucket ORDER BY bucket"
     )
     suspend fun getTotalsByBucket(format: String, since: Long): List<UsageBucket>
@@ -91,6 +100,12 @@ data class UsageTotals(
     val cacheWriteTokens: Long = 0,
     val reasoningTokens: Long = 0,
     val estimatedCostMicros: Long = 0,
+    val cacheWrite30mTokens: Long = 0,
+    val cacheWrite12hTokens: Long = 0,
+    val unknownWriteSplitRequests: Long = 0,
+    val unknownCostRequests: Long = 0,
+    val unknownReadRequests: Long = 0,
+    val unknownWriteRequests: Long = 0,
 )
 
 data class DayCount(
@@ -106,6 +121,8 @@ data class UsageBucket(
     val cacheWriteTokens: Long = 0,
     val reasoningTokens: Long = 0,
     val estimatedCostMicros: Long = 0,
+    val unknownReadRequests: Long = 0,
+    val unknownWriteRequests: Long = 0,
 )
 
 data class ModelUsage(
@@ -139,4 +156,5 @@ data class RuntimeModelMetric(
 )
 
 
-data class CacheUsage(val requests: Long, val inputTokens: Long, val hits: Long, val writes: Long)
+data class CacheUsage(val requests: Long, val inputTokens: Long, val hits: Long, val writes: Long,
+    val unknownReadRequests: Long = 0)

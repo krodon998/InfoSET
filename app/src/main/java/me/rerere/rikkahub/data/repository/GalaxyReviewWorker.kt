@@ -111,7 +111,9 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
             ready.map { it.id }, offset, portion, versions = ready.associate { it.id to it.updatedAt },
             nextIds = remaining, skipped = page.size - eligible.size, pendingDecision = true, allowDelete = allowDelete,
             reviewPolicy = policy, reused = eligible.size - ready.size,
-            stamps = keys.filter { it.id in selected }.associate { it.id to it.stamp })
+            stamps = keys.filter { it.id in selected }.associate { it.id to it.stamp },
+            followNewMembers = portion == Int.MAX_VALUE && offset == 0 && remaining.isEmpty(),
+            observedStamps = keys.associate { it.id to it.stamp })
         // An empty batch may still have removals to propagate. Ledger publication checks its own basis.
         // Starting the disclosed review authorizes only this immutable selection, never the global tools.
         home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", initial.run,
@@ -123,15 +125,30 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
     suspend fun pause(run: String, pause: Boolean, home: DaddyHomeRepository) = lock.withLock {
         val old = requireNotNull(read())
         check(old.run == run && !old.done)
+        if (pause && !old.paused) {
+            // The current request owns its existing generation until the commit boundary.
+            // Pausing an active step must not discard an already-paid response.
+            if (tag(old) in activity.value) {
+                save(old.copy(pauseRequested = true))
+            } else {
+                save(old.pauseWith())
+                manager.cancelUniqueWork(name).await()
+            }
+            return@withLock
+        }
+        if (!pause && old.pauseRequested) {
+            save(old.copy(pauseRequested = false))
+            return@withLock
+        }
         if (old.paused == pause) {
             if (!pause && manager.getWorkInfosByTagFlow(name).first().none { matches(tag(old), it) }) enqueue(old)
             return@withLock
         }
-        val p = if (pause) old.pauseWith() else old.copy(paused = false, failure = "", generation = old.generation + 1)
-        if (!pause) home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
+        val p = old.copy(paused = false, pauseRequested = false, failure = "", generation = old.generation + 1)
+        home.grant(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", run,
             expiresAt = System.currentTimeMillis() + 86_400_000L)
         save(p)
-        if (pause) manager.cancelUniqueWork(name).await() else enqueue(p, replace = true)
+        enqueue(p, replace = true)
     }
 
     // Called under the review lock after a confirmed edit or undo. A paused review stays paused.
@@ -307,14 +324,38 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
     }
 
     private suspend fun checkpoint(next: ReviewProgress) {
-        session.save(next)
-        if (!next.done) {
-            if (!next.paused) session.enqueue(next)
+        val old = current()
+        var saved = next
+        if (next.followNewMembers) {
+            val rows = galaxies.observeAll(library).first()
+            val row = rows.firstOrNull { it.id == source && it.status == "ACTIVE" }
+            if (row != null) {
+                val memberships = membershipIds(rows)
+                val fixed = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
+                val scopes = atoms.recallScopes(library)
+                val archived = store.awaitLoaded().assistants.filter { it.memoryId == library }
+                    .flatMap { archive.observeBranchMetadata(it.id).first().mapNotNull { meta -> meta.join?.archiveId?.toString() } }.toSet()
+                val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
+                val blocked = atoms.excludedSources(library, guard)
+                val eligible = atoms.getAtoms(library).filter { it.id in row.atomIds && it.id !in fixed &&
+                    it.id !in scopes && it.id !in blocked && it.reviewable() && !guard.maintenanceRestricted(it) }
+                val edges = atoms.ledgerSourceEdges(library)
+                val keys = eligible.map { reviewIdentity(it, source, memberships[it.id].orEmpty(), edges[it.id].orEmpty()) }
+                val justCommitted = if (old != null && next.completed > old.completed) old.batch.filter {
+                    it in next.verified || next.changes.any { change -> change.atomId == it }
+                }.toSet() else emptySet()
+                saved = saved.followTail(eligible, keys, justCommitted)
+            }
+        }
+        if (saved.pauseRequested && !saved.done) saved = saved.pauseWith()
+        session.save(saved)
+        if (!saved.done) {
+            if (!saved.paused) session.enqueue(saved)
             return
         }
-        home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", next.run)
+        home.revoke(DaddyCapability.MEMORY_WRITE, "GALAXY_REVIEW", saved.run)
         val sync = store.awaitLoaded().memorySync[library]
-        if (next.changes.isNotEmpty() && sync?.canonicalWriteEnabled == true) {
+        if (saved.changes.isNotEmpty() && sync?.canonicalWriteEnabled == true) {
             me.rerere.rikkahub.service.enqueueDreamSync(applicationContext, library)
         }
     }

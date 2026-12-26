@@ -99,6 +99,12 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
+import me.rerere.rikkahub.data.datastore.localTaskModelProfile
+import me.rerere.rikkahub.data.datastore.withTaskProfilePool
+import me.rerere.rikkahub.data.datastore.withTaskProfileEffort
+import me.rerere.rikkahub.ui.pages.setting.TaskProfileBudgetEditor
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
 import me.rerere.ai.provider.ModelType
@@ -174,21 +180,34 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
     val sharedSettings: SettingVM = koinViewModel()
     var poolOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
     var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var budgetOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    fun taskKey(operation: ModelOperation) = TaskModelKey.forRequest(operation, secretary = assistant.isSecretary)
     if (!settings.init && assistant.id.toString() == id) {
         poolOperation?.let { operation ->
+            val key = taskKey(operation)
             BackHandler { poolOperation = null }
-            ModelSelectionPage(operation, settings.routingForAssistant(assistant.id, operation),
+            ModelSelectionPage(operation, settings.routingForTaskProfile(assistant.id, operation, key.name, ""),
                 onDismiss = { poolOperation = null },
-                onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null) }; poolOperation = null },
-                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs) }; poolOperation = null },
-                onAdvanced = if (operation == ModelOperation.CHAT) {
-                    { navigator.navigate(Screen.AssistantRequest(id)) }
-                } else null)
+                onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null)
+                    .withTaskProfilePool(assistant.id, key, null) }; poolOperation = null },
+                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs)
+                    .withTaskProfilePool(assistant.id, key, refs) }; poolOperation = null },
+                onAdvanced = { budgetOperation = operation })
+            budgetOperation?.let { budget ->
+                TaskProfileBudgetEditor(settings, assistant.id, taskKey(budget),
+                    update = { edit -> vm.updateSettings(edit) }, close = { budgetOperation = null },
+                    chatAdvanced = if (budget == ModelOperation.CHAT && !assistant.isSecretary) {
+                        { poolOperation = null; navigator.navigate(Screen.AssistantRequest(id)) }
+                    } else null)
+            }
             return
         }
         effortOperation?.let { operation ->
-            EffortDialog(operation, assistant.taskRouting.effort[operation], { effortOperation = null }) { range ->
-                vm.updateSettings { it.withAssistantEffort(assistant.id, operation, range) }
+            val key = taskKey(operation)
+            val local = settings.localTaskModelProfile(assistant.id, key)
+            EffortDialog(operation, local.effort ?: assistant.taskRouting.effort[operation], { effortOperation = null }) { range ->
+                vm.updateSettings { it.withAssistantEffort(assistant.id, operation, range)
+                    .withTaskProfileEffort(assistant.id, key, range) }
                 effortOperation = null
             }
         }
@@ -233,9 +252,9 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                         operations.forEach { operation ->
                             if (!assistant.isSecretary && !compressionOnly && operation == ModelOperation.BACKGROUND) {
                                 Text("后台任务", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                                FastModelDefaults(settings, sharedSettings)
+                                FastModelDefaults(settings, sharedSettings, assistant.id)
                             }
-                            val route = settings.routingForAssistant(assistant.id, operation)
+                            val route = settings.routingForTaskProfile(assistant.id, operation, taskKey(operation).name, "")
                             val models = route.resolveModelCandidates(operation)
                             val priority = route.modelRoutingPolicy.pools.firstOrNull { it.operation == operation }?.priority.orEmpty()
                             val first = priority.firstNotNullOfOrNull { ref -> models.find { candidate -> candidate.ref == ref } }
@@ -277,7 +296,7 @@ private fun AgentModelPromptPage(id: String, compressionOnly: Boolean) {
                                 )
                             }
                         }
-                        if (!compressionOnly && !assistant.isSecretary) VaultModelPicker(settings, sharedSettings)
+                        if (!compressionOnly && !assistant.isSecretary) VaultModelPicker(settings, sharedSettings, assistant.id)
                     }
                     AssistantConfigurationTab.PROMPT -> key(assistant.id) {
                         if (compressionOnly) {

@@ -50,4 +50,19 @@ data class UsageRecordEntity(
     val estimatedCostMicros: Long = 0,
     @ColumnInfo(name = "reasoning_level", defaultValue = "''")
     val reasoningLevel: String = "",
+    // Nullable receipt evidence. Old rows remain unknown; never infer a tier or TTL split.
+    @ColumnInfo("service_tier") val serviceTier: String? = null,
+    @ColumnInfo("cache_read_reported") val cacheReadReported: Boolean? = null,
+    @ColumnInfo("cache_write_reported") val cacheWriteReported: Boolean? = null,
+    @ColumnInfo("cache_write_30m_tokens") val cacheWrite30mTokens: Int? = null,
+    @ColumnInfo("cache_write_12h_tokens") val cacheWrite12hTokens: Int? = null,
+    @ColumnInfo("estimated_cost_known") val estimatedCostKnown: Boolean? = null,
+    @ColumnInfo("prefix_relation") val prefixRelation: String? = null,
+    @ColumnInfo("prefix_same_segment") val prefixSameSegment: Boolean? = null,
+    @ColumnInfo("prefix_common_chars") val prefixCommonChars: Int? = null,
+    @ColumnInfo("prefix_previous_chars") val prefixPreviousChars: Int? = null,
+    @ColumnInfo("prefix_current_chars") val prefixCurrentChars: Int? = null,
+    @ColumnInfo("prefix_change_kind") val prefixChangeKind: String? = null,
+    @ColumnInfo("prefix_same_tools") val prefixSameTools: Boolean? = null,
+    @ColumnInfo("prefix_limited") val prefixLimited: Boolean? = null,
 )

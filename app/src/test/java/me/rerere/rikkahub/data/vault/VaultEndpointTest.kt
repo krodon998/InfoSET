@@ -10,6 +10,10 @@ import me.rerere.ai.core.ReasoningLevel
 import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.TaskModelProfile
+import me.rerere.rikkahub.data.datastore.withTaskModelProfile
+import me.rerere.rikkahub.data.model.Assistant
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.uuid.Uuid
@@ -19,6 +23,38 @@ class VaultEndpointTest {
     private val chat = ProviderSetting.OpenAI(apiKey = "fixture", models = listOf(model))
 
     private val noCalls = VaultDispatch { _, _, _ -> error("unexpected request") }
+
+    @Test fun privateBudgetsUsePinnedRouteAndNeverTruncateSources() = runBlocking {
+        val actor = Assistant(name = "private owner")
+        val local = chat.copy(id = Uuid.random(), apiKey = "", baseUrl = "http://localhost:8080/v1")
+        val base = Settings(assistants = listOf(actor), providers = listOf(local),
+            vaultModelPin = checkNotNull(vaultChoice(local, model).pin))
+        var current = base.withTaskModelProfile(actor.id, TaskModelKey.PRIVATE_VAULT,
+            TaskModelProfile(maxOutputTokens = 333, contextTokens = 1000))
+        var calls = 0
+        val dispatch = VaultDispatch { target, messages, params ->
+            calls++
+            assertEquals(local.id, target.id)
+            assertEquals(333, params.maxTokens)
+            assertEquals(listOf("contract", "source"), messages.map { it.toText() })
+            UIMessage.assistant("success")
+        }
+        val brain = checkNotNull(privateBrain(current, actor.id, Uuid.random(), dispatch) { current })
+        assertEquals("success", brain.run("contract", "source"))
+        current = base.withTaskModelProfile(actor.id, TaskModelKey.PRIVATE_VAULT, TaskModelProfile(contextTokens = 1))
+        assertTrue(runCatching { brain.run("contract", "source") }.isFailure)
+        assertEquals(1, calls)
+        val response = checkNotNull(vaultChoice(chat.copy(useResponseApi = true), model).endpoint)
+        assertEquals(JsonPrimitive(333), response.payload("x", "y", outputLimit = 333)["max_output_tokens"])
+        val completion = checkNotNull(vaultChoice(chat, model).endpoint)
+        assertEquals(JsonPrimitive(333), completion.payload("x", "y", outputLimit = 333)["max_completion_tokens"])
+        val claude = checkNotNull(vaultChoice(ProviderSetting.Claude(apiKey = "fixture"), model).endpoint)
+        assertEquals(JsonPrimitive(333), claude.payload("x", "y", outputLimit = 333)["max_tokens"])
+        val gemini = checkNotNull(vaultChoice(ProviderSetting.Google(apiKey = "fixture"), model).endpoint)
+        val config = gemini.payload("x", "y", ReasoningLevel.LOW, 333)["generationConfig"]!!.jsonObject
+        assertEquals(JsonPrimitive(333), config["maxOutputTokens"])
+        assertNotNull(config["thinkingConfig"])
+    }
 
     @Test fun subscriptionsApisAndLocalModelsRemainVisibleWithUnavailableReasons() {
         val account = ProviderSetting.ChatGPT(name = "A", models = listOf(model),

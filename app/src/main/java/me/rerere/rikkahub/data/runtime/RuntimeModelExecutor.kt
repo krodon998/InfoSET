@@ -23,6 +23,8 @@ import me.rerere.rikkahub.data.ai.withAdultSourcePermission
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.taskModelProfile
 
 data class RuntimePreparedModelStep(
     val execution: RuntimeTaskExecution,
@@ -110,6 +112,11 @@ class RuntimeModelExecutor(
         requiredInputModalities: Set<Modality> = emptySet(),
         initialProfile: TaskRequestProfile? = null,
     ): RuntimePreparedModelStep {
+        // Wake is a genuine existing activity conversation; preserve CHAT recovery, while its
+        // explicitly tagged work selects the BACKGROUND configuration, not narration defaults.
+        val configurationOperation = if (operation == ModelOperation.CHAT &&
+            usageTag.source == UsageSource.BACKGROUND && usageTag.conversationId != null)
+            ModelOperation.BACKGROUND else operation
         routingEngine.startTask(
             taskId = taskId,
             operation = operation,
@@ -122,6 +129,7 @@ class RuntimeModelExecutor(
             initialProfile = initialProfile,
             assistantId = usageTag.assistantId,
             memoryStage = usageTag.memoryStage,
+            configurationOperation = configurationOperation,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw waitingException(selection)
@@ -146,16 +154,30 @@ class RuntimeModelExecutor(
             usageTag.copy(runtimeAttemptId = attempt.id),
         )
         // Apply the latest task policy at dispatch, including fallbacks, streaming and approvals.
-        val policy = operation.contextPolicy()
-        val adultPermissionEnabled = settingsStore.awaitLoaded().contextConfiguration.adultPermissionEnabled()
+        val initialSettings = settingsStore.awaitLoaded()
+        val secretary = initialSettings.assistants.singleOrNull { it.id == usageTag.assistantId }?.isSecretary == true
+        val policy = if (secretary && operation == ModelOperation.CHAT) TaskContextPolicy.TOOL else operation.contextPolicy()
+        val taskKey = TaskModelKey.forRequest(configurationOperation, usageTag.memoryStage, taskId, secretary)
         fun dispatch(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): Pair<List<UIMessage>, TextGenerationParams> {
-            model.requireOfficialProcessingProvider(providerSetting)
-            val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
-            policy.validate(effectiveMessages)
-            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId, usageTag.memoryStage), taskId)
+            val current = settingsStore.settingsFlow.value
+            if (secretary && current.assistants.none { it.id == usageTag.assistantId && it.isSecretary && it.secretaryEnabled })
+                throw TaskProfileBoundaryException("秘书已停用；未发送请求。")
+            val adultPermissionEnabled = current.contextConfiguration.adultPermissionEnabled()
+            val original = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
+            policy.validate(original)
+            val profile = current.taskModelProfile(usageTag.assistantId, taskKey)
+            profile?.checkCandidate(ModelCandidateRef(providerSetting.id, model.id))
+            val scoped = profile?.projectInstructions(taskKey, original, params.model) ?: original
+            policy.validate(scoped)
+            val effort = routingEngine.limitEffort(configurationOperation, params, usageTag.assistantId, usageTag.memoryStage, taskId)
+            val limited = profile?.applyRequestLimits(effort, providerSetting) ?: effort
+            limited.model.requireOfficialProcessingProvider(providerSetting)
+            val effective = policy.textParams(limited, taskId)
+            profile?.checkContextBudget(scoped, effective)
+            return scoped to effective
         }
         val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
         val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"
@@ -172,6 +194,12 @@ class RuntimeModelExecutor(
                 providerSetting: ProviderSetting, params: me.rerere.ai.provider.EmbeddingGenerationParams,
             ): me.rerere.ai.provider.EmbeddingGenerationResult {
                 val input = policy.embeddingParams(params)
+                val profile = settingsStore.settingsFlow.value.taskModelProfile(usageTag.assistantId, taskKey)
+                profile?.checkCandidate(ModelCandidateRef(providerSetting.id, model.id))
+                profile?.contextTokens?.let { cap ->
+                    if (input.input.sumOf { me.rerere.rikkahub.data.ai.ContextComposer.estimateTextTokens(it) } > cap)
+                        throw TaskProfileBoundaryException("向量任务输入超过配置预算；原文未截断、未发送。")
+                }
                 if (spending == null) return recorded.generateEmbedding(providerSetting, input)
                 val key = spending.before(work, stage, meterKey,
                     input.input.sumOf { it.toByteArray().size + 16 }, 0)
@@ -188,18 +216,37 @@ class RuntimeModelExecutor(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
             ): me.rerere.ai.provider.TextGenerationResult {
                 val (input, effective) = dispatch(messages, params)
-                if (spending == null) return recorded.generateText(providerSetting, input, effective)
+                if (spending == null) {
+                    runtimeFacts.annotateDispatchedParameters(attempt.id, effective)
+                    if (usageTag.source != UsageSource.MEMORY) return recorded.generateText(providerSetting, input, effective)
+                    val observed = MemoryWorkObserver.begin(settingsStore.settingsFlow.value, usageTag,
+                        attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = false)
+                    var done = false
+                    try {
+                        return recorded.generateText(providerSetting, input, effective).also {
+                            done = true
+                            MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, it.message)
+                        }
+                    } finally {
+                        if (!done) MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = true)
+                    }
+                }
                 val bounded = spending.bounded(effective)
+                runtimeFacts.annotateDispatchedParameters(attempt.id, bounded)
                 val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
-                    bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                    bounded.maxTokens ?: model.maxOutputTokens ?: 8192, MemoryCostPolicy.forText(providerSetting, bounded))
+                val observed = MemoryWorkObserver.begin(settingsStore.settingsFlow.value, usageTag,
+                    attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = false)
                 var usage: TokenUsage? = null
                 var done = false
                 try {
                     return recorded.generateText(providerSetting, input, bounded).also {
                         usage = it.usage
                         done = true
+                        MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, it.message)
                     }
                 } finally {
+                    if (!done) MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = true)
                     spending.finish(key, usage, !done)
                 }
             }
@@ -208,20 +255,42 @@ class RuntimeModelExecutor(
                 providerSetting: ProviderSetting, messages: List<UIMessage>, params: TextGenerationParams,
             ): kotlinx.coroutines.flow.Flow<StreamChunk> {
                 val (input, effective) = dispatch(messages, params)
-                if (spending == null) return recorded.streamText(providerSetting, input, effective)
+                if (spending == null) {
+                    runtimeFacts.annotateDispatchedParameters(attempt.id, effective)
+                    if (usageTag.source != UsageSource.MEMORY) return recorded.streamText(providerSetting, input, effective)
+                    return flow {
+                        val observed = MemoryWorkObserver.begin(settingsStore.settingsFlow.value, usageTag,
+                            attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = true)
+                        var done = false
+                        try {
+                            recorded.streamText(providerSetting, input, effective).collect { chunk ->
+                                MemoryWorkObserver.delta(observed, settingsStore.settingsFlow.value, chunk)
+                                emit(chunk)
+                            }
+                            done = true
+                        } finally {
+                            MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = !done)
+                        }
+                    }
+                }
                 return flow {
                     val bounded = spending.bounded(effective)
+                    runtimeFacts.annotateDispatchedParameters(attempt.id, bounded)
                     val key = spending.before(work, stage, meterKey, spending.textInput(input, bounded),
-                        bounded.maxTokens ?: model.maxOutputTokens ?: 8192)
+                        bounded.maxTokens ?: model.maxOutputTokens ?: 8192, MemoryCostPolicy.forText(providerSetting, bounded))
+                    val observed = MemoryWorkObserver.begin(settingsStore.settingsFlow.value, usageTag,
+                        attempt.id, stage, model.displayName.ifBlank { model.modelId }, input, streaming = true)
                     var usage: TokenUsage? = null
                     var done = false
                     try {
                         recorded.streamText(providerSetting, input, bounded).collect { chunk ->
                             if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
+                            MemoryWorkObserver.delta(observed, settingsStore.settingsFlow.value, chunk)
                             emit(chunk)
                         }
                         done = true
                     } finally {
+                        MemoryWorkObserver.finish(observed, settingsStore.settingsFlow.value, failed = !done)
                         spending.finish(key, usage, !done)
                     }
                 }
@@ -360,9 +429,10 @@ class RuntimeModelExecutor(
             failureDetail = buildFailureDetail(error),
         )
         // Flex errors never enter the generic candidate fallback loop: another route may cost more.
-        if (error is me.rerere.ai.provider.providers.openai.DiscountedProcessingException) {
+        if (error is me.rerere.ai.provider.providers.openai.DiscountedProcessingException ||
+            error is TaskProfileBoundaryException) {
             val taskId = state.value.attempts.firstOrNull { it.id == attemptId }?.taskId
-            taskId?.let { routingEngine.failTask(it, "discounted_processing_stopped") }
+            taskId?.let { routingEngine.failTask(it, if (error is TaskProfileBoundaryException) "task_profile_boundary" else "discounted_processing_stopped") }
             throw error
         }
     }

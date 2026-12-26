@@ -2,6 +2,7 @@ package me.rerere.rikkahub.service
 
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.data.model.Conversation
 
 // A queued user message has priority at either automatic compression boundary.
@@ -37,9 +38,9 @@ internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = nu
 
 /** Keep at least six messages, extending back to a complete user turn. */
 internal fun proactiveCompressionKeepRecent(messages: List<UIMessage>, requested: Int = 6): Int? {
-    val checkpoint = messages.indexOfLast { it.isContextCheckpoint }
+    val checkpoint = messages.indexOfLast { it.isContextCheckpoint && !it.isPermanentlyDeleted }
     val boundary = (messages.size - requested.coerceAtLeast(2) downTo checkpoint + 2)
-        .firstOrNull { messages.getOrNull(it)?.role == MessageRole.USER } ?: return null
+        .firstOrNull { messages.getOrNull(it)?.let { message -> message.role == MessageRole.USER && !message.isContextCheckpoint && !message.isPermanentlyDeleted } == true } ?: return null
     return messages.size - boundary
 }
 

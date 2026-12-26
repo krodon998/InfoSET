@@ -649,7 +649,42 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
         source.lockLevel != "FIXED"
     val changes = remember(p, byId, byGalaxy) { p?.notes.orEmpty().mapNotNull { it.restore(byId, byGalaxy) } }
     val bulk = changes.mapTo(mutableSetOf()) { it.atom.id }
-    val picked = changes.filter { it.atom.id in chosen }
+    var drafts by remember(session) { mutableStateOf<Map<StarReview, String>>(emptyMap()) }
+    var editingProposal by remember(session) { mutableStateOf<StarReview?>(null) }
+    var editText by remember(session) { mutableStateOf("") }
+    LaunchedEffect(changes) {
+        // Do not carry edits or selections onto a changed/invalidated source proposal.
+        drafts = drafts.filterKeys { it in changes }
+        chosen = chosen.intersect(changes.mapTo(hashSetOf()) { it.atom.id })
+        editingProposal?.let { if (it !in changes) editingProposal = null }
+    }
+    fun draftProposal(proposal: StarReview): StarReview {
+        val value = drafts[proposal] ?: return proposal
+        return when {
+            proposal.rewrite != null -> proposal.copy(rewrite = value)
+            proposal.mergeSummary != null -> proposal.copy(mergeSummary = value)
+            proposal.tags != null && proposal.move == null && proposal.merge == null && proposal.retireReason == null ->
+                proposal.copy(tags = value.split("、", ",", "\n").map(String::trim).filter(String::isNotBlank).distinct())
+            else -> proposal
+        }
+    }
+    val picked = changes.filter { it.atom.id in chosen }.map(::draftProposal)
+    editingProposal?.let { proposal ->
+        SoftwareAlertDialog(onDismissRequest = { editingProposal = null }, title = { Text("编辑待确认候选") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("只修改本次待确认候选；提交前不会改变记忆或原话。", style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.OutlinedTextField(editText, { editText = it },
+                        modifier = Modifier.fillMaxWidth(), label = { Text("候选内容") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = editText.isNotBlank(), onClick = {
+                    drafts = drafts + (proposal to editText.trim())
+                    editingProposal = null
+                }) { Text("保留编辑") }
+            }, dismissButton = { TextButton({ editingProposal = null }) { Text("取消") } })
+    }
     val stable = p != null && (p.done || p.paused)
     val pause = signal?.active == true
     fun launchChange(block: suspend () -> Unit) {
@@ -773,10 +808,14 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 if (readFailed) {
                     TextButton({ retryRead++ }) { Text("进度读取失败，点此重试") }
                 }
-                GalaxyReviewSteps(p)
+                val taskKeys = setOf("galaxy-review/${source.id}")
+                GalaxyReviewSteps(p, assistant.id.toString(), library, taskKeys, signal?.active == true)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("总数 ${source.atomIds.size} · 待审 ${p?.notes?.size ?: 0}")
-                    Text(signal?.title ?: p?.label ?: "未整理", Modifier.testTag("memory.review.status"))
+                    val reviewed = p?.let { (it.completed * 16).coerceAtMost(it.ids.size) } ?: 0
+                    Text("已处理 $reviewed/${p?.ids?.size ?: source.atomIds.size}" +
+                        (p?.notes?.size?.takeIf { it > 0 }?.let { " · 待审 $it" } ?: ""))
+                    Text(if (p?.pauseRequested == true) "本批完成后暂停" else signal?.title ?: p?.label ?: "未整理",
+                        Modifier.testTag("memory.review.status"))
                 }
                 if (!enabled) Text(when {
                     !assistant.enableMemory -> "在基础与共享里开启记忆。"
@@ -803,7 +842,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(changes.size, key = { changes[it].atom.id }) { i ->
-                            val proposal = changes[i]
+                            val original = changes[i]
+                            val proposal = draftProposal(original)
                             val atom = proposal.atom
                             val id = atom.id
                             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -834,6 +874,12 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                                         else -> "将「" + atom.tags.joinToString("、") + "」改成「" +
                                             proposal.tags.orEmpty().joinToString("、") + "」"
                                     }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                                    if (original.rewrite != null || original.mergeSummary != null ||
+                                        (original.tags != null && original.move == null && original.merge == null && original.retireReason == null)
+                                    ) TextButton(onClick = {
+                                        editingProposal = original
+                                        editText = drafts[original] ?: original.rewrite ?: original.mergeSummary ?: original.tags.orEmpty().joinToString("、")
+                                    }, enabled = !busy) { Text("编辑候选") }
                                 }
                             }
                         }
@@ -842,12 +888,10 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             }
         },
         controls = {
-            if (pause) TextButton({ close() }, enabled = !busy) { Text("后台继续") }
-            val applying = stable && picked.isNotEmpty()
             val count = picked.count { it.retireReason != null }
             FilledTonalButton(enabled = loaded && result != null && !busy && signal?.checking != true && (pause || enabled && when {
                 p == null -> !running && page.isNotEmpty()
-                p.done -> applying || !running
+                p.done -> p.notes.isEmpty() && !running
                 else -> true
             }), onClick = {
                 if (p == null) launchChange {
@@ -857,7 +901,7 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             promptVersion = assistant.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty(),
                             evidence = repository.ledgerSourceEdges(library))
                     }
-                } else if (p.done && !applying) launchChange {
+                } else if (p.done) launchChange {
                     withContext(Dispatchers.IO) {
                         val fresh = repository.visibleAtomsById(library, source.atomIds)
                         val fixed = rows.filter { it.lockLevel == "FIXED" }.flatMapTo(hashSetOf()) { it.atomIds }
@@ -873,10 +917,21 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                             promptVersion = assistant.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty(),
                             evidence = repository.ledgerSourceEdges(library))
                     }
-                } else if (!applying) launchChange {
-                    pendingOnly = false
-                    withContext(Dispatchers.IO) { session.pause(p.run, pause, home) }
                 } else launchChange {
+                    withContext(Dispatchers.IO) { session.pause(p.run, pause && !p.pauseRequested, home) }
+                }
+            }) { Text(when {
+                p == null || p.done -> "更新"
+                p.pauseRequested -> "取消待暂停"
+                pause -> "暂停"
+                signal?.checking == true -> "核对进度中"
+                p.failure.isNotBlank() -> "继续重试"
+                else -> "继续整理"
+            }) }
+            if (changes.isNotEmpty()) FilledTonalButton(
+                enabled = p != null && loaded && result != null && enabled && !busy && picked.isNotEmpty(),
+                onClick = {
+                if (p != null) launchChange {
                     withContext(Dispatchers.IO) {
                         GalaxyReviews.lock.withLock {
                             val live = requireNotNull(session.read())
@@ -943,16 +998,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                     chosen = emptySet()
                     status = "已应用 " + picked.size + " 项调整"
                 }
-            }) { Text(when {
-                p == null -> "更新"
-                applying && count > 0 -> "确认 ${picked.size} 项，含删除 $count 条"
-                applying -> "确认 ${picked.size} 项"
-                p.done -> "更新"
-                pause -> "暂停"
-                signal?.checking == true -> "核对进度中"
-                p.failure.isNotBlank() -> "继续重试"
-                else -> "继续整理"
-            }) }
+                }
+            ) { Text("提交 ${picked.size} 条" + if (count > 0) " · 删除 $count" else "") }
         })
 }
 
@@ -964,16 +1011,17 @@ internal fun String.reviewWaitReason(): String? = when {
 }
 
 @Composable
-private fun GalaxyReviewSteps(progress: ReviewProgress?) {
+private fun GalaxyReviewSteps(progress: ReviewProgress?, owner: String, library: String, taskKeys: Set<String>, active: Boolean) {
     val colors = MaterialTheme.colorScheme
     val current = progress?.stageIndex ?: 0
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = colors.surfaceContainer) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 listOf("整理原子", "整理账本", "更新决策").forEachIndexed { i, label ->
-                    Text(if (i < current) "✓ $label" else "${i + 1}  $label",
-                        color = if (i == current) colors.primary else colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge)
+                    val text = if (i < current) "✓ $label" else "${i + 1}  $label"
+                    if (i == current) MemoryWorkStatusLabel(text, owner, library, taskKeys, active,
+                        color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                    else Text(text, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

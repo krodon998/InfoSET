@@ -127,6 +127,8 @@ internal class MemoryDecisions(
         }
         val facts = atoms.liveFacts(library, privacy)
         val previous = records.getFiles(library).filter { isMemoryProjection(it.path) }.associateBy { it.path }
+        val canonicalPath = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
+        val canonicalVersion = records.getFile(library, canonicalPath)?.version
         val injected = parseLedger(previous[MEMORY_DECISION_PATH]?.content)
             ?.injection(facts.values.associateBy { it.ref }).orEmpty()
         val prefix = stagePrompt(records, actor, "长期记忆", "", settings, privacy, injected)
@@ -146,11 +148,12 @@ internal class MemoryDecisions(
             check(old == null || prior != null) { "同名文件已被手动修改，保留原件" }
             val key = "$library/$actorId/$path"
             val basis = memoryStamp("v2\n$identity\n$title\n" + entries.joinToString("\n") { it.ref + it.context })
-            val cached = prior?.submitted(entries, basis, sibling)
+            val cached = prior?.submitted(entries, basis, false)
             // Never stamp a sibling's prior report as newly reviewed, or discard a
             // newer in-flight cursor belonging to that galaxy's own review.
             if (sibling && cached != null) return cached
-            val budget = if (final) 1320 else 3700
+            val aggregate = path == MEMORY_TOTAL_PATH
+            val budget = if (aggregate) 8000 else if (final) 1320 else 3700
             val historyKey = "completed/$key"
             val policy = memoryStamp("delta-v1/$identity/$title/$budget")
             val inputKeys = entries.map { memoryStamp(it.ref + it.context) }
@@ -160,8 +163,9 @@ internal class MemoryDecisions(
                     prior != null && it.basis == "$policy/${prior.basis}" && it.through == it.refs.size
                 }
                 val keep = entries.indices.filter { entries[it].ref in remembered }.mapTo(hashSetOf()) { inputKeys[it] }
-                val delta = if (history != null && keep.size == remembered.size)
-                    me.rerere.rikkahub.data.repository.addedLedgerInputs(history.refs.toSet(), inputKeys, keep)
+                val delta = if (history != null)
+                    me.rerere.rikkahub.data.repository.changedLedgerInputs(history.refs.toSet(), inputKeys, keep,
+                        (remembered.size - keep.size).coerceAtLeast(0))
                 else null
                 val ordered = (delta?.map { entries[it] } ?: entries).sortedByDescending { it.ref in remembered }
                 // Profile, preferences and earlier decisions are re-injected on every
@@ -172,10 +176,13 @@ internal class MemoryDecisions(
                     if (delta == null && cursor.basis != checkpointBasis && cursor.basis == memoryStamp(basis + old?.version + prefix))
                         cursor.copy(basis = checkpointBasis) else cursor
                 }
-                rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
+                // Removing only unselected inputs needs no provider work.
+                if (delta != null && ordered.all { it.ref in remembered } && keep.size == remembered.size)
+                    ordered else rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
+                    winnerMetadataBudget = if (aggregate) 6500 else 3000,
                     save = { cursor -> resume?.save(key, cursor) }) { page ->
                     checkOwner()
-                    select(actor, prefix, path, title, page, budget, final)
+                    select(actor, prefix, path, title, page, budget, final, reviewTarget)
                 } ?: return null
             }
             val document = ledgerDocument(title, basis, selected)
@@ -201,6 +208,10 @@ internal class MemoryDecisions(
                         "星系成员或记忆证据有变动，请重新整理"
                     }
                 } else {
+                    check(records.getFile(library, canonicalPath)?.version == canonicalVersion &&
+                        selected.all { fact -> liveFacts.values.any { it.ref == fact.ref } }) {
+                        "总账本基线或决策证据已变动，请重新决策"
+                    }
                     check(reports.all { (id, report) ->
                         val current = liveGalaxies[id] ?: return@all false
                         val refs = current.atomIds.mapNotNull(liveFacts::get).mapTo(hashSetOf()) { it.ref }
@@ -231,7 +242,15 @@ internal class MemoryDecisions(
             val candidates = all.flatMap { row ->
                 reports[row.id].orEmpty().map { it.copy(context = row.name.take(64) + " " + it.context) }
             }.distinctBy { it.ref }
-            submitted = submit(MEMORY_DECISION_PATH, "记忆决策", candidates, final = true)?.size ?: return null
+            // Existing authorized canonical entries participate as evidence rather than being
+            // sent as an unrelated full raw file. Their external human region remains untouched.
+            val canonicalIds = atoms.getAtoms(library)
+                .filter { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE && it.sourceRef == canonicalPath }
+                .mapTo(hashSetOf()) { it.id }
+            val canonical = facts.filterKeys { it in canonicalIds }.values
+            val aggregate = submit(MEMORY_TOTAL_PATH, "长期记忆总账本",
+                (candidates + canonical).distinctBy { it.ref }, final = true) ?: return null
+            submitted = submit(MEMORY_DECISION_PATH, "记忆注入", aggregate, final = true)?.size ?: return null
         }
         if (galaxyId == null) {
             val current = all.mapTo(hashSetOf()) { galaxyLedgerPath(it.id) }
@@ -249,13 +268,14 @@ internal class MemoryDecisions(
 
     private suspend fun select(
         actor: Assistant, prefix: String, path: String, title: String,
-        facts: List<LedgerFact>, budget: Int, final: Boolean,
+        facts: List<LedgerFact>, budget: Int, final: Boolean, reviewTarget: String? = null,
     ): List<Int> {
         val settings = store.awaitLoaded()
         val target = (if (final) TaskPrompt.DECISION else TaskPrompt.LEDGER).text(actor, settings)
         val prompt = """
             $prefix
             $target。把本批和前批保留项一起重审，按重要性降序排列。优先仍有效的约定、偏好、改变及重要进展。
+            阶段：${if (path == MEMORY_TOTAL_PATH) "长期总账本，保留跨端长期理解所需的连续事实" else if (final) "当前常驻记忆注入，只选总账本中的核心小集" else "单星系账本"}。
             辨别时间和主体，淘汰错误、临时碎片和已被取代的结论。排除口令、私密资料及脱离语境会误解的内容。
             全文预算 $budget 字，可留空。只输出 JSON {"keep":[0,2]}，数字为当批序号，勿生成事实。
         """.trimIndent()
@@ -274,7 +294,7 @@ internal class MemoryDecisions(
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
                 usageTag = UsageTag(UsageSource.MEMORY, actor.id, null,
-                    memoryTask = "ledger/${actor.id}/$path", memoryStage = if (final) "总决策" else "星系账本"),
+                    memoryTask = reviewTarget?.let { "galaxy-review/$it" } ?: "ledger/${actor.id}/$path", memoryStage = if (final) "总决策" else "星系账本"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel

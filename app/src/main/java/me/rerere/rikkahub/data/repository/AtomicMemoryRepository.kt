@@ -420,7 +420,12 @@ class AtomicMemoryRepository(
         if (me.rerere.rikkahub.data.ai.isMemoryProjection(file.path)) return 0
         val existing = dao.getAtomsBySource(memoryId, MARKDOWN_SOURCE, file.path).associateBy { it.id }
         val ledger = if (file.ledgerRevision() != null) {
-            parseLedger(file.content.substringAfter("\n---\n")).associateBy { it.text }
+            val raw = file.content.substringAfter("\n---\n")
+            val local = file.localCanonicalHashes()
+            val managed = managedCanonicalEntries(raw).mapTo(hashSetOf()) { it.text }
+            parseLedger(raw).filterNot { entry ->
+                entry.section == "InfoSET 整理结果" && entry.text in managed && canonicalFactHash(entry.text) in local
+            }.associateBy { it.text }
         } else null
         val statements = ledger?.keys?.toList() ?: MarkdownMemoryImporter.extract(file)
         val identityPath = file.ledgerIdentityPath()

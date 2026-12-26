@@ -6,6 +6,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import kotlin.uuid.Uuid
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -23,8 +25,9 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import org.koin.compose.koinInject
 
 @Composable
-internal fun LedgerControl(library: String) = key(library) {
+internal fun LedgerControl(library: String, owner: Uuid? = null) = key(library, owner) {
     val db = koinInject<AppDatabase>()
+    val context = LocalContext.current
     val files = koinInject<MemoryRepository>()
     val service = koinInject<MemoryGalaxyService>()
     val github = koinInject<GitHubHomeGateway>()
@@ -38,6 +41,11 @@ internal fun LedgerControl(library: String) = key(library) {
     val ledger = remember(db, files, service) { AireLedger(db, files, service) }
     val file by remember(files) { files.observeLedger(library) }.collectAsState(initial = null)
     val revision = file?.ledgerRevision()
+    val daydream = if (owner == null) null else {
+        val work by remember(db, library, owner) { db.daddyHomeDao().observeDaydreamReceipt(library, owner.toString()) }
+            .collectAsState(initial = null)
+        work
+    }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val t = Infoset.type
@@ -58,7 +66,9 @@ internal fun LedgerControl(library: String) = key(library) {
                     result = null
                     scope.launch {
                         try {
-                            result = ledger.refresh(library, github, UniverseActor.User).summary()
+                            val receipt = ledger.refresh(library, github, UniverseActor.User, owner)
+                            result = receipt.summary()
+                            owner?.let { enqueueLedgerDaydream(context, library, it) }
                         } catch (cancel: CancellationException) {
                             throw cancel
                         } catch (e: Exception) {
@@ -109,6 +119,20 @@ internal fun LedgerControl(library: String) = key(library) {
                 } finally { busy = false }
             }
         }) { Text("同步已整理账本") }
+        daydream?.let { work ->
+            val status = when (work.result) {
+                "PENDING" -> "白日梦 · 待处理变更"
+                "RUNNING" -> "白日梦 · 整理变更中（中断后须核对）"
+                "WAITING" -> "白日梦 · 等待重试"
+                "SUCCEEDED" -> "白日梦 · 变更已整理"
+                else -> null
+            }
+            if (status != null) IText(status, t.bodySmall, color = p.ink2)
+            if (work.result in setOf("WAITING", "RUNNING", "PENDING") && owner != null) TextButton(
+                enabled = !busy, onClick = { enqueueLedgerDaydream(context, library, owner, retry = true) }) {
+                Text("继续白日梦")
+            }
+        }
         MemoryNotice(result.orEmpty()) { result = null }
         if (confirmSync) AlertDialog(onDismissRequest = { confirmSync = false },
             title = { Text("启用总账本写回？") },

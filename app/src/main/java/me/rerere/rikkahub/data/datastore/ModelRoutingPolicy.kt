@@ -49,6 +49,8 @@ data class ModelRoutingPolicy(
     val effort: Map<ModelOperation, EffortRange> = emptyMap(),
     val decisionPool: OperationModelPool? = null,
     val decisionEffort: EffortRange? = null,
+    // Additive: old provider/model/task records continue to decode with no task-specific override.
+    val taskProfiles: Map<TaskModelKey, TaskModelProfile> = emptyMap(),
 )
 
 data class ResolvedModelCandidate(

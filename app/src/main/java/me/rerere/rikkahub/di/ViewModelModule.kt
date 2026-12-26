@@ -53,6 +53,7 @@ val viewModelModule = module {
             filesManager = get(),
             favoriteRepository = get(),
             backgroundShellManager = get(),
+            nudgeRuntime = get(),
         )
     }
     viewModelOf(::ChatDrawerVM)

@@ -46,6 +46,16 @@ internal fun UIMessagePart.Tool.resultJson(): JsonElement? {
     return runCatching { JsonInstant.parseToJsonElement(raw) }.getOrNull()
 }
 
+/** Exact delegated target for badges/approval display, not a replacement tool invocation. */
+internal fun UIMessagePart.Tool.delegatedExecution(): Pair<String, JsonObject>? {
+    if (toolName != DIRECTORY || isProtectedVaultInvocation()) return null
+    val envelope = inputAsJson() as? JsonObject ?: return null
+    if (envelope.field("action") != "delegate_execute") return null
+    val name = envelope.field("tool_name") ?: return null
+    val arguments = (envelope["arguments"] as? JsonObject) ?: if ("arguments" !in envelope) JsonObject(emptyMap()) else return null
+    return name to arguments
+}
+
 /** Project only for rendering. Approvals always use the original envelope and id. */
 internal fun UIMessagePart.Tool.forToolDisplay(): UIMessagePart.Tool {
     if (toolName != DIRECTORY || isProtectedVaultInvocation()) return this
@@ -154,6 +164,11 @@ internal fun UIMessagePart.Tool.displayName(): String {
         "search" -> "查找工具"
         "describe" -> "查看工具说明"
         "catalog" -> "浏览工具目录"
+        "delegate_read" -> "秘书查看"
+        "delegate_execute" -> "秘书 · " + actionName(
+            args.field("tool_name").orEmpty().take(100),
+            (args?.get("arguments") as? JsonObject).field("action"),
+        )
         "execute" ->
             actionName(
                 args.field("tool_name").orEmpty(),
@@ -233,6 +248,28 @@ internal fun UIMessagePart.Tool.toolLine(live: Boolean, receipt: JsonElement? = 
     if (isProtectedVaultInvocation()) return ToolLine(name, ToolPhase.Returned)
     val obj = (receipt ?: resultJson()) as? JsonObject
     val status = obj.field("status")?.lowercase()
+    val directoryAction = if (toolName == DIRECTORY) (inputAsJson() as? JsonObject).field("action") else null
+    if (directoryAction in setOf("delegate_read", "delegate_execute")) {
+        if (obj.field("actor") != "secretary") return ToolLine(name, ToolPhase.NeedsReview, "委托回执未核实")
+        val child = (obj?.get("results") as? JsonArray).orEmpty().mapNotNull {
+            (it as? JsonObject).field("status")?.lowercase()
+        }
+        val values = listOfNotNull(status) + child
+        val denied = setOf("not_permitted", "permission_withdrawn", "secretary_not_selected")
+        val failed = setOf("tool_error", "unavailable", "schema_invalid")
+        val uncertain = setOf("permission_withdrawn_after_dispatch", "unavailable_verify_before_retry",
+            "task_limit_or_expired", "empty_result", "use_direct_approval")
+        val phase = when {
+            values.isEmpty() -> ToolPhase.NeedsReview
+            obj.field("summary_status") == "not_available" -> ToolPhase.NeedsReview
+            values.all { it == "returned" } -> ToolPhase.Returned
+            values.all { it in denied } -> ToolPhase.Denied
+            values.all { it in failed } -> ToolPhase.Failed
+            values.any { it in uncertain || it in denied || it in failed } -> ToolPhase.NeedsReview
+            else -> ToolPhase.NeedsReview
+        }
+        return ToolLine(name, phase, if (phase == ToolPhase.Returned) "实际委托回执" else phase.label)
+    }
     if (obj != null && obj.field("outcome") != "unknown" && forToolDisplay().toolName == "historical_import_github") {
         obj.importLine(name, status)?.let { return it }
     }

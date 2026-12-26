@@ -935,7 +935,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
         }
         val promptTokens = jsonObject["promptTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val thoughtTokens = jsonObject["thoughtsTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val cachedTokens = jsonObject["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+        val cachedReceipt = jsonObject["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
+        val cachedTokens = cachedReceipt ?: 0
         val candidatesTokens = jsonObject["candidatesTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val totalTokens = jsonObject["totalTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         return TokenUsage(
@@ -943,6 +944,8 @@ class GoogleProvider(private val client: OkHttpClient, context: Context? = null)
             completionTokens = candidatesTokens + thoughtTokens,
             totalTokens = totalTokens,
             cachedTokens = cachedTokens,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = false,
             reasoningTokens = thoughtTokens,
         )
     }

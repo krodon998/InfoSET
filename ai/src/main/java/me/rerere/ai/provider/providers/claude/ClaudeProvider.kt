@@ -932,8 +932,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             ?: bodyJson["message"]?.jsonObject?.get("usage")?.jsonObject
             ?: return null
         val inputTokens = usageJson["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-        val cachedInputTokens = usageJson["cache_read_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val cachedCreationTokens = usageJson["cache_creation_input_tokens"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+        val cachedReadReceipt = (usageJson["cache_read_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedInputTokens = cachedReadReceipt ?: 0
+        val cachedWriteReceipt = (usageJson["cache_creation_input_tokens"] as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val cachedCreationTokens = cachedWriteReceipt ?: 0
         val completionTokens = usageJson["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
         val promptTokens = inputTokens + cachedInputTokens + cachedCreationTokens
         return TokenUsage(
@@ -942,6 +944,8 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             totalTokens = promptTokens + completionTokens,
             cachedTokens = cachedInputTokens,
             cacheWriteTokens = cachedCreationTokens,
+            cacheReadReported = cachedReadReceipt != null,
+            cacheWriteReported = cachedWriteReceipt != null,
         )
     }
 }

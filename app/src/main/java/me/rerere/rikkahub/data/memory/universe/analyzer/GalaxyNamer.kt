@@ -55,8 +55,7 @@ class GalaxyNamer(
         val actor = settings?.stageActor(memoryId, requestedBy = null)
         if (
             executor != null &&
-            settings != null && actor != null && background != null &&
-            settings.enabledModelCandidates(ModelOperation.MEMORY_ORGANIZE).isNotEmpty()
+            settings != null && actor != null && background != null
         ) {
             try {
                 val sources = members.associate { it.id to it.statement }
@@ -66,7 +65,7 @@ class GalaxyNamer(
                         taskId = checkpoint,
                         operation = ModelOperation.MEMORY_ORGANIZE,
                         checkpointRef = checkpoint,
-                        usageTag = UsageTag(UsageSource.MEMORY, actor.id),
+                        usageTag = UsageTag(UsageSource.MEMORY, actor.id, memoryStage = "星系命名"),
                         request = { prepared ->
                             val context = background.read(requireNotNull(settingsStore).awaitLoaded(),
                                 memoryId, actor.id, "星系命名", sources)

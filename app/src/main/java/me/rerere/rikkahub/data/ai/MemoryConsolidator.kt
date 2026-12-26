@@ -209,6 +209,12 @@ class MemoryConsolidator(
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, selection = selected, requestedBy = requestedBy)
     }
 
+    override suspend fun organizeLedgerDelta(memoryId: String, selected: Set<String>, owner: Uuid) = withContext(Dispatchers.IO) {
+        require(selected.isNotEmpty())
+        consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true,
+            selection = selected, requestedBy = owner, deferDecision = true)
+    }
+
     override suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid?) = withContext(Dispatchers.IO) {
         consolidateStore(memoryId, emptySet(), fullReview = true, driftOnly = true, requestedBy = requestedBy)
     }
@@ -222,6 +228,7 @@ class MemoryConsolidator(
         owner: Uuid? = null,
         review: Boolean = false,
         requestedBy: Uuid? = null,
+        deferDecision: Boolean = false,
     ): MemoryConsolidationRun? {
         val settings = settingsStore.awaitLoaded()
         val assistants = settings.assistants.filter {
@@ -311,13 +318,13 @@ class MemoryConsolidator(
         }
         val usageTag = UsageTag(
             source = UsageSource.MEMORY,
-            memoryTask = runtimeRunKey,
+            memoryTask = if (cacheScope == "idle") "dream/$memoryId" else runtimeRunKey,
             memoryStage = when (cacheScope) {
-                "galaxy-ledger" -> "星系写回"
+                "galaxy-ledger" -> "星系账本"
                 "drift" -> "漂流归类"
                 "idle" -> "做梦"
-                "review" -> "复核"
-                else -> "记忆整理"
+                "review" -> "星系复核"
+                else -> "星系复核"
             },
             assistantId = actor.id,
             conversationId = batches.firstOrNull { it.conversation.assistantId == actor.id }?.conversation?.id,
@@ -350,7 +357,8 @@ class MemoryConsolidator(
                     operation = operation,
                     stepKey = "model:0",
                     checkpointRef = taskId,
-                    usageTag = usageTag,
+                    usageTag = if (operation == ModelOperation.MEMORY_EXTRACT)
+                        usageTag.copy(memoryStage = "对话批量提取") else usageTag,
                 )
             }
 
@@ -542,7 +550,7 @@ class MemoryConsolidator(
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
                 if (driftOnly) TaskPrompt.ASSIGN.resolve(actor, GALAXY_ASSIGNMENT_PROMPT)
-                else (if (review) TaskPrompt.REVIEW else if (fullReview) TaskPrompt.FULL else TaskPrompt.ORGANIZE)
+                else (if (review) TaskPrompt.REVIEW else if (idle) TaskPrompt.DREAM else if (fullReview) TaskPrompt.FULL else TaskPrompt.ORGANIZE)
                     .resolve(actor, buildMemoryOrganizationPrompt(fullReview, review, processSources)),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
@@ -593,7 +601,7 @@ class MemoryConsolidator(
             carryIds = group.takeLast(5).map { it.id }
             outcome.getTools()
         }
-        if (!idle && actor.atomizationModelEnabled) {
+        if (!idle && !deferDecision && actor.atomizationModelEnabled) {
             publishLedger(memoryId, actor.id, null, true)
         }
 

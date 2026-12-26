@@ -32,19 +32,23 @@ internal fun taskManageTool(
     revisionDirectory: File? = null,
     scheduler: RecoverySchedulerRepository? = null,
     notes: WakeNotes? = null,
+    scheduleFixed: (suspend (TaskEntity, String) -> ScheduledLocalAction)? = null,
+    cancelFixed: (suspend (String) -> Boolean)? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
-    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
+    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables). " +
+        (if (scheduleFixed != null) "For an existing future own task, action=schedule_fixed_message, taskId, exact message body in fixedText: a user-approved prewritten local narration message, no new model call and no external send. A changed task revokes the old action. cancel_fixed_message cancels by taskId. Actual receipt/status belongs to that task." else ""),
+    needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete", "schedule_fixed_message", "cancel_fixed_message") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
         }
         put("action", choices("list", "read", "wake_pin", "wake_unpin", "create", "edit", "complete", "reopen", "archive", "restore", "delete",
-            "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
+            "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback",
+            *(if (scheduleFixed != null) arrayOf("schedule_fixed_message", "cancel_fixed_message") else emptyArray())))
         put("scope", choices("self", "user"))
         put("list", choices("TODAY", "PLANNED", "ALL", "COMPLETED", "ARCHIVED"))
-        for (key in listOf("taskId", "requestId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt"))
+        for (key in listOf("taskId", "requestId", "parentId", "title", "details", "scheduledFor", "dueLocal", "zone", "query", "after", "receipt", "fixedText"))
             put(key, buildJsonObject { put("type", "string") })
         put("limit", buildJsonObject { put("type", "integer") })
         for (k in listOf("remindMinutes","repeatDays")) put(k,buildJsonObject {put("type","integer")})
@@ -73,6 +77,7 @@ internal fun taskManageTool(
             put("object_ref", ObjectRef(InfoSetObjectTypes.TODO_APP, InfoSetObjectTypes.TASK, row.id).stableKey)
             put("ownerId", row.ownerId)
             put("createdAt", row.createdAt)
+            if (owner == actor) ScheduledLocalActions.statuses.value[row.ownerId + "/" + row.id]?.let { put("fixedActionStatus", it) }
             if (row.deletedAt != null) put("status", "deleted")
             else if (row.archivedAt != null) put("status", "archived")
             else {
@@ -95,7 +100,23 @@ internal fun taskManageTool(
                 row.completedAt?.let { put("completedAt", it) }
             }
         }
-        val result = if (action == "wake_pin" || action == "wake_unpin") {
+        val result = if (action in setOf("schedule_fixed_message", "cancel_fixed_message")) {
+            require(owner == actor)
+            if (kotlinx.coroutines.currentCoroutineContext()[me.rerere.ai.core.ExecutionApproval]?.approved != true)
+                throw me.rerere.ai.core.ToolApprovalRequiredException()
+            val id = requireNotNull(arg("taskId"))
+            if (action == "schedule_fixed_message") {
+                val task = requireNotNull(repository.readOwned(actor, id))
+                val plan = requireNotNull(scheduleFixed)(task, requireNotNull(arg("fixedText")))
+                buildJsonObject {
+                    put("taskId", id); put("status", plan.status); put("nextAt", plan.nextAt)
+                    put("action_type", "FIXED_LOCAL_NARRATION"); put("model_calls", 0)
+                    put("notice", "已记录用户批准的指定原文；系统执行时间可能受设备调度影响。")
+                }
+            } else buildJsonObject {
+                put("taskId", id); put("cancelled", requireNotNull(cancelFixed)(id))
+            }
+        } else if (action == "wake_pin" || action == "wake_unpin") {
             require(owner == actor && notes != null)
             home.requireCapability(DaddyCapability.MEMORY_WRITE)
             val id = requireNotNull(arg("taskId"))

@@ -4,6 +4,7 @@ import me.rerere.rikkahub.data.model.availableContextTokens
 import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.parseContextBudget
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.asPermanentDeleteTombstone
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMessageNode
 import org.junit.Assert.*
@@ -30,6 +31,17 @@ class HistoryPressureTest {
         assertFalse(compressionPrefixMatches(source, modified, end))
         assertFalse(compressionPrefixMatches(source, source.copy(assistantId = Uuid.random()), end))
         assertFalse(compressionPrefixMatches(source, source.copy(messageNodes = source.messageNodes.take(end - 1)), end))
+    }
+
+    @Test fun tombstonedLegacyCheckpointDoesNotHideSurvivingRawPrefix() {
+        val history = (0 until 5).flatMap { listOf(UIMessage.user("u$it"), UIMessage.assistant("a$it")) }
+        val deleted = UIMessage.user("old summary").copy(isContextCheckpoint = true).asPermanentDeleteTombstone()
+        val withDeleted = history.take(6) + deleted + history.drop(6)
+        val retained = requireNotNull(proactiveCompressionKeepRecent(withDeleted, 6))
+        assertTrue(withDeleted.size - retained > 0)
+        val layers = me.rerere.rikkahub.data.ai.ContextComposer.historyLayers(withDeleted, 3)
+        assertFalse(layers.checkpoint.enabled)
+        assertTrue(layers.recentRaw.items.flatMap { it.messages }.any { it.toText() == "u0" })
     }
 
     @Test fun queuedInputAndApprovalCannotTriggerCompression() {

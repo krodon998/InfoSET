@@ -3,6 +3,13 @@ package me.rerere.rikkahub.data.runtime
 import kotlinx.serialization.Serializable
 import java.math.BigDecimal
 import java.math.RoundingMode
+import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.provider.providers.openai.isOfficialOpenAI
+import me.rerere.ai.provider.providers.openai.supportsOfficialFlex
+import me.rerere.ai.provider.providers.openai.supportsExplicitResponseCache
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /** CNY only. Quantities are integer micro-yuan. No fallback to the model's USD prices. */
 @Serializable
@@ -12,12 +19,44 @@ internal data class MemoryPrice(val input: String, val output: String, val cache
     }
     fun valid() = price(input) != null && price(output) != null &&
         (cached.isEmpty() || price(cached)?.let { it <= price(input)!! } == true)
-    fun quote(prompt: Int, completion: Int, hits: Int = 0): Long {
-        require(valid() && hits in 0..prompt && completion >= 0)
+    fun quote(prompt: Int, completion: Int, hits: Int = 0, writes30m: Int = 0, writes12h: Int = 0,
+        flex: Boolean = false): Long {
+        require(valid() && hits >= 0 && writes30m >= 0 && writes12h >= 0 &&
+            hits.toLong() + writes30m + writes12h <= prompt && completion >= 0)
         val normal = price(input)!!
-        return (normal * (prompt - hits).toBigDecimal() +
+        val total = normal * (prompt - hits - writes30m - writes12h).toBigDecimal() +
             (price(cached) ?: normal) * hits.toBigDecimal() +
-            price(output)!! * completion.toBigDecimal()).setScale(0, RoundingMode.CEILING).longValueExact()
+            normal * BigDecimal("1.25") * writes30m.toBigDecimal() +
+            normal * BigDecimal("2.5") * writes12h.toBigDecimal() +
+            price(output)!! * completion.toBigDecimal()
+        return (if (flex) total * BigDecimal("0.5") else total).setScale(0, RoundingMode.CEILING).longValueExact()
+    }
+
+}
+
+/** Snapshot actual route at reservation time. Never infer discount from a model name
+ * on a compatible gateway, or from the requested (rather than returned) service tier. */
+@Serializable
+internal data class MemoryCostPolicy(
+    val official: Boolean = false,
+    val explicitWrite: Boolean = false,
+    val flexEligible: Boolean = false,
+    val unpricedTierRequested: Boolean = false,
+) {
+    fun reserve(price: MemoryPrice, prompt: Int, max: Int): Long? =
+        if (unpricedTierRequested) null
+        else price.quote(prompt, max, writes12h = if (explicitWrite) prompt else 0)
+
+    companion object {
+        fun forText(provider: ProviderSetting, params: TextGenerationParams): MemoryCostPolicy {
+            if (!provider.isOfficialOpenAI()) return MemoryCostPolicy()
+            val explicitWrite = provider is ProviderSetting.OpenAI && provider.useResponseApi &&
+                supportsExplicitResponseCache(params.model.modelId)
+            val tier = params.model.officialProcessingTier?.wire ?: params.customBody.lastOrNull { it.key == "service_tier" }
+                ?.value?.let { (it as? JsonPrimitive)?.contentOrNull }
+            return MemoryCostPolicy(true, explicitWrite, params.model.supportsOfficialFlex(),
+                tier != null && tier !in setOf("default", "auto", "flex"))
+        }
     }
 }
 
@@ -40,9 +79,16 @@ internal data class MemoryCharge(
     val reserved: Long?, val price: MemoryPrice?, val created: Long,
     val status: String = "请求中", val estimate: Long? = null, val input: Int? = null,
     val output: Int? = null, val hits: Int? = null, val reasoning: Int? = null,
+    val pricing: MemoryCostPolicy = MemoryCostPolicy(),
+    val writes30m: Int? = null, val writes12h: Int? = null, val writeTotal: Int? = null,
+    val serviceTier: String? = null, val cacheEvidenceComplete: Boolean? = null,
 ) {
-    val counted get() = estimate ?: reserved
-    val unresolved get() = status != "用量估算" && status != "手动核对"
+    val counted get() = when {
+        status == "费率待核" -> null
+        unresolved -> listOfNotNull(estimate, reserved).maxOrNull()
+        else -> estimate ?: reserved
+    }
+    val unresolved get() = status !in setOf("用量估算", "保守估算", "手动核对")
 }
 
 internal class MemoryBudgetStop(message: String) : IllegalStateException(message)
@@ -84,19 +130,43 @@ internal data class MemorySpending(
     fun retainSince(earliest: String): MemorySpending =
         copy(charges = charges.filter { it.day >= earliest || it.unresolved })
 
-    fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean): MemorySpending =
+    fun finish(id: String, prompt: Int?, output: Int?, hits: Int?, reasoning: Int?, failed: Boolean,
+        writeTotal: Int? = null, writes30m: Int? = null, writes12h: Int? = null,
+        serviceTier: String? = null, readReported: Boolean? = null, writeReported: Boolean? = null): MemorySpending =
         copy(charges = charges.map { row ->
             if (row.id != id || row.status != "请求中") return@map row
-            val valid = !failed && prompt != null && prompt > 0 && output != null && output > 0 &&
-                (hits == null || hits in 0..prompt) && (reasoning == null || reasoning >= 0)
-            val charge = if (valid) row.price?.let { price ->
-                runCatching { price.quote(requireNotNull(prompt), maxOf(requireNotNull(output), reasoning ?: 0), hits ?: 0) }.getOrNull()
+            val policy = row.pricing
+            val valid = prompt != null && prompt > 0 && output != null && output > 0 &&
+                (hits == null || hits in 0..prompt) && (reasoning == null || reasoning >= 0) &&
+                (writeTotal == null || writeTotal >= 0) && (writes30m == null || writes30m >= 0) &&
+                (writes12h == null || writes12h >= 0) &&
+                (hits ?: 0).toLong() + (writeTotal ?: 0) <= prompt
+            val verifiedTtl = writes30m != null && writes12h != null && writeTotal != null &&
+                writes30m.toLong() + writes12h == writeTotal.toLong()
+            val unknownRate = policy.official && serviceTier != null &&
+                serviceTier !in setOf("default", "standard", "auto") && !(policy.flexEligible && serviceTier == "flex") ||
+                !policy.explicitWrite && (writeTotal ?: 0) > 0
+            val cacheRead = if (readReported == false) 0 else hits ?: 0
+            val thirty = if (verifiedTtl && policy.explicitWrite && writeReported != false) requireNotNull(writes30m) else 0
+            val twelve = if (!policy.explicitWrite || !valid) 0
+                else if (verifiedTtl && writeReported != false) requireNotNull(writes12h)
+                else if (writeReported == true && writeTotal != null) writeTotal
+                else requireNotNull(prompt) - cacheRead
+            val conservative = (policy.official && (serviceTier == null || serviceTier == "auto")) ||
+                readReported == false || policy.explicitWrite && (!verifiedTtl || writeReported != true)
+            val charge = if (valid && !unknownRate) row.price?.let { price ->
+                runCatching { price.quote(requireNotNull(prompt), maxOf(requireNotNull(output), reasoning ?: 0),
+                    cacheRead, thirty, twelve, policy.flexEligible && serviceTier == "flex") }.getOrNull()
             } else null
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
+                writes30m = writes30m, writes12h = writes12h, writeTotal = writeTotal, serviceTier = serviceTier,
+                cacheEvidenceComplete = readReported == true && (!policy.explicitWrite || verifiedTtl && writeReported == true),
                 status = when {
+                    unknownRate -> "费率待核"
                     failed -> "失败待核"
                     !valid -> "用量待核"
                     charge == null -> "未定价"
+                    conservative -> "保守估算"
                     else -> "用量估算"
                 })
         })

@@ -53,6 +53,7 @@ class MemoryMeter(context: Context) {
 
     internal suspend fun before(
         task: String, stage: String, model: String, prompt: Int, max: Int,
+        pricing: MemoryCostPolicy = MemoryCostPolicy(),
     ): String {
         val id = UUID.randomUUID().toString()
         val work = memoryStamp(currentCoroutineContext()[MemoryWork]?.run ?: task).take(32)
@@ -61,7 +62,7 @@ class MemoryMeter(context: Context) {
             val earliest = day.minusDays(30).toString()
             val price = old.limits.prices[model]?.takeIf { it.valid() }
             val row = MemoryCharge(id, day.toString(), work, stage, model,
-                price?.quote(prompt, max), price, System.currentTimeMillis())
+                price?.let { pricing.reserve(it, prompt, max) }, price, System.currentTimeMillis(), pricing = pricing)
             old.retainSince(earliest).reserve(row)
         }
         return id
@@ -71,7 +72,9 @@ class MemoryMeter(context: Context) {
         change {
             active.remove(id)
             it.finish(id, usage?.promptTokens, usage?.completionTokens, usage?.cachedTokens,
-                usage?.reasoningTokens, failed)
+                usage?.reasoningTokens, failed, usage?.cacheWriteTokens,
+                usage?.cacheWriteTtlUsage?.ttl30mTokens, usage?.cacheWriteTtlUsage?.ttl12hTokens,
+                usage?.serviceTier, usage?.cacheReadReported, usage?.cacheWriteReported)
         }
     }
 

@@ -22,6 +22,14 @@ data class RuntimeUsageFact(
     val usage: TokenUsage,
     val durationMs: Long,
     val reasoningLevel: String?,
+    val prefixRelation: String? = null,
+    val prefixSameSegment: Boolean? = null,
+    val prefixCommonChars: Int? = null,
+    val prefixPreviousChars: Int? = null,
+    val prefixCurrentChars: Int? = null,
+    val prefixChangeKind: String? = null,
+    val prefixSameTools: Boolean? = null,
+    val prefixLimited: Boolean? = null,
 )
 
 data class RuntimeModelAttemptDetail(
@@ -136,6 +144,13 @@ class RuntimeFactStore(
                 params.model.modelId.takeIf { fallbackFrom != null },
                 attemptId,
             ),
+        )
+    }
+
+    internal suspend fun annotateDispatchedParameters(attemptId: String, params: TextGenerationParams) = withContext(Dispatchers.IO) {
+        writableDb().execSQL(
+            "UPDATE runtime_model_attempt_fact SET reasoning_level = ?, context_segment_id = ?, context_blocks_json = ? WHERE id = ?",
+            arrayOf<Any?>(params.reasoningLevel.name, params.contextSegmentId, JsonInstant.encodeToString(params.contextBlocks), attemptId),
         )
     }
 
@@ -272,13 +287,17 @@ class RuntimeFactStore(
             )
         }
         val usageBearing = attempts.filter { it.usage != null }
-        val unknownCost = usageBearing.any { it.estimatedCostMicros == null }
+        // A completed/failed attempt can lack a provider receipt. It is never a free request.
+        val missingReceipt = attempts.any { it.finishedAt != null && it.usage == null }
+        val unknownCost = missingReceipt || usageBearing.any { it.estimatedCostMicros == null }
+        val observedTotal = attempts.fold(null as TokenUsage?) { total, a -> total.sum(a.usage?.usage) }
         RuntimeTaskDetail(
             taskId = taskId,
             operation = rows.first().operation,
             conversationId = rows.first().conversationId,
             attempts = attempts,
-            totalUsage = attempts.fold(null as TokenUsage?) { total, a -> total.sum(a.usage?.usage) },
+            totalUsage = if (missingReceipt) observedTotal?.copy(cacheReadReported = false,
+                cacheWriteReported = false, cacheWriteTtlUsage = null, serviceTier = null) else observedTotal,
             estimatedCostMicros = if (usageBearing.isNotEmpty() && !unknownCost) {
                 usageBearing.sumOf { it.estimatedCostMicros ?: 0L }
             } else null,
@@ -412,9 +431,18 @@ private fun UsageRecordEntity.toUsageFact() = RuntimeUsageFact(
         promptTokens = promptTokens, completionTokens = completionTokens, cachedTokens = cachedTokens,
         cacheWriteTokens = cacheWriteTokens, reasoningTokens = reasoningTokens,
         totalTokens = promptTokens + completionTokens,
+        serviceTier = serviceTier,
+        cacheReadReported = cacheReadReported,
+        cacheWriteReported = cacheWriteReported,
+        cacheWriteTtlUsage = if (cacheWrite30mTokens != null && cacheWrite12hTokens != null)
+            me.rerere.ai.core.CacheWriteTtlUsage(cacheWrite30mTokens, cacheWrite12hTokens) else null,
     ),
     durationMs = durationMs,
     reasoningLevel = reasoningLevel.takeIf(String::isNotBlank),
+    prefixRelation = prefixRelation, prefixSameSegment = prefixSameSegment,
+    prefixCommonChars = prefixCommonChars, prefixPreviousChars = prefixPreviousChars,
+    prefixCurrentChars = prefixCurrentChars, prefixChangeKind = prefixChangeKind,
+    prefixSameTools = prefixSameTools, prefixLimited = prefixLimited,
 )
 
 private fun String?.decodeBlocks(): List<ContextBlockSnapshot> =

@@ -391,9 +391,13 @@ internal fun AtomQueueSettings(
                                             Text(if (pendingOnly) "窗口进度" else "待审 " + cursor.pending.size + "  ›")
                                         }
                                     }
-                                    Text("${progress(id, cursor)} · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                    MemoryWorkStatusLabel(
+                                        (if (cursor.pauseRequested) "本批完成后暂停" else progress(id, cursor)) +
+                                            " · 已读 ${count(id, cursor)} · 跳过 ${cursor.skipped}",
+                                        owner = actor.id.toString(), library = actor.memoryId,
+                                        taskKeys = setOf("atomize/$id"), active = "atomize/$id" in running,
                                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    )
                                     Text(buildString {
                                         append("已完成 ${cursor.batchNumber} 批")
                                         if (cursor.batchEnd > cursor.position) append(" · 本批至第 ${cursor.batchEnd} 条")
@@ -463,20 +467,25 @@ internal fun AtomQueueSettings(
                                     runAction {
                                         AtomQueue.lock.withLock {
                                             val latest = AtomQueue.read(context, actor, id)
-                                            if (active) {
+                                            if (latest.pauseRequested) {
+                                                AtomQueue.save(context, actor, id, latest.copy(pauseRequested = false, status = "继续当前批"))
+                                            } else if (active && "atomize/$id" in running) {
+                                                // Paid in-flight batch finishes and commits before pause.
+                                                AtomQueue.save(context, actor, id, latest.copy(pauseRequested = true))
+                                            } else if (active) {
                                                 WorkManager.getInstance(context).cancelUniqueWork("atomize/$id")
                                                 WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$id")
-                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, status = "已暂停"))
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = true, pauseRequested = false, status = "已暂停"))
                                             } else {
-                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, status = "等待开始"))
+                                                AtomQueue.save(context, actor, id, latest.copy(paused = false, pauseRequested = false, status = "等待开始"))
                                                 AtomQueue.enqueue(context, window.id, true)
                                             }
                                         }
                                         ""
                                     }
                                 }, enabled = !busy && (active || canExtract)) {
-                                    Icon(if (active) HugeIcons.Pause else HugeIcons.Play,
-                                        if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
+                                    Icon(if (active && !cursor.pauseRequested) HugeIcons.Pause else HugeIcons.Play,
+                                        if (cursor.pauseRequested) "取消待暂停" else if (active) "暂停" else if (cursor.position == 0) "开始整理" else "继续整理", Modifier.size(20.dp))
                                 }
                                 IconButton({ reset = true }, enabled = canExtract && !active && "atomize/$id" !in queued &&
                                     cursor.writing.isEmpty() && (cursor.position > 0 || cursor.offset > 0 || cursor.pending.isNotEmpty())) {

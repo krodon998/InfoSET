@@ -28,6 +28,8 @@ import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,11 +82,12 @@ fun ChatMessageNerdLine(
 ) {
     val settings = LocalSettings.current
     val runtimeFacts = koinInject<RuntimeFactStore>()
+    var refreshReceipt by remember(message.runtimeTaskId) { mutableIntStateOf(0) }
     val runtimeDetail by produceState<RuntimeTaskDetail?>(
         initialValue = null,
         key1 = message.runtimeTaskId,
         key2 = message.usage,
-        key3 = message.finishedAt,
+        key3 = message.finishedAt to refreshReceipt,
     ) {
         value = message.runtimeTaskId?.let { runtimeFacts.taskDetail(it) }
     }
@@ -124,7 +127,7 @@ fun ChatMessageNerdLine(
                     itemVerticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { scope.launch { tooltipState.show() } }
+                        .clickable { refreshReceipt++; scope.launch { tooltipState.show() } }
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 ) {
                     if (stats.steps > 1) {
@@ -142,9 +145,9 @@ fun ChatMessageNerdLine(
                     StatsItem(
                         icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
                         content = {
-                            Text(text = stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()))
+                            Text(text = if (stats.lastUsageConfirmed) stringResource(R.string.chat_message_usage_context_short, stats.contextTokens.formatNumber()) else "末次占用未知")
                             val cached = stats.lastUsage.cacheUsage()?.read ?: 0
-                            if (cached > 0) {
+                            if (cached > 0 && stats.lastUsageConfirmed) {
                                 Text(text = stringResource(R.string.chat_message_usage_cached_short, cached.formatNumber()))
                             }
                         }
@@ -162,7 +165,7 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         modifier = Modifier.padding(vertical = 4.dp),
     ) {
         val total = stats.total
-        ContextUsageBar(
+        if (stats.lastUsageConfirmed) ContextUsageBar(
             lastUsage = stats.lastUsage,
             contextLength = contextLength,
             modifier = Modifier.padding(bottom = 8.dp),
@@ -178,26 +181,32 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         stats.contextBlocks.forEach { block ->
             UsageDetailRow("Context · ${block.kind.contextBlockLabel()}", block.estimatedTokens.exact())
         }
-        UsageDetailRow("本次输入", stats.lastUsage.promptTokens.exact())
+        val scopeLabel = if (stats.lastUsageConfirmed) "末次有回执请求" else "旧记录累计（末次未知）"
+        UsageDetailRow(scopeLabel + "输入", stats.lastUsage.promptTokens.exact())
         stats.lastUsage.cacheUsage()?.let { cache ->
-            UsageDetailRow("本次缓存命中率", cache.hitRate)
-            UsageDetailRow("本次缓存读取", cache.read.exact())
-            if (cache.written > 0) UsageDetailRow("本次缓存写入", cache.written.exact())
-            UsageDetailRow("本次普通输入", cache.ordinary.exact())
+            UsageDetailRow(scopeLabel + "缓存命中率", cache.hitRate ?: "未完整报告")
+            UsageDetailRow(scopeLabel + "缓存读取", if (cache.readReported == true) cache.read.exact() else cache.read.exact() + "（已知计数；完整性未知）")
+            UsageDetailRow(scopeLabel + "缓存写入", if (cache.writeReported == true) cache.written.exact() else cache.written.exact() + "（已知计数；完整性未知）")
+            cache.ordinary?.let { UsageDetailRow(scopeLabel + "普通输入", it.exact()) }
         }
+        if (stats.lastUsage.cacheUsage() == null) UsageDetailRow(scopeLabel + "缓存", "无可确认回执")
+        UsageDetailRow(scopeLabel + "实际服务层级", stats.lastUsage.serviceTier ?: "未回传")
+        stats.lastUsage.cacheWriteTtlUsage?.let { split ->
+            UsageDetailRow(scopeLabel + "缓存写入时长", "30 分钟 " + split.ttl30mTokens.exact() + " · 12 小时 " + split.ttl12hTokens.exact())
+        } ?: if (stats.lastUsage.cacheWriteTokens > 0) UsageDetailRow("缓存写入时长", "供应商未回传拆分；费用可能为上界估算") else Unit
         val visibleOutput = (stats.lastUsage.completionTokens - stats.lastUsage.reasoningTokens).coerceAtLeast(0)
-        UsageDetailRow("本次输出", visibleOutput.exact())
+        UsageDetailRow(scopeLabel + "输出", visibleOutput.exact())
         if (stats.lastUsage.reasoningTokens > 0) {
-            UsageDetailRow("本次推理", stats.lastUsage.reasoningTokens.exact())
+            UsageDetailRow(scopeLabel + "推理", stats.lastUsage.reasoningTokens.exact())
         }
         if (stats.steps > 1) {
             UsageDetailRow(stringResource(R.string.chat_message_usage_step_count), stats.steps.toString())
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_input), total.promptTokens.exact())
             total.cacheUsage()?.let { cache ->
-                UsageDetailRow("累计缓存命中率", cache.hitRate)
-                UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), cache.read.exact())
-                if (cache.written > 0) UsageDetailRow("累计缓存写入", cache.written.exact())
-                UsageDetailRow("累计普通输入", cache.ordinary.exact())
+                UsageDetailRow("累计缓存命中率", cache.hitRate ?: "部分请求未报告")
+                UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), cache.read.exact() + if (cache.readReported == true) "" else "（已知计数）")
+                UsageDetailRow("累计缓存写入", cache.written.exact() + if (cache.writeReported == true) "" else "（已知计数）")
+                cache.ordinary?.let { UsageDetailRow("累计普通输入", it.exact()) }
             }
             UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
             if (total.reasoningTokens > 0) UsageDetailRow("累计推理", total.reasoningTokens.exact())
@@ -240,9 +249,36 @@ private fun AttemptDetails(index: Int, attempt: RuntimeModelAttemptDetail) {
     attempt.reasoningLevel?.let { UsageDetailRow("Reasoning effort", it) }
     attempt.usage?.usage?.let { usage ->
         UsageDetailRow("输入 / 输出", "${usage.promptTokens.exact()} / ${usage.completionTokens.exact()}")
-        if (usage.cachedTokens > 0) UsageDetailRow("Cache read", usage.cachedTokens.exact())
-        if (usage.cacheWriteTokens > 0) UsageDetailRow("Cache write", usage.cacheWriteTokens.exact())
+        usage.cacheUsage()?.let { receipt ->
+            UsageDetailRow("缓存命中率", receipt.hitRate ?: "未完整报告")
+            UsageDetailRow("Cache read", receipt.read.exact() + if (receipt.readReported == true) "" else "（已知计数）")
+            UsageDetailRow("Cache write", receipt.written.exact() + if (receipt.writeReported == true) "" else "（已知计数）")
+        } ?: UsageDetailRow("缓存", "无可确认回执")
+        UsageDetailRow("实际服务层级", usage.serviceTier ?: "未回传")
+        usage.cacheWriteTtlUsage?.let { split ->
+            UsageDetailRow("缓存写入时长", "30 分钟 " + split.ttl30mTokens.exact() + " · 12 小时 " + split.ttl12hTokens.exact())
+        } ?: if (usage.cacheWriteTokens > 0) UsageDetailRow("缓存写入时长", "未回传拆分") else Unit
         if (usage.reasoningTokens > 0) UsageDetailRow("Reasoning tokens", usage.reasoningTokens.exact())
+    }
+    if (attempt.usage == null) UsageDetailRow("用量回执", if (attempt.finishedAt == null) "等待" else "未回传；价格未知")
+    attempt.usage?.let { fact ->
+        fact.prefixRelation?.let { relation ->
+            UsageDetailRow("前缀比较", when (relation) {
+                "FIRST_OR_PROCESS_RESTART" -> "首次或进程重启，暂无基线"
+                "SAME_TURN" -> "同轮请求"
+                "CROSS_TURN" -> "跨轮请求"
+                "ROUTE_CHANGED" -> "模型或 Provider 已变；不可直接比较"
+                else -> "轮次不可确认"
+            })
+            fact.prefixSameSegment?.let { UsageDetailRow("Context segment 比较", if (it) "相同" else "不同") }
+            fact.prefixCommonChars?.let { common ->
+                UsageDetailRow("本地相同前缀", "至少 " + common.exact() + " 字符 / 前次 " + (fact.prefixPreviousChars?.exact() ?: "未知"))
+            }
+            fact.prefixCurrentChars?.let { UsageDetailRow("本地请求文本字符数", it.exact()) }
+            fact.prefixChangeKind?.let { UsageDetailRow("首次差异", it.prefixChangeLabel()) }
+            fact.prefixSameTools?.let { UsageDetailRow("工具定义比较", if (it) "相同" else "已变") }
+            UsageDetailRow("比较边界", if (fact.prefixLimited == true) "仅限本地投影（有限采样或自定义请求体）" else "仅限本地投影；非供应商缓存 token")
+        }
     }
     UsageDetailRow("Billing source", attempt.billingSource.displayName())
     UsageDetailRow("计费", attempt.billingSource.costLabel(attempt.estimatedCostMicros))
@@ -265,8 +301,8 @@ private fun ContextUsageBar(
         UsageSegment(stringResource(R.string.chat_message_usage_cached), cache?.read ?: 0, colorScheme.primary),
         UsageSegment("缓存写入", cache?.written ?: 0, colorScheme.secondary),
         UsageSegment(
-            if (cache == null) stringResource(R.string.chat_message_usage_input) else "普通输入",
-            cache?.ordinary ?: lastUsage.promptTokens,
+            if (cache == null) stringResource(R.string.chat_message_usage_input) else if (cache.ordinary == null) "未分类输入" else "普通输入",
+            cache?.ordinary ?: (lastUsage.promptTokens - (cache?.read ?: 0) - (cache?.written ?: 0)).coerceAtLeast(0),
             colorScheme.primary.copy(alpha = 0.45f),
         ),
         UsageSegment(stringResource(R.string.chat_message_usage_output), lastUsage.completionTokens, colorScheme.tertiary),
@@ -403,6 +439,7 @@ private data class NerdStats(
     val finishedAt: String?,
     val total: TokenUsage,
     val lastUsage: TokenUsage,
+    val lastUsageConfirmed: Boolean,
     val steps: Int,
     val contextTokens: Int,
     val durationMillis: Long?,
@@ -423,7 +460,7 @@ private fun UIMessage.nerdStats(
     modelName: String?,
     runtime: RuntimeTaskDetail?,
 ): NerdStats {
-    val selectedAttempt = runtime?.attempts?.lastOrNull { it.status == "SUCCEEDED" }
+    val selectedAttempt = runtime?.attempts?.lastOrNull { it.usage?.usage != null }
         ?: runtime?.attempts?.lastOrNull()
     val last = selectedAttempt?.usage?.usage ?: lastRequestUsage() ?: usage
     // 旧消息没有记录生成耗时，退回用创建到完成的总时长估算
@@ -451,6 +488,7 @@ private fun UIMessage.nerdStats(
         finishedAt = finishedAt?.toString(),
         total = runtime?.totalUsage ?: usage,
         lastUsage = last,
+        lastUsageConfirmed = selectedAttempt?.usage?.usage != null || lastUsage != null || (stepCount == 1 && this.usage != null),
         steps = succeededSteps ?: stepCount ?: 1,
         contextTokens = last.promptTokens + last.completionTokens,
         durationMillis = actualDuration,
@@ -512,4 +550,22 @@ private fun String.contextBlockLabel(): String = when (this) {
     "TOOL_CONTRACT" -> "Tools"
     "RECENT_RAW" -> "Recent Raw"
     else -> this
+}
+
+private fun String.prefixChangeLabel(): String = when (this) {
+    "SYSTEM" -> "系统前缀"
+    "DEVELOPER" -> "开发规则"
+    "CHECKPOINT" -> "压缩检查点"
+    "SYNTHETIC_CONTEXT" -> "注入上下文"
+    "USER_HISTORY" -> "用户原话 / 消息边界"
+    "ASSISTANT_HISTORY" -> "助手原话 / 消息边界"
+    "ATTACHMENT" -> "附件"
+    "REASONING" -> "推理记录"
+    "TOOL_HISTORY" -> "历史工具"
+    "RUNTIME_STATE" -> "运行状态"
+    "APPENDED" -> "仅追加"
+    "REMOVED_SUFFIX" -> "末尾缩短"
+    "IDENTICAL" -> "投影一致"
+    "LIMIT_REACHED" -> "达到比较上限"
+    else -> "其他内容"
 }

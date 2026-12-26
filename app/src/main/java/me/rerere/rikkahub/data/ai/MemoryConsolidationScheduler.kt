@@ -100,6 +100,8 @@ interface MemoryConsolidationWorker {
 
     suspend fun organizeSelection(memoryId: String, selected: Set<String>, requestedBy: Uuid? = null): MemoryConsolidationRun? =
         error("未配置选择整理")
+    suspend fun organizeLedgerDelta(memoryId: String, selected: Set<String>, owner: Uuid): MemoryConsolidationRun? =
+        organizeSelection(memoryId, selected, owner)
     suspend fun organizeDrifters(memoryId: String, requestedBy: Uuid? = null): MemoryConsolidationRun? = error("未配置星系整理")
 
     /** [conversation] 里还没整理的轮次；助手没开记忆或没有新的轮次时返回 null，没开自动整理也照样返回 */
@@ -185,6 +187,22 @@ class MemoryConsolidationScheduler(
         if (selection.isEmpty()) return null
         return run(memoryId, manual = false, selection = selection, owner = owner)
     }
+
+    /** A manual canonical pull authorizes only its delta, not a whole-library review.
+     * Imported entries already placed by the canonical importer only need new ledger pages. */
+    internal suspend fun afterLedgerPull(memoryId: String, selection: Set<String>, owner: Uuid): Unit =
+        synchronized(lock) { runLocks.getOrPut(memoryId) { Mutex() } }.withLock {
+            updateStatus(memoryId) { it.copy(running = true) }
+            try {
+                keepAlive.acquire().use {
+                    for (batch in selection.chunked(16)) {
+                        val result = requireNotNull(worker.organizeLedgerDelta(memoryId, batch.toSet(), owner))
+                        check(result.error == null) { "白日梦整理未完成" }
+                    }
+                    worker.publishLedger(memoryId, owner, null, true)
+                }
+            } finally { updateStatus(memoryId) { it.copy(running = false) } }
+        }
 
     // A queue timeout has made no model call and is safe to reschedule. A timed-out
     // model call must be surfaced to the owner, never blindly replayed.

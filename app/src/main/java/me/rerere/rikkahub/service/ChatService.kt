@@ -63,6 +63,7 @@ import me.rerere.ai.ui.withoutPermanentlyDeleted
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.rikkahub.data.ai.adultPermissionEnabled
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
@@ -493,6 +494,41 @@ class ChatService(
         sessionManager.get(conversationId)?.takeIf { it.isInitialized }?.state?.value
             ?: conversationRepo.getConversationById(conversationId)
 
+    /** Commit one prewritten, explicitly authorized local occurrence. No model or user message. */
+    internal suspend fun appendScheduledAssistantText(
+        owner: Uuid, window: Uuid, id: Uuid, text: String, taskId: String, occurrence: Long,
+        authorized: suspend () -> Boolean,
+    ): me.rerere.rikkahub.data.repository.FixedMessageAppend =
+        withLoadedSession(window, createIfMissing = false) { session ->
+            if (!authorized()) return@withLoadedSession me.rerere.rikkahub.data.repository.FixedMessageAppend.DENIED
+            synchronized(session) {
+                val current = session.state.value
+                if (current.assistantId != owner) return@withLoadedSession me.rerere.rikkahub.data.repository.FixedMessageAppend.DENIED
+                val existing = current.getMessageNodeByMessageId(id)
+                if (existing != null) {
+                    val message = existing.currentMessage
+                    if (message.id != id || message.role != MessageRole.ASSISTANT ||
+                        message.parts.filterIsInstance<UIMessagePart.Text>().singleOrNull()?.text != text) {
+                        return@withLoadedSession me.rerere.rikkahub.data.repository.FixedMessageAppend.DENIED
+                    }
+                } else {
+                    if (!session.canStartNextTurn || session.inbox.state.value.items.isNotEmpty()) {
+                        return@withLoadedSession me.rerere.rikkahub.data.repository.FixedMessageAppend.BUSY
+                    }
+                    val message = UIMessage(id = id, role = MessageRole.ASSISTANT,
+                        parts = listOf(UIMessagePart.Text(text, metadata = kotlinx.serialization.json.buildJsonObject {
+                            put("scheduled_task_id", kotlinx.serialization.json.JsonPrimitive(taskId))
+                            put("scheduled_occurrence", kotlinx.serialization.json.JsonPrimitive(occurrence))
+                            put("execution_source", kotlinx.serialization.json.JsonPrimitive("FIXED_LOCAL_ACTION"))
+                        })))
+                    session.update { it.copy(messageNodes = it.messageNodes + message.toMessageNode()) }
+                }
+            }
+            val committed = session.flush()
+            check(committed.getMessageNodeByMessageId(id)?.currentMessage?.id == id) { "Scheduled occurrence not committed" }
+            me.rerere.rikkahub.data.repository.FixedMessageAppend.COMMITTED
+        }
+
     fun getGenerationJobStateFlow(conversationId: Uuid): Flow<Job?> =
         sessionManager.getGenerationJobStateFlow(conversationId)
 
@@ -555,6 +591,26 @@ class ChatService(
     suspend fun initializeConversation(conversationId: Uuid) {
         withLoadedSession(conversationId) { session ->
             settingsStore.selectAssistant(session.state.value.assistantId)
+            // Opening a window can finish a saved validated summary, but must never trigger a
+            // paid request solely because a prior process died.
+            val staged = compressionLeases.read(conversationId)?.takeIf { it.summary != null && it.fromBackground }
+            if (staged != null) synchronized(session) {
+                val settings = settingsStore.settingsFlow.value
+                val index = session.state.value.messageNodes.indexOfFirst { it.id.toString() == staged.boundaryId }
+                if (index >= 0 && settings.enableAutoCompress && settings.enableProactiveCompress &&
+                    session.getJob() == null && !session.hasBackgroundCompression() &&
+                    !session.state.value.isAwaitingToolApproval &&
+                    session.state.value.config?.contextMode != ConversationContextMode.UNLIMITED
+                ) {
+                    launchCompressionJob(session, "", session.state.value.messageNodes.size - index - 1,
+                        automatic = true, background = true, recoverOnly = true) { result ->
+                        result.onFailure { failure ->
+                            if (failure !is CancellationException)
+                                addError(failure, session.id, title = context.getString(R.string.error_title_auto_compress))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -704,6 +760,7 @@ class ChatService(
     // ---- 发送消息 ----
 
     private val deliveryJournal by lazy { DeliveryJournal(context.noBackupFilesDir) }
+    private val compressionLeases by lazy { CompressionLeaseStore(context.noBackupFilesDir) }
 
     /**
      * 先按点击顺序进入每个窗口的写锁，再切 IO。即使页面离开，已经接受的发送仍由应用作用域持有。
@@ -2065,6 +2122,7 @@ class ChatService(
         keepRecentMessages: Int,
         automatic: Boolean,
         background: Boolean = false,
+        recoverOnly: Boolean = false,
         onResult: (Result<Unit>) -> Unit,
     ): Job {
         // 成功回调之后、任务结束之前被取消的话完成回调还会再报一次取消，只认第一次
@@ -2077,7 +2135,7 @@ class ChatService(
             if (!background) session.processingStatus.value = context.getString(R.string.chat_page_compressing)
             try {
                 insertCompressionCheckpoint(session, additionalPrompt, keepRecentMessages, automatic, background = background,
-                    source = source, incarnation = sourceIncarnation)
+                    source = source, incarnation = sourceIncarnation, recoverOnly = recoverOnly)
                 deliver(Result.success(Unit))
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -2104,7 +2162,7 @@ class ChatService(
         if (!settings.enableAutoCompress || conversation.config?.contextMode == ConversationContextMode.UNLIMITED) {
             return false
         }
-        val cursor = rawMessages.indexOfLast { it.isContextCheckpoint } + 1
+        val cursor = rawMessages.indexOfLast { it.isContextCheckpoint && !it.isPermanentlyDeleted } + 1
         val fresh = rawMessages.subList(cursor, rawMessages.size).withoutPermanentlyDeleted()
         // A receipt from before the latest checkpoint no longer describes this window.
         if (fresh.none { it.id == reply.id }) return false
@@ -2191,6 +2249,7 @@ class ChatService(
         background: Boolean = false,
         source: Conversation = session.state.value,
         incarnation: Int = session.incarnation,
+        recoverOnly: Boolean = false,
     ) {
         val conversation = source
         val sourceSettings = settingsStore.awaitLoaded()
@@ -2198,9 +2257,89 @@ class ChatService(
             ?: error(context.getString(R.string.chat_page_compress_conversation_changed))
         val sourcePermission = sourceSettings.contextConfiguration.adultPermissionEnabled()
         val nodes = conversation.messageNodes
-        val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint }
+        val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint && !it.currentMessage.isPermanentlyDeleted }
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
-        val endIndex = nodes.size - keepRecentMessages.coerceAtLeast(0)
+        val requestedEnd = nodes.size - keepRecentMessages.coerceAtLeast(0)
+        var previousLease = compressionLeases.read(conversation.id)
+        // A process can die after the DB checkpoint commit and before deleting the encrypted lease.
+        // Verify the checkpoint is durable before releasing its record, not just visible in memory.
+        previousLease?.takeIf { it.summary != null }?.let { prior ->
+            val index = nodes.indexOfFirst { it.id.toString() == prior.boundaryId }
+            val saved = nodes.getOrNull(index + 1)?.currentMessage
+            if (index >= 0 && saved?.isContextCheckpoint == true && !saved.isPermanentlyDeleted && saved.toText() == prior.summary) {
+                val persisted = session.flush()
+                check(persisted.messageNodes.any { it.currentMessage.id == saved.id && it.currentMessage.isContextCheckpoint })
+                compressionLeases.clear(conversation.id, prior.id)
+                previousLease = null
+                if (automatic) return
+            }
+        }
+        val compressPrompt = buildCompressPrompt(
+            template = promptOwner.promptBook.values[TaskPrompt.COMPRESSION.name],
+            additionalPrompt = additionalPrompt,
+            locale = Locale.getDefault().displayName,
+            midTurn = midTurn,
+        )
+        fun inputs(end: Int) = conversation.currentMessages.subList(checkpointIndex.coerceAtLeast(0), end)
+            .withoutPermanentlyDeleted()
+            .mapNotNull { it.forGeneration(false, null, null, conversation.id) }
+        fun digest(end: Int, messages: List<UIMessage>): String = CompressionSourceDigest().apply {
+            add(conversation.id.toString())
+            add(conversation.assistantId.toString())
+            add(nodes[end - 1].id.toString())
+            val config = conversation.config
+            add(config?.activeSegmentId)
+            add(config?.timelineId)
+            add(config?.chatModelId?.toString())
+            add(config?.windowTokenBudget?.toString())
+            add(config?.contextMode?.name)
+            add(config?.forkOrigin?.toString())
+            add(config?.branchJoin?.toString())
+            add(config?.projectContext?.toString())
+            add(config?.workspaceId?.toString())
+            add(config?.mcpServers?.map { it.toString() }?.sorted()?.joinToString("|"))
+            add(conversation.modeInjectionIds.map { it.toString() }.sorted().joinToString("|"))
+            add(conversation.lorebookIds.map { it.toString() }.sorted().joinToString("|"))
+            add(sourcePermission.toString())
+            add(sourceSettings.fastModelId.toString())
+            add(sourceSettings.fastModelReasoningLevel.name)
+            add(sourceSettings.getChatModelOf(conversation)?.id?.toString())
+            add(JsonInstant.encodeToString(me.rerere.rikkahub.data.datastore.ModelRoutingPolicy.serializer(), sourceSettings.modelRoutingPolicy))
+            add(JsonInstant.encodeToString(me.rerere.rikkahub.data.datastore.ModelRoutingPolicy.serializer(), promptOwner.taskRouting))
+            add(sourceSettings.compressionOutputTokens.toString())
+            add(sourceSettings.compressionSummaryTargetTokens.toString())
+            // A checkpoint's true provenance includes earlier selected raw messages. Hash local
+            // already-loaded rows incrementally; no extra provider requests or raw disk staging.
+            for (node in nodes.take(checkpointIndex.coerceAtLeast(0))) {
+                add(node.id.toString())
+                add(node.selectIndex.toString())
+                add(JsonInstant.encodeToString(UIMessage.serializer(), node.currentMessage))
+            }
+            for (provider in sourceSettings.providers.sortedBy { it.id.toString() }) {
+                add(provider.id.toString())
+                add(provider.enabled.toString())
+                for (model in provider.models.sortedBy { it.id.toString() }) {
+                    add(model.id.toString())
+                    add(model.modelId)
+                    add(model.contextLength.toString())
+                    add(model.maxOutputTokens?.toString())
+                }
+            }
+            add(compressPrompt)
+            for (message in messages) add(JsonInstant.encodeToString(UIMessage.serializer(), message))
+        }.finish()
+        // Restore an older validated prefix even if new raw messages arrived while the app was gone.
+        // No old body is replayed. An altered source/configuration invalidates the staged summary.
+        val stagedEnd = previousLease?.takeIf { automatic && !midTurn && it.summary != null && it.fromBackground }?.let { prior ->
+            val end = nodes.indexOfFirst { it.id.toString() == prior.boundaryId } + 1
+            if (end > checkpointIndex + 1 && end <= nodes.size && digest(end, inputs(end)) == prior.sourceDigest) end else null
+        }
+        if (recoverOnly && stagedEnd == null) {
+            // Scope/content/model changed since the staged result; do not apply or resend.
+            previousLease?.takeIf { it.summary != null && it.fromBackground }?.let { compressionLeases.clear(conversation.id, it.id) }
+            return
+        }
+        val endIndex = stagedEnd ?: requestedEnd
         // 上一个检查点之后没有可压缩的消息
         if (endIndex <= checkpointIndex + 1) {
             throw IllegalStateException(
@@ -2220,28 +2359,35 @@ class ChatService(
         }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
         // 上次摘要参与模型请求，取样仅覆盖本次新增、未被永久删除的气泡。
-        val messages = conversation.currentMessages.subList(checkpointIndex.coerceAtLeast(0), endIndex)
-            .withoutPermanentlyDeleted()
-            .mapNotNull { it.forGeneration(false, null, null, conversation.id) }
+        val messages = inputs(endIndex)
+        val sourceDigest = digest(endIndex, messages)
         val sources = messages.mapNotNullTo(hashSetOf()) { if (it.isContextCheckpoint) null else it.id.toString() }
-        val summarize: suspend () -> String? = {
+        val summarize: suspend () -> String? = summarize@{
             val boundaryNodeId = nodes[endIndex - 1].id
-            val runtimeCheckpointRef =
-                "compression:${conversation.id}:$boundaryNodeId:$keepRecentMessages:${if (midTurn) 1 else 0}" +
-                    if (background) ":proactive:${Uuid.random()}" else ""
+            val prior = previousLease
+            val action = compressionLeaseAction(prior, sourceDigest, automatic)
+            if (recoverOnly && action != CompressionLeaseAction.REUSE) return@summarize null
+            if (action == CompressionLeaseAction.WAIT_STAGED_MANUAL) {
+                error("上次手动压缩的摘要已安全暂存；请从手动压缩继续，未自动重复发送。")
+            }
+            if (action == CompressionLeaseAction.WAIT_UNKNOWN) {
+                error("上次压缩的费用或结果尚未确认，已停止自动重复请求；原消息保留。可从手动压缩检查并确认重试。")
+            }
+            if (action == CompressionLeaseAction.ACKNOWLEDGE_RETRY) {
+                checkNotNull(prior)
+                compressionLeases.replace(conversation.id, prior, prior.copy(manualRetryAcknowledged = true))
+                error("上次压缩可能已产生费用但未确认结果。原消息保留；若仍需发新请求，请再次手动压缩确认重试。")
+            }
+            val lease = if (action == CompressionLeaseAction.REUSE) checkNotNull(prior) else {
+                val id = Uuid.random().toString()
+                val pending = CompressionLease(id, sourceDigest, boundaryNodeId.toString(),
+                    "compression:${conversation.id}:$boundaryNodeId:${sourceDigest.take(24)}:$id", fromBackground = background)
+                compressionLeases.replace(conversation.id, prior, pending)
+                pending
+            }
+            val runtimeCheckpointRef = lease.runtimeTaskId
             var checkpointId: String? = null
-            try {
-                requestFactory.generateCompressionSummary(
-                    conversation = conversation,
-                    messages = messages,
-                    compressPrompt = buildCompressPrompt(
-                        template = promptOwner?.promptBook?.values?.get(TaskPrompt.COMPRESSION.name),
-                        additionalPrompt = additionalPrompt,
-                        locale = Locale.getDefault().displayName,
-                        midTurn = midTurn,
-                    ),
-                    runtimeCheckpointRef = runtimeCheckpointRef,
-                    commit = { summary ->
+            val commitCheckpoint: suspend (String) -> Unit = { summary ->
                         // 原消息原样保留，摘要插在压缩范围的最后一条消息之后。只有写回并 flush 成功，
                         // Runtime 才会提交这一步。
                         // Do not change the active turn's history while it is saving a reply.
@@ -2256,6 +2402,10 @@ class ChatService(
                                 liveOwner.promptBook == promptOwner.promptBook &&
                                 liveOwner.taskRouting == promptOwner.taskRouting &&
                                 live.modelRoutingPolicy == sourceSettings.modelRoutingPolicy &&
+                                live.providers == sourceSettings.providers &&
+                                live.fastModelId == sourceSettings.fastModelId &&
+                                live.fastModelReasoningLevel == sourceSettings.fastModelReasoningLevel &&
+                                live.getChatModelOf(conversation)?.id == sourceSettings.getChatModelOf(conversation)?.id &&
                                 live.contextConfiguration.adultPermissionEnabled() == sourcePermission &&
                                 live.compressionOutputTokens == sourceSettings.compressionOutputTokens &&
                                 live.compressionSummaryTargetTokens == sourceSettings.compressionSummaryTargetTokens &&
@@ -2267,11 +2417,11 @@ class ChatService(
                             committed = session.tryUpdate { latest ->
                                 if (!sourceStillAllowed || session.incarnation != incarnation ||
                                     (automatic && latest.config?.contextMode == ConversationContextMode.UNLIMITED) ||
-                                    !compressionPrefixMatches(conversation, latest, endIndex) ||
-                                    (background && latest.isAwaitingToolApproval)) {
-                                    if (background) throw CancellationException("Stale compression checkpoint")
-                                    error(context.getString(R.string.chat_page_compress_conversation_changed))
+                                    !compressionPrefixMatches(conversation, latest, endIndex)) {
+                                    throw StaleCompressionSource()
                                 }
+                                if (background && latest.isAwaitingToolApproval)
+                                    throw CancellationException("Compression deferred for tool approval")
                                 if (background && session.getJob() != null) return@tryUpdate null
                                 val updated = latest.insertContextCheckpoint(
                                     afterNodeId = boundaryNodeId,
@@ -2298,17 +2448,57 @@ class ChatService(
                             saved.currentMessage.id == checkpoint.currentMessage.id && saved.currentMessage.isContextCheckpoint
                         ) {
                             checkpointId = saved.currentMessage.id.toString()
+                            compressionLeases.clear(conversation.id, lease.id)
                         } else {
                             error(context.getString(R.string.chat_page_compress_conversation_changed))
                         }
-                    },
-                )
+            }
+            try {
+                if (action == CompressionLeaseAction.REUSE) {
+                    commitCheckpoint(requireNotNull(lease.summary))
+                    val task = runtimeModelExecutor.state.value.tasks.firstOrNull { it.taskId == runtimeCheckpointRef }
+                    if (task != null && !task.terminal) {
+                        val attempt = lease.attemptId
+                        if (attempt != null) runtimeModelExecutor.finishSingleStepSucceeded(runtimeCheckpointRef, attempt)
+                        else runtimeModelExecutor.completeTask(runtimeCheckpointRef)
+                    }
+                } else {
+                    // A genuine manual retry must end the previous unresolved runtime identity.
+                    if (prior != null && prior.summary == null && runtimeModelExecutor.state.value.tasks.any {
+                            it.taskId == prior.runtimeTaskId && !it.terminal
+                        }) runtimeModelExecutor.abandonTask(prior.runtimeTaskId, "manual_compression_retry")
+                    requestFactory.generateCompressionSummary(
+                        conversation = conversation,
+                        messages = messages,
+                        compressPrompt = compressPrompt,
+                        runtimeCheckpointRef = runtimeCheckpointRef,
+                        commit = { summary ->
+                            val attempt = runtimeModelExecutor.state.value.tasks.firstOrNull {
+                                it.taskId == runtimeCheckpointRef
+                            }?.currentAttemptId
+                            compressionLeases.stage(conversation.id, lease.id, summary, attempt)
+                            commitCheckpoint(summary)
+                        },
+                    )
+                }
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
+                    if (e is StaleCompressionSource) compressionLeases.clear(conversation.id, lease.id)
+                    else if (compressionLeases.read(conversation.id)?.summary == null &&
+                        runtimeModelExecutor.state.value.attempts.none { it.taskId == runtimeCheckpointRef }) {
+                        compressionLeases.clear(conversation.id, lease.id)
+                    }
                     if (runtimeModelExecutor.state.value.tasks.any { it.taskId == runtimeCheckpointRef && !it.terminal }) {
                         runtimeModelExecutor.abandonTask(runtimeCheckpointRef, "compression_cancelled")
                     }
                 }
+                if (e is StaleCompressionSource && !background)
+                    error(context.getString(R.string.chat_page_compress_conversation_changed))
+                throw e
+            } catch (e: Exception) {
+                // A missing candidate before any attempt is not a potentially billed dispatch.
+                if (runtimeModelExecutor.state.value.attempts.none { it.taskId == runtimeCheckpointRef })
+                    compressionLeases.clear(conversation.id, lease.id)
                 throw e
             }
             checkpointId
@@ -2669,6 +2859,7 @@ class ChatService(
             // 数据库那份不知道只在内存里出现过的附件
             if (batch == null) previous?.let { filesManager.deleteChatFiles(it.files) }
         }
+        compressionLeases.removeWindow(conversationId)
         sessionManager.removeIfIdle(session)
         // 后台命令随会话一起终止, 撤销删除也不会恢复; 终止要等宽限期, 不阻塞删除
         appScope.launch { backgroundShellManager.killConversation(conversationId) }

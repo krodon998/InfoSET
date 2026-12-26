@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [feature/memory-sync-and-bubble-editor]
   push:
-    branches: [fix/tool-efficiency-reliability]
+    branches: [fix/tool-efficiency-reliability, fix/dot-full-functional-1227]
 permissions:
   contents: read
 # Prefer the existing Central mirror for this build after the 1212 runner hit HTTP 429.
@@ -17,7 +17,7 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
-       github.ref == 'refs/heads/fix/tool-efficiency-reliability')
+       (github.ref == 'refs/heads/fix/tool-efficiency-reliability' || github.ref == 'refs/heads/fix/dot-full-functional-1227'))
     runs-on: ubuntu-latest
     timeout-minutes: 80
     steps:
@@ -47,6 +47,7 @@ jobs:
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
+            --tests '*ChatCompletionsUsageParsingTest' --tests '*ExplicitResponseCacheTest' --tests '*OfficialOpenAIProcessingTest' --tests '*PromptCacheKeepAlivePolicyTest' --tests '*PromptCacheKeepAliveProjectionTest' --tests '*ResponseApiStreamDecoderTest' --tests '*UsageCostTest' \
             :app:testGithubDebugUnitTest \
             --tests '*MessageFoldPolicyTest' --tests '*EventObjectReadTest' --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
             --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
@@ -80,13 +81,17 @@ jobs:
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
             --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
+            --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*CompressionLeaseTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*RequestPrefixEvidenceTest' --tests '*StableRequestPrefixTest' --tests '*TaskModelProfileTest' --tests '*TaskProfileDispatchTest' --tests '*UsageRecorderTest' --tests '*WakeProjectionTest' \
+            --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
       - name: Enable emulator acceleration
+        if: github.ref != 'refs/heads/fix/dot-full-functional-1227'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: ReactiveCircus/android-emulator-runner@v2
+        if: github.ref != 'refs/heads/fix/dot-full-functional-1227'
         with:
           api-level: 35
           arch: x86_64

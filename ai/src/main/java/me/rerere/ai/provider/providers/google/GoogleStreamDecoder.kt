@@ -159,7 +159,8 @@ internal class GoogleStreamDecoder(
         if (usage == null) return null
         val promptTokens = usage["promptTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val thoughtTokens = usage["thoughtsTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
-        val cachedTokens = usage["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
+        val cachedReceipt = usage["cachedContentTokenCount"]?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 }
+        val cachedTokens = cachedReceipt ?: 0
         val candidateTokens = usage["candidatesTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         val totalTokens = usage["totalTokenCount"]?.jsonPrimitiveOrNull?.intOrNull ?: 0
         return TokenUsage(
@@ -167,6 +168,8 @@ internal class GoogleStreamDecoder(
             completionTokens = candidateTokens + thoughtTokens,
             totalTokens = totalTokens,
             cachedTokens = cachedTokens,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = false,
             reasoningTokens = thoughtTokens,
         )
     }

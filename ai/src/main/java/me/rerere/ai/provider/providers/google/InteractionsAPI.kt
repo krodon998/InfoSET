@@ -586,7 +586,9 @@ internal fun parseInteractionsUsage(usage: JsonObject?): TokenUsage? {
         // total_output_tokens 不包含思考 token
         completionTokens = count("total_output_tokens") + count("total_thought_tokens"),
         totalTokens = count("total_tokens"),
-        cachedTokens = count("total_cached_tokens"),
+        cachedTokens = usage["total_cached_tokens"]?.jsonPrimitiveOrNull?.intOrNull?.takeIf { it >= 0 } ?: 0,
+        cacheReadReported = usage["total_cached_tokens"]?.jsonPrimitiveOrNull?.intOrNull?.let { it >= 0 } == true,
+        cacheWriteReported = false,
         reasoningTokens = count("total_thought_tokens"),
     )
 }

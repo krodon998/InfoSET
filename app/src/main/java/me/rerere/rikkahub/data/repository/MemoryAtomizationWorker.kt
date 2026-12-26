@@ -67,6 +67,8 @@ internal data class AtomCursor(
     val batchEnd: Int = 0,
     val offset: Int = 0,
     val partialStamp: String? = null,
+    val idleReviewStamps: Map<String, String>? = null,
+    val pauseRequested: Boolean = false,
 )
 
 private val extractionPrivacy = me.rerere.rikkahub.data.ai.RecallIntent("")
@@ -233,6 +235,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private val dreams by inject<MemoryConsolidationScheduler>()
     private val galaxies by inject<MemoryGalaxyRepository>()
     private val canonicalLedger by inject<CanonicalLedgerSync>()
+    private val wakeRuntime by inject<me.rerere.rikkahub.service.AireNudgeRuntime>()
 
     private suspend fun selectEvidence(
         chat: Conversation, lines: Map<Int, EvidenceLine>, previous: String, library: String,
@@ -266,7 +269,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val answer = try {
             runtime.executeSingleStep(
                 taskId = task, operation = ModelOperation.MEMORY_EXTRACT, checkpointRef = task,
-                usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}"),
+                usageTag = UsageTag(UsageSource.MEMORY, chat.assistantId, chat.id, memoryTask = "atomize/${chat.id}", memoryStage = "原子提取"),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val params = memoryTextGenerationParams(model,
@@ -329,6 +332,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val oldState = try {
             AtomQueue.lock.withLock {
                 val saved = AtomQueue.read(applicationContext, owner, id)
+                if (saved.pauseRequested) {
+                    // A previous worker stopped before its paid checkpoint. Preserve its
+                    // evidence and require an explicit resume rather than blindly replay.
+                    return@withLock saved.copy(paused = true, pauseRequested = false, status = "已暂停 · 保留断点")
+                        .also { AtomQueue.save(applicationContext, owner, id, it) }
+                }
                 val active = if (idle && saved.paused && saved.status == "已读完 · 已暂停") {
                     saved.copy(paused = false, status = "等待开始").also { AtomQueue.save(applicationContext, owner, id, it) }
                 } else saved
@@ -380,6 +389,16 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
         if (idle && !canStartNightStep(id)) return@withContext deferNight(id)
+        if (idle && useModel && from < page.examined && lines.keys.any { it >= 0 }) {
+            val evening = NightDreamSchedule.openEvening(applicationContext, id) ?: return@withContext deferNight(id)
+            checkNightLedger(owner, evening)
+            // Only an actual new eligible main-timeline batch may request the optional
+            // shared wake. A real queued/running wake gets precedence over paid extraction.
+            val waitingForWake = try { wakeRuntime.nudgeForDream(owner.id.toString(), evening) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { false }
+            if (waitingForWake || !canStartNightStep(id)) return@withContext deferNight(id)
+        }
         val digest = if (useModel && from < page.examined) {
             try {
                 selectEvidence(initial, lines, prior, owner.memoryId)
@@ -396,10 +415,13 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     else -> "记忆模型未完成，点击继续"
                 }
                 AtomQueue.lock.withLock {
-                    if (AtomQueue.read(applicationContext, owner, id) == oldState)
-                        AtomQueue.save(applicationContext, owner, id, oldState.copy(status = message, paused = !retry))
+                    val live = AtomQueue.read(applicationContext, owner, id)
+                    if (live == oldState.copy(pauseRequested = live.pauseRequested))
+                        AtomQueue.save(applicationContext, owner, id, live.copy(status = message,
+                            paused = !retry || live.pauseRequested, pauseRequested = false))
                 }
-                return@withContext if (retry) Result.retry() else Result.failure()
+                val paused = AtomQueue.read(applicationContext, owner, id).paused
+                return@withContext if (retry && !paused) Result.retry() else Result.failure()
             }
         } else WindowDigest(prior, emptyMap())
         var pendingIdleReview: IdleReviewBatch? = null
@@ -411,7 +433,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 var state = AtomQueue.read(applicationContext, actor, id)
                 if (state.paused) return@withLock Result.success()
                 val checked = if (actor.id != owner.id || actor.memoryId != owner.memoryId ||
-                    useModel != actor.atomizationModelEnabled || oldState != state) null
+                    useModel != actor.atomizationModelEnabled || oldState.copy(pauseRequested = state.pauseRequested) != state) null
                 else archive.withAtomMessages(chat.id) { header, keys, read ->
                     if (header.assistantId != actor.id ||
                         !snapshot.unchanged(keys, state) { read(it).atomTurn(id, actor) }) return@withAtomMessages null
@@ -483,6 +505,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 )
                 AtomQueue.save(applicationContext, actor, id, prepared)
                 val committed = AtomQueue.finish(applicationContext, actor, id, prepared, archive, service)
+                if (committed.pauseRequested) {
+                    AtomQueue.save(applicationContext, actor, id, committed.copy(paused = true,
+                        pauseRequested = false, status = "已暂停 · 保留断点"))
+                    return@withLock Result.success()
+                }
                 if (idle) {
                     pendingIdleReview = requireNotNull(committed.idleBatch)
                 } else if (end < total) {
@@ -511,15 +538,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         pendingIdleReview?.let { reviewBatch(owner, id, it) } ?: completed
     }
 
-    /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
-    private suspend fun reviewBatch(owner: Assistant, id: String, batch: IdleReviewBatch): Result {
-        val chat = archive.atomHeader(Uuid.parse(id)) ?: return Result.success()
-        val latest = store.awaitLoaded().getAssistantById(chat.assistantId)
-        if (latest == null || latest.id != owner.id || latest.memoryId != owner.memoryId || !latest.enableMemory ||
-            !latest.atomizationEnabled || !latest.atomizationModelEnabled || !latest.autoConsolidateMemory ||
-            latest.atomizationTrigger != "idle_main" || latest.atomizationWindow != id) return Result.success()
-        if (!canStartNightStep(id)) return deferNight(id)
-        val evening = NightDreamSchedule.openEvening(applicationContext, id) ?: return deferNight(id)
+    /** Check only the authorized canonical revision, before the optional wake and paid extraction. */
+    private suspend fun checkNightLedger(owner: Assistant, evening: java.time.LocalDate) {
         if (store.awaitLoaded().memorySync[owner.memoryId]?.canonicalWriteEnabled == true) {
             val prefs = applicationContext.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE)
             val checkKey = "evening-check/" + owner.memoryId
@@ -531,6 +551,18 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     .putString("status/" + owner.memoryId, result ?: "尚未接入账本").apply()
             }
         }
+    }
+
+    /** Finish an interrupted idempotent commit before selecting atoms or reading newer messages. */
+    private suspend fun reviewBatch(owner: Assistant, id: String, batch: IdleReviewBatch): Result {
+        val chat = archive.atomHeader(Uuid.parse(id)) ?: return Result.success()
+        val latest = store.awaitLoaded().getAssistantById(chat.assistantId)
+        if (latest == null || latest.id != owner.id || latest.memoryId != owner.memoryId || !latest.enableMemory ||
+            !latest.atomizationEnabled || !latest.atomizationModelEnabled || !latest.autoConsolidateMemory ||
+            latest.atomizationTrigger != "idle_main" || latest.atomizationWindow != id) return Result.success()
+        if (!canStartNightStep(id)) return deferNight(id)
+        val evening = NightDreamSchedule.openEvening(applicationContext, id) ?: return deferNight(id)
+        checkNightLedger(owner, evening)
         try {
             val committed = AtomQueue.lock.withLock {
                 val state = AtomQueue.read(applicationContext, owner, id)
@@ -547,14 +579,20 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val rows = atoms.getAtoms(owner.memoryId).filterNot {
                 it.id in scoped || it.id in hidden || guard.maintenanceRestricted(it)
             }
-            val pendingIds = batch.remaining(rows, assigned, fixed, committed.orbit)
+            val edges = atoms.ledgerSourceEdges(owner.memoryId)
+            val membership = membershipIds(active)
+            val identities = rows.map { reviewIdentity(it, "", membership[it.id].orEmpty(), edges[it.id].orEmpty()) }
+            val delta = if (batch.selected == null) idleMemoryDelta(rows, assigned, fixed, batch.sources,
+                identities, committed.idleReviewStamps, edges) else null
+            val pendingIds = delta?.selected ?: batch.remaining(rows, assigned, fixed, committed.orbit)
+            val baseline = delta?.baseline ?: committed.idleReviewStamps.orEmpty()
             // One model group per durable checkpoint. A later failure cannot replay an earlier group.
             val selection = pendingIds.take(16).toSet()
             val prepared = batch.copy(selected = pendingIds)
             AtomQueue.lock.withLock {
                 val current = AtomQueue.read(applicationContext, owner, id)
                 if (current.paused || current.idleBatch != batch) return Result.success()
-                AtomQueue.save(applicationContext, owner, id, current.copy(idleBatch = prepared, status = "整理中"))
+                AtomQueue.save(applicationContext, owner, id, current.copy(idleBatch = prepared, idleReviewStamps = baseline, status = "整理中"))
             }
             // Never hold the queue lock while a model is running.
             setProgress(workDataOf("reading" to "做梦中 · 复核与整理 " + selection.size + " 颗星"))
@@ -562,6 +600,15 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             val result = if (selection.isEmpty()) null else dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
             val ok = selection.isEmpty() || result != null && result.error == null
             val retry = !ok && runAttemptCount < 2 && result?.error?.let(::retryIdleFailure) == true
+            val completedStamps = if (!ok || selection.isEmpty()) emptyMap() else {
+                val afterEdges = atoms.ledgerSourceEdges(owner.memoryId)
+                val afterMembership = membershipIds(galaxies.observe(owner.memoryId).first().filter { it.status == "ACTIVE" })
+                val beforeStamps = identities.associate { it.id to it.stamp }
+                atoms.getAtoms(owner.memoryId).filter { it.id in selection && it.state != MemoryAtomState.TOMBSTONED }
+                    .map { reviewIdentity(it, "", afterMembership[it.id].orEmpty(), afterEdges[it.id].orEmpty()) }
+                    .filter { beforeStamps[it.id] == it.stamp || it.id in result?.changedAtomIds.orEmpty() }
+                    .associate { it.id to it.stamp }
+            }
             val more = archive.hasAtomWork(chat.id, committed) ?: return Result.success()
             // An empty selection is an explicit checkpoint: reopening it runs only the final decision.
             val finalize = ok && !more && pendingIds.size == selection.size
@@ -570,6 +617,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 AtomQueue.lock.withLock {
                     val saved = AtomQueue.read(applicationContext, owner, id)
                     if (saved.paused || saved.idleBatch != prepared) return Result.success()
+                    if (saved.pauseRequested) {
+                        AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = expected, paused = true,
+                            pauseRequested = false, idleReviewStamps = saved.idleReviewStamps.orEmpty() + completedStamps,
+                            status = "已暂停 · 保留统合断点"))
+                        return Result.success()
+                    }
                     AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = expected, status = "统合记忆中"))
                 }
                 setProgress(workDataOf("reading" to "做梦中 · 统合长期记忆"))
@@ -581,9 +634,13 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 if (saved.paused || saved.idleBatch != expected) return Result.success()
                 val resume = if (!finalize && saved.position == committed.position && saved.anchor == committed.anchor) more
                     else archive.hasAtomWork(chat.id, saved) ?: return Result.success()
-                val next = saved.finishIdle(expected, ok, resume, selection, retry)
+                val next = saved.finishIdle(expected, ok, resume, selection, retry).let { cursor ->
+                    val stamped = if (!ok) cursor else cursor.copy(idleReviewStamps = saved.idleReviewStamps.orEmpty() + completedStamps)
+                    if (saved.pauseRequested) stamped.copy(paused = true, pauseRequested = false, status = "已暂停 · 保留断点")
+                    else stamped
+                }
                 AtomQueue.save(applicationContext, owner, id, next)
-                if (retry) return Result.retry()
+                if (retry && !next.paused) return Result.retry()
                 if (next.paused && ok && finalize) {
                     NightDreamSchedule.close(applicationContext, id, evening)
                     // Catch a new turn that was enqueued just as this worker completed.
@@ -664,7 +721,7 @@ internal suspend fun auditGalaxy(
         val answer = try {
             runtime.executeSingleStep(
                 taskId = task, checkpointRef = task, operation = ModelOperation.MEMORY_ORGANIZE,
-                usageTag = UsageTag(UsageSource.MEMORY, actorId, null),
+                usageTag = UsageTag(UsageSource.MEMORY, actorId, null, memoryStage = "星系复核", memoryTask = "galaxy-review/" + source.id),
                 request = { prepared ->
                     val model = prepared.model.copy(tools = emptySet())
                     val level = settings.memoryModelReasoningLevel

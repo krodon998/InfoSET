@@ -174,6 +174,12 @@ class RikkaHubApp : Application() {
     }
 
     private fun resumeRecoveryScheduler(restored: Boolean) {
+        get<AppScope>().launch(Dispatchers.IO) {
+            try {
+                me.rerere.rikkahub.data.repository.ScheduledLocalActions.loadAndRecover(applicationContext, restored)
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { Log.w(TAG, "Fixed local actions recovery unavailable; no action dispatched") }
+        }
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_START) {

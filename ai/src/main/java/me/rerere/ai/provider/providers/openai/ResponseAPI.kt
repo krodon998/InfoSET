@@ -772,14 +772,17 @@ class ResponseAPI(
 
     private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
         if (jsonObject == null) return null
+        val cachedReceipt = (jsonObject["input_tokens_details"] as? JsonObject)?.get("cached_tokens")
+            ?.let { it as? JsonPrimitive }?.intOrNull?.takeIf { it >= 0 }
+        val writeReceipt = responseCacheWrittenTokensOrNull(jsonObject)
         return TokenUsage(
             promptTokens = jsonObject["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = jsonObject["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
-            cachedTokens =
-            jsonObject["input_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: 0,
-            cacheWriteTokens = responseCacheWrittenTokens(jsonObject),
+            cachedTokens = cachedReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
+            cacheWriteTokens = writeReceipt ?: 0,
             cacheWriteTtlUsage = responseCacheWriteBreakdown(jsonObject),
             reasoningTokens =
             jsonObject["output_tokens_details"]?.jsonObjectOrNull?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull

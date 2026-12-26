@@ -14,6 +14,9 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.taskModelProfile
+import me.rerere.rikkahub.data.ai.ContextComposer
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.Modality
 import okhttp3.HttpUrl
@@ -49,14 +52,15 @@ internal enum class PrivateApi(val label: String) {
 internal class PrivateEndpoint(
     val api: PrivateApi, val url: HttpUrl, val model: String, private val key: String, val pin: String,
 ) {
-    fun payload(instruction: String, input: String, level: ReasoningLevel? = null) = buildJsonObject {
+    fun payload(instruction: String, input: String, level: ReasoningLevel? = null,
+                outputLimit: Int? = null) = buildJsonObject {
         if (api != PrivateApi.GEMINI) put("model", model)
         when (api) {
             PrivateApi.CHAT, PrivateApi.CLAUDE -> {
                 if (api == PrivateApi.CLAUDE) {
-                    put("max_tokens", 4096)
+                    put("max_tokens", outputLimit ?: 4096)
                     put("system", instruction)
-                }
+                } else outputLimit?.let { put(if (url.host == "api.openai.com") "max_completion_tokens" else "max_tokens", it) }
                 put("stream", false)
                 putJsonArray("messages") {
                     if (api == PrivateApi.CHAT) addJsonObject { put("role", "system"); put("content", instruction) }
@@ -68,8 +72,12 @@ internal class PrivateEndpoint(
                 put("input", input)
                 put("stream", false)
                 put("store", false)
+                outputLimit?.let { put("max_output_tokens", it) }
             }
             PrivateApi.GEMINI -> {
+                if (level == null && outputLimit != null) putJsonObject("generationConfig") {
+                    put("maxOutputTokens", outputLimit)
+                }
                 putJsonObject("systemInstruction") {
                     putJsonArray("parts") { addJsonObject { put("text", instruction) } }
                 }
@@ -107,6 +115,7 @@ internal class PrivateEndpoint(
                 if (level.isEnabled) putJsonObject("output_config") { put("effort", level.effort) }
             }
             PrivateApi.GEMINI -> putJsonObject("generationConfig") {
+                outputLimit?.let { put("maxOutputTokens", it) }
                 putJsonObject("thinkingConfig") {
                     val modern = model.contains("gemini-3", true) || model.contains("gemini-4", true)
                     if (modern) put("thinkingLevel", when (level) {
@@ -123,14 +132,15 @@ internal class PrivateEndpoint(
 
     }
 
-    fun request(instruction: String, input: String, level: ReasoningLevel? = null): Request {
+    fun request(instruction: String, input: String, level: ReasoningLevel? = null,
+                outputLimit: Int? = null): Request {
         val builder = Request.Builder().url(url)
         when (api) {
             PrivateApi.CLAUDE -> builder.header("x-api-key", key).header("anthropic-version", "2023-06-01")
             PrivateApi.GEMINI -> builder.header("x-goog-api-key", key)
             else -> builder.header("Authorization", "Bearer $key")
         }
-        return builder.post(payload(instruction, input, level).toString().toRequestBody("application/json".toMediaType())).build()
+        return builder.post(payload(instruction, input, level, outputLimit).toString().toRequestBody("application/json".toMediaType())).build()
     }
 
     // Only final text is eligible. Ignore reasoning and fail closed on a tool request or partial output.
@@ -171,9 +181,10 @@ internal class PrivateEndpoint(
         return answer.also { check(it.isNotBlank() && it.length <= 80_000) }
     }
 
-    suspend fun generate(instruction: String, input: String, level: ReasoningLevel? = null): String = withContext(Dispatchers.IO) {
+    suspend fun generate(instruction: String, input: String, level: ReasoningLevel? = null,
+                         outputLimit: Int? = null): String = withContext(Dispatchers.IO) {
         try {
-            privateHttp.newCall(request(instruction, input, level)).execute().use { response ->
+            privateHttp.newCall(request(instruction, input, level, outputLimit)).execute().use { response ->
                 if (!response.isSuccessful) throw PrivateFailure(when (response.code) {
                     401, 403 -> "密钥或模型访问权限无效"
                     in 300..399 -> "接口重定向已拒绝"
@@ -323,27 +334,57 @@ internal fun ProviderManager.vaultDispatch() = VaultDispatch { provider, message
     getProviderByType(provider).generateText(provider, messages, params).message
 }
 
+internal fun VaultChoice.supportsOutputBudget(): Boolean = endpoint != null || when (val actual = target) {
+    is ProviderSetting.OpenAI -> true
+    is ProviderSetting.Claude -> true
+    is ProviderSetting.Google -> !actual.useInteractionsApi
+    else -> false
+}
+
 internal suspend fun VaultChoice.generate(
     dispatch: VaultDispatch, instruction: String, input: String, effort: EffortRange? = null,
+    outputLimit: Int? = null, contextLimit: Int? = null,
 ): String {
     check(pin != null)
+    if (outputLimit != null && !supportsOutputBudget())
+        throw PrivateFailure("此私库接口未确认支持最大输出预算，请清空该项或选择支持接口")
+    val cap = outputLimit?.let { minOf(it, model.maxOutputTokens ?: it) }
+    if (cap != null && cap <= 0) throw PrivateFailure("私库输出预算无效")
+    val estimate = ContextComposer.estimateTextTokens(instruction).toLong() + ContextComposer.estimateTextTokens(input) + 16L
+    if (contextLimit != null && estimate > contextLimit)
+        throw PrivateFailure("本次私库输入超过设置预算；完整原文已保留，未发送")
+    if ((cap != null || contextLimit != null) && model.contextLength > 0 &&
+        estimate + (cap ?: 0) > model.contextLength)
+        throw PrivateFailure("本次私库请求超过模型上下文；未发送")
     val levels = model.supportedReasoningLevels()
     val level = effort?.takeIf { levels.any { it.isEnabled } }?.resolve(ReasoningLevel.AUTO, levels)
-    if (endpoint != null) return endpoint.generate(instruction, input, level)
+    if (endpoint != null) return endpoint.generate(instruction, input, level, cap)
     return try {
-        val data = model.customBodies.filterNot {
+        val outputKeys = setOf("max_tokens", "max_completion_tokens", "max_output_tokens", "maxoutputtokens", "max_tokens_to_sample")
+        fun prune(value: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement =
+            if (value is JsonObject && cap != null) JsonObject(value.filterKeys { it.lowercase() !in outputKeys }.mapValues { prune(it.value) })
+            else value
+        val data = model.customBodies.mapNotNull {
             val key = it.key.trim().lowercase()
-            key in protectedFields || (effort != null && key in setOf("thinking", "reasoning", "reasoning_effort", "output_config", "generationconfig"))
+            if (key in protectedFields || (effort != null && key in setOf("thinking", "reasoning", "reasoning_effort", "output_config", "generationconfig")) ||
+                (cap != null && key in outputKeys)) null
+            else {
+                if (cap != null && key in setOf("generationconfig", "generation_config") && it.value !is JsonObject)
+                    throw PrivateFailure("自定义生成参数覆盖私库输出预算；未发送")
+                it.copy(value = prune(it.value))
+            }
         }
         val isolated = model.copy(tools = emptySet(), providerOverwrite = null, customBodies = data)
         val params = TextGenerationParams(model = isolated, customHeaders = isolated.customHeaders,
             customBody = data, sessionId = null, tools = emptyList(), providerId = target.id,
-            reasoningLevel = level ?: ReasoningLevel.OFF)
+            reasoningLevel = level ?: ReasoningLevel.OFF, maxTokens = cap)
         val answer = dispatch.generate(target, listOf(UIMessage.system(instruction), UIMessage.user(input)), params)
         currentCoroutineContext().ensureActive()
         check(answer.getTools().isEmpty())
         answer.toText().also { check(it.isNotBlank() && it.length <= 80_000) }
     } catch (e: CancellationException) {
+        throw e
+    } catch (e: PrivateFailure) {
         throw e
     } catch (_: Exception) {
         // Provider errors may contain private input. No raw errors, retries or alternate providers.
@@ -379,7 +420,9 @@ internal fun privateBrain(
             val live = latest()
             val current = checkNotNull(selected(live))
             check(current.pin == destination.pin)
-            val result = current.generate(dispatch, instruction, input, live.vaultModelEffort)
+            val budget = live.taskModelProfile(actor, TaskModelKey.PRIVATE_VAULT)
+            val result = current.generate(dispatch, instruction, input, live.vaultModelEffort,
+                budget?.maxOutputTokens, budget?.contextTokens)
             check(selected(latest())?.pin == destination.pin)
             return result
         }

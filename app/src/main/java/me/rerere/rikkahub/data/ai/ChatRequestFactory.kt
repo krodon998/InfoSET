@@ -36,6 +36,7 @@ import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.asModelHistoryVersion
 import me.rerere.ai.ui.withoutPermanentlyDeleted
+import me.rerere.ai.ui.isPermanentlyDeleted
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildAtomicMemoryPrompt
 import me.rerere.rikkahub.data.ai.prompts.buildLongTermMemorySummary
@@ -67,8 +68,13 @@ import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
 import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.taskModelProfile
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.effectiveModelPool
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.routingForAssistant
+import me.rerere.rikkahub.data.datastore.routingForTaskProfile
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
@@ -180,16 +186,28 @@ class ChatRequestFactory(
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         require(!assistant.isSecretary) { "Secretary is a work-only Agent, not a private chat" }
-        val model = settings.getChatModelOf(conversation)
-            ?: throw IllegalStateException("No chat model selected")
-        val provider = model.findProvider(settings.providers) ?: error("Provider not found")
-        val memoryId = assistant.memoryId
-        val legacyMemories = if (assistant.enableMemory) memoryRepository.getContextFiles(memoryId) else emptyList()
         val recallHistory = conversation.currentMessages.withoutPermanentlyDeleted()
         val recallIndex = recallHistory.indexOfLast {
             it.role == MessageRole.USER && !it.isContextCheckpoint
         }
         val recallQuery = recallHistory.getOrNull(recallIndex)
+        val activityWindow = conversation.id == me.rerere.rikkahub.data.model.activityConversationId(assistant.id) &&
+            recallQuery?.parts?.filterIsInstance<UIMessagePart.Notice>()?.any {
+                it.metadata?.containsKey(me.rerere.rikkahub.data.ai.tools.WAKE_ID) == true
+            } == true
+        // Actual activity uses its scoped BACKGROUND candidate configuration. Its
+        // persisted CHAT operation/approval recovery stays compatible.
+        val background = if (activityWindow) settings.routingForAssistant(assistant.id, ModelOperation.BACKGROUND) else null
+        val initialCandidate = if (background != null) {
+            val priority = background.effectiveModelPool(ModelOperation.BACKGROUND)?.priority.orEmpty()
+            background.resolveModelCandidates(ModelOperation.BACKGROUND).filter { it.providerEnabled }
+                .sortedBy { priority.indexOf(it.ref).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+                .firstOrNull()?.model
+        } else settings.getChatModelOf(conversation)
+        val model = initialCandidate ?: throw IllegalStateException("No eligible chat/activity model selected")
+        val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val memoryId = assistant.memoryId
+        val legacyMemories = if (assistant.enableMemory) memoryRepository.getContextFiles(memoryId) else emptyList()
         val projectContext = conversation.config?.projectContext
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
@@ -362,10 +380,11 @@ class ChatRequestFactory(
         commitRuntimeState: suspend (UIMessage) -> Unit = {},
         approvedMessage: Uuid? = null,
     ): Pair<AgentRequest, AgentHooks> {
+        val usageSource = if (turn.toolRegistry.wake != null) UsageSource.BACKGROUND else UsageSource.CHAT
         val request = AgentRequest(
             provider = usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
-                UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                UsageTag(usageSource, turn.assistant.id, turn.conversationId),
             ),
             providerSetting = turn.providerSetting,
             messages = messages,
@@ -401,7 +420,7 @@ class ChatRequestFactory(
                     operation = ModelOperation.CHAT,
                     stepKey = "model:$routedStepIndex",
                     checkpointRef = runtimeCheckpointRef,
-                    usageTag = UsageTag(UsageSource.CHAT, turn.assistant.id, turn.conversationId),
+                    usageTag = UsageTag(usageSource, turn.assistant.id, turn.conversationId),
                     preferredCandidate = ModelCandidateRef(turn.providerSetting.id, turn.model.id),
                     requiredAbilities = turn.toolRequirements(messages),
                     initialProfile = TaskRequestProfile.suggested(turn.recallQuery),
@@ -607,7 +626,8 @@ class ChatRequestFactory(
     ): String {
         // Resolve routing only. Never load Chat memory, relationship, modes or tools for a summary.
         val settings = settingsStore.awaitLoaded()
-        val routes = settings.routingForAssistant(conversation.assistantId, ModelOperation.COMPRESSION)
+        val taskSettings = settings.taskModelProfile(conversation.assistantId, TaskModelKey.COMPRESSION)
+        val routes = settings.routingForTaskProfile(conversation.assistantId, ModelOperation.COMPRESSION, null, runtimeCheckpointRef)
         val preferred = settings.getChatModelOf(conversation)?.let { model ->
             model.findProvider(settings.providers)?.let { ModelCandidateRef(it.id, model.id) }
         }
@@ -618,7 +638,10 @@ class ChatRequestFactory(
                 preferred = preferred,
                 reasoningLevel = settings.fastModelReasoningLevel,
                 retryEffortRange = routes.modelRoutingPolicy.effort[ModelOperation.COMPRESSION],
-                configuredOutputLimit = settings.compressionOutputTokens,
+                configuredOutputLimit = minOf(settings.compressionOutputTokens, taskSettings?.maxOutputTokens ?: Int.MAX_VALUE),
+                configuredContextLimit = taskSettings?.contextTokens,
+                extraInstructionTokens = taskSettings?.instructions.orEmpty().filter { it.enabled }
+                    .sumOf { ContextComposer.estimateTextTokens(it.text) + 16 },
                 summaryTargetTokens = settings.compressionSummaryTargetTokens,
                 messages = messages,
                 compressPrompt = compressPrompt,
@@ -635,6 +658,8 @@ class ChatRequestFactory(
         reasoningLevel: ReasoningLevel,
         retryEffortRange: EffortRange?,
         configuredOutputLimit: Int,
+        configuredContextLimit: Int?,
+        extraInstructionTokens: Int,
         summaryTargetTokens: Int,
         messages: List<UIMessage>,
         compressPrompt: String,
@@ -667,9 +692,15 @@ class ChatRequestFactory(
                 val summary = try {
                     recoverCompression(
                         transcript = compressionMessages.last().toText(),
-                        contextLength = prepared.model.contextLength,
+                        contextLength = configuredContextLimit?.let { limit ->
+                            // Input-budget cap plus existing output allowance; never cut source evidence.
+                            // Reserve framing overhead so dispatch's conservative estimate stays within the cap.
+                            val planningLimit = (limit.toLong() + configuredOutputLimit.toLong() - 32L)
+                                .coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                            prepared.model.contextLength.takeIf { it > 0 }?.let { minOf(it, planningLimit) } ?: planningLimit
+                        } ?: prepared.model.contextLength,
                         maxOutputTokens = prepared.model.maxOutputTokens,
-                        instructionTokens = ContextComposer.estimateTextTokens(instructions),
+                        instructionTokens = ContextComposer.estimateTextTokens(instructions) + extraInstructionTokens,
                         estimate = ContextComposer::estimateTextTokens,
                         requestedOutputLimit = configuredOutputLimit,
                         summaryTargetTokens = target,
@@ -809,8 +840,13 @@ class ChatRequestFactory(
         retain: ((List<UIMessage>, TextGenerationParams) -> Unit)? = null,
     ): StepRequest {
         val assistant = turn.assistant
-        val replyLimit = profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
-            ?: assistant.maxTokens ?: turn.model.maxOutputTokens
+        val taskProfile = turn.settings.taskModelProfile(assistant.id,
+            if (turn.toolRegistry.wake != null) TaskModelKey.BACKGROUND else TaskModelKey.CHAT)
+        val replyLimit = listOfNotNull(
+            profile?.outputLimit(assistant.maxTokens, turn.model.maxOutputTokens, turn.model.contextLength)
+                ?: assistant.maxTokens ?: turn.model.maxOutputTokens,
+            taskProfile?.maxOutputTokens,
+        ).minOrNull()
         val requestedBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
             turn.model.contextLength.takeIf { it > 0 } ?: (Int.MAX_VALUE / 16)
         } else {
@@ -818,13 +854,14 @@ class ChatRequestFactory(
                 ?: assistant.contextTokenBudget
         }
         val hardBudget = availableContextTokens(requestedBudget, turn.model.contextLength, replyLimit)
-        val totalBudget = if (turn.contextMode == ConversationContextMode.UNLIMITED) {
-            hardBudget
-        } else {
-            minOf(hardBudget, profile?.contextTokens ?: hardBudget)
-        }
-        val lastUser = messages.indexOfLast { it.role == MessageRole.USER }
-        val modelHistory = messages
+        val totalBudget = minOf(
+            hardBudget, taskProfile?.contextTokens ?: hardBudget,
+            if (turn.contextMode == ConversationContextMode.UNLIMITED) hardBudget else profile?.contextTokens ?: hardBudget,
+        )
+        // A deleted checkpoint must never hide the still-visible raw primary history.
+        val liveMessages = messages.withoutPermanentlyDeleted()
+        val lastUser = liveMessages.indexOfLast { it.role == MessageRole.USER }
+        val modelHistory = liveMessages
             .mapIndexed { index, message ->
                 message.asModelHistoryVersion().normalizeGitHubArchiveMarkdownEnvelope()
                     .projectPartnerReads(if (index > lastUser && lastUser >= 0) state.current else "[]")
@@ -939,7 +976,10 @@ class ChatRequestFactory(
                     )
                 )
             }.orEmpty(),
-        ).configured("user_profile")
+        ).let { layer ->
+            val slot = activeSlot("user_profile")
+            layer.copy(items = layer.items.map { it.defaultDynamicEvidence(slot) }).withSlot(slot)
+        }
 
         val preferencesFile = turn.memories.firstOrNull { it.path == MemoryFile.PREFERENCES_PATH }
         val styleItems = buildList {
@@ -999,7 +1039,12 @@ class ChatRequestFactory(
             kind = ContextLayerKind.STYLE_PROFILE,
             source = "style_profile",
             selectionReason = "presentation only; never changes facts, permissions or memory",
-            items = styleItems,
+            items = styleItems.map { item ->
+                // Presentation settings are stable native rules. Only the optional,
+                // query-filtered memory file is evidence and moves out of the prefix.
+                if (item.provenance.sourceType == "memory_file") item.defaultDynamicEvidence(activeSlot("style_profile"))
+                else item
+            },
         ).configured("style_profile")
 
         val activeProjectContext = turn.projectContext
@@ -1151,21 +1196,12 @@ class ChatRequestFactory(
         val decision = turn.decision.takeIf {
             activeSlot("memory_summary")?.let { slot -> slot.contentLimitTokens() != 0 } == true && it.isNotBlank()
         }
-        val integrated = if (decision == null) overview else MemoryOverview(
-            continuity = "<memory_decision>\n以下是长期背景资料，冲突时以当前原话为准。\n" +
-                decision + "\n</memory_decision>",
-            index = overview?.index.orEmpty(),
-        )
         val wake = if (assistant.enableMemory && !focus.declinesMemory && !configuration.minimalMode &&
             assistant.recallPolicy.current.includeSegments && assistant.contextRecallTokenBudget > 0 &&
             turn.projectContext == null && activeSlot("memory_summary")?.contentLimitTokens() != 0 &&
-            activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId, messages.lastOrNull { it.isContextCheckpoint }?.id?.toString() ?: turn.contextSegmentId) else ""
-        val withNotes = if (wake.isBlank()) integrated else MemoryOverview(
-            continuity = listOfNotNull(integrated?.continuity, wake).joinToString("\n"),
-            index = integrated?.index.orEmpty(),
-        )
-        val longTermSummary = memoryOverviewLayer(withNotes, assistant.id.toString(), assistant.memoryId)
-            .configured("memory_summary")
+            activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId, liveMessages.lastOrNull { it.isContextCheckpoint }?.id?.toString() ?: turn.contextSegmentId) else ""
+        val longTermSummary = memorySummaryForRequest(decision, overview, wake,
+            assistant.id.toString(), assistant.memoryId, activeSlot("memory_summary"))
 
         val retrievedItems = buildList {
             val selected = turn.passiveSurface?.candidates.orEmpty().filter { it.injected }
@@ -1733,6 +1769,63 @@ internal fun memoryOverviewLayer(overview: MemoryOverview?, assistantId: String,
     )
 }
 
+/**
+ * Slot v1 is the unedited system UI default. Respect a user-moved or re-saved slot,
+ * its cache override, its scope and the existing layer budget. Do not add any
+ * provider-specific cache extension opt-in just because internal evidence is volatile.
+ */
+internal fun ContextItem.defaultDynamicEvidence(slot: ContextSlot?): ContextItem {
+    if (slot == null || slot.managedBy != ContextSlotManager.SYSTEM || slot.version != 1 ||
+        slot.insertionPoint != ContextInsertionPoint.SYSTEM_END) return this
+    val implicit = slot.cachePolicy == ContextCachePolicy.FOLLOW_PROVIDER
+    return copy(
+        insertionPoint = ContextInsertionPoint.AFTER_RECENT,
+        cachePolicy = if (implicit) ContextCachePolicy.NO_CACHE else cachePolicy,
+        implicitNoCache = implicit,
+    )
+}
+
+/** The standing authorised ledger decision is independent of query overview.
+ * Keep authorised overview and index together: the index deliberately omits paths
+ * already described in the overview. Budget them and wake notes in the SAME slot.
+ * It is possible to revoke the decision in a subsequent request; never retain revoked data
+ * merely to make an earlier provider prefix cacheable.
+ */
+internal fun memorySummaryForRequest(
+    decision: String?,
+    overview: MemoryOverview?,
+    wakeNotes: String,
+    assistantId: String,
+    memoryId: String,
+    slot: ContextSlot?,
+): ContextLayer {
+    val stable = decision?.takeIf(String::isNotBlank)?.let {
+        "<memory_decision>\n以下是长期背景资料，冲突时以当前原话为准。\n$it\n</memory_decision>"
+    }
+    val base = memoryOverviewLayer(
+        if (stable == null) null else MemoryOverview(stable, ""),
+        assistantId, memoryId,
+    )
+    val dynamic = memoryOverviewLayer(
+        overview, assistantId, memoryId,
+    ).items.map { item ->
+        item.copy(
+            id = if (item.source == "memory_continuity") "memory-overview:$assistantId" else item.id,
+            insertionOrder = item.insertionOrder + base.items.size,
+            relevance = if (item.relevance == 1f) .8f else item.relevance,
+        ).defaultDynamicEvidence(slot)
+    }
+    val wake = memoryOverviewLayer(MemoryOverview(wakeNotes, ""), assistantId, memoryId)
+        .items.map { item ->
+            item.copy(id = "memory-wake:$assistantId", source = "memory_wake_notes",
+                selectionReason = "current eligible wake notes, not durable instructions",
+                insertionOrder = base.items.size + dynamic.size, relevance = .7f,
+            ).defaultDynamicEvidence(slot)
+        }
+    val selected = base.items + dynamic + wake
+    return base.copy(enabled = selected.isNotEmpty(), items = selected).withSlot(slot)
+}
+
 internal fun ContextLayer.withSlot(slot: ContextSlot?): ContextLayer {
     if (slot == null) return copy(enabled = false)
     val fixedOrder = kind in setOf(ContextLayerKind.CHECKPOINT, ContextLayerKind.RECENT_RAW,
@@ -1976,10 +2069,11 @@ private const val CONTINUATION_HINT =
  * 按"后面不是用户消息"而不是"在末尾"判断：这一轮之后的请求里检查点仍然带着这段话，前缀不变，不影响提示词缓存。
  */
 internal fun List<UIMessage>.withContinuationHint(): List<UIMessage> {
-    val index = indexOfLast { it.isContextCheckpoint }
-    if (index < 0 || getOrNull(index + 1)?.role == MessageRole.USER) return this
-    val checkpoint = this[index]
-    return toMutableList().also {
+    val live = if (any { it.isPermanentlyDeleted }) withoutPermanentlyDeleted() else this
+    val index = live.indexOfLast { it.isContextCheckpoint }
+    if (index < 0 || live.getOrNull(index + 1)?.role == MessageRole.USER) return live
+    val checkpoint = live[index]
+    return live.toMutableList().also {
         it[index] = checkpoint.copy(parts = checkpoint.parts + UIMessagePart.Text(CONTINUATION_HINT))
     }
 }

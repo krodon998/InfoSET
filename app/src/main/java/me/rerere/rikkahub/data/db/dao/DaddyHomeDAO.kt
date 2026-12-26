@@ -210,6 +210,15 @@ interface DaddyHomeDAO {
     @Upsert
     suspend fun upsertAuditEvent(event: ActorAuditEventEntity)
 
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at, id")
+    suspend fun daydreamReceipts(library: String, owner: String): List<ActorAuditEventEntity>
+
+    @Query("SELECT * FROM actor_audit_event WHERE action = 'canonical_daydream' AND source_ref = :library " +
+        "AND actor_id = :owner ORDER BY occurred_at DESC, id DESC LIMIT 1")
+    fun observeDaydreamReceipt(library: String, owner: String): Flow<ActorAuditEventEntity?>
+
+
     @Query(
         "SELECT * FROM actor_audit_event WHERE id = :id AND actor_id = :actorId " +
             "AND source_ref = :owner AND execution_source = 'CHAT_TOOL' AND action IN ('archive_source_purge', 'archive_source_undo_purge', 'archive_purge', 'archive_undo_purge', 'archive_source_hide', 'archive_source_restore', 'archive_relocate', 'archive_undo_relocation', 'archive_bulk_insert', 'archive_rebuild_search', 'archive_batch_hide', 'archive_batch_restore', 'archive_bulk_patch', 'archive_undo_patch', 'archive_rollback', 'archive_undo_rollback')"

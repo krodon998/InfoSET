@@ -168,7 +168,7 @@ internal fun Conversation.deleteMessages(messageIds: Iterable<Uuid>): Conversati
     val nodes = messageNodes.mapIndexed { index, node ->
         node.copy(messages = node.messages.map { message ->
             if (message.id in targets || (index > first && message.isContextCheckpoint)) {
-                message.asPermanentDeleteTombstone()
+                message.asPermanentDeleteTombstone().copy(isContextCheckpoint = false)
             } else {
                 message.invalidateReplySnapshots(targets)
             }
@@ -275,6 +275,7 @@ internal fun Conversation.editMessageAsBranch(messageId: Uuid, parts: List<UIMes
     val node = getMessageNodeByMessageId(messageId) ?: return this
     val original = node.messages.first { it.id == messageId }
     if (original.isContextCheckpoint) return upsertMessage(node.id, original.copy(parts = parts).withToolLifecycle(id, TurnPhase.CANCELLED))
+        .invalidateCheckpointsAfter(node.id)
     val edited = UIMessage(
         role = node.role,
         parts = parts.withoutPartIds(),
@@ -282,7 +283,7 @@ internal fun Conversation.editMessageAsBranch(messageId: Uuid, parts: List<UIMes
         modelId = original.modelId,
         modelSnapshot = original.modelSnapshot,
     )
-    return upsertMessage(node.id, edited)
+    return upsertMessage(node.id, edited).invalidateCheckpointsAfter(node.id)
 }
 
 /** 设置消息的翻译，[translation] 为 null 时清除；消息不存在时原样返回 */
@@ -292,11 +293,33 @@ internal fun Conversation.withTranslation(messageId: Uuid, translation: String?)
 }
 
 /** 切换节点选中的分支，调用方负责校验节点和下标 */
-internal fun Conversation.selectBranch(nodeId: Uuid, selectIndex: Int): Conversation = copy(
-    messageNodes = messageNodes.map { node ->
+internal fun Conversation.selectBranch(nodeId: Uuid, selectIndex: Int): Conversation {
+    val target = messageNodes.firstOrNull { it.id == nodeId } ?: return this
+    if (target.selectIndex == selectIndex) return this
+    return copy(messageNodes = messageNodes.map { node ->
         if (node.id == nodeId) node.copy(selectIndex = selectIndex) else node
+    }).invalidateCheckpointsAfter(nodeId)
+}
+
+/** A derived checkpoint cannot survive a change to the selected source branch before it.
+ * Original raw nodes are preserved; only obsolete generated summaries are tombstoned. */
+private fun Conversation.invalidateCheckpointsAfter(source: Uuid): Conversation {
+    val index = messageNodes.indexOfFirst { it.id == source }
+    if (index < 0) return this
+    var changed = false
+    val nodes = messageNodes.mapIndexed { position, node ->
+        if (position <= index) node else {
+            val variants = node.messages.map { message ->
+                if (message.isContextCheckpoint) {
+                    changed = true
+                    message.asPermanentDeleteTombstone().copy(isContextCheckpoint = false)
+                } else message
+            }
+            if (variants == node.messages) node else node.copy(messages = variants)
+        }
     }
-)
+    return if (changed) copy(messageNodes = nodes, chatSuggestions = emptyList()) else this
+}
 
 internal fun Conversation.withNodeFavorite(nodeId: Uuid, favorite: Boolean): Conversation = copy(
     messageNodes = messageNodes.map { node ->

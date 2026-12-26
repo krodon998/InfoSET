@@ -4,20 +4,37 @@ import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 
-/** Keep a bounded sample moving even when a drifter is deliberately left unassigned. */
-internal fun idleMemorySlice(
-    atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, sources: Set<String>, orbit: Int,
-): Set<String> {
-    val live = atoms.filter { it.state != MemoryAtomState.TOMBSTONED && it.id !in fixed }.sortedBy { it.id }
-    val result = linkedSetOf<String>()
-    fun visit(list: List<MemoryAtom>, count: Int, offset: Long) {
-        repeat(minOf(count, list.size)) { i -> result += list[((offset + i) % list.size).toInt()].id }
+/** Local-only checkpoint: an unchanged categorized atom is not sampled again just because
+ * another source turn arrived. Legacy libraries retain their existing classification as
+ * the initial baseline; explicit galaxy review remains the route for a first full audit. */
+internal data class IdleDelta(val baseline: Map<String, String>, val selected: Set<String>)
+
+internal fun idleMemoryDelta(
+    rows: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, sources: Set<String>,
+    keys: List<ReviewIdentity>, previous: Map<String, String>?,
+    evidence: Map<String, Set<Pair<String, String>>> = emptyMap(),
+): IdleDelta {
+    val live = rows.filter { it.state != MemoryAtomState.TOMBSTONED && it.id !in fixed }.associateBy { it.id }
+    val identities = keys.filter { it.id in live }
+    val fresh = live.values.filter { atom ->
+        atom.sourceRef in sources || evidence[atom.id].orEmpty().any { (_, ref) -> ref in sources }
+    }.mapTo(linkedSetOf()) { it.id }
+    val baseline = if (previous == null) identities.filter { it.id in assigned && it.id !in fresh }
+        .associate { it.id to it.stamp } else previous.filterKeys { it in live }
+    val changed = identities.filter { baseline[it.id] != it.stamp && it.id !in fresh }.sortedBy { it.id }
+    val selected = fresh + changed.take(16).map { it.id }
+    // Only high-related exact/topic/event matches from the same eligible scope may join.
+    // Bound peer selection to two per explicitly dirty fact, never rotate all old atoms.
+    val neighbors = linkedSetOf<String>()
+    val byKey = identities.filter { it.id !in selected }.flatMap { identity ->
+        identity.keys.filter(String::isNotBlank).map { key -> key to identity.id }
+    }.groupBy({ it.first }, { it.second })
+    for (row in identities.filter { it.id in selected }) {
+        if (neighbors.size >= 16) break
+        row.keys.asSequence().flatMap { byKey[it].orEmpty().asSequence() }.distinct()
+            .filter { it !in neighbors }.take(minOf(2, 16 - neighbors.size)).toList().forEach { neighbors += it }
     }
-    val turn = orbit.coerceAtLeast(0).toLong()
-    visit(live.filter { it.sourceRef in sources }, 16, 0)
-    visit(live.filter { it.id !in assigned }, 8, turn * 8)
-    visit(live.filter { it.id in assigned }, 8, turn * 8)
-    return result
+    return IdleDelta(baseline, selected.toCollection(linkedSetOf()).apply { addAll(neighbors) })
 }
 
 internal fun retryIdleFailure(reason: String): Boolean {
@@ -37,11 +54,9 @@ internal data class IdleReviewBatch(
     fun remaining(atoms: List<MemoryAtom>, assigned: Set<String>, fixed: Set<String>, orbit: Int): Set<String> {
         val live = atoms.filter { it.id !in fixed && it.state != MemoryAtomState.TOMBSTONED }
         selected?.let { return it.intersect(live.mapTo(hashSetOf()) { atom -> atom.id }) }
-        // Always review every newly extracted atom before rotating through historical material.
-        val fresh = live.filter { it.sourceRef in sources }.map { it.id }.sorted()
-        return fresh.toCollection(linkedSetOf()).apply {
-            addAll(idleMemorySlice(live, assigned, fixed, sources, orbit))
-        }
+        // Compatibility for a saved pre-delta worker; the actual worker computes the
+        // versioned delta before persisting selected. Never rotate unrelated old facts.
+        return live.filter { it.sourceRef in sources }.mapTo(linkedSetOf()) { it.id }
     }
 }
 

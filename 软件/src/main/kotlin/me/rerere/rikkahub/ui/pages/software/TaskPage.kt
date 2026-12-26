@@ -59,6 +59,8 @@ internal fun TaskPage(
     companionId: String? = null
 ) {
     val p = Infoset.palette
+    val actionContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val fixedActionStatuses by me.rerere.rikkahub.data.repository.ScheduledLocalActions.statuses.collectAsStateWithLifecycle()
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     var details by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf("") }
@@ -304,6 +306,14 @@ internal fun TaskPage(
                                 color = tint,
                             )
                             task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
+                            fixedActionStatuses[task.ownerId + "/" + task.id]?.let { status ->
+                                Text(status, style = Infoset.type.bodySmall)
+                                if ("待执行" in status || "执行待核" in status) {
+                                    TextButton(enabled = !busy, onClick = { submit {
+                                        me.rerere.rikkahub.data.repository.ScheduledLocalActions.cancel(actionContext, task.ownerId, task.id)
+                                    } }) { Text("取消定时动作") }
+                                }
+                            }
                             task.repeatDays?.takeIf { it > 0 }?.let { Text("每 $it 天", style = Infoset.type.bodySmall) }
                             task.remindMinutes?.let { Text("提前 $it 分钟提醒", style = Infoset.type.bodySmall) }
                             task.scheduledFor?.let { Text("计划 " + it, style = Infoset.type.bodySmall) }

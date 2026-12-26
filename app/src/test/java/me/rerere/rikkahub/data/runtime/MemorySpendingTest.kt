@@ -8,6 +8,33 @@ class MemorySpendingTest {
     private fun row(id: String, amount: Long?) = MemoryCharge(id, "2026-12-26", id, "复核", "m", amount, price, 0L)
     private val ledger = MemorySpending(MemoryLimits(enabled = true, task = 2_000_000))
 
+    @Test fun explicitCacheReservesWorstPriceAndUsesOnlyVerifiedTierAndTtl() {
+        val policy = MemoryCostPolicy(official = true, explicitWrite = true, flexEligible = true)
+        assertEquals(290L, policy.reserve(price, 100, 10))
+        val held = ledger.reserve(row("ttl", 290).copy(pricing = policy))
+        val settled = held.finish("ttl", 100, 10, 20, 0, false,
+            writeTotal = 60, writes30m = 40, writes12h = 20, serviceTier = "flex",
+            readReported = true, writeReported = true)
+        assertEquals(81L, settled.charges.single().counted)
+        val unknown = held.finish("ttl", 100, 10, 0, 0, false, writeTotal = 0,
+            serviceTier = null, readReported = false, writeReported = false)
+        assertEquals(290L, unknown.charges.single().counted)
+        assertEquals("保守估算", unknown.charges.single().status)
+        val duplicate = settled.finish("ttl", 1000, 1000, 0, 0, false)
+        assertEquals(settled, duplicate)
+    }
+
+    @Test fun unknownServiceRateFailsClosedAndOverrunBlocksNextReservation() {
+        val policy = MemoryCostPolicy(official = true, explicitWrite = true, flexEligible = true)
+        val held = ledger.reserve(row("a", 100).copy(pricing = policy))
+        val priority = held.finish("a", 100, 10, 0, 0, false, serviceTier = "priority")
+        assertNull(priority.charges.single().counted)
+        assertThrows(MemoryBudgetStop::class.java) { priority.reserve(row("b", 1)) }
+        val over = held.finish("a", 1_000_000, 100, 0, 0, false, serviceTier = "default")
+        assertTrue(over.charges.single().counted!! > 2_000_000L)
+        assertThrows(MemoryBudgetStop::class.java) { over.reserve(row("b", 1)) }
+    }
+
     @Test fun secondConcurrentHoldIsRejectedAndFailuresStayReserved() {
         val start = ledger.reserve(row("prior", 1_900_000))
         val a = start.reserve(row("a", 80_000))

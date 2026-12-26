@@ -7,6 +7,15 @@ class IncrementalReviewTest {
     private val rows = (1..3000).map { ReviewIdentity("s$it", "v$it", listOf("k$it")) }
     private val index = ReviewIndex("p", rows.associate { it.id to it.stamp })
 
+    @Test fun changedLedgerOnlyRevisitsDeltasAndBoundedReplacementCandidates() {
+        val old = (1..80).map { "v$it" }.toSet()
+        val current = old.filterNot { it == "v40" } + "new"
+        val kept = setOf("v1", "v2")
+        val delta = requireNotNull(changedLedgerInputs(old, current, kept, 0)).map { current[it] }.toSet()
+        assertEquals(setOf("v1", "v2", "new"), delta)
+        assertEquals(7, requireNotNull(changedLedgerInputs(old, current, kept, 1)).size)
+    }
+
     @Test fun noChangesAndOnlyEightChanges() {
         assertTrue(incrementalReview(rows, index, "p").isEmpty())
         val added = (1..8).map { ReviewIdentity("new$it", "1", listOf("k$it")) }

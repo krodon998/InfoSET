@@ -437,7 +437,12 @@ fun AssistantMemoryPage(
                     },
                     management = { group ->
                         if (stepBusy) {
-                            Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
+                            if (group == "decisions") MemoryWorkStatusLabel(
+                                step?.message.orEmpty(), assistant.id.toString(), vm.memoryId,
+                                setOf("ledger/${assistant.id}/${me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH}",
+                                    "ledger/${assistant.id}//memory-total.md"),
+                                active = true, style = MaterialTheme.typography.labelMedium,
+                            ) else Text(step?.message.orEmpty(), style = MaterialTheme.typography.labelMedium)
                             androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "organize") AtomWorkspace(
@@ -462,6 +467,7 @@ fun AssistantMemoryPage(
                                 }.collectAsStateWithLifecycle(initialValue = hashSetOf<String>())
                             }
                             val decision = observedMemoryFile(library, MEMORY_DECISION_PATH)
+                            val totalLedger = observedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
                             Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)
@@ -471,7 +477,8 @@ fun AssistantMemoryPage(
                                 SetGlassAction(HugeIcons.Brain02, "更新决策", Modifier.weight(1f).testTag("memory.decide"),
                                     enabled = ready) { vm.decideMemory() }
                             }
-                            MemoryResult("上次决策内容", decision, "memory.decision.result")
+                            MemoryResult("总账本", totalLedger, "memory.decision.total")
+                            MemoryResult("记忆注入", decision, "memory.decision.result")
                             if (!assistant.enableMemory) Text("在「基础设置」开启记忆后即可整理。")
 
                         }
@@ -482,9 +489,13 @@ fun AssistantMemoryPage(
                             MemoryTaskPromptEditor(assistant, settings, vm)
                         }
                         if (group == "base") SoftwareVisualHost { MemoryCostPanel(settings) }
-                        if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId) }
+                        if (group == "decision-settings") SoftwareVisualHost { LedgerControl(vm.memoryId, assistant.id) }
                         if (group == "dream") {
-                            Text(if (consolidation.running) "做梦中" else if (consolidation.pendingTurns > 0) "等待空闲 · ${consolidation.pendingTurns} 轮" else "没有新的梦境任务")
+                            MemoryWorkStatusLabel(
+                                if (consolidation.running) "做梦中" else if (consolidation.pendingTurns > 0) "等待空闲 · ${consolidation.pendingTurns} 轮" else "没有新的梦境任务",
+                                assistant.id.toString(), vm.memoryId, setOf("dream/${vm.memoryId}"),
+                                active = consolidation.running,
+                            )
                             if (consolidation.running) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         if (group == "recall") me.rerere.rikkahub.ui.pages.memory.RecallHistoryPanel(vm.memoryId)

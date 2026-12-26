@@ -38,7 +38,7 @@ private fun JsonObject?.string(key: String) = (this?.get(key) as? JsonPrimitive)
 
 private fun UIMessagePart.Tool.secretaryAction(): Boolean {
     val args = inputAsJson() as? JsonObject
-    return toolName == DIRECTORY && args.string("action") == "delegate_read" ||
+    return toolName == DIRECTORY && args.string("action") in setOf("delegate_read", "delegate_execute") ||
         toolName == "delegate_read" ||
         metadata.string("actor") == "secretary"
 }
@@ -76,7 +76,10 @@ internal fun groupChatActionBadges(steps: List<ThinkingStep>, live: Boolean): Li
                 val effective = tool.forToolDisplay()
                 val args = effective.inputAsJson() as? JsonObject
                 val line = tool.toolLine(live)
-                Action(classifyChatAction(effective.toolName, args.string("action")), tool.secretaryAction(),
+                val target = tool.delegatedExecution()
+                val kind = if (target == null) classifyChatAction(effective.toolName, args.string("action"))
+                    else classifyChatAction(target.first, target.second.string("action"))
+                Action(kind, tool.secretaryAction(),
                     line.phase.active, line.phase in attention)
             }
             is ThinkingStep.ServerToolStep -> {

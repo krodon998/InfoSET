@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.ai
 
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -39,6 +41,7 @@ enum class UsageSource {
     OCR,
     BACKGROUND,
     SECRETARY,
+    CACHE_KEEPALIVE,
 }
 
 /** 记录用量时附带的归属信息 */
@@ -62,8 +65,24 @@ class UsageRecorder(
     private val scope: CoroutineScope,
     private val runtimeFacts: RuntimeUsageLink,
 ) {
+    private val prefixTracker = RequestPrefixTracker()
+
+    private suspend fun prefix(tag: UsageTag, setting: ProviderSetting, params: TextGenerationParams,
+        messages: List<UIMessage>): RequestPrefixEvidence? =
+        if (tag.source != UsageSource.CHAT) null else tag.conversationId?.let { conversation ->
+            withContext(Dispatchers.Default) {
+                runCatching { prefixTracker.observe(conversation.toString(), setting, params, messages) }.getOrNull()
+            }
+        }
+
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
+
+    /** Use only an actual provider receipt; a missing response must remain unknown in the dispatch budget. */
+    internal fun recordObservedUsage(tag: UsageTag, providerSetting: ProviderSetting,
+        params: TextGenerationParams, usage: TokenUsage, durationMs: Long) {
+        record(tag, providerSetting, params, usage, durationMs, null)
+    }
 
     private fun record(
         tag: UsageTag,
@@ -71,6 +90,7 @@ class UsageRecorder(
         params: TextGenerationParams,
         usage: TokenUsage,
         durationMs: Long,
+        prefix: RequestPrefixEvidence?,
     ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
         val officialExplicit = providerSetting is ProviderSetting.OpenAI && providerSetting.useResponseApi &&
@@ -82,7 +102,7 @@ class UsageRecorder(
             params.model.supportsOfficialFlex() && usage.serviceTier == "flex"
         val estimatedCost = if (verifiedFlex) standardEstimate?.div(2) else standardEstimate
         if (providerSetting.isOfficialOpenAI()) {
-            Log.i(TAG, "Official API service_tier=${usage.serviceTier ?: "unconfirmed"}; token estimate only, not invoice")
+            Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice")
         }
         if (officialExplicit && usage.cacheWriteTokens > 0) {
             val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
@@ -90,6 +110,7 @@ class UsageRecorder(
                 "30m=${split?.ttl30mTokens ?: "unknown"}, 12h=${split?.ttl12hTokens ?: "unknown"}; " +
                 (if (split == null) "upper-bound write estimate" else "token estimate, not invoice"))
         }
+        val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens && it.ttl30mTokens >= 0 && it.ttl12hTokens >= 0 }
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
             source = tag.source.name,
@@ -106,6 +127,20 @@ class UsageRecorder(
             durationMs = durationMs,
             estimatedCostMicros = estimatedCost ?: 0,
             reasoningLevel = params.reasoningLevel.name,
+            serviceTier = usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) },
+            cacheReadReported = usage.cacheReadReported,
+            cacheWriteReported = usage.cacheWriteReported,
+            cacheWrite30mTokens = split?.ttl30mTokens,
+            cacheWrite12hTokens = split?.ttl12hTokens,
+            estimatedCostKnown = estimatedCost != null,
+            prefixRelation = prefix?.relation,
+            prefixSameSegment = prefix?.sameSegment,
+            prefixCommonChars = prefix?.commonTextChars,
+            prefixPreviousChars = prefix?.previousTextChars,
+            prefixCurrentChars = prefix?.currentTextChars,
+            prefixChangeKind = prefix?.changeKind,
+            prefixSameTools = prefix?.sameToolSchema,
+            prefixLimited = prefix?.limited,
         )
         scope.launch {
             runCatching {
@@ -147,10 +182,11 @@ class UsageRecorder(
             messages: List<UIMessage>,
             params: TextGenerationParams,
         ): TextGenerationResult {
+            val evidence = prefix(tag, providerSetting, params, messages)
             val started = TimeSource.Monotonic.markNow()
             return delegate.generateText(providerSetting, messages, params).also { result ->
                 result.usage?.let {
-                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds)
+                    record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence)
                 }
             }
         }
@@ -164,6 +200,7 @@ class UsageRecorder(
             return flow {
                 // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
                 var usage: TokenUsage? = null
+                val evidence = prefix(tag, providerSetting, params, messages)
                 val started = TimeSource.Monotonic.markNow()
                 try {
                     upstream.collect { chunk ->
@@ -171,7 +208,7 @@ class UsageRecorder(
                         emit(chunk)
                     }
                 } finally {
-                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds) }
+                    usage?.let { record(tag, providerSetting, params, it, started.elapsedNow().inWholeMilliseconds, evidence) }
                 }
             }
         }

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import me.rerere.ai.core.TokenUsage
+import me.rerere.ai.core.CacheWriteTtlUsage
+import org.junit.Assert.assertNull
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -49,6 +51,10 @@ class UsageRecorderTest {
                 cachedTokens = 4,
                 cacheWriteTokens = 3,
                 reasoningTokens = 1,
+                serviceTier = "flex",
+                cacheWriteTtlUsage = CacheWriteTtlUsage(1, 2),
+                cacheReadReported = true,
+                cacheWriteReported = true,
             )
         )
 
@@ -66,6 +72,14 @@ class UsageRecorderTest {
         assertEquals(listOf(10, 2, 4), listOf(record.promptTokens, record.completionTokens, record.cachedTokens))
         assertEquals(3, record.cacheWriteTokens)
         assertEquals(1, record.reasoningTokens)
+        assertEquals("flex", record.serviceTier)
+        assertEquals(true, record.cacheReadReported)
+        assertEquals(true, record.cacheWriteReported)
+        assertEquals(1, record.cacheWrite30mTokens)
+        assertEquals(2, record.cacheWrite12hTokens)
+        assertEquals(false, record.estimatedCostKnown)
+        assertEquals("FIRST_OR_PROCESS_RESTART", record.prefixRelation)
+        assertNull(record.prefixCommonChars)
         assertEquals(params.reasoningLevel.name, record.reasoningLevel)
     }
 

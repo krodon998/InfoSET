@@ -78,6 +78,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.TaskModelKey
+import me.rerere.rikkahub.data.datastore.taskModelProfile
+import me.rerere.rikkahub.data.vault.supportsOutputBudget
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.resolveModelCandidates
@@ -388,7 +391,7 @@ internal fun ModelOperation.label(): String = when (this) {
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
+internal fun VaultModelPicker(settings: Settings, vm: SettingVM, owner: Uuid = settings.assistantId) {
     val nav = LocalNavController.current
     val scope = rememberCoroutineScope()
     val providers = koinInject<me.rerere.ai.provider.ProviderManager>()
@@ -401,6 +404,8 @@ internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
     val selected = choices.singleOrNull { it.pin == settings.vaultModelPin }
     var expanded by remember { mutableStateOf(false) }
     var effortOpen by remember { mutableStateOf(false) }
+    var budgetOpen by remember(owner) { mutableStateOf(false) }
+    val budget = settings.taskModelProfile(owner, TaskModelKey.PRIVATE_VAULT)
     val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
     var testFailure by remember(choices, settings.vaultModelPin) { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
@@ -438,6 +443,9 @@ internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
         vm.updateSettings { it.copy(vaultModelEffort = range) }
         effortOpen = false
     }
+    if (budgetOpen) TaskProfileBudgetEditor(settings, owner, TaskModelKey.PRIVATE_VAULT,
+        update = { edit -> vm.updateSettings(edit) }, close = { budgetOpen = false },
+        allowOutputBudget = selected?.supportsOutputBudget() == true)
     if (expanded) {
         val controls: @Composable () -> Unit = {
         selected?.let { Text(it.label, style = MaterialTheme.typography.bodySmall,
@@ -453,7 +461,8 @@ internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     testing = true
                     scope.launch {
                         try {
-                            choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test", settings.vaultModelEffort)
+                            choice.generate(providers.vaultDispatch(), "Reply with OK.", "Connection test", settings.vaultModelEffort,
+                                budget?.maxOutputTokens, budget?.contextTokens)
                             toaster.show("${choice.type} · 已收到文本响应", me.rerere.ui.toast.ToastType.Success)
                         } catch (failure: PrivateFailure) {
                             testFailure = "${choice.type} · ${failure.reason}"
@@ -463,6 +472,8 @@ internal fun VaultModelPicker(settings: Settings, vm: SettingVM) {
                     }
                 }
             ) { Text(if (testing) "测试中…" else "测试连接") }
+            if (settings.assistants.any { it.id == owner && !it.isSecretary }) TextButton(
+                { budgetOpen = true }, enabled = !testing) { Text("预算") }
             if (selected != null) TextButton({ openProvider(selected.provider.id.toString()) }, enabled = !testing) {
                 Text("供应商设置")
             }

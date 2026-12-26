@@ -873,21 +873,22 @@ class ChatCompletionsAPI(
 
     private fun parseTokenUsage(jsonObject: JsonObject?): TokenUsage? {
         if (jsonObject == null) return null
+        fun count(value: kotlinx.serialization.json.JsonElement?): Int? =
+            (value as? JsonPrimitive)?.intOrNull?.takeIf { it >= 0 }
+        val details = jsonObject["prompt_tokens_details"] as? JsonObject
+        val cachedReceipt = count(details?.get("cached_tokens")) ?: count(jsonObject["cached_tokens"])
+            ?: count(jsonObject["prompt_cache_hit_tokens"])
+        val writeReceipt = count(details?.get("cache_write_tokens")) ?: count(jsonObject["cache_creation_input_tokens"])
         return TokenUsage(
             promptTokens = jsonObject["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             completionTokens = jsonObject["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             totalTokens = jsonObject["total_tokens"]?.jsonPrimitive?.intOrNull ?: 0,
             // 各 provider 汇报缓存命中的字段形状不统一，按方言兜底解析（#1576）：
             // OpenAI 嵌套 -> Moonshot 顶层 cached_tokens -> DeepSeek prompt_cache_hit_tokens
-            cachedTokens =
-            jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cached_tokens"]?.jsonPrimitive?.intOrNull
-                ?: jsonObject["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
-            cacheWriteTokens =
-            jsonObject["prompt_tokens_details"]?.jsonObjectOrNull?.get("cache_write_tokens")?.jsonPrimitive?.intOrNull
-                ?: jsonObject["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                ?: 0,
+            cachedTokens = cachedReceipt ?: 0,
+            cacheWriteTokens = writeReceipt ?: 0,
+            cacheReadReported = cachedReceipt != null,
+            cacheWriteReported = writeReceipt != null,
             reasoningTokens =
             jsonObject["completion_tokens_details"]?.jsonObjectOrNull?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull
                 ?: jsonObject["reasoning_tokens"]?.jsonPrimitive?.intOrNull
