@@ -8,6 +8,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -123,7 +127,13 @@ class ChatExportSheetTest {
             val plain = copy()
             assertEquals(expectedPlain, plain)
             compose.runOnIdle { dismissed.set(false); visible = true }
-            click(R.string.chat_export_include_tools)
+            // Settings rows deliberately reserve pointer taps for the thumb.
+            // Exercise the labeled accessibility switch action, not a tap on
+            // the non-interactive text. Prove the option really changed first.
+            val includeTools = compose.onNodeWithText(context.getString(R.string.chat_export_include_tools))
+                .performScrollTo().assertIsOff()
+            includeTools.performSemanticsAction(SemanticsActions.OnClick)
+            includeTools.assertIsOn()
             val tools = copy(plain)
             assertTrue(expectedPlain.substringBefore("\n") in tools && "第二段" in tools)
             assertTrue("fixture_call" in tools && "工具标记" in tools)

@@ -262,6 +262,11 @@ class ChatTimelineJourneyTest {
                 awaitNode(field)
                 compose.onNode(hasText("已归档 · 查看主线")).assertDoesNotExist()
                 assertEquals(main.id.toString(), context.readStringPreference("infoset.primaryConversationIdV2.$owner"))
+                // Wait for the actually measured writable-main bubble, not just the
+                // input affordance appearing during the incoming route transition.
+                val restored = hasTestTag("chat.node.${main.messageNodes.single().id}")
+                awaitNode(restored)
+                compose.onNode(restored).assertIsDisplayed()
                 val editor = compose.onNode(field, useUnmergedTree = true)
                 editor.performTextReplacement("可编辑")
                 compose.waitForIdle()
@@ -542,14 +547,29 @@ class ChatTimelineJourneyTest {
                 val settings = hasTestTag("memory.galaxy.settings")
                 awaitNode(settings)
                 compose.onNode(settings).performClick()
-                awaitNode(hasTestTag("memory.settings.base"))
+                // The workbench now separates processing and settings into folders.
+                val settingsFolder = hasTestTag("memory.settings.settings")
+                awaitNode(settingsFolder)
+                compose.onNode(settingsFolder).performClick()
+                val baseSettings = hasTestTag("memory.settings.base")
+                awaitNode(baseSettings)
+                compose.onNode(baseSettings).performClick()
+                awaitNode(hasText("记忆费用"))
+                compose.onNode(hasText("记忆费用")).assertIsDisplayed()
                 val dao = GlobalContext.get().get<AppDatabase>().messageNodeDao()
                 runBlocking {
                     val row = dao.getNodesOfConversation(chat.id.toString()).first()
                     dao.update(row.copy(messages = row.messages))
                 }
                 compose.waitForIdle()
+                // Return through base → settings → workbench → memory map, then
+                // use the same narration dock entry a user would use.
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(baseSettings)
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(settingsFolder)
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitNode(settings)
                 awaitNode(narration)
                 compose.onNode(narration).performClick()
             }
