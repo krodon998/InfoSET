@@ -1047,7 +1047,15 @@ class ChatRequestFactory(
                 decision + "\n</memory_decision>",
             index = overview?.index.orEmpty(),
         )
-        val longTermSummary = memoryOverviewLayer(integrated, assistant.id.toString(), assistant.memoryId)
+        val wake = if (assistant.enableMemory && !focus.declinesMemory && !configuration.minimalMode &&
+            assistant.recallPolicy.current.includeSegments && assistant.contextRecallTokenBudget > 0 &&
+            turn.projectContext == null && activeSlot("memory_summary")?.contentLimitTokens() != 0 &&
+            activeSlot("memory_summary") != null) chatToolFactory.wakeNotes(assistant.id, turn.conversationId) else ""
+        val withNotes = if (wake.isBlank()) integrated else MemoryOverview(
+            continuity = listOfNotNull(integrated?.continuity, wake).joinToString("\n"),
+            index = integrated?.index.orEmpty(),
+        )
+        val longTermSummary = memoryOverviewLayer(withNotes, assistant.id.toString(), assistant.memoryId)
             .configured("memory_summary")
 
         val retrievedItems = buildList {

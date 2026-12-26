@@ -31,15 +31,16 @@ internal fun taskManageTool(
     home: DaddyHomeRepository,
     revisionDirectory: File? = null,
     scheduler: RecoverySchedulerRepository? = null,
+    notes: WakeNotes? = null,
 ) = Tool(
     name = "infoset_tasks",
-    description = "待办、子任务、计划与到期时间。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
+    description = "待办、子任务、计划与到期时间。给醒来的我用 wake_pin / wake_unpin，传自己未完成的公开待办 taskId。只把标题带进主叙说，最多六条。List, read, create, edit, complete, reopen, archive, restore or delete tasks using the shared task service. Bulk lifecycle actions accept up to 100 stable task ids, run in one Room transaction, save an encrypted owner-state receipt, and support conflict-safe rollback. Create needs only action=create and title. Omit taskId for automatic creation. To deduplicate retries supply a stable requestId or taskId, never both. A conflicting payload returns REQUEST_CONFLICT with the id to read. scheduledFor is YYYY-MM-DD, dueLocal is YYYY-MM-DDTHH:mm. Read/list return object_ref, executionState and completedSteps/totalSteps from active subtasks. Own tasks are the default. scope=user needs TASK_USER_MANAGE. createdAt preserves imported historical creation time. Deletion follows the current connected tool access setting. For scheduled tasks use details, remindMinutes (-1 disables) and repeatDays (0 disables).",
     needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content in setOf("delete", "bulk_delete") },
     parameters = { InputSchema.Obj(buildJsonObject {
         fun choices(vararg values: String) = buildJsonObject {
             put("type", "string"); put("enum", JsonArray(values.map(::JsonPrimitive)))
         }
-        put("action", choices("list", "read", "create", "edit", "complete", "reopen", "archive", "restore", "delete",
+        put("action", choices("list", "read", "wake_pin", "wake_unpin", "create", "edit", "complete", "reopen", "archive", "restore", "delete",
             "bulk_complete", "bulk_reopen", "bulk_archive", "bulk_restore", "bulk_delete", "rollback"))
         put("scope", choices("self", "user"))
         put("list", choices("TODAY", "PLANNED", "ALL", "COMPLETED", "ARCHIVED"))
@@ -63,8 +64,12 @@ internal fun taskManageTool(
             }
             else -> error("Unknown task scope")
         }
+        val pins: Set<String> = if (notes != null && owner == actor && action in setOf("read", "list") &&
+            home.hasCapability(DaddyCapability.MEMORY_READ)) notes.selected().mapTo(hashSetOf()) { it.id }
+        else emptySet()
         fun project(row: TaskEntity, progress: TaskProgress?) = buildJsonObject {
             put("taskId", row.id)
+            if (row.id in pins) put("wakePinned", true)
             put("object_ref", ObjectRef(InfoSetObjectTypes.TODO_APP, InfoSetObjectTypes.TASK, row.id).stableKey)
             put("ownerId", row.ownerId)
             put("createdAt", row.createdAt)
@@ -90,7 +95,18 @@ internal fun taskManageTool(
                 row.completedAt?.let { put("completedAt", it) }
             }
         }
-        val result = if (action == "list") {
+        val result = if (action == "wake_pin" || action == "wake_unpin") {
+            require(owner == actor && notes != null)
+            home.requireCapability(DaddyCapability.MEMORY_WRITE)
+            val id = requireNotNull(arg("taskId"))
+            notes.change(id, action == "wake_pin")
+            home.recordAudit("TASK_" + action.uppercase(), DaddyCapability.MEMORY_WRITE,
+                sourceRef = actor, targetRef = id, result = "SUCCEEDED", executionSource = "CHAT_TOOL")
+            buildJsonObject {
+                put("taskId", id)
+                put("wakePinned", notes.selected().any { it.id == id })
+            }
+        } else if (action == "list") {
             val requested = arg("list") ?: "ALL"
             val limit = args["limit"]?.jsonPrimitive?.int ?: 50
             require(limit in 1..100)

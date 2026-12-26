@@ -4,6 +4,13 @@ import me.rerere.rikkahub.data.vault.vaultDispatch
 import me.rerere.rikkahub.data.repository.DiaryStore
 
 import android.content.Context
+import kotlinx.coroutines.flow.first
+import me.rerere.rikkahub.ui.hooks.readStringPreference
+import me.rerere.rikkahub.data.model.narrationMain
+import me.rerere.rikkahub.data.repository.WakeNotes
+import me.rerere.rikkahub.data.repository.TaskRepository
+import me.rerere.rikkahub.data.repository.DaddyCapability
+import me.rerere.rikkahub.data.datastore.getAssistantById
 import android.util.Log
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
@@ -138,6 +145,20 @@ class ChatToolFactory internal constructor(
         File(context.noBackupFilesDir, "historical-imports")
     )
     private val vectorRecall = MemoryVectorRecall(atomicMemoryRepository, runtimeModels, conversationRepository)
+
+    internal suspend fun wakeNotes(actor: Uuid, conversation: Uuid): String {
+        val live = settingsStore.awaitLoaded()
+        val assistant = live.getAssistantById(actor) ?: return ""
+        if (live.assistantId != actor || !assistant.enableMemory || !assistant.recallPolicy.current.includeSegments ||
+            !daddyHome.hasCapability(DaddyCapability.MEMORY_READ)) return ""
+        return try {
+            val trusted = context.readStringPreference("infoset.primaryConversationIdV2.$actor")
+                ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
+            if (conversation != narrationMain(actor, trusted, conversationRepository.observeBranchMetadata(actor).first())) ""
+            else WakeNotes(context, actor.toString(), TaskRepository(database.taskDao())).projection()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { "" }
+    }
 
     suspend fun createTools(
         settings: Settings,
@@ -441,6 +462,7 @@ class ChatToolFactory internal constructor(
                 formalTasks,
                 daddyHome,
                 File(context.noBackupFilesDir, "task-revisions/" + assistant.id),
+                notes = WakeNotes(context, assistant.id.toString(), formalTasks),
                 scheduler = recoverySchedulerRepository,
             ))
             addAll(buildRecoverySchedulerTools(

@@ -73,7 +73,7 @@ internal data class MemorySpending(
         copy(charges = charges.map { row ->
             if (row.id != id || row.status != "请求中") return@map row
             val valid = !failed && prompt != null && prompt > 0 && output != null && output > 0
-            val charge = if (valid) row.price?.quote(prompt!!, maxOf(output!!, reasoning ?: 0),
+            val charge = if (valid) row.price?.quote(prompt, maxOf(output, reasoning ?: 0),
                 hits?.takeIf { it in 0..prompt } ?: 0) else null
             row.copy(input = prompt, output = output, hits = hits, reasoning = reasoning, estimate = charge,
                 status = when {

@@ -475,7 +475,7 @@ fun AssistantMemoryPage(
 
                         }
                         if (group == "sync") SoftwareVisualHost {
-                            MemoryWorkbench(vm.memoryId, settings) { edit -> vm.updateSettings(edit) }
+                            MemoryWorkbench(vm.memoryId, settings, assistant.id.toString()) { edit -> vm.updateSettings(edit) }
                         }
                         if (group == "recall") CardGroup {
                             item(

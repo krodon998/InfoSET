@@ -30,12 +30,13 @@ class MemoryMeter(context: Context) {
     internal val state = MutableStateFlow<MemorySpending?>(null)
     private val active = mutableSetOf<String>()
 
-    private suspend fun change(block: (MemorySpending) -> MemorySpending) = withContext(Dispatchers.IO) {
+    private suspend fun change(register: String? = null, block: (MemorySpending) -> MemorySpending) = withContext(Dispatchers.IO) {
         lock.withLock {
             val old = state.value ?: try { disk.read(key) }
                 catch (_: java.io.FileNotFoundException) { MemorySpending() }
             val next = block(old)
             if (next !== old) disk.write(key, next)
+            if (register != null) active += register
             state.value = next
             next
         }
@@ -54,7 +55,7 @@ class MemoryMeter(context: Context) {
     ): String {
         val id = UUID.randomUUID().toString()
         val work = memoryStamp(currentCoroutineContext()[MemoryWork]?.run ?: task).take(32)
-        change { old ->
+        change(register = id) { old ->
             val day = LocalDate.now()
             val earliest = day.minusDays(30).toString()
             val price = old.limits.prices[model]?.takeIf { it.valid() }
@@ -62,7 +63,6 @@ class MemoryMeter(context: Context) {
                 price?.quote(prompt, max), price, System.currentTimeMillis())
             old.copy(charges = old.charges.filter { it.day >= earliest || it.id in active }).reserve(row)
         }
-        lock.withLock { active += id }
         return id
     }
 

@@ -40,7 +40,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.IText
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 
 @Composable
-internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Settings) -> Settings) -> Unit) {
+internal fun MemoryWorkbench(library: String, settings: Settings, owner: String, update: ((Settings) -> Settings) -> Unit) {
     val p = Infoset.palette
     val t = Infoset.type
     var editStage by remember { mutableStateOf<ModelOperation?>(null) }
@@ -113,6 +113,8 @@ internal fun MemoryWorkbench(library: String, settings: Settings, update: ((Sett
                 )
             }
         }
+        HorizontalDivider(color = p.lineFaint)
+        WakeNotePanel(owner)
         HorizontalDivider(color = p.lineFaint)
         MemoryCostPanel(settings)
         HorizontalDivider(color = p.lineFaint)
