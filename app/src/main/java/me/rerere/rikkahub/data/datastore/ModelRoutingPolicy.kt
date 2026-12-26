@@ -47,6 +47,8 @@ data class ModelRoutingPolicy(
     val version: Long = 1L,
     val pools: List<OperationModelPool> = emptyList(),
     val effort: Map<ModelOperation, EffortRange> = emptyMap(),
+    val decisionPool: OperationModelPool? = null,
+    val decisionEffort: EffortRange? = null,
 )
 
 data class ResolvedModelCandidate(
@@ -216,6 +218,31 @@ internal fun Settings.withAssistantEffort(owner: Uuid, op: ModelOperation, range
     )
     return copy(assistants = assistants.map { if (it.id == owner) it.copy(taskRouting = next) else it })
 }
+
+/** Only the final decision request uses this projection. Ledger/galaxy work still follows organization. */
+internal fun Settings.routingForMemoryStage(operation: ModelOperation, memoryStage: String?): Settings {
+    if (operation != ModelOperation.MEMORY_ORGANIZE || memoryStage != "总决策") return this
+    val local = modelRoutingPolicy.decisionPool
+    val effort = modelRoutingPolicy.decisionEffort
+    if (local == null && effort == null) return this
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(
+        pools = if (local == null) modelRoutingPolicy.pools else modelRoutingPolicy.pools.filterNot { it.operation == operation } + local,
+        effort = if (effort == null) modelRoutingPolicy.effort else modelRoutingPolicy.effort + (operation to effort),
+    ))
+}
+
+internal fun Settings.withDecisionPool(refs: List<ModelCandidateRef>?): Settings {
+    val current = modelRoutingPolicy.decisionPool
+    if (refs == null && current == null) return this
+    require(refs == null || refs == refs.distinct())
+    val next = refs?.let { OperationModelPool(ModelOperation.MEMORY_ORGANIZE, it, (current?.version ?: 0L) + 1L, it) }
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(version = modelRoutingPolicy.version + 1, decisionPool = next))
+}
+
+internal fun Settings.withDecisionEffort(range: EffortRange?): Settings =
+    if (modelRoutingPolicy.decisionEffort == range) this else copy(modelRoutingPolicy = modelRoutingPolicy.copy(
+        version = modelRoutingPolicy.version + 1, decisionEffort = range,
+    ))
 
 /** A missing range preserves the task's own preference. Equal bounds request a fixed effort. */
 @Serializable

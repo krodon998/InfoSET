@@ -120,6 +120,7 @@ class RuntimeModelExecutor(
             requiredInputModalities = requiredInputModalities,
             initialProfile = initialProfile,
             assistantId = usageTag.assistantId,
+            memoryStage = usageTag.memoryStage,
         )
         val selection = routingEngine.selectNext(taskId)
         val attempt = selection.attempt ?: throw waitingException(selection)
@@ -152,7 +153,7 @@ class RuntimeModelExecutor(
         ): Pair<List<UIMessage>, TextGenerationParams> {
             val effectiveMessages = messages.withAdultSourcePermission(policy, adultPermissionEnabled)
             policy.validate(effectiveMessages)
-            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId), taskId)
+            return effectiveMessages to policy.textParams(routingEngine.limitEffort(operation, params, usageTag.assistantId, usageTag.memoryStage), taskId)
         }
         val spending = meter?.takeIf { usageTag.source == UsageSource.MEMORY }
         val meterKey = "${providerSetting.id}/${model.id}/${model.modelId}"

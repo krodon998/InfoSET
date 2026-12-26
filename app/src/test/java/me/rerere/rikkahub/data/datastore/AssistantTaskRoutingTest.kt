@@ -36,6 +36,18 @@ class AssistantTaskRoutingTest {
         assertEquals(listOf(ref), reset.routingForAssistant(aire.id, ModelOperation.OCR).effectiveModelPool(ModelOperation.OCR)?.allowedCandidates)
     }
 
+    @Test fun finalDecisionOnlyHasItsOwnConfiguration() {
+        val configured = base.withOperationModelPool(ModelOperation.MEMORY_ORGANIZE, listOf(ref))
+        val range = EffortRange(ReasoningLevel.LOW, ReasoningLevel.LOW)
+        val decision = configured.withDecisionPool(listOf(other)).withDecisionEffort(range)
+        val actual = decision.routingForMemoryStage(ModelOperation.MEMORY_ORGANIZE, "总决策")
+        assertEquals(listOf(other), actual.effectiveModelPool(ModelOperation.MEMORY_ORGANIZE)?.allowedCandidates)
+        assertEquals(range, actual.modelRoutingPolicy.effort[ModelOperation.MEMORY_ORGANIZE])
+        assertEquals(listOf(ref), decision.routingForMemoryStage(ModelOperation.MEMORY_ORGANIZE, "星系账本").effectiveModelPool(ModelOperation.MEMORY_ORGANIZE)?.allowedCandidates)
+        val reset = decision.withDecisionPool(null).withDecisionEffort(null)
+        assertEquals(listOf(ref), reset.routingForMemoryStage(ModelOperation.MEMORY_ORGANIZE, "总决策").effectiveModelPool(ModelOperation.MEMORY_ORGANIZE)?.allowedCandidates)
+    }
+
     @Test fun backgroundFollowsNarrationUnlessExplicitlyConfigured() {
         assertEquals(aire.chatModelId, base.routingForAssistant(aire.id, ModelOperation.BACKGROUND).fastModelId)
         val configured = base.withAssistantPool(aire.id, ModelOperation.CHAT, listOf(ref))

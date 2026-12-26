@@ -27,6 +27,9 @@ import me.rerere.rikkahub.ui.components.ui.SetGlassSwitch
 import me.rerere.rikkahub.data.ai.tools.memoryStages
 import me.rerere.rikkahub.data.datastore.*
 import me.rerere.rikkahub.ui.pages.setting.ModelPoolSheet
+import me.rerere.rikkahub.data.datastore.routingForMemoryStage
+import me.rerere.rikkahub.data.datastore.withDecisionPool
+import me.rerere.rikkahub.data.datastore.withDecisionEffort
 import me.rerere.rikkahub.ui.pages.setting.label
 import me.rerere.rikkahub.ui.pages.setting.EffortDialog
 import me.rerere.rikkahub.ui.pages.setting.labelText
@@ -45,6 +48,10 @@ internal fun MemoryWorkbench(library: String, settings: Settings, owner: String,
     val t = Infoset.type
     var editStage by remember { mutableStateOf<ModelOperation?>(null) }
     var effortStage by remember { mutableStateOf<ModelOperation?>(null) }
+    var editDecision by remember { mutableStateOf(false) }
+    var effortDecision by remember { mutableStateOf(false) }
+    val decisionSettings = settings.routingForMemoryStage(ModelOperation.MEMORY_ORGANIZE, "总决策")
+    val decisionModel = decisionSettings.resolveModelCandidates(ModelOperation.MEMORY_ORGANIZE).firstOrNull()?.model
     val sync = settings.memorySync[library] ?: MemorySyncPolicy()
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("github_memory_sync_checkpoints", Context.MODE_PRIVATE) }
@@ -112,6 +119,14 @@ internal fun MemoryWorkbench(library: String, settings: Settings, owner: String,
                     headlineContent = { Text("清除记忆默认值并跟随快速模型") },
                 )
             }
+        }
+        CardGroup {
+            item(onClick = { editDecision = true }, headlineContent = { Text("总决策") },
+                supportingContent = { Text(decisionModel?.let { it.displayName.ifBlank { it.modelId } } ?: "无可用候选",
+                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingContent = { TextButton({ effortDecision = true }) {
+                    Text(settings.modelRoutingPolicy.decisionEffort?.labelText() ?: "跟随整理")
+                } })
         }
         HorizontalDivider(color = p.lineFaint)
         WakeNotePanel(owner)
@@ -185,6 +200,17 @@ internal fun MemoryWorkbench(library: String, settings: Settings, owner: String,
             }
         }
         status?.let { IText(it, t.bodySmall) }
+    }
+    if (effortDecision) {
+        EffortDialog(ModelOperation.MEMORY_ORGANIZE, settings.modelRoutingPolicy.decisionEffort, { effortDecision = false }) { range ->
+            update { it.withDecisionEffort(range) }
+            effortDecision = false
+        }
+    }
+    if (editDecision) {
+        ModelPoolSheet(operation = ModelOperation.MEMORY_ORGANIZE, settings = decisionSettings, onDismiss = { editDecision = false },
+            onReset = { update { it.withDecisionPool(null) }; editDecision = false },
+            onSave = { refs -> update { it.withDecisionPool(refs) }; editDecision = false })
     }
     effortStage?.let { stage ->
         EffortDialog(stage, settings.modelRoutingPolicy.effort[stage], { effortStage = null }) { range ->
