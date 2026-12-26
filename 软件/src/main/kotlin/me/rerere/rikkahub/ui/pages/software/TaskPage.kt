@@ -66,6 +66,8 @@ internal fun TaskPage(
     val windowReviews by me.rerere.rikkahub.data.repository.DiscountReviewQueue.rows.collectAsStateWithLifecycle()
     val hasWindowRoute = remember(windowSettings) { windowSettings.reviewRoutes().isNotEmpty() }
     var reviewingTask by rememberSaveable { mutableStateOf<String?>(null) }
+    val fixedMcpReceipts by me.rerere.rikkahub.data.repository.ScheduledLocalActions.mcpReadReceipts.collectAsStateWithLifecycle()
+    var openedMcpReceipt by rememberSaveable { mutableStateOf<String?>(null) }
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     var details by rememberSaveable { mutableStateOf("") }
     var repeat by rememberSaveable { mutableStateOf("") }
@@ -83,6 +85,36 @@ internal fun TaskPage(
         me.rerere.rikkahub.ui.pages.setting.DiscountTaskReviewDialog(selectedTask, { reviewingTask = null })
     }
     fun owner(id: String) = requireNotNull(tasks?.firstOrNull { it.id == id }).ownerId
+    val visibleReceiptKey = openedMcpReceipt?.takeIf { key ->
+        tasks.orEmpty().any { it.ownerId + "/" + it.id == key }
+    }
+    visibleReceiptKey?.let { key ->
+        fixedMcpReceipts[key]?.let { view ->
+            SoftwareAlertDialog(
+                onDismissRequest = { openedMcpReceipt = null },
+                title = { Text("定时查询回执") },
+                text = {
+                    Column(Modifier.fadingScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(view.toolLabel)
+                        Text(view.purpose)
+                        Text(java.time.Instant.ofEpochMilli(view.receipt.checkedAt).atZone(ZoneId.systemDefault())
+                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")))
+                        Text("回执：" + view.receipt.id)
+                        when (view.receipt.result) {
+                            "RETURNED" -> androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(view.receipt.preview)
+                            }
+                            "EMPTY" -> Text("服务返回了空结果。")
+                            "NON_TEXT" -> Text("服务返回非文本内容，未保存正文。")
+                            else -> Text("服务返回错误，未保留错误正文。")
+                        }
+                        if (view.receipt.truncated) Text("仅保留有限文本预览；完整结果需有权重新查询。")
+                    }
+                },
+                confirmButton = { TextButton(onClick = { openedMcpReceipt = null }) { Text("关闭") } },
+            )
+        }
+    }
     var title by rememberSaveable { mutableStateOf("") }
     var draftId by rememberSaveable { mutableStateOf(UUID.randomUUID().toString()) }
     var busy by remember { mutableStateOf(false) }
@@ -316,6 +348,10 @@ internal fun TaskPage(
                             task.details?.takeIf { it.isNotBlank() }?.let { Text(it, style = Infoset.type.bodySmall) }
                             fixedActionStatuses[task.ownerId + "/" + task.id]?.let { status ->
                                 Text(status, style = Infoset.type.bodySmall)
+                                val receiptKey = task.ownerId + "/" + task.id
+                                if (receiptKey in fixedMcpReceipts) {
+                                    TextButton(onClick = { openedMcpReceipt = receiptKey }) { Text("查看定时查询回执") }
+                                }
                                 if ("待执行" in status || "执行待核" in status) {
                                     TextButton(enabled = !busy, onClick = { submit {
                                         me.rerere.rikkahub.data.repository.ScheduledLocalActions.cancel(actionContext, task.ownerId, task.id)

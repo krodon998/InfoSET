@@ -12,6 +12,10 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.ExecutionApproval
 import me.rerere.ai.core.Tool
 import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
+import me.rerere.rikkahub.data.ai.mcp.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.ai.core.InputSchema
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -113,6 +117,64 @@ class ScheduledLocalActionTest {
         connected = false
         assertTrue(runCatching { withContext(ExecutionApproval(true)) { bound.execute(action) } }.isFailure)
         assertEquals(1, called)
+        Unit
+    }
+    @Test fun fixedMcpReadRequiresOptInExactBindingAndSafeSchema() {
+        val schema = InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject { put("type", "string") })
+            put("city", buildJsonObject { put("type", "string") })
+        }, listOf("action", "city"))
+        val selected = McpTool(name = "get_weather", inputSchema = schema,
+            serverDeclaredReadOnly = true, fixedReadOptIn = "random-fixture-opt-in")
+        val cfg = McpServerConfig.StreamableHTTPServer(url = "https://weather.example.invalid/mcp",
+            commonOptions = McpCommonOptions(name = "weather", tools = listOf(selected),
+                headers = listOf("Authorization" to "fixture-only-credential")))
+        val args = buildJsonObject { put("city", "Chengdu"); put("action", "status") }
+        assertTrue(fixedMcpReadEligible(cfg, selected))
+        assertFalse(fixedMcpReadEligible(cfg, selected.copy(fixedReadOptIn = null)))
+        assertFalse(fixedMcpReadEligible(cfg, selected.copy(serverDeclaredReadOnly = false)))
+        assertFalse(fixedMcpReadEligible(cfg, selected.copy(needsApproval = true)))
+        assertFalse(fixedMcpReadEligible(cfg, selected.copy(name = "read_private_vault")))
+        assertFalse(fixedMcpReadEligible(cfg.copy(url = "http://weather.example.invalid/mcp"), selected))
+        assertTrue(fixedMcpArgumentsAllowed(selected, args))
+        assertFalse(fixedMcpArgumentsAllowed(selected, JsonObject(args + ("action" to JsonPrimitive("delete")))))
+        assertFalse(fixedMcpArgumentsAllowed(selected, JsonObject(args + ("url" to JsonPrimitive("https://example.invalid")))))
+        assertFalse(fixedMcpArgumentsAllowed(selected, JsonObject(args + ("city" to buildJsonObject { put("path", "secret") }))))
+        val binding = fixedMcpBinding(cfg, selected)
+        val grant = FixedMcpReadGrant(cfg.id.toString(), "weather", selected.name, binding,
+            canonicalFixedJson(args) as JsonObject, "weather check", due + 1000)
+        assertTrue(grant.matches(cfg, selected, due))
+        assertFalse(grant.matches(cfg, selected, due + 1000))
+        assertFalse(grant.matches(cfg.copy(url = "https://changed.example.invalid/mcp"), selected, due))
+        assertFalse(grant.matches(cfg, selected.copy(fixedReadOptIn = "renewed-opt-in"), due))
+        val changed = cfg.copy(commonOptions = cfg.commonOptions.copy(headers = listOf("Authorization" to "different")))
+        assertFalse(grant.matches(changed, selected, due))
+        val loaded = Json.decodeFromString(FixedMcpReadGrant.serializer(), Json.encodeToString(FixedMcpReadGrant.serializer(), grant))
+        assertEquals(grant, loaded)
+        assertFalse(Json.encodeToString(FixedMcpReadGrant.serializer(), loaded).contains("fixture-only-credential"))
+        val schedule = plan.copy(body = "", taskStamp = task.fixedReviewScheduleStamp(), mcpRead = grant)
+        assertTrue(task.matchesFixedAction(schedule))
+        assertNotEquals(plan.messageId(), schedule.messageId())
+        assertNotEquals(schedule.messageId(), schedule.messageId(due + 1))
+        assertFalse(task.copy(repeatDays = 2).matchesFixedAction(schedule))
+        val receipt = fixedMcpResult(schedule.messageId().toString(), due, due + 5, false, listOf("x".repeat(3000)), false)
+        assertEquals(MAX_FIXED_MCP_RECEIPT_CHARS, receipt.preview.length)
+        assertTrue(receipt.truncated)
+        assertEquals("TOOL_ERROR", fixedMcpResult("id", due, due + 1, true, listOf("not retained"), false).result)
+        assertTrue(fixedMcpResult("id", due, due + 1, true, listOf("not retained"), false).preview.isEmpty())
+        assertEquals("NON_TEXT", fixedMcpResult("id", due, due + 1, false, emptyList(), true).result)
+    }
+
+    @Test fun connectedPartnerMustActuallyApproveFixedMcpSchedule() = runBlocking {
+        val action = buildJsonObject { put("action", "schedule_fixed_mcp_read") }
+        var dispatches = 0
+        val tool = Tool("infoset_tasks", "test", execute = { dispatches++; emptyList() })
+        val bound = HomeToolAccess.bind(tool, tool) { true }
+        assertTrue(bound.needsApproval(action))
+        assertTrue(runCatching { bound.execute(action) }.isFailure)
+        assertEquals(0, dispatches)
+        withContext(ExecutionApproval(true)) { bound.execute(action) }
+        assertEquals(1, dispatches)
         Unit
     }
 }

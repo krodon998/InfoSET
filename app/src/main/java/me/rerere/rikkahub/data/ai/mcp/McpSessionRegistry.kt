@@ -174,6 +174,39 @@ internal class McpSessionRegistry(
         }
     }
 
+    /** One pre-approved fixed read from the same live registry/client. No refresh,
+     * fallback account, reconnect dispatch, or post-dispatch retry. */
+    suspend fun callFixedRead(grant: FixedMcpReadGrant, authorized: suspend () -> Boolean): CallToolResult? {
+        val id = runCatching { Uuid.parse(grant.serverId) }.getOrNull() ?: return null
+        val session = sessions[id] ?: throw McpClientUnavailableException("fixed_read_not_connected")
+        return session.lifecycleMutex.withLock {
+            fun exactConfig(): Pair<McpServerConfig, McpTool>? {
+                val cfg = settingsStore.settingsFlow.value.mcpServers.singleOrNull { it.id == id } ?: return null
+                val tool = cfg.commonOptions.tools.singleOrNull { it.name == grant.toolName } ?: return null
+                return (cfg to tool).takeIf { grant.matches(cfg, tool, System.currentTimeMillis()) }
+            }
+            val (desired, selected) = exactConfig() ?: return@withLock null
+            if (sessions[id] !== session || !hasSameConnectionParameters(session.connectedConfig, desired) ||
+                !authorized()) return@withLock null
+            val client = session.client ?: throw McpClientUnavailableException("fixed_read_not_connected")
+            // Revalidate the server's advertised read hint and schema rather than using its old saved description.
+            val advertised = client.listTools().tools.singleOrNull { it.name == grant.toolName }
+                ?: return@withLock null
+            if (advertised.annotations?.readOnlyHint != true || advertised.description != selected.description ||
+                advertised.inputSchema.toSchema() != selected.inputSchema || !authorized()) return@withLock null
+            val (live, _) = exactConfig() ?: return@withLock null
+            if (sessions[id] !== session || session.client !== client ||
+                !hasSameConnectionParameters(session.connectedConfig, live)) return@withLock null
+            timedToolStage(ToolTiming.Stage.NETWORK) {
+                client.callTool(
+                    request = CallToolRequest(params = CallToolRequestParams(
+                        name = grant.toolName, arguments = grant.arguments)),
+                    options = RequestOptions(timeout = 120.seconds),
+                )
+            }
+        }
+    }
+
     suspend fun addClient(configInput: McpServerConfig) {
         // SettingsStore 是配置真源。旧任务排队后可能晚于新配置执行，不能再写回旧快照。
         val desiredConfig = settingsStore.settingsFlow.value.mcpServers.find { it.id == configInput.id }
@@ -526,14 +559,23 @@ private fun McpServerConfig.resolvedHeaders(): List<Pair<String, String>> {
 private fun mergeTools(storedTools: List<McpTool>, serverTools: List<Tool>): List<McpTool> {
     val toolsByName = storedTools.associateBy { it.name }
     return serverTools.map { serverTool ->
-        toolsByName[serverTool.name]?.copy(
+        val readOnly = serverTool.annotations?.readOnlyHint == true
+        val schema = serverTool.inputSchema.toSchema()
+        val previous = toolsByName[serverTool.name]
+        previous?.copy(
             description = serverTool.description,
-            inputSchema = serverTool.inputSchema.toSchema(),
+            inputSchema = schema,
+            serverDeclaredReadOnly = readOnly,
+            fixedReadOptIn = previous.fixedReadOptIn.takeIf {
+                readOnly && previous.serverDeclaredReadOnly &&
+                    previous.description == serverTool.description && previous.inputSchema == schema
+            },
         ) ?: McpTool(
             name = serverTool.name,
             description = serverTool.description,
             enable = true,
-            inputSchema = serverTool.inputSchema.toSchema(),
+            inputSchema = schema,
+            serverDeclaredReadOnly = readOnly,
         )
     }
 }

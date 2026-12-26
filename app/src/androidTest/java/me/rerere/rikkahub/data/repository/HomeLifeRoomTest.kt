@@ -91,6 +91,69 @@ class HomeLifeRoomTest {
         Unit
     }
 
+    @Test fun fixedMcpToolRejectsUnapprovedChangedOrExpiredPlans() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
+        try {
+            val owner = "scheduled-mcp-fixture"
+            val home = DaddyHomeRepository(db.daddyHomeDao())
+            home.grant(DaddyCapability.TOOL_EXECUTE)
+            val tasks = TaskRepository(db.taskDao())
+            val now = System.currentTimeMillis()
+            val due = LocalDateTime.ofInstant(Instant.ofEpochMilli(now + 3600000), ZoneOffset.UTC)
+            tasks.create(owner, "schedule", "Weather query", due = due, zone = ZoneOffset.UTC)
+            val schema = me.rerere.ai.core.InputSchema.Obj(buildJsonObject {
+                put("city", buildJsonObject { put("type", "string") })
+            }, listOf("city"))
+            val target = me.rerere.rikkahub.data.ai.mcp.McpTool(name = "get_weather", inputSchema = schema,
+                serverDeclaredReadOnly = true, fixedReadOptIn = "test-nonce")
+            val cfg = me.rerere.rikkahub.data.ai.mcp.McpServerConfig.StreamableHTTPServer(
+                url = "https://weather.example.invalid/mcp",
+                commonOptions = me.rerere.rikkahub.data.ai.mcp.McpCommonOptions(name = "weather", tools = listOf(target)))
+            var selected = listOf< Pair<me.rerere.rikkahub.data.ai.mcp.McpServerConfig, me.rerere.rikkahub.data.ai.mcp.McpTool> >(cfg to target)
+            var registered = 0
+            val tool = me.rerere.rikkahub.data.ai.tools.taskManageTool(owner, tasks, home,
+                fixedMcpCandidates = { selected },
+                scheduleFixedMcp = { task, grant ->
+                    registered++
+                    ScheduledLocalAction(owner, task.id, task.fixedReviewScheduleStamp(), "window", "", "rev",
+                        requireNotNull(task.dueAt), task.repeatDays ?: 0, "UTC", mcpRead = grant)
+                })
+            suspend fun call(input: JsonObject, approved: Boolean = false): JsonObject =
+                kotlinx.coroutines.withContext(me.rerere.ai.core.ExecutionApproval(approved)) {
+                    val part = tool.execute(input).single() as me.rerere.ai.ui.UIMessagePart.Text
+                    Json.parseToJsonElement(part.text).jsonObject
+                }
+            val descriptor = call(buildJsonObject {
+                put("action", "describe_fixed_mcp_read")
+                put("mcpServerId", cfg.id.toString()); put("mcpToolName", target.name)
+            })
+            val schedule = call(buildJsonObject { put("action", "read"); put("taskId", "schedule") })
+            val request = buildJsonObject {
+                put("action", "schedule_fixed_mcp_read"); put("taskId", "schedule")
+                put("scheduleStamp", schedule.getValue("scheduleStamp")); put("dueAt", schedule.getValue("dueAt"))
+                put("repeatDays", schedule.getValue("repeatDays")); put("mcpServerId", cfg.id.toString())
+                put("mcpToolName", target.name); put("mcpBinding", descriptor.getValue("mcpBinding"))
+                put("mcpArguments", buildJsonObject { put("city", "Chengdu") })
+                put("purpose", "Weather query"); put("grantUntil", Instant.ofEpochMilli(now + 7200000).toString())
+            }
+            assertTrue(tool.needsApproval(request))
+            assertTrue(runCatching { call(request) }.isFailure)
+            val stale = JsonObject(request + ("mcpBinding" to JsonPrimitive("wrong")))
+            assertTrue(runCatching { call(stale, true) }.isFailure)
+            val expired = JsonObject(request + ("grantUntil" to JsonPrimitive(Instant.ofEpochMilli(now).toString())))
+            assertTrue(runCatching { call(expired, true) }.isFailure)
+            selected = emptyList()
+            assertTrue(runCatching { call(request, true) }.isFailure)
+            assertEquals(0, registered)
+            selected = listOf(cfg to target)
+            val before = tasks.snapshotAll(owner)
+            assertEquals("FIXED_MCP_READ", call(request, true)["action_type"]?.jsonPrimitive?.content)
+            assertEquals(1, registered)
+            assertEquals(before, tasks.snapshotAll(owner))
+        } finally { db.close() }
+        Unit
+    }
+
     @Test fun segmentOwnershipAndReminders() = runBlocking {
         val db = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), AppDatabase::class.java).build()
         try {

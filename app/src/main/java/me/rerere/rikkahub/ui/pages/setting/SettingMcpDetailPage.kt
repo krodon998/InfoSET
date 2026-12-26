@@ -78,6 +78,7 @@ import me.rerere.hugeicons.stroke.ViewOff
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -129,6 +130,12 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                                 enable = draft.commonOptions.enable,
                                 name = draft.commonOptions.name,
                                 headers = draft.commonOptions.headers,
+                                tools = if (server::class != draft::class || server.serverUrl != draft.serverUrl ||
+                                    server.commonOptions.name != draft.commonOptions.name ||
+                                    server.commonOptions.headers != draft.commonOptions.headers ||
+                                    server.commonOptions.enable != draft.commonOptions.enable)
+                                    server.commonOptions.tools.map { it.copy(fixedReadOptIn = null) }
+                                else server.commonOptions.tools,
                             )
                         )
                     } else {
@@ -157,7 +164,14 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                             commonOptions = server.commonOptions.copy(
                                 tools = server.commonOptions.tools.map {
                                     if (it.name == tool.name) {
-                                        it.copy(enable = tool.enable, needsApproval = tool.needsApproval)
+                                        val updated = it.copy(enable = tool.enable, needsApproval = tool.needsApproval,
+                                            safeToRetryAfterUnavailable = tool.safeToRetryAfterUnavailable)
+                                        val unchanged = it.description == tool.description && it.inputSchema == tool.inputSchema &&
+                                            it.serverDeclaredReadOnly == tool.serverDeclaredReadOnly
+                                        updated.copy(fixedReadOptIn = it.fixedReadOptIn.takeIf {
+                                            unchanged && me.rerere.rikkahub.data.ai.mcp.fixedMcpReadEligible(server, updated,
+                                                requireOptIn = false)
+                                        })
                                     } else {
                                         it
                                     }
@@ -172,6 +186,28 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
         }
     }
 
+    val onFixedReadChange = { chosen: McpTool, allowed: Boolean ->
+        vm.updateSettings { latest ->
+            latest.copy(mcpServers = latest.mcpServers.map { server ->
+                if (server.id != id) server else server.clone(commonOptions = server.commonOptions.copy(
+                    tools = server.commonOptions.tools.map { current ->
+                        if (current.name != chosen.name) current else {
+                            val liveConnection = server.serverUrl == config.serverUrl &&
+                                server.commonOptions.name == config.commonOptions.name &&
+                                server.commonOptions.headers == config.commonOptions.headers &&
+                                server.commonOptions.oauth == config.commonOptions.oauth &&
+                                server.commonOptions.enable == config.commonOptions.enable
+                            val sameTool = current.description == chosen.description && current.inputSchema == chosen.inputSchema &&
+                                current.serverDeclaredReadOnly == chosen.serverDeclaredReadOnly
+                            current.copy(fixedReadOptIn = if (allowed && liveConnection && sameTool &&
+                                me.rerere.rikkahub.data.ai.mcp.fixedMcpReadEligible(server, current, requireOptIn = false))
+                                java.util.UUID.randomUUID().toString() else null)
+                        }
+                    }
+                ))
+            })
+        }
+    }
     Scaffold(
         containerColor = CustomColors.topBarColors.containerColor,
         topBar = {
@@ -223,6 +259,7 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                         McpToolsConfigure(
                             config = config,
                             onToolChange = onToolChange,
+                            onFixedReadChange = onFixedReadChange,
                         )
                     }
                 }
@@ -645,6 +682,7 @@ private fun McpCommonOptionsConfigure(
 private fun McpToolsConfigure(
     config: McpServerConfig,
     onToolChange: (McpTool) -> Unit,
+    onFixedReadChange: (McpTool, Boolean) -> Unit,
 ) {
     val mcpManager = koinInject<McpManager>()
     LazyColumn(
@@ -661,16 +699,20 @@ private fun McpToolsConfigure(
         items(config.commonOptions.tools) { tool ->
             McpToolCard(
                 tool = tool,
-                onEnableChange = { onToolChange(tool.copy(enable = it)) },
+                onEnableChange = { enabled -> onToolChange(tool.copy(enable = enabled,
+                    fixedReadOptIn = tool.fixedReadOptIn.takeIf { enabled })) },
                 onNeedsApprovalChange = {
                     onToolChange(
                         tool.copy(
                             needsApproval = it,
                             safeToRetryAfterUnavailable = if (it) false else tool.safeToRetryAfterUnavailable,
+                            fixedReadOptIn = if (it) null else tool.fixedReadOptIn,
                         )
                     )
                 },
                 onSafeRetryChange = { onToolChange(tool.copy(safeToRetryAfterUnavailable = it)) },
+                fixedReadAvailable = me.rerere.rikkahub.data.ai.mcp.fixedMcpReadEligible(config, tool, requireOptIn = false),
+                onFixedReadChange = { allowed -> onFixedReadChange(tool, allowed) },
             )
         }
     }
@@ -682,6 +724,8 @@ private fun McpToolCard(
     onEnableChange: (Boolean) -> Unit,
     onNeedsApprovalChange: (Boolean) -> Unit,
     onSafeRetryChange: (Boolean) -> Unit,
+    fixedReadAvailable: Boolean,
+    onFixedReadChange: (Boolean) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Card(
@@ -783,6 +827,21 @@ private fun McpToolCard(
                         enabled = !tool.needsApproval,
                         size = SwitchSize.Small,
                     )
+                }
+                if (fixedReadAvailable || tool.fixedReadOptIn != null) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("允许定时只读查询", style = MaterialTheme.typography.labelLarge)
+                            Text("仅限信任的服务公开只读工具；每个计划仍须确认参数、时间及有效期。关闭即撤回资格。",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = tool.fixedReadOptIn != null, enabled = fixedReadAvailable || tool.fixedReadOptIn != null,
+                            onCheckedChange = { if (!it || fixedReadAvailable) onFixedReadChange(it) },
+                            size = SwitchSize.Small)
+                    }
+                } else {
+                    Text("此工具不在定时只读查询范围内。", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 // 参数标签
                 tool.inputSchema?.let { it as? InputSchema.Obj }?.let { schema ->

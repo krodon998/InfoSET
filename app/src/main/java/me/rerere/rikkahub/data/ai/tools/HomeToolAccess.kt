@@ -36,18 +36,19 @@ internal object HomeToolAccess {
 
     fun bind(original: Tool, scoped: Tool, authorized: () -> Boolean): Tool {
         if (original.name == ASK_USER_TOOL_NAME) return scoped
-        fun isNewReview(input: kotlinx.serialization.json.JsonElement) =
+        fun isFixedReadSchedule(input: kotlinx.serialization.json.JsonElement) =
             original.name == "infoset_tasks" &&
-                (input as? JsonObject)?.get("action") == JsonPrimitive("schedule_fixed_task_review")
+                ((input as? JsonObject)?.get("action") as? JsonPrimitive)?.content in
+                    setOf("schedule_fixed_task_review", "schedule_fixed_mcp_read")
         return scoped.copy(
             // An approved operation now is not permission to read another record later.
             // Even a connected partner must obtain a real one-shot decision for this schedule.
-            needsApproval = { input -> isNewReview(input) || !authorized() && scoped.needsApproval(input) },
+            needsApproval = { input -> isFixedReadSchedule(input) || !authorized() && scoped.needsApproval(input) },
             // Removing a prompt must not make a write eligible for automatic replay.
             executionPolicy = { input -> original.executionPolicyFor(input) },
             execute = { input ->
                 currentCoroutineContext().ensureActive()
-                if (isNewReview(input)) {
+                if (isFixedReadSchedule(input)) {
                     if (currentCoroutineContext()[ExecutionApproval]?.approved != true)
                         throw ToolApprovalRequiredException()
                     check(authorized()) { "工具直连已关闭" }

@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools
 
 import me.rerere.rikkahub.data.ai.mcp.serverUrl
+import me.rerere.rikkahub.data.ai.mcp.matches
 import me.rerere.rikkahub.data.vault.vaultDispatch
 import me.rerere.rikkahub.data.repository.DiaryStore
 
@@ -496,6 +497,14 @@ class ChatToolFactory internal constructor(
                     "只允许在真实主叙说中授权固定定时动作"
                 }
             }
+            suspend fun liveFixedMcpReads(): List<Pair<me.rerere.rikkahub.data.ai.mcp.McpServerConfig,
+                me.rerere.rikkahub.data.ai.mcp.McpTool>> {
+                val current = settingsStore.awaitLoaded()
+                val live = current.wakeMcpOwner(assistant.id, conversationRepository.getConversationById(conversationId))
+                    ?: return emptyList()
+                if (live.isSecretary || !HomeToolAccess.enabled(context, assistant.id.toString())) return emptyList()
+                return mcpManager.fixedReadCandidates(live)
+            }
             add(taskManageTool(
                 assistant.id.toString(),
                 formalTasks,
@@ -513,6 +522,13 @@ class ChatToolFactory internal constructor(
                         target.accepts(assistant.id.toString(), formalTasks.readOwned(assistant.id.toString(), target.taskId)))
                     me.rerere.rikkahub.data.repository.ScheduledLocalActions.registerReview(
                         context, task, conversationId, target)
+                } else null,
+                fixedMcpCandidates = if (wake == null && !assistant.isSecretary) { liveFixedMcpReads() } else null,
+                scheduleFixedMcp = if (wake == null && !assistant.isSecretary) { task, grant ->
+                    validateFixedSchedule(task)
+                    check(formalTasks.readOwned(assistant.id.toString(), task.id) == task &&
+                        liveFixedMcpReads().any { (cfg, tool) -> grant.matches(cfg, tool, System.currentTimeMillis()) })
+                    me.rerere.rikkahub.data.repository.ScheduledLocalActions.registerMcpRead(context, task, conversationId, grant)
                 } else null,
                 cancelFixed = if (wake == null) { id ->
                     me.rerere.rikkahub.data.repository.ScheduledLocalActions.cancel(context, assistant.id.toString(), id)

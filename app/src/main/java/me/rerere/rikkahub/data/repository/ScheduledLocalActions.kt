@@ -23,6 +23,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.ai.memoryStamp
 import me.rerere.rikkahub.data.ai.tools.HomeToolAccess
+import me.rerere.rikkahub.data.ai.mcp.FixedMcpReadGrant
+import me.rerere.rikkahub.data.ai.mcp.FixedMcpReadReceipt
+import me.rerere.rikkahub.data.ai.mcp.McpManager
+import me.rerere.rikkahub.data.ai.mcp.McpClientUnavailableException
+import me.rerere.rikkahub.data.ai.mcp.MAX_FIXED_MCP_GRANT_MS
+import me.rerere.rikkahub.data.ai.mcp.matches
+import me.rerere.rikkahub.data.ai.tools.wakeMcpOwner
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.db.AppDatabase
@@ -35,8 +42,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import kotlin.uuid.Uuid
 
-/** Previously approved fixed narration or one explicitly selected owned-task status review.
- * No model, external send, arbitrary tool or MCP replay.
+/** Previously approved fixed narration, owned-task status review, or an explicitly
+ * bound opted-in MCP read. No model, arbitrary tool replay or external write.
  * TaskEntity remains the scheduling/owner business object. The encrypted record below
  * holds only exact approved payload and occurrence execution cursor/receipt. */
 @Serializable
@@ -48,11 +55,17 @@ internal data class ScheduledLocalAction(
     val anchorAt: Long = nextAt,
     val reviewTarget: FixedReviewTarget? = null,
     val lastReview: FixedReviewReceipt? = null,
+    val mcpRead: FixedMcpReadGrant? = null,
+    val lastMcpRead: FixedMcpReadReceipt? = null,
 ) {
     val key get() = "$owner/$taskId"
     val terminal get() = status !in setOf("READY", "RUNNING")
     fun messageId(at: Long = nextAt): Uuid = Uuid.parse(UUID.nameUUIDFromBytes(
-        ("infoset/" + (if (reviewTarget == null) "fixed-narration" else "fixed-task-review") +
+        ("infoset/" + (when {
+            mcpRead != null -> "fixed-mcp-read"
+            reviewTarget != null -> "fixed-task-review"
+            else -> "fixed-narration"
+        }) +
             "/$owner/$taskId/$revision/$at").toByteArray()).toString())
 }
 
@@ -99,7 +112,7 @@ internal fun TaskEntity.fixedActionStamp(): String = memoryStamp(
 )
 internal fun TaskEntity.matchesFixedAction(plan: ScheduledLocalAction): Boolean =
     ownerId == plan.owner && id == plan.taskId &&
-        (if (plan.reviewTarget == null) fixedActionStamp() else fixedReviewScheduleStamp()) == plan.taskStamp &&
+        (if (plan.reviewTarget == null && plan.mcpRead == null) fixedActionStamp() else fixedReviewScheduleStamp()) == plan.taskStamp &&
         completedAt == null && deletedAt == null && archivedAt == null && parentTaskId == null
 
 internal fun nextFixedOccurrence(at: Long, days: Int, zone: String, now: Long): Long? {
@@ -136,18 +149,46 @@ internal fun fixedTaskReviewStatus(plan: ScheduledLocalAction): String {
     }
 }
 
+internal data class FixedMcpReadView(val toolLabel: String, val purpose: String, val receipt: FixedMcpReadReceipt)
+
+internal fun fixedMcpReadStatus(plan: ScheduledLocalAction): String {
+    val title = "定时 MCP 查询 · " + requireNotNull(plan.mcpRead).toolName
+    val previous = plan.lastMcpRead?.let { receipt ->
+        " · " + when (receipt.result) {
+            "RETURNED" -> "已返回文本"
+            "EMPTY" -> "返回为空"
+            "NON_TEXT" -> "返回非文本（未保存正文）"
+            else -> "服务返回错误"
+        }
+    }.orEmpty()
+    return title + when (plan.status) {
+        "READY" -> previous + if (plan.lastResult == "MISSED") " · 上次错过 · 下次待执行" else " · 待执行"
+        "RUNNING" -> " · 执行待核"
+        "DELIVERED" -> previous
+        "MISSED" -> " · 已错过"
+        "CANCELLED" -> " · 已取消"
+        "EXPIRED" -> previous + " · 授权期结束／无下一次"
+        "PERMISSION_WITHDRAWN" -> " · 授权或服务绑定变化"
+        "UNAVAILABLE" -> " · 服务未连接，不会重试"
+        "FAILED_TOOL" -> previous + " · 已停止"
+        else -> " · 结果未确认，不会重发"
+    }
+}
+
 internal object ScheduledLocalActions {
     private val lock = Mutex()
     private val bookId = UUID.nameUUIDFromBytes("fixed-local-actions-v1".toByteArray())
     /** UI receives status only, never the prewritten private body. */
     val statuses = MutableStateFlow<Map<String, String>>(emptyMap())
     val reviewReceipts = MutableStateFlow<Map<String, FixedReviewReceipt>>(emptyMap())
+    val mcpReadReceipts = MutableStateFlow<Map<String, FixedMcpReadView>>(emptyMap())
     private fun store(context: Context) = EncryptedSnapshotStore(
         File(context.noBackupFilesDir, "fixed-local-actions"), ScheduledLocalActionBook.serializer())
     private fun read(context: Context) = try { store(context).read(bookId) }
         catch (_: java.io.FileNotFoundException) { ScheduledLocalActionBook() }
     private fun updateStatus(book: ScheduledLocalActionBook) {
         statuses.value = book.plans.mapValues { (_, p) ->
+            if (p.mcpRead != null) return@mapValues fixedMcpReadStatus(p)
             if (p.reviewTarget != null) return@mapValues fixedTaskReviewStatus(p)
             when (p.status) {
                 "READY" -> when (p.lastResult) {
@@ -166,6 +207,11 @@ internal object ScheduledLocalActions {
         }
         reviewReceipts.value = book.plans.mapNotNull { (key, p) ->
             p.lastReview?.let { key to it }
+        }.toMap()
+        mcpReadReceipts.value = book.plans.mapNotNull { (key, p) ->
+            val grant = p.mcpRead ?: return@mapNotNull null
+            val receipt = p.lastMcpRead ?: return@mapNotNull null
+            key to FixedMcpReadView(grant.serverName + " / " + grant.toolName, grant.purpose, receipt)
         }.toMap()
     }
     private fun write(context: Context, book: ScheduledLocalActionBook) {
@@ -200,21 +246,29 @@ internal object ScheduledLocalActions {
         }
     }
     suspend fun register(context: Context, task: TaskEntity, window: Uuid, body: String, now: Long = System.currentTimeMillis()): ScheduledLocalAction =
-        registerPlan(context, task, window, body, null, now)
+        registerPlan(context, task, window, body, null, null, now)
 
     suspend fun registerReview(context: Context, task: TaskEntity, window: Uuid,
         target: FixedReviewTarget, now: Long = System.currentTimeMillis()): ScheduledLocalAction =
-        registerPlan(context, task, window, "", target, now)
+        registerPlan(context, task, window, "", target, null, now)
+
+    suspend fun registerMcpRead(context: Context, task: TaskEntity, window: Uuid,
+        grant: FixedMcpReadGrant, now: Long = System.currentTimeMillis()): ScheduledLocalAction =
+        registerPlan(context, task, window, "", null, grant, now)
 
     private suspend fun registerPlan(context: Context, task: TaskEntity, window: Uuid,
-        body: String, review: FixedReviewTarget?, now: Long): ScheduledLocalAction =
+        body: String, review: FixedReviewTarget?, mcp: FixedMcpReadGrant?, now: Long): ScheduledLocalAction =
         withContext(Dispatchers.IO) {
             val due = requireNotNull(task.dueAt) { "先设置待办的执行时间" }
             require(due > now && task.parentTaskId == null && task.completedAt == null &&
                 task.archivedAt == null && task.deletedAt == null)
-            if (review == null) require(body.isNotBlank() && body.length <= 3000)
-            else require(body.isEmpty() && review.taskId.isNotBlank() && review.taskId != task.id)
-            val stamp = if (review == null) task.fixedActionStamp() else task.fixedReviewScheduleStamp()
+            when {
+                mcp != null -> require(review == null && body.isEmpty() && mcp.expiresAt > due &&
+                    mcp.expiresAt - now in 1..MAX_FIXED_MCP_GRANT_MS)
+                review != null -> require(body.isEmpty() && review.taskId.isNotBlank() && review.taskId != task.id)
+                else -> require(body.isNotBlank() && body.length <= 3000)
+            }
+            val stamp = if (review == null && mcp == null) task.fixedActionStamp() else task.fixedReviewScheduleStamp()
             require((task.repeatDays ?: 0) in 0..365)
             val zone = requireNotNull(task.creationZone)
             ZoneId.of(zone)
@@ -222,7 +276,7 @@ internal object ScheduledLocalActions {
                 val book = read(context)
                 val key = task.ownerId + "/" + task.id
                 val old = book.plans[key]
-                if (old != null && !old.terminal && old.taskStamp == stamp && old.reviewTarget == review &&
+                if (old != null && !old.terminal && old.taskStamp == stamp && old.reviewTarget == review && old.mcpRead == mcp &&
                     old.body == body && old.window == window.toString() && !old.cancelRequested) {
                     enqueue(context, old)
                     return@withLock old
@@ -231,7 +285,7 @@ internal object ScheduledLocalActions {
                 require(book.plans.size < 128 || key in book.plans) { "定时动作数量达到上限" }
                 val plan = ScheduledLocalAction(task.ownerId, task.id, stamp, window.toString(),
                     body, UUID.randomUUID().toString(), due, task.repeatDays ?: 0, zone,
-                    reviewTarget = review)
+                    reviewTarget = review, mcpRead = mcp)
                 write(context, book.copy(plans = book.plans + (key to plan)))
                 old?.let { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
                 enqueue(context, plan)
@@ -270,7 +324,8 @@ internal object ScheduledLocalActions {
     }
 
     suspend fun finish(context: Context, plan: ScheduledLocalAction, result: String, now: Long,
-        receipt: String? = null, review: FixedReviewReceipt? = null): ScheduledLocalAction? =
+        receipt: String? = null, review: FixedReviewReceipt? = null,
+        mcpReceipt: FixedMcpReadReceipt? = null): ScheduledLocalAction? =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 val book = read(context)
@@ -279,14 +334,21 @@ internal object ScheduledLocalActions {
                 if (live.reviewTarget != null && result == "DELIVERED" && review == null) return@withLock null
                 if (review != null && (live.status != "RUNNING" || live.reviewTarget?.taskId != review.targetTaskId ||
                     review.occurrence != live.nextAt || review.id != live.messageId().toString())) return@withLock null
-                val nextAt = if (!live.cancelRequested && result in setOf("DELIVERED", "MISSED"))
+                if (live.mcpRead != null && result in setOf("DELIVERED", "FAILED_TOOL") && mcpReceipt == null) return@withLock null
+                if (mcpReceipt != null && (live.mcpRead == null || live.status != "RUNNING" ||
+                    mcpReceipt.occurrence != live.nextAt || mcpReceipt.id != live.messageId().toString())) return@withLock null
+                val candidate = if (!live.cancelRequested && result in setOf("DELIVERED", "MISSED"))
                     nextFixedOccurrence(live.anchorAt, live.repeatDays, live.zone, now) else null
-                val actual = if (live.cancelRequested && result == "DELIVERED" && live.reviewTarget == null) "DELIVERED_CANCELLED"
+                val expiredNext = candidate != null && live.mcpRead?.let { candidate >= it.expiresAt } == true
+                val nextAt = candidate.takeUnless { expiredNext }
+                val actual = if (live.cancelRequested && result == "DELIVERED" &&
+                    live.reviewTarget == null && live.mcpRead == null) "DELIVERED_CANCELLED"
                     else if (live.cancelRequested) "CANCELLED" else result
                 val next = live.copy(nextAt = nextAt ?: live.nextAt,
-                    status = if (nextAt != null) "READY" else actual,
+                    status = if (nextAt != null) "READY" else if (expiredNext) "EXPIRED" else actual,
                     lastOccurrence = live.nextAt, lastResult = actual, lastMessage = receipt,
-                    lastReview = review?.takeIf { actual == "DELIVERED" } ?: live.lastReview)
+                    lastReview = review?.takeIf { actual == "DELIVERED" } ?: live.lastReview,
+                    lastMcpRead = mcpReceipt?.takeIf { actual in setOf("DELIVERED", "FAILED_TOOL") } ?: live.lastMcpRead)
                 write(context, book.copy(plans = book.plans + (plan.key to next)))
                 if (nextAt != null) enqueue(context, next)
                 next
@@ -310,6 +372,7 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
     private val home by inject<DaddyHomeRepository>()
     private val archive by inject<ConversationRepository>()
     private val chat by inject<ChatService>()
+    private val mcpManager by inject<McpManager>()
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val key = inputData.getString("key") ?: return@withContext Result.failure()
@@ -335,7 +398,7 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
             return narrationMain(owner, trusted, archive.observeBranchMetadata(owner).first()) == window
         }
         suspend fun finish(result: String, receipt: String? = null) {
-            if (plan.reviewTarget == null && result == "DELIVERED" && plan.repeatDays == 0) {
+            if (plan.reviewTarget == null && plan.mcpRead == null && result == "DELIVERED" && plan.repeatDays == 0) {
                 val task = tasks.readOwned(plan.owner, plan.taskId)
                 if (task != null && task.matchesFixedAction(plan))
                     try { tasks.setCompletedIfUnchanged(task, true) }
@@ -345,6 +408,46 @@ class ScheduledLocalActionWorker(context: Context, parameters: WorkerParameters)
             ScheduledLocalActions.finish(applicationContext, plan, result, System.currentTimeMillis(), receipt)
         }
         if (plan.terminal) return@withContext Result.success()
+        val mcpGrant = plan.mcpRead
+        if (mcpGrant != null) {
+            val now = System.currentTimeMillis()
+            if (plan.cancelRequested) { finish("CANCELLED"); return@withContext Result.success() }
+            if (plan.status == "RUNNING") {
+                // A process may have died during or after the external dispatch.
+                // Never replay an uncertain occurrence, even if advertised read-only.
+                finish("FAILED_UNVERIFIED")
+                return@withContext Result.success()
+            }
+            if (now >= mcpGrant.expiresAt) { finish("EXPIRED"); return@withContext Result.success() }
+            if (now < occurrence) return@withContext Result.retry()
+            suspend fun authorizedMcp(): Boolean {
+                if (!authorized() || System.currentTimeMillis() >= mcpGrant.expiresAt) return false
+                val current = settings.awaitLoaded()
+                val actor = current.wakeMcpOwner(owner, archive.getConversationById(window)) ?: return false
+                if (actor.isSecretary) return false
+                return mcpManager.fixedReadCandidates(actor).any { (cfg, tool) ->
+                    mcpGrant.matches(cfg, tool, System.currentTimeMillis())
+                }
+            }
+            if (!authorizedMcp()) { finish("PERMISSION_WITHDRAWN"); return@withContext Result.success() }
+            if (now - occurrence > 30 * 60_000L) { finish("MISSED"); return@withContext Result.success() }
+            val claimed = ScheduledLocalActions.claim(applicationContext, plan) ?: return@withContext Result.success()
+            val receipt = try {
+                if (!authorizedMcp()) null else mcpManager.callFixedRead(mcpGrant, id.toString(), occurrence, ::authorizedMcp)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: McpClientUnavailableException) {
+                finish("UNAVAILABLE"); return@withContext Result.success()
+            } catch (_: Exception) {
+                finish("FAILED_UNVERIFIED"); return@withContext Result.success()
+            }
+            if (receipt == null || !authorizedMcp()) {
+                finish("PERMISSION_WITHDRAWN"); return@withContext Result.success()
+            }
+            ScheduledLocalActions.finish(applicationContext, claimed,
+                if (receipt.result == "TOOL_ERROR") "FAILED_TOOL" else "DELIVERED",
+                System.currentTimeMillis(), mcpReceipt = receipt)
+            return@withContext Result.success()
+        }
         if (plan.reviewTarget != null) {
             val now = System.currentTimeMillis()
             if (now < occurrence) return@withContext Result.retry()
