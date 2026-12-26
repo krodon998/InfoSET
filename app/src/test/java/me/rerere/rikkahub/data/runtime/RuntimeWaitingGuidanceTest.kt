@@ -59,5 +59,10 @@ class RuntimeWaitingGuidanceTest {
         assertFalse(text.contains("hidden"))
         assertTrue(hint(timeout, timeout.copy(failureReason = "UNKNOWN")).orEmpty().contains("其他错误"))
         assertNull(hint(timeout.copy(failureDetail = "Read timed out")))
+        val compression = waitingGuidance("上下文压缩", "all_candidates_exhausted", false, emptyList(),
+            listOf(timeout, timeout.copy(sequence = 2, failureDetail = "compression_invalid_format: private")))
+            .orEmpty()
+        assertTrue(compression.contains("超时") && compression.contains("摘要缺节"))
+        assertFalse(compression.contains("hidden") || compression.contains("private"))
     }
 }

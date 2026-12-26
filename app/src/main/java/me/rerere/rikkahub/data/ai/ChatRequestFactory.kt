@@ -635,37 +635,44 @@ class ChatRequestFactory(
             // Do not exclude otherwise valid chat models merely because the live conversation exposes tools.
             requiredAbilities = emptySet(),
             request = { prepared ->
-                val requestParams = TextGenerationParams(
-                    model = prepared.model,
-                    reasoningLevel = prepared.model.coerceReasoningLevel(reasoningLevel),
-                    customHeaders = prepared.model.customHeaders,
-                    providerId = prepared.providerSetting.id,
-                    providerName = prepared.providerSetting.name,
-                    tools = emptyList(),
-                    maxTokens = minOf(prepared.model.maxOutputTokens ?: 8192, 8192),
-                )
-                runtimeModelExecutor.annotateAttempt(prepared.attempt.id, requestParams)
-                val dispatched = System.nanoTime()
-                val result = try {
-                    prepared.provider.generateText(
-                        providerSetting = prepared.providerSetting,
-                        messages = compressionMessages,
-                        params = requestParams,
+                val instructions = compressionMessages.first().toText()
+                val summary = recoverCompression(
+                    transcript = compressionMessages.last().toText(),
+                    contextLength = prepared.model.contextLength,
+                    maxOutputTokens = prepared.model.maxOutputTokens,
+                    instructionTokens = ContextComposer.estimateTextTokens(instructions),
+                    estimate = ContextComposer::estimateTextTokens,
+                ) { text, output, repair ->
+                    val params = TextGenerationParams(
+                        model = prepared.model,
+                        reasoningLevel = prepared.model.coerceReasoningLevel(reasoningLevel),
+                        customHeaders = prepared.model.customHeaders,
+                        providerId = prepared.providerSetting.id,
+                        providerName = prepared.providerSetting.name,
+                        tools = emptyList(),
+                        maxTokens = output,
                     )
-                } finally {
-                    // This provider API returns a whole response. Do not mislabel it as first-token latency.
-                    val finished = System.nanoTime()
-                    Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
-                        "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
-                        "providerMs=${(finished - dispatched) / 1_000_000}")
-                    waitingSince = finished
+                    val prefix = if (!repair) compressionMessages.first() else UIMessage.system(
+                        instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，总计不超过 1500 字。"
+                    ).copy(isSynthetic = true)
+                    runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params)
+                    val dispatched = System.nanoTime()
+                    val result = try {
+                        prepared.provider.generateText(
+                            providerSetting = prepared.providerSetting,
+                            messages = listOf(prefix, UIMessage.user(text).copy(isSynthetic = true)),
+                            params = params,
+                        )
+                    } finally {
+                        val finished = System.nanoTime()
+                        Log.d(TAG, "compression assemblyMs=${(assembled - start) / 1_000_000} " +
+                            "routeWaitMs=${(dispatched - waitingSince) / 1_000_000} " +
+                            "providerMs=${(finished - dispatched) / 1_000_000}")
+                        waitingSince = finished
+                    }
+                    result.message.compressionSummaryOrNull() ?: error("compression_tool_response")
                 }
-                val summary = result.message.compressionSummaryOrNull()
-                    ?: error(context.getString(R.string.chat_page_compress_tool_call_response))
-                check(isStructuredSummary(summary)) { "模型未返回结构化摘要，已保留原上下文。请检查压缩模型后重试。" }
-                check(isBoundedCompressionSummary(summary)) {
-                    "模型返回的摘要仍过长，已保留原上下文。请检查压缩模型后重试。"
-                }
+                check(isStructuredSummary(summary) && isBoundedCompressionSummary(summary)) { "compression_invalid_format" }
                 summary
             },
             commit = { summary ->
@@ -1946,8 +1953,7 @@ internal fun isBoundedCompressionSummary(value: String): Boolean =
     ContextComposer.estimateTextTokens(value) <= 3072
 
 internal fun isStructuredSummary(value: String): Boolean {
-    val headings = listOf("User Goals", "Key Context", "Decisions and Conclusions", "Tool Results and Artifacts",
-        "Errors and Resolutions", "Open Items", "Current State")
+    val headings = summarySections
     val lines = value.trim().lines()
     if (lines.firstOrNull()?.trim() != "[Summary of previous conversation]") return false
     var heading = 0
