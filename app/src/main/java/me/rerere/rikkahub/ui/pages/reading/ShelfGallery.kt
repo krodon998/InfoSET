@@ -5,6 +5,13 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -15,9 +22,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -61,13 +70,13 @@ internal fun ShelfScene(
     actor: String,
     notice: SnackbarHostState,
     onOpenBook: (String, Int, String?, Int?) -> Unit,
-    onOpenSettings: () -> Unit,
     pickFile: () -> Unit,
     back: @Composable () -> Unit,
     source: Modifier,
     lens: Modifier,
     rail: @Composable (Modifier) -> Unit,
     initialView: BindingView = BindingView.Flat,
+    dockBackdrop: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -107,7 +116,8 @@ internal fun ShelfScene(
     val byBook = remember(marks) { marks.groupBy { it.readingItemId } }
     var view by rememberSaveable { mutableStateOf(initialView) }
     var tab by rememberSaveable { mutableStateOf("all") }
-    var notes by rememberSaveable { mutableStateOf(false) }
+    var surfaceTab by rememberSaveable { mutableIntStateOf(0) }
+    val settingsState = rememberSaveableStateHolder()
     var sort by rememberSaveable { mutableIntStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var edit by rememberSaveable { mutableStateOf(false) }
@@ -385,13 +395,13 @@ internal fun ShelfScene(
         }
     }
     BackHandler(
-        panel.isNotEmpty() || lift.id != null || edit || notes || tab != "all" || query.isNotEmpty()
+        panel.isNotEmpty() || lift.id != null || edit || surfaceTab != 0 || tab != "all" || query.isNotEmpty()
     ) {
         when {
             lift.id != null -> lift.settle(false)
             panel.isNotEmpty() -> panel = ""
             edit -> finish()
-            notes -> notes = false
+            surfaceTab != 0 -> surfaceTab = 0
             query.isNotEmpty() -> {
                 query = ""
                 focus.clearFocus()
@@ -420,12 +430,6 @@ internal fun ShelfScene(
             val zoom = LocalDensity.current.fontScale
             val narrow = maxWidth.value < 264 + 72 * zoom
             val compactSpine = spine && (narrow || tray)
-            val title = if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
-            val heading = if (notes) title else "$title · " + books.size
-            val room =
-                maxWidth.value - 74 - (if (notes) 0 else if (spine && !compactSpine) 2 else 1) * 46
-            val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
-
             val behind = if (lift.id != null) Modifier.clearAndSetSemantics {} else Modifier
             Box(
                 Modifier.fillMaxSize().then(behind).graphicsLayer {
@@ -433,14 +437,36 @@ internal fun ShelfScene(
                     alpha = 1f - a
                 }
             ) {
-                Column(Modifier.fillMaxSize().then(source)) {
+                Box(Modifier.fillMaxSize().then(source)) {
+                    AnimatedContent(
+                        targetState = surfaceTab,
+                        modifier = Modifier.fillMaxSize().clipToBounds(),
+                        transitionSpec = {
+                            if (quiet) EnterTransition.None togetherWith ExitTransition.None
+                            else {
+                                val direction = if (targetState > initialState) 1 else -1
+                                slideInHorizontally(animationSpec = tween(250)) { it * direction } togetherWith
+                                    slideOutHorizontally(animationSpec = tween(250)) { -it * direction }
+                            }
+                        },
+                        label = "书架同级平移",
+                    ) { page ->
+                        val notes = page == 1
+                        val settings = page == 2
+                        val secondary = page != 0
+                        val title = if (settings) "设置" else if (notes) "见闻" else if (tray) "共享已移除" else group?.name ?: (if (tab == "recent") "最近阅读" else series.find { it.seriesId == tab }?.title ?: "书架")
+                        val heading = if (secondary) title else "$title · " + books.size
+                        val room =
+                            maxWidth.value - 74 - (if (secondary) 0 else if (spine && !compactSpine) 2 else 1) * 46
+                        val em = min(26f, room / (zoom * heading.length * 1.12f)).coerceAtLeast(14f)
+                        Column(Modifier.fillMaxSize()) {
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(start = 4.dp, end = 14.dp, top = 6.dp)
                             .heightIn(min = 54.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        back()
+                        if (!secondary) back() else Spacer(Modifier.width(14.dp))
                         Text(
                             heading,
                             Modifier.weight(1f),
@@ -449,7 +475,7 @@ internal fun ShelfScene(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )
-                        if (!notes) {
+                        if (!secondary) {
                             if (spine && !compactSpine) {
                                 ShelfButton(
                                     ShelfTool.Search,
@@ -476,7 +502,11 @@ internal fun ShelfScene(
                             if (edit) ShelfButton(ShelfTool.Done, Modifier.testTag("reading.edit")) { finish() }
                         }
                     }
-                    if (notes) {
+                    if (settings) {
+                        settingsState.SaveableStateProvider("shelf-settings") {
+                            ShelfSettings(repository, embedded = true, modifier = Modifier.weight(1f).fillMaxWidth())
+                        }
+                    } else if (notes) {
                         ShelfNotes(repository, actor, all, onOpenBook)
                     } else {
                         androidx.compose.animation.AnimatedVisibility(panel == "view") {
@@ -794,21 +824,25 @@ internal fun ShelfScene(
                                 }
                             }
                     }
+                        }
+                    }
                 }
                 ShelfDock(
                     Modifier.align(Alignment.BottomCenter),
                     lens,
-                    notes,
+                    surfaceTab == 1,
                     edit,
                     choices.size,
                     tray,
                     quiet,
-                    home = { notes = false },
-                    journal = { notes = true },
-                    settings = onOpenSettings,
+                    home = { surfaceTab = 0; focus.clearFocus() },
+                    journal = { surfaceTab = 1; panel = ""; focus.clearFocus() },
+                    settings = { surfaceTab = 2; panel = ""; focus.clearFocus() },
                     group = { panel = "group" },
                     remove = { panel = "remove" },
                     purge = { panel = "purge" },
+                    backdrop = dockBackdrop,
+                    settingsSelected = surfaceTab == 2,
                 )
             }
             if (current != null) {

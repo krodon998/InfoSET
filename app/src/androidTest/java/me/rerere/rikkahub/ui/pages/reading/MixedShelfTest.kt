@@ -3,6 +3,9 @@ package me.rerere.rikkahub.ui.pages.reading
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -23,6 +26,25 @@ import org.junit.Test
 
 class MixedShelfTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun shelfUsesOneSharedMovingLensAndKeepsTabNavigation() {
+        compose.setContent {
+            SoftwareVisualHost {
+                var notes by remember { mutableStateOf(false) }
+                ShelfDock(
+                    modifier = Modifier, lens = Modifier, notes = notes, edit = false,
+                    count = 0, tray = false, quiet = true,
+                    home = { notes = false }, journal = { notes = true }, settings = {},
+                    group = {}, remove = {}, purge = {},
+                )
+            }
+        }
+        compose.onAllNodesWithTag("reading.dock.lens").assertCountEquals(1)
+        compose.onNodeWithTag("reading.dock.Library").assertIsSelected()
+        compose.onNodeWithTag("reading.dock.Journal").performClick()
+        compose.onNodeWithTag("reading.dock.Journal").assertIsSelected()
+        compose.onAllNodesWithTag("reading.dock.lens").assertCountEquals(1)
+    }
 
     /** Run once normally, or run seed / reopen in separate instrumentation processes. */
     @Test fun oneCardOpensTenChapters() {
@@ -63,12 +85,19 @@ class MixedShelfTest {
             }
             SoftwareVisualHost {
                 ShelfScene(books, "writer", remember { SnackbarHostState() },
-                    { item, _, _, _ -> opened = item }, {}, {}, {}, Modifier, Modifier, {})
+                    { item, _, _, _ -> opened = item }, {}, {}, Modifier, Modifier, {})
             }
         }
         fun waitFor(match: SemanticsMatcher) {
             compose.waitUntil(15_000) { compose.onAllNodes(match).fetchSemanticsNodes().isNotEmpty() }
         }
+        compose.onNodeWithTag("reading.dock.Settings").performClick()
+        waitFor(hasTestTag("reading.settings"))
+        compose.onNodeWithTag("reading.dock.lens").assertIsDisplayed()
+        compose.onNodeWithTag("reading.dock.Settings").assertIsSelected()
+        compose.onNodeWithTag("reading.dock.Journal").performClick()
+        waitFor(hasText("见闻"))
+        compose.onNodeWithTag("reading.dock.Library").performClick()
         val card = hasTestTag("reading.book.reading:page1")
         waitFor(card)
         val cards = SemanticsMatcher("book card") {
@@ -115,7 +144,7 @@ class MixedShelfTest {
             DisposableEffect(db) { onDispose { db.close() } }
             SoftwareVisualHost {
                 ShelfScene(books, partner, remember { SnackbarHostState() },
-                    { _, _, _, _ -> }, {}, {}, {}, Modifier, Modifier, {})
+                    { _, _, _, _ -> }, {}, {}, Modifier, Modifier, {})
             }
         }
         fun waitFor(match: SemanticsMatcher) {

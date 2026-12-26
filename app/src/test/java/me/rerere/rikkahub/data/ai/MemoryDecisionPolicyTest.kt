@@ -16,11 +16,17 @@ class MemoryDecisionPolicyTest {
     private fun atom(id: Int = 0) = MemoryAtom("a$id", "local", "隐喜欢蓝色 $id", createdAt = 1, updatedAt = 2)
 
     @Test fun editableCapacityLimitsWholeFactsAndActualInjection() {
-        val capacity = me.rerere.rikkahub.data.model.MemoryLedgerCapacity(600, 2000, 300).normalized()
+        val capacity = me.rerere.rikkahub.data.model.MemoryLedgerCapacity(599, 2000, 300).normalized()
         val facts = List(12) { i -> LedgerFact(i.toString(16).padStart(32, '0'), "fact $i " + "甲".repeat(190), "") }
+        // The bullet prefix and newline count towards the text capacity. The first
+        // three facts cost exactly 200 each; verify both sides of that boundary.
+        assertEquals(listOf(200, 200, 200), facts.take(3).map { it.cost })
         val chosen = fitLedgerFile("title", "basis", facts, capacity.galaxyChars)
         assertEquals(2, chosen.size)
         assertEquals(facts.take(2), chosen)
+        val exactFit = fitLedgerFile("title", "basis", facts, 600)
+        assertEquals(facts.take(3), exactFit)
+        assertEquals(600, exactFit.sumOf { it.cost })
         val page = LedgerPage("basis", facts.map { it.ref })
         val live = facts.associateBy { it.ref }
         assertEquals("- " + facts.first().text, page.injection(live, capacity.injectionChars))

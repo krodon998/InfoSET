@@ -297,7 +297,11 @@ fun ReadingSettingsPage(repository: ReadingRepository = koinInject()) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ShelfSettings(repository: ReadingRepository) {
+internal fun ShelfSettings(
+    repository: ReadingRepository,
+    embedded: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val p = Infoset.palette
     val original = readerStyle(repository)
     val style = ReaderStyle(original.prefs, LeafInk(p.base, p.ink, p.sheet, p.accent),
@@ -337,14 +341,15 @@ private fun ShelfSettings(repository: ReadingRepository) {
             }) { Text("彻底删除", color = p.signal) } })
     }
     val (trash, active) = remember(all, removed) { all.partition { it.readingItemId in removed } }
-    Scaffold(modifier = Modifier.testTag("reading.settings"),
+    Scaffold(modifier = modifier.testTag("reading.settings"),
+        contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
         snackbarHost = { SnackbarHost(feedback) },
         topBar = {
-            TopAppBar(navigationIcon = { BackButton() },
+            if (!embedded) TopAppBar(navigationIcon = { BackButton() },
                 title = { Text("书架设置", color = p.ink, fontWeight = FontWeight.Bold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = p.base))
-        }, containerColor = p.base) { padding ->
-        Column(Modifier.padding(padding).padding(horizontal = 14.dp),
+        }, containerColor = if (embedded) Color.Transparent else p.base) { padding ->
+        Column(Modifier.padding(padding).padding(horizontal = 14.dp).padding(bottom = if (embedded) 80.dp else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(CircleShape)
                 .background(Brush.linearGradient(listOf(p.sheet, p.accent.copy(.08f), p.sheet)))

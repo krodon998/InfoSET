@@ -30,6 +30,17 @@ import kotlin.time.TimeSource
 
 private const val TAG = "UsageRecorder"
 
+// A diagnostic sink is never a prerequisite for storing a provider receipt.
+// The local JVM has no Android Log implementation; a device diagnostic sink
+// can also fail. In either case do not lose the model response or usage row.
+private inline fun usageDiagnostic(log: () -> Unit) {
+    try {
+        log()
+    } catch (_: RuntimeException) {
+        // Diagnostic-only failure. Never alter the receipt.
+    }
+}
+
 /** 用量从哪类请求来，按名称存进 usage_record.source */
 enum class UsageSource {
     CHAT,
@@ -97,13 +108,13 @@ class UsageRecorder(
             providerSetting.useResponseApi && supportsExplicitResponseCache(params.model.modelId)
         val estimatedCost = usageReceiptEstimateMicros(providerSetting, params, usage)
         if (providerSetting.isOfficialOpenAI()) {
-            Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice")
+            usageDiagnostic { Log.i(TAG, "Official API service_tier=${usage.serviceTier?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } ?: "unconfirmed"}; token estimate only, not invoice") }
         }
         if (officialExplicit && usage.cacheWriteTokens > 0) {
             val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens }
-            Log.i(TAG, "Official cache receipt: read=${usage.cachedTokens}, write=${usage.cacheWriteTokens}, " +
+            usageDiagnostic { Log.i(TAG, "Official cache receipt: read=${usage.cachedTokens}, write=${usage.cacheWriteTokens}, " +
                 "30m=${split?.ttl30mTokens ?: "unknown"}, 12h=${split?.ttl12hTokens ?: "unknown"}; " +
-                (if (split == null) "upper-bound write estimate" else "token estimate, not invoice"))
+                (if (split == null) "upper-bound write estimate" else "token estimate, not invoice")) }
         }
         val split = usage.cacheWriteTtlUsage?.takeIf { it.total == usage.cacheWriteTokens && it.ttl30mTokens >= 0 && it.ttl12hTokens >= 0 }
         val record = UsageRecordEntity(
@@ -148,7 +159,7 @@ class UsageRecorder(
                         billingSource = providerSetting.runtimeBillingSource(estimatedCost),
                     )
                 }
-            }.onFailure { Log.w(TAG, "Failed to record usage", it) }
+            }.onFailure { error -> usageDiagnostic { Log.w(TAG, "Failed to record usage", error) } }
         }
     }
 

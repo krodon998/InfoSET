@@ -13,6 +13,8 @@ import me.rerere.ai.core.ToolUnavailableException
 import me.rerere.ai.core.isPrivateVaultTool
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.isHiddenFromTimeline
+import me.rerere.ai.ui.isPermanentlyDeleted
 
 internal data class ToolDirectoryEntry(
     val name: String,
@@ -355,12 +357,17 @@ internal fun toolDirectoryTool(
         description = "Search InfoSET by query/category or catalog. Describe tool_name once if needed. " +
             "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again. " +
             (if (hasSecretaryReads) "delegate_read: explicitly delegate up to 3 authorized local reads; up to 3 rounds/6 calls per task in this turn. Follow up using task_ref. Select secretary_id (optional when exactly one); question optionally asks its configured model for one brief evidence-only synthesis. delegate_execute: one exact approved shared original read or configured external MCP action, singular tool_name/arguments, no automatic retry or private access. Do not personalize routine delegated work as your own experience." else ""),
-        systemPrompt = { _, _ ->
-            // Stable for the same authorized registry. These workflows describe
-            // what to do only when asked; listing them does not grant permission.
+        systemPrompt = { _, messages ->
+            // Keep the shared prefix stable, but task hints belong only to the latest
+            // actual user turn. A synthetic/private notice must not resurrect an older request.
+            val latestUserRequest = messages.takeIf { wakePrompt.isNullOrBlank() }?.lastOrNull { it.role == MessageRole.USER }
+                ?.takeUnless { it.isSynthetic || it.developerInstruction || it.isContextCheckpoint ||
+                    it.isNoticeOnly || it.isHiddenFromTimeline || it.isPermanentlyDeleted }?.toText().orEmpty()
+            val firstPersonPlan = directoryTerms["infoset_vault_intent"].orEmpty().any { it in latestUserRequest } ||
+                "短期交接" in latestUserRequest
             "Check infoset_tool_directory before reporting unavailability. Verify receipts." +
-                (if (GITHUB_HISTORY in byName) " For authorized requested GitHub life letter migration use infoset_tool_directory action=execute, tool_name=historical_import_github, arguments={\"action\":\"discover\",\"source\":\"monthly_life_letters\"}. Add repository or bindingId if known. Follow nextAction. For scan pass bindingId, repository, branch, revision, path, blob unchanged. Only for a requested import pass these plus scanHash. verified=12 and operationId are the receipt. Never open sealed letters or send drafts." else "") +
-                (if ("infoset_vault_intent" in byName) " 只有确有必要且获授权时，自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
+                (if (GITHUB_HISTORY in byName && isLifeLetterMigration(latestUserRequest)) " For authorized requested GitHub life letter migration use infoset_tool_directory action=execute, tool_name=historical_import_github, arguments={\"action\":\"discover\",\"source\":\"monthly_life_letters\"}. Add repository or bindingId if known. Follow nextAction. For scan pass bindingId, repository, branch, revision, path, blob unchanged. Only for a requested import pass these plus scanHash. verified=12 and operationId are the receipt. Never open sealed letters or send drafts." else "") +
+                (if ("infoset_vault_intent" in byName && (firstPersonPlan || (preferred == "infoset_vault_intent" && !wakePrompt.isNullOrBlank()))) " 只有确有必要且获授权时，自己的待办与交接用 infoset_vault_intent 的 review、handoff_review 私读，work、handoff_work 私下处理，只核对回执。" else "") +
                 (wakePrompt?.takeIf { it.isNotBlank() }?.let { " 本轮可选行动包括 $it。" } ?: "") +
                 (preferred?.takeIf { it in byName }?.let { " Suggested tool_name: $it." } ?: "")
         },

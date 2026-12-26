@@ -61,6 +61,26 @@ class StableRequestPrefixTest {
             .all { it.promptCacheDirective == null }) // implicit tail policy is not opt-in
     }
 
+    @Test fun directoryTaskHintsFollowRawHistoryWithoutChangingDeveloperAuthority() {
+        val toolSlot = defaultContextSlots().single { it.id == "tool_contract" }
+        fun projected(hint: String): List<UIMessage> {
+            val history = ContextComposer.historyLayers(prior + UIMessage.user("current"), minimumRecentTurns = 2)
+            val tool = layer(ContextLayerKind.TOOL_CONTRACT, "directory", hint, "active_tool_registry")
+                .let { it.copy(items = it.items.map { item -> item.defaultDynamicEvidence(toolSlot) }) }
+                .withSlot(toolSlot)
+            val compiled = ContextComposer.compile(listOf(identity, tool, history.checkpoint,
+                history.recentRaw, history.currentUserMessage), 8000)
+            return ContextProviderAdapter.project(compiled, provider).messages
+        }
+        val a = projected("ordinary directory hint")
+        val b = projected("requested directory task hint")
+        assertEquals(a.take(3).map(UIMessage::toText), b.take(3).map(UIMessage::toText))
+        assertEquals(listOf("Stable identity", "Previous question", "Previous reply"), a.take(3).map(UIMessage::toText))
+        assertTrue(a[3].developerInstruction)
+        assertTrue(b[3].developerInstruction)
+        assertEquals("current", b.last().toText())
+    }
+
     @Test fun explicitSlotPlacementAndCacheChoiceRemainAuthorityBound() {
         val slot = summaries.copy(version = 2, insertionPoint = ContextInsertionPoint.BEFORE_RECENT,
             cachePolicy = ContextCachePolicy.TTL_12H, role = ContextSlotRole.DEVELOPER)

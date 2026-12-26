@@ -100,6 +100,10 @@ class ToolDirectoryCacheTest {
         val directory = toolDirectoryTool(listOf(Tool(VAULT_INTENT, "fixture") { emptyList() }), model)
         assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("下午好"))))
         assertTrue("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办"))))
+        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办"), UIMessage.user("你好"))))
+        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("你的待办").copy(isSynthetic = true))))
+        assertFalse("handoff_review" in directory.systemPrompt(model, listOf(UIMessage.user("正式待办"))))
+
     }
 
     @Test
@@ -211,6 +215,11 @@ class ToolDirectoryCacheTest {
         assertFalse(directory.systemPrompt(model, listOf(user, UIMessage.user("你好"))).contains(tool.name))
         assertFalse(directory.systemPrompt(model, listOf(UIMessage.system("GitHub 生活信"))).contains(tool.name))
         assertFalse(directory.systemPrompt(model, listOf(UIMessage.user("写一封生活信"))).contains(tool.name))
+        assertFalse(directory.systemPrompt(model, listOf(user.copy(isSynthetic = true))).contains(tool.name))
+        assertFalse(toolDirectoryTool(listOf(tool), model, wakePrompt = "background fixture").systemPrompt(model, listOf(user)).contains(tool.name))
+        assertFalse(directory.systemPrompt(model, listOf(user, UIMessage.user("内部通知").copy(isSynthetic = true))).contains(tool.name))
+        assertFalse(directory.systemPrompt(model, listOf(UIMessage.user("重复导入 GitHub 生活信"))).contains(tool.name))
+
         val ranked = rankToolDirectory(listOf(
             ToolDirectoryEntry("discover_history_sources", "import_migration", user.toText()),
             ToolDirectoryEntry(tool.name, "github", tool.description),

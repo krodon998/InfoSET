@@ -32,7 +32,6 @@ import org.koin.compose.koinInject
 @Composable
 fun ReadingShelfPage(
     onOpenBook: (String, Int, String?, Int?) -> Unit,
-    onOpenSettings: () -> Unit,
     repository: ReadingRepository = koinInject(),
 ) {
     val context = LocalContext.current
@@ -91,7 +90,6 @@ fun ReadingShelfPage(
             actor,
             notice,
             onOpenBook,
-            onOpenSettings,
             pickFile = {
                 picker.launch(
                     arrayOf(
@@ -105,6 +103,7 @@ fun ReadingShelfPage(
             back = { BackButton() },
             source = underlay,
             lens = lens,
+            dockBackdrop = if (optics) surface else null,
             rail = { m ->
                 Image(
                     painterResource(R.drawable.reading_optical_rail),

@@ -1386,7 +1386,13 @@ class ChatRequestFactory(
                 enabled = alwaysAvailable || tool.name in usedToolNames || relevance > 0f,
                 estimatedTokens = ContextComposer.estimateTextTokens(schemaText) +
                     ContextComposer.estimateTextTokens(prompt) + 8,
-            )
+            ).let { item ->
+                // The directory schema and order stay fixed; its workflow hint is
+                // request-specific. Keep native developer authority, but place it
+                // after the stable raw-dialogue prefix on default Responses routes.
+                if (tool.name == "infoset_tool_directory") item.defaultDynamicEvidence(activeSlot("tool_contract"))
+                else item
+            }
         }
         val toolContract = ContextLayer(
             kind = ContextLayerKind.TOOL_CONTRACT,

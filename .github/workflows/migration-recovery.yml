@@ -43,7 +43,7 @@ jobs:
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
             :ui:testDebugUnitTest --tests '*ToasterStateTest' \
             :ai:testDebugUnitTest --tests '*InlineUiStreamTest' --tests '*CodexEventStreamTest' --tests '*VaultIntentToolLifecycleTest' \
-            --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
+            --tests '*DelegatedDirectoryVaultBoundaryTest' --tests '*ToolTimingTest' --tests '*ToolLifecycleTest' --tests '*TurnControlTest' --tests '*AgentLoopTest' --tests '*InterruptibleProviderTest' \
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
