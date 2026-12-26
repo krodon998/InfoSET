@@ -544,6 +544,8 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 value = cachePercentage(totals.promptTokens, totals.cachedTokens, totals.cacheWriteTokens),
             )
         }
+        Text("其中推理 token（供应商报告）：" + if (totals.reasoningTokens > 0) formatTokens(totals.reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -582,6 +584,7 @@ private fun UsageTrendCard(usage: UsageStats, modifier: Modifier = Modifier) {
                 cachedTokens = selected?.cachedTokens ?: usage.totals.cachedTokens,
                 cacheWriteTokens = selected?.cacheWriteTokens ?: usage.totals.cacheWriteTokens,
                 completionTokens = selected?.completionTokens ?: usage.totals.completionTokens,
+                reasoningTokens = selected?.reasoningTokens ?: usage.totals.reasoningTokens,
             )
             UsageColumnChart(
                 points = usage.points,
@@ -600,6 +603,7 @@ private fun UsageReadout(
     cachedTokens: Long,
     cacheWriteTokens: Long,
     completionTokens: Long,
+    reasoningTokens: Long,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -631,6 +635,8 @@ private fun UsageReadout(
                 )
             }
         }
+        Text("其中推理 token：" + if (reasoningTokens > 0) formatTokens(reasoningTokens) else "0 或未报告",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
