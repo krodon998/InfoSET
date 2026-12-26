@@ -113,6 +113,7 @@ internal fun ArchiveScreen(
     restoreRow: AtlasAddress? = null,
     onReviewVisible: (Boolean) -> Unit = {},
     hostedToolbar: Boolean = false,
+    compactIndex: Boolean = false,
     toolbarInset: Dp = 0.dp,
     dockClearance: Dp = 0.dp,
     firstGalaxyId: String? = null,
@@ -180,6 +181,8 @@ internal fun ArchiveScreen(
         }
     }
     val selectionMode = state.selectedAtomIds.isNotEmpty()
+    val foldDrift = compactIndex && state.currentFilter == ArchiveFilter.ALL
+    val showDrift = !foldDrift || DRIFT_CHAPTER in opened
     val focus = LocalFocusManager.current
     val density = LocalDensity.current
     var barHeight by remember { mutableIntStateOf(0) }
@@ -222,8 +225,10 @@ internal fun ArchiveScreen(
                 modifier = Modifier.fillMaxSize().testTag("memory.archive.list"),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = toolbarInset, bottom = bottom),
             ) {
-                item("archive-filters") {
-                    ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
+                if (!compactIndex || state.currentFilter != ArchiveFilter.ALL) {
+                    item("archive-filters") {
+                        ArchiveFilterStrip(state.currentFilter, state.scopeGalaxyId != null, onFilterChange)
+                    }
                 }
 
                 val groups = state.preparedGroups
@@ -330,17 +335,22 @@ internal fun ArchiveScreen(
                     }
 
                     if (state.preparedGroups.drifting.isNotEmpty()) {
+                        val motion = if (foldDrift && animate) moving[DRIFT_CHAPTER] else null
                         item("drifting-section") {
                             ArchiveSectionHeader(
                                 title = "漂流星",
                                 meta = "${state.preparedGroups.drifting.size} 颗",
+                                modifier = Modifier.testTag("memory.archive.drift.toggle"),
                                 stars = state.preparedGroups.drifting,
+                                expanded = showDrift,
+                                toggle = if (foldDrift) ({ toggle(DRIFT_CHAPTER) }) else null,
+                                motion = motion,
                             )
                         }
-                        items(
+                        if (showDrift || motion != null) itemsIndexed(
                             items = state.preparedGroups.drifting,
-                            key = { "drifting-${it.atom.id}" },
-                        ) { row ->
+                            key = { _, row -> "drifting-${row.atom.id}" },
+                        ) { index, row ->
                             ArchiveAtomRowView(
                                 list = listState,
                                 drift = drift,
@@ -350,6 +360,8 @@ internal fun ArchiveScreen(
                                 selectionMode = selectionMode,
                                 onClick = { openRow(row) },
                                 onLongClick = { onToggleSelection(row) },
+                                index = index,
+                                motion = motion,
                             )
                         }
                     }
@@ -417,7 +429,7 @@ internal fun ArchiveScreen(
             onCreateGalaxy = { createGalaxyOpen = true },
             onPin = onPinSelection,
             onDelete = { deleteConfirmOpen = true },
-            onSelectAll = { onSelectAllVisible(state.readableIds(opened)) },
+            onSelectAll = { onSelectAllVisible(state.readableIds(opened, showDrift)) },
             onExit = onClearSelection,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = dockClearance).onSizeChanged {
                 barHeight =
@@ -595,6 +607,8 @@ private fun ChapterArrow(expanded: Boolean) {
         GlyphIcon(Glyph.Back, p.accent, Modifier.graphicsLayer { rotationZ = angle }, size = 18.dp)
     }
 }
+
+private const val DRIFT_CHAPTER = "archive:drifting"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

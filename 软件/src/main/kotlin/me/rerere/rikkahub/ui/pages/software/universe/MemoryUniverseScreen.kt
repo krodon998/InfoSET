@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -136,6 +137,8 @@ fun MemoryUniverseScreen(
     initialArchive: Boolean = false,
     reviewEntry: Boolean = false,
     axisRoot: Boolean = false,
+    playerActor: kotlin.uuid.Uuid? = null,
+    onReviewGalaxy: (String) -> Unit = {},
     initialGovernanceEntry: GovernanceEntry? = null,
     onOpenMarkdownSource: (String, String) -> Unit = { _, _ -> },
     onOpenChatSource: (String, String?) -> Unit = { _, _ -> },
@@ -1146,8 +1149,12 @@ fun MemoryUniverseScreen(
                 mode = next
             }
 
+            val record = rememberGalaxyRecord(memoryId)
+            val player = playerActor != null && archiveReaderId == null && !reviewEntry && !safeNotice
+            var archiveSearching by remember { mutableStateOf(false) }
+            val canPage = player && clearSky && focused != null && selected == null
             BackHandler(
-                enabled = phenomenaSheetOpen || (searchOpen && sky) || transfer != null || selected != null ||
+                enabled = (player && !sky) || phenomenaSheetOpen || (searchOpen && sky) || transfer != null || selected != null ||
                     focused != null || archiveReaderId != null || archiveState.selectedAtomIds.isNotEmpty(),
             ) {
                 when {
@@ -1158,7 +1165,7 @@ fun MemoryUniverseScreen(
                     editingId != null -> editingId = null
                     selected != null -> closeDetail()
                     sky && archiveReaderId != null -> returnToReader()
-                    !sky && focused != null -> changeMode(MemoryDisplayMode.SKY)
+                    !sky && (player || focused != null) -> changeMode(MemoryDisplayMode.SKY)
                     else -> returnToOverview()
                 }
             }
@@ -1178,6 +1185,7 @@ fun MemoryUniverseScreen(
             }
             Box(
                 modifier.fillMaxSize().background(ground).recalculateWindowInsets()
+                    .then(if (canPage) Modifier.recordSwipe(record) else Modifier)
                     .windowInsetsPadding(
                         WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     )
@@ -1187,6 +1195,30 @@ fun MemoryUniverseScreen(
                     },
             ) {
                 val currentScene = transfer?.scene ?: scene
+                @Composable
+                fun SkyReadout(placement: Modifier) {
+                    if (currentScene == null) return
+                    ObservationReadout(
+                        scene = currentScene,
+                        hidden = max(0, currentScene.galaxyIds.size - labels.size),
+                        drifting = snapshot.driftingAtoms.size,
+                        review = if (focused == null) snapshot.reviewGalaxies.size else 0,
+                        recent = eventPlan.recent.size,
+                        jankMessage = jank.message,
+                        onReview = {
+                            vm.updateArchiveSearchQuery("")
+                            vm.updateArchiveFilter(ArchiveFilter.REVIEW_GALAXIES)
+                            changeMode(MemoryDisplayMode.ARCHIVE)
+                            scope.launch { archiveList.scrollToItem(0) }
+                        },
+                        onRecent = {
+                            crossing = null
+                            ambientEpoch += 1
+                            phenomenaSheetOpen = true
+                        },
+                        modifier = placement,
+                    )
+                }
                 if ((sky || transfer != null || selected != null) && currentScene != null) {
                     Box(
                         Modifier
@@ -1201,7 +1233,7 @@ fun MemoryUniverseScreen(
                                 phenomenaHitIndex = phenomenaHitIndex,
                                 nebulaHitIndex = nebulaHitIndex,
                                 focusedGalaxyId = focused,
-                                enabled = selected == null && mode == MemoryDisplayMode.SKY &&
+                                enabled = !(player && record.lyrics) && selected == null && mode == MemoryDisplayMode.SKY &&
                                     currentScene.mode == sceneMode && env.active && overlappingStars.isEmpty() &&
                                     !phenomenaSheetOpen && previewGalaxyId == null && selectedNebulaFingerprint == null &&
                                     governanceEntry == null && managedGalaxyId == null,
@@ -1350,25 +1382,8 @@ fun MemoryUniverseScreen(
                                     fontScale = env.fontScale,
                                 )
                             }
-                            ObservationReadout(
-                                scene = currentScene,
-                                hidden = max(0, currentScene.galaxyIds.size - labels.size),
-                                drifting = snapshot.driftingAtoms.size,
-                                review = if (focused == null) snapshot.reviewGalaxies.size else 0,
-                                recent = eventPlan.recent.size,
-                                jankMessage = jank.message,
-                                onReview = {
-                                    vm.updateArchiveSearchQuery("")
-                                    vm.updateArchiveFilter(ArchiveFilter.REVIEW_GALAXIES)
-                                    changeMode(MemoryDisplayMode.ARCHIVE)
-                                    scope.launch { archiveList.scrollToItem(0) }
-                                },
-                                onRecent = {
-                                    crossing = null
-                                    ambientEpoch += 1
-                                    phenomenaSheetOpen = true
-                                },
-                                modifier = Modifier.align(Alignment.BottomCenter)
+                            if (!player) SkyReadout(
+                                Modifier.align(Alignment.BottomCenter)
                                     .onSizeChanged { footerHeight = it.height }
                                     .then(controlsInset),
                             )
@@ -1396,6 +1411,7 @@ fun MemoryUniverseScreen(
                                 ArchiveScreen(
                                     state = archiveState,
                                     hostedToolbar = true,
+                                    compactIndex = player && !archiveSearching,
                                     dockClearance = bottomInset,
                                     toolbarInset = topInset,
                                     firstGalaxyId = firstGalaxy,
@@ -1647,6 +1663,7 @@ fun MemoryUniverseScreen(
                                     }
                                 },
                                 onLocateInGalaxy = {
+                                    record.reveal(false)
                                     ambientEpoch += 1
                                     val target =
                                         UniverseSearch.locateAtom(
@@ -1733,6 +1750,8 @@ fun MemoryUniverseScreen(
                             ) {
                                 if (!sky) {
                                     ArchiveToolbar(
+                                        recordMode = player,
+                                        onSearchState = { archiveSearching = it },
                                         query = archiveState.searchQuery,
                                         change = { query ->
                                             vm.updateArchiveSearchQuery(query)
@@ -1744,6 +1763,8 @@ fun MemoryUniverseScreen(
                                         onSky = { changeMode(MemoryDisplayMode.SKY) },
                                         chrome = overviewChrome,
                                     )
+                                } else if (player && !searchOpen) {
+                                    androidx.compose.foundation.layout.Spacer(Modifier.size(56.dp))
                                 } else {
                                     SearchHeader(searchOpen, !env.atlasMotion) { open ->
                                         if (open) {
@@ -1813,6 +1834,23 @@ fun MemoryUniverseScreen(
                                         )
                                     }
                                 }
+                            }
+                            if (player && !searchOpen) {
+                                GalaxyRecordSurface(
+                                    record = record, snapshot = snapshot, actor = requireNotNull(playerActor),
+                                    focused = focused, sky = sky, axisRoot = axisRoot,
+                                    searching = !sky && (archiveSearching || archiveState.searchQuery.isNotEmpty()),
+                                    bottom = bottomInset, chrome = overviewChrome, searchButton = searchButton,
+                                    onSearch = { crossing = null; ambientEpoch += 1; searchOpen = true },
+                                    onGalaxy = { if (focused != it) startGalaxyEntry(it) },
+                                    onOverview = { crossing = null; returnToOverview() },
+                                    onMode = { changeMode(if (sky) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY) },
+                                    onStar = { if (record.lyrics) selectedId = it else startAtomEntry(it) },
+                                    onInfo = { previewGalaxyId = it },
+                                    onManage = { managedGalaxyId = it }, onReview = onReviewGalaxy,
+                                    footer = { footerHeight = it },
+                                    overviewExtras = { SkyReadout(Modifier) },
+                                )
                             }
                         }
                     }

@@ -14,6 +14,14 @@ import org.junit.Test
 
 class ArchiveFiltersTest {
     @Test
+    fun selectingAnOpenGalaxyDoesNotIncludeCollapsedDriftingStars() {
+        val state = buildArchiveUiState(fixture(), ArchiveControls(), NOW)
+        val open = listOf("g-b")
+        assertEquals(listOf("multi"), state.readableIds(open, showDrift = false))
+        assertTrue("review-only" in state.readableIds(open, showDrift = true))
+    }
+
+    @Test
     fun selectCurrentSkipsFoldedChaptersAndOnlyCountsEachSearchHitOnce() {
         val snapshot = fixture()
         val state = buildArchiveUiState(snapshot, ArchiveControls(currentFilter = ArchiveFilter.BY_GALAXY), NOW)

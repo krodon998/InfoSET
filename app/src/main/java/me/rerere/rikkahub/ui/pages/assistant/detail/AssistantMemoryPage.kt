@@ -366,6 +366,12 @@ fun AssistantMemoryPage(
                     MemoryUniverseEntry(
                         useV2 = settings.memoryUniverseV2,
                         axisRoot = isAxisRoot,
+                        playerActor = assistant.id,
+                        onReviewGalaxy = { galaxy ->
+                            navController.navigate(Screen.AssistantMemory(id, true, "galaxies/review/$galaxy")) {
+                                launchSingleTop = true
+                            }
+                        },
                         memoryId = vm.memoryId,
                         atoms = visibleMemoryAtoms,
                         modifier = Modifier.fillMaxSize(),

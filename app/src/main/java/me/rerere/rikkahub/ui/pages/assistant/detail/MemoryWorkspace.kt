@@ -152,14 +152,14 @@ private fun reviewSignal(session: GalaxyReviews, report: ReviewReport): ReviewSi
 }
 
 @Composable
-private fun reviewReport(session: GalaxyReviews): ReviewReport? {
+private fun reviewReport(session: GalaxyReviews, recover: Boolean = true): ReviewReport? {
     val report by produceState<ReviewReport?>(null, session) {
         var opening = true
         session.updates.collect {
             try {
                 val snapshot = withContext(Dispatchers.IO) { session.read() }
                 value = snapshot?.let { session.report(it) }
-                if (opening && snapshot != null && !snapshot.done && !snapshot.paused) {
+                if (recover && opening && snapshot != null && !snapshot.done && !snapshot.paused) {
                     withContext(Dispatchers.IO) { session.recoverIfIdle(snapshot) }
                 }
             } catch (e: CancellationException) { throw e }
@@ -168,6 +168,17 @@ private fun reviewReport(session: GalaxyReviews): ReviewReport? {
         }
     }
     return report
+}
+
+/** Observation from the sky must never enqueue work (including automatic recovery). */
+@Composable
+internal fun skyReview(actor: kotlin.uuid.Uuid, library: String, id: String): ReviewSignal? {
+    val app = LocalContext.current.applicationContext
+    return key(actor, library, id) {
+        val session = remember { GalaxyReviews(app, actor, library, id) }
+        val report = reviewReport(session, recover = false)
+        if (report == null || report.done) null else reviewSignal(session, report)
+    }
 }
 
 @Composable

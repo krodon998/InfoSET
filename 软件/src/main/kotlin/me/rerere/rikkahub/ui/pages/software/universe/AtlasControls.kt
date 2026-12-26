@@ -287,6 +287,8 @@ internal fun ArchiveToolbar(
     count: Int,
     axisRoot: Boolean = true,
     review: Boolean = false,
+    recordMode: Boolean = false,
+    onSearchState: (Boolean) -> Unit = {},
     onSky: (() -> Unit)? = null,
     chrome: @Composable BoxScope.() -> Unit = {},
 ) {
@@ -294,6 +296,7 @@ internal fun ArchiveToolbar(
     val t = Infoset.type
     var editing by rememberSaveable { mutableStateOf(false) }
     val expanded = editing || query.isNotEmpty()
+    androidx.compose.runtime.LaunchedEffect(expanded) { onSearchState(expanded) }
     fun close() {
         editing = false
         change("")
@@ -310,7 +313,13 @@ internal fun ArchiveToolbar(
                 closeLabel = "关闭搜索",
             )
         } else {
-            if (onSky != null && !review) {
+            if (recordMode) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    chrome()
+                    RoundSearch("搜索记忆", Modifier.align(Alignment.CenterEnd).padding(end = 60.dp)
+                        .testTag("memory.archive.search.open")) { editing = true }
+                }
+            } else if (onSky != null && !review) {
                 AtlasOverviewBar(
                     MemoryDisplayMode.ARCHIVE,
                     changeMode = { onSky() },
@@ -432,7 +441,7 @@ internal fun ObservationReadout(
     val p = Infoset.palette
     val t = Infoset.type
     val footer = if (scene.mode == UniverseSceneMode.OVERVIEW) {
-        "${scene.galaxyIds.size} 个星系  ·  漂流 $drifting"
+        "${scene.galaxyIds.size} 个星系" + if (drifting > 0) "  ·  漂流 $drifting" else ""
     } else {
         val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
         if (count == 0) "这个星系还没有记忆" else "$count 颗记忆"
