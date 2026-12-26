@@ -22,7 +22,10 @@ class ModelSelectionPageTest {
         val settings = Settings(providers = listOf(provider)).withOperationModelPool(operation, emptyList())
         var saved = settings
         compose.setContent {
-            ModelSelectionPage(operation, settings, {}, {}) { saved = settings.saveTaskOrder(operation, it) }
+            ModelSelectionPage(
+                operation, settings, onDismiss = {}, onReset = {},
+                onSave = { saved = settings.saveTaskOrder(operation, it) },
+            )
         }
         val list = compose.onNode(hasScrollToIndexAction() and hasAnyAncestor(hasTestTag("routing.candidates")))
         fun select(index: Int) {
