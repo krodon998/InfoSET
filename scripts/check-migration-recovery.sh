@@ -2,109 +2,128 @@
 # CI only. The runner owns a clean AVD and a debug installation with synthetic data.
 set -eu -o pipefail
 test "${GITHUB_ACTIONS:-}" = true
-test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
-bash scripts/verify-tool-recovery.sh :app:installGithubDebug :app:installGithubDebugAndroidTest
+test "$(timeout 20s adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 || test "$(timeout 20s adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
+if [[ "${INFOSET_PREBUILT_TEST_APKS:-}" == 1 ]]; then
+    timeout 90s adb install -r app/build/outputs/apk/github/debug/app-github-x86_64-debug.apk
+    timeout 90s adb install -r app/build/outputs/apk/androidTest/github/debug/app-github-debug-androidTest.apk
+else
+    bash scripts/verify-tool-recovery.sh :app:installGithubDebug :app:installGithubDebugAndroidTest
+fi
 
 runner=com.infoset.app.debug.test/androidx.test.runner.AndroidJUnitRunner
 run_case() {
     local result
     printf 'Running %s (%s)\n' "$1" "$2"
-    result=$(adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || {
+    result=$(timeout 360s adb shell am instrument -w -e class "$1" -e deliveryPhase "$2" "$runner" 2>&1) || {
         printf '%s\n' "$result"
-        adb logcat -d -t 120 -s AndroidRuntime:E TestRunner:E ActivityManager:W || true
+        timeout 20s adb devices -l || true
+        timeout 20s adb logcat -d -t 120 -s AndroidRuntime:E TestRunner:E ActivityManager:W || true
         return 1
     }
     printf '%s\n' "$result"
     grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$result"
 }
-run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
-run_case me.rerere.rikkahub.ui.pages.reading.MixedShelfTest both
-run_case me.rerere.rikkahub.ui.components.ui.LauncherIconTest both
-run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
-run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
-run_case me.rerere.rikkahub.ui.pages.chat.ReaderOrbitTest both
-run_case me.rerere.rikkahub.data.vault.IntentModelAccessTest both
-run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
-run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
-run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both
-run_case me.rerere.rikkahub.data.db.dao.SharedStateDAOTest both
-run_case me.rerere.rikkahub.data.db.dao.AireEventRestoreTest both
-run_case 'me.rerere.rikkahub.ui.pages.software.DiaryLeavesTest' both
-run_case 'me.rerere.rikkahub.data.repository.HouseholdReopenTest' both
-run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowToolsRetryRestoreReadAndUndoOnRealRoom' both
-run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowPagingHandlesTimestampTiesAndLiteralSearch' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#mixedContinuationIsVerifiedBeforeCleanupAndSurvivesReopen' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#knownSeriesAutoGroupAsPermanentOngoing' both
-run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
-run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
-run_case me.rerere.rikkahub.ui.pages.setting.ContextSlotDragTest both
-run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both
-run_case me.rerere.rikkahub.ui.components.QuietFeedbackTest both
-run_case me.rerere.rikkahub.data.sync.DatabaseBackupTest both
-run_case me.rerere.rikkahub.ui.pages.chat.ChatExportSheetTest both
-run_case me.rerere.rikkahub.ui.pages.chat.ChatProcessingIndicatorTest both
-run_case me.rerere.rikkahub.ui.pages.chat.MessageInteractionTest both
-run_case 'me.rerere.rikkahub.data.vault.VaultActorSessionTest#localJournalSurvivesReopenWithoutRemoteAndIsActorScoped' both
-run_case 'me.rerere.rikkahub.data.sync.BackupManagerTest#skillsRoundTripAndPruneMissingNames' both
-run_case me.rerere.rikkahub.ui.software.ModeInjectionSelectionTest both
-run_case me.rerere.rikkahub.ui.software.DockAndOrbitTest both
-run_case me.rerere.rikkahub.ui.components.message.OrbitBubbleOutlineTest both
-bash scripts/capture-software72.sh
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt' both
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write
-adb shell am force-stop com.infoset.app.debug
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' read
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#sameGitLetterHasOneTargetInEitherOrder' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#exactNewerLetterUndoIsScopedIdempotentAndRestorable' both
-run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch' both
-run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource' both
-run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
-run_case me.rerere.rikkahub.service.DeliveryRestartTest write
-adb shell am force-stop com.infoset.app.debug
-run_case me.rerere.rikkahub.service.DeliveryRestartTest read
-run_case me.rerere.rikkahub.data.ai.tools.ScopedGrantStorageTest both
-run_case me.rerere.rikkahub.ui.pages.chat.ApprovalNavigationTest both
-run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#invalidStoredBytesAbortTheEntireCommit' both
-run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#repeatedImportIsIdempotent' both
-run_case me.rerere.rikkahub.ui.components.ai.DiskRibbonTest both
-run_case me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest both
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archivedPrimaryRestartsOnWritableMain' both
-run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both
-run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace' both
-run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork' both
-run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback' both
-run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport' both
-run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart' both
-run_case me.rerere.rikkahub.data.repository.GalaxyLedgerRoomTest both
-run_case 'me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest#ledgerEvidenceQueryReturnsOnlyOwningLibraryAtomSources' both
-run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#ledgerRecallSearchRevealsIndependentSwitch' both
-run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredBooksKeepVersionsOrderAndOwnership' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#boundedHistoryKeepsManualRemovalAndFilteredPageOrder' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_chainedUndoRunsNewestFirstInOneTransaction' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_cascadeFailureRollsBackEarlierUndoSteps' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d15_autoOnlyAddsAndDoesNotUndoManualRemoval' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#ledgerRefreshIsScopedVersionedAndPreservesManualPlacement' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#transferOfLastMembershipIsAtomicAndOneUndoRestoresAllMemberships' both
-run_case 'me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#consolidationBindsMultipleEvidenceTurnsAndRevocationScrubsDependentSummary' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#skyKeepsTenDrawsAndPreservesSavedSnapshotsAndPool' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#datedBoxUsesOriginalScheduleOnFirstImportAndRetry' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#prizeRequestIsIdempotentAndIsolated' both
-run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#repairTwoImportedVolumesOnceAndNeverIncludeIndexes' both
-run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#pendingFutureLetterRemainsUnreadAfterMigration' both
-run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#readPagedWindowAndDeleteSelectedWindows' both
-run_case me.rerere.rikkahub.ui.pages.mailbox.ImmersiveLetterReaderTest both
-run_case me.rerere.rikkahub.ui.software.MemoryUniverseP10JourneyTest both
-run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11GovernanceComposeTest both
-run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ManageComposeTest both
-run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ReviewComposeTest both
-run_case me.rerere.rikkahub.ui.software.MemoryUniverseP14ArchiveTest both
+
+shard=${1:-all}
+case "$shard" in all|1|2|3|4) ;; *) echo 'Unknown test shard' >&2; exit 2 ;; esac
+if [[ "$shard" == all || "$shard" == 1 ]]; then
+    run_case me.rerere.rikkahub.ui.pages.setting.ModelSelectionPageTest both
+    run_case me.rerere.rikkahub.ui.pages.reading.MixedShelfTest both
+    run_case me.rerere.rikkahub.ui.components.ui.LauncherIconTest both
+    run_case me.rerere.rikkahub.ui.components.ui.SetGlassActionTest both
+    run_case me.rerere.rikkahub.ui.pages.mailbox.LetterMenuTest both
+    run_case me.rerere.rikkahub.ui.pages.chat.ReaderOrbitTest both
+    run_case me.rerere.rikkahub.data.vault.IntentModelAccessTest both
+    run_case me.rerere.rikkahub.ui.software.PrivatePagesTest both
+    run_case 'me.rerere.rikkahub.data.repository.HomeLifeRoomTest#segmentOwnershipAndReminders' both
+    run_case me.rerere.rikkahub.data.repository.DiaryToolAccessTest both
+    run_case me.rerere.rikkahub.data.db.dao.SharedStateDAOTest both
+    run_case me.rerere.rikkahub.data.db.dao.AireEventRestoreTest both
+    run_case 'me.rerere.rikkahub.ui.pages.software.DiaryLeavesTest' both
+    run_case 'me.rerere.rikkahub.data.repository.HouseholdReopenTest' both
+    run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowToolsRetryRestoreReadAndUndoOnRealRoom' both
+    run_case 'me.rerere.rikkahub.data.db.dao.DynamicPostDAOTest#nowPagingHandlesTimestampTiesAndLiteralSearch' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#mixedContinuationIsVerifiedBeforeCleanupAndSurvivesReopen' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingToolsCommitRealMembershipAndRejectEmptyOrPartialSeries' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#newBookAndEditsAreSearchableWithoutOpeningOrSyncing' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#readingAnOpenSeriesSeesEveryCommittedChapterChange' both
+fi
+if [[ "$shard" == all || "$shard" == 2 ]]; then
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredLongTextStaysExactAcrossRetriesEditsAndPinnedPages' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#sharedTrashRoundTripsFromDiscoveryWithoutKnowingIds' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#knownSeriesAutoGroupAsPermanentOngoing' both
+    run_case me.rerere.rikkahub.data.repository.IntentTaskRoomTest both
+    run_case me.rerere.rikkahub.ui.pages.setting.ContextPresetGestureTest both
+    run_case me.rerere.rikkahub.ui.pages.setting.ContextSlotDragTest both
+    run_case me.rerere.rikkahub.ui.components.intelligent.InlineAnswerTest both
+    run_case me.rerere.rikkahub.ui.components.QuietFeedbackTest both
+    run_case me.rerere.rikkahub.data.sync.DatabaseBackupTest both
+    run_case me.rerere.rikkahub.ui.pages.chat.ChatExportSheetTest both
+    run_case me.rerere.rikkahub.ui.pages.chat.ChatProcessingIndicatorTest both
+    run_case me.rerere.rikkahub.ui.pages.chat.MessageInteractionTest both
+    run_case 'me.rerere.rikkahub.data.vault.VaultActorSessionTest#localJournalSurvivesReopenWithoutRemoteAndIsActorScoped' both
+    run_case 'me.rerere.rikkahub.data.sync.BackupManagerTest#skillsRoundTripAndPruneMissingNames' both
+    run_case me.rerere.rikkahub.ui.software.ModeInjectionSelectionTest both
+    run_case me.rerere.rikkahub.ui.software.DockAndOrbitTest both
+    run_case me.rerere.rikkahub.ui.components.message.OrbitBubbleOutlineTest both
+    timeout 720s bash scripts/capture-software72.sh
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#savedProjectIsReadFromDiskAndStaleEditsCannotOverwriteIt' both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' write
+    timeout 30s adb shell am force-stop com.infoset.app.debug
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#projectSurvivesProcessRestart' read
+fi
+if [[ "$shard" == all || "$shard" == 3 ]]; then
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedBranchKeepsMainAndRestoresRecordExactlyOnce' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#sameGitLetterHasOneTargetInEitherOrder' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#exactNewerLetterUndoIsScopedIdempotentAndRestorable' both
+    run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch' both
+    run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource' both
+    run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
+    run_case me.rerere.rikkahub.service.DeliveryRestartTest write
+    timeout 30s adb shell am force-stop com.infoset.app.debug
+    run_case me.rerere.rikkahub.service.DeliveryRestartTest read
+    run_case me.rerere.rikkahub.data.ai.tools.ScopedGrantStorageTest both
+    run_case me.rerere.rikkahub.ui.pages.chat.ApprovalNavigationTest both
+    run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#invalidStoredBytesAbortTheEntireCommit' both
+    run_case 'me.rerere.rikkahub.data.repository.SourceMigrationStoreTest#repeatedImportIsIdempotent' both
+    run_case me.rerere.rikkahub.ui.components.ai.DiskRibbonTest both
+    run_case me.rerere.rikkahub.ui.components.ai.CompressionTimelineTest both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archivedPrimaryRestartsOnWritableMain' both
+    run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both
+    run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace' both
+    run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork' both
+    run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback' both
+    run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
+fi
+if [[ "$shard" == all || "$shard" == 4 ]]; then
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport' both
+    run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#segmentEditsShareLedgerAndRestoreSourceLinksAcrossRestart' both
+    run_case me.rerere.rikkahub.data.repository.GalaxyLedgerRoomTest both
+    run_case 'me.rerere.rikkahub.data.db.dao.ObjectReferenceDAOTest#ledgerEvidenceQueryReturnsOnlyOwningLibraryAtomSources' both
+    run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#ledgerRecallSearchRevealsIndependentSwitch' both
+    run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#recallSettingSearchRevealsTheActualSliderAndReturnsToTheGroupList' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#authoredBooksKeepVersionsOrderAndOwnership' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#boundedHistoryKeepsManualRemovalAndFilteredPageOrder' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_chainedUndoRunsNewestFirstInOneTransaction' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_cascadeFailureRollsBackEarlierUndoSteps' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d15_autoOnlyAddsAndDoesNotUndoManualRemoval' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#ledgerRefreshIsScopedVersionedAndPreservesManualPlacement' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#transferOfLastMembershipIsAtomicAndOneUndoRestoresAllMemberships' both
+    run_case 'me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#consolidationBindsMultipleEvidenceTurnsAndRevocationScrubsDependentSummary' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#skyKeepsTenDrawsAndPreservesSavedSnapshotsAndPool' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#datedBoxUsesOriginalScheduleOnFirstImportAndRetry' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#prizeRequestIsIdempotentAndIsolated' both
+    run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#repairTwoImportedVolumesOnceAndNeverIncludeIndexes' both
+    run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#pendingFutureLetterRemainsUnreadAfterMigration' both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#readPagedWindowAndDeleteSelectedWindows' both
+    run_case me.rerere.rikkahub.ui.pages.mailbox.ImmersiveLetterReaderTest both
+    run_case me.rerere.rikkahub.ui.software.MemoryUniverseP10JourneyTest both
+    run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11GovernanceComposeTest both
+    run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ManageComposeTest both
+    run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11ReviewComposeTest both
+    run_case me.rerere.rikkahub.ui.software.MemoryUniverseP14ArchiveTest both
+    run_case me.rerere.rikkahub.ui.components.ai.PaperComposerSizingTest both
+    run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#composerMeasuresNarrowGlyphsAndKeepsFocusedDraftAcrossLayoutChanges' both
+fi

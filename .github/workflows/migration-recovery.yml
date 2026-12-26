@@ -18,8 +18,12 @@ jobs:
       (github.event_name == 'pull_request' && github.head_ref == 'fix/monthly-letters-and-tool-recovery') ||
       (github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
        github.ref == 'refs/heads/fix/tool-efficiency-reliability')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -38,6 +42,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify tool completion, delivery, routing and the two import paths
+        if: matrix.shard == 1
         run: |
           chmod +x gradlew
           bash scripts/verify-tool-recovery.sh :oauth:testDebugUnitTest --tests '*OAuthLoopbackCallbackServerTest' \
@@ -47,6 +52,7 @@ jobs:
             --tests '*StreamChunkHandlerTest' --tests '*ToolStreamCompletionTest' --tests '*UIMessageSerializationTest' --tests '*MessageBreakParserTest' --tests '*StreamTraceReplayTest' \
             --tests '*AstraEffortTest' --tests '*ResponseApiRequestMessageTest' \
             --tests '*ChatGPTProviderTest' --tests '*ChatCompletionsRequestMessageTest' \
+            --tests '*ExplicitResponseCacheTest' --tests '*OfficialOpenAIProcessingTest' --tests '*PromptCacheKeepAlivePolicyTest' --tests '*PromptCacheKeepAliveProjectionTest' \
             :app:testGithubDebugUnitTest \
             --tests '*MessageFoldPolicyTest' --tests '*EventObjectReadTest' --tests '*HomeEventTest' --tests '*NowLifecycleTest' --tests '*DiaryGestureTest' --tests '*PartnerStateProjectionTest' \
             --tests '*IntelligentUiTest' --tests '*ReadingShelfPolicyTest' --tests '*ReadingTextTest' --tests '*ReadingToolDirectoryTest' \
@@ -80,7 +86,15 @@ jobs:
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
             --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
+            --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*WakeProjectionTest' \
             :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Assemble the same test APKs before booting the emulator
+        if: matrix.shard != 1
+        run: |
+          chmod +x gradlew
+          bash scripts/verify-tool-recovery.sh :app:assembleGithubDebug :app:assembleGithubDebugAndroidTest
+      - name: Stop Gradle before starting the emulator
+        run: ./gradlew --stop
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -92,12 +106,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: bash scripts/check-migration-recovery.sh
+          script: INFOSET_PREBUILT_TEST_APKS=1 bash scripts/check-migration-recovery.sh ${{ matrix.shard }}
       - name: Collect synthetic cursor and archive previews
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: InfoSET-software74-preview-${{ github.run_attempt }}
+          name: InfoSET-software74-preview-${{ github.run_attempt }}-shard-${{ matrix.shard }}
           path: |
             build/software74-preview/software74-*.png
             build/software74-preview/InfoSET-cursor-74.mp4
@@ -105,19 +119,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1243 rc.1 preview. Normal pushes still run the migration suite.
+  # Single approved 1244 rc.1 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1243 rc.1 APK · Build and sign ARM64 release
+    name: 1244 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == '9387dffdc2f33dd050b68c9b0aa85515aceb5e65'
+      github.event.before == '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1243-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1244-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,7 +140,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            9387dffdc2f33dd050b68c9b0aa85515aceb5e65) ;;
+            0000000000000000000000000000000000000000) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -202,8 +216,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1242-rc.1
-          baseline_sha=5e76246bd34dd0d2d6ac4c1407e6c5cdd0d0a15ae9c89b0e49908682e7fb8fbe
+          old=v0.1.0-preview.1243-rc.1
+          baseline_sha=a96d77580353c9c7d722a7eadcee9a5b29d784211f2abe2a92fdd99b84cf9484
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -244,12 +258,12 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1243 rc.1 APK · Publish GitHub Release
-    needs: sign
+    name: 1244 rc.1 APK · Publish GitHub Release
+    needs: [check, sign]
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      needs.sign.result == 'success'
+      needs.sign.result == 'success' && needs.check.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
