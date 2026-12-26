@@ -279,7 +279,7 @@ internal fun WindowArchive(
         }
         if (!searching) ArchiveTabs(false, active, {})
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        val categories = listOf("windows" to "已归档窗口", "branches" to "已归档分支",
+        val categories = listOf("windows" to "已隐藏窗口", "branches" to "已归档分支",
             "hidden" to "已隐藏消息", "joins" to "合流记录", "removed" to "已移除")
         FolderStrip(categories, section, select)
         if (note.isNotBlank()) Text(note, color = MaterialTheme.colorScheme.error)
@@ -416,7 +416,7 @@ internal fun WindowArchive(
                                 java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
                             ).format(java.util.Date(join.createdAt))
                             row.origin != null -> "已归档分支"
-                            else -> "已归档窗口"
+                            else -> "已隐藏窗口"
                         }
                         ArchiveRow("archive.window.${row.id}", content = {
                             ArchiveHeading(join?.label?.takeIf { it.isNotBlank() } ?: title, detail, row.id.toString() == target)

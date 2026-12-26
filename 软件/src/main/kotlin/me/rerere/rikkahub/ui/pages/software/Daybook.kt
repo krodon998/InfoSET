@@ -61,6 +61,7 @@ import me.rerere.rikkahub.data.vault.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import java.util.UUID
@@ -70,6 +71,7 @@ import me.rerere.rikkahub.ui.context.*
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import me.rerere.rikkahub.ui.pages.software.visual.paperGrain
+import me.rerere.rikkahub.ui.pages.software.visual.readerEdges
 import org.koin.compose.koinInject
 
 @Composable
@@ -470,18 +472,26 @@ private fun DiaryTimeline(book: DiaryStore) {
                 }
             }
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            val request = visible.firstOrNull { it.owner == DiaryOwner.YIN && it.access.pending }
-            SearchHeader(searching, freezeSearch, iconFromEnd = 88.dp) { active ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    if (active) {
-                        SearchCapsule(query, { query = it }, "日期、文字、标签或附件", { back() }, active = searching, clearLabel = "清空搜索")
-                    } else if (surface == "reader" && selected != null) {
+        if (surface == "reader" && selected != null) {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val topInset = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() } + 62.dp
+            val bottomInset = with(density) { WindowInsets.safeDrawing.getBottom(this).toDp() }
+            // Document fills the scene. Its first and last lines reserve the safe
+            // edges as scrollable content, not a fixed title/navigation bar.
+            key(selected.id) {
+                DiaryLeaf(book, selected, now, dense, still, busy || refreshing, scroll, "", -1,
+                    immersiveTop = topInset, immersiveBottom = bottomInset) { change(selected, it) }
+            }
+            Row(Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .testTag("diary.reader.controls"),
+                verticalAlignment = Alignment.CenterVertically) {
                         LifeBack { back() }
-                        Text(selected.day, Modifier.weight(1f).padding(start = 12.dp), style = Infoset.type.title, color = p.ink)
+                        Spacer(Modifier.weight(1f))
                         if (selected.owner == DiaryOwner.YIN && !selected.imported) {
-                            DiaryActions(selected, now, busy, still, edit = {
+                            DiaryActions(selected, now, busy, still, floating = true, edit = {
                                 scope.launch {
                                     try { edit = Writing(book.page(selected.id, DiaryOwner.YIN)) }
                                     catch (e: CancellationException) { throw e }
@@ -503,6 +513,14 @@ private fun DiaryTimeline(book: DiaryStore) {
                                 }
                             })
                         }
+            }
+        } else Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            val request = visible.firstOrNull { it.owner == DiaryOwner.YIN && it.access.pending }
+            SearchHeader(searching, freezeSearch, iconFromEnd = 88.dp) { active ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (active) {
+                        SearchCapsule(query, { query = it }, "日期、文字、标签或附件", { back() }, active = searching, clearLabel = "清空搜索")
                     } else {
                         LifeBack { back() }
                         Spacer(Modifier.weight(1f))
@@ -577,7 +595,7 @@ private fun DiaryTimeline(book: DiaryStore) {
 }
 
 @Composable
-private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Boolean, edit: () -> Unit, remove: () -> Unit) {
+private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Boolean, floating: Boolean = false, edit: () -> Unit, remove: () -> Unit) {
     val context = LocalContext.current
     val p = Infoset.palette
     var open by remember(row.id) { mutableStateOf(false) }
@@ -593,7 +611,7 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
             Text(if (shared) "移到回收站" else "永久删除")
         } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } })
-    Box {
+    Box(Modifier.then(if (floating) Modifier.hairlineGlass(CircleShape, p, tint = .80f, elevation = 4.dp) else Modifier)) {
         LifePress({ open = true }) {
             Box(Modifier.semantics { contentDescription = "日记菜单" }) { GlyphIcon(Glyph.Menu, p.ink2, size = 21.dp) }
         }
@@ -690,7 +708,10 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
 @Composable
 private fun DiaryLeaf(
     book: DiaryStore, row: DiaryPageView, now: Long, dense: Boolean, still: Boolean, busy: Boolean,
-    scroll: ScrollState, word: String, match: Int, change: (DiaryAction) -> Unit
+    scroll: ScrollState, word: String, match: Int,
+    immersiveTop: androidx.compose.ui.unit.Dp = 0.dp,
+    immersiveBottom: androidx.compose.ui.unit.Dp = 0.dp,
+    change: (DiaryAction) -> Unit
 ) {
     val p = Infoset.palette
     val mine = row.owner == DiaryOwner.YIN
@@ -698,7 +719,10 @@ private fun DiaryLeaf(
     val paper = RoundedCornerShape(5.dp, 19.dp, 5.dp, 19.dp)
     val reveal = remember { androidx.compose.animation.core.Animatable(if (still) 1f else 0f) }
     LaunchedEffect(Unit) { if (!still) reveal.animateTo(1f, tween(360)) }
-    Column(Modifier.fillMaxSize().padding(14.dp, 8.dp).graphicsLayer {
+    val immersive = immersiveTop > 0.dp
+    Column(Modifier.fillMaxSize().then(if (immersive)
+        Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
+        .padding(horizontal = 14.dp, vertical = if (immersive) 0.dp else 8.dp).graphicsLayer {
         val t = 1f - reveal.value
         rotationX = -14f * t
         scaleX = 1f - .25f * t
@@ -707,7 +731,11 @@ private fun DiaryLeaf(
         cameraDistance = 24f * density
     }.hairlineGlass(paper, p, tint = .82f, elevation = 7.dp).clip(paper)
         .background(p.paper.copy(.93f)).paperGrain(.036f, p.night)
-        .verticalScroll(scroll).padding(18.dp)) {
+        .then(if (immersive) Modifier.readerEdges(immersiveTop + 12.dp, immersiveBottom + 20.dp)
+            else Modifier)
+        .testTag("diary.reader.body")
+        .verticalScroll(scroll).padding(start = 18.dp, end = 18.dp,
+            top = 18.dp + immersiveTop, bottom = 22.dp + immersiveBottom)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DiaryMoon(row.content != null, ink, still)
             Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -725,8 +753,9 @@ private fun DiaryLeaf(
             if (content.title.isNotBlank()) Text(content.title, Modifier.padding(top = 15.dp), style = Infoset.type.section)
             var layout by remember(content.body, dense) { mutableStateOf<TextLayoutResult?>(null) }
             LaunchedEffect(match, layout, word) {
-                val y = if (match in content.body.indices) layout?.getBoundingBox(match)?.top?.toInt() else 0
-                if (y != null) scroll.scrollTo(y)
+                if (word.isNotBlank() && match in content.body.indices) {
+                    layout?.getBoundingBox(match)?.top?.toInt()?.let { scroll.scrollTo(it) }
+                }
             }
             val rich = remember(content.body, word, match, ink) {
                 buildAnnotatedString {
