@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import java.util.UUID
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.NonCancellable
@@ -127,7 +129,8 @@ internal class MemoryDecisions(
         val injected = parseLedger(previous[MEMORY_DECISION_PATH]?.content)
             ?.injection(facts.values.associateBy { it.ref }).orEmpty()
         val prefix = stagePrompt(records, actor, "长期记忆", "", settings, privacy, injected)
-        val identity = memoryStamp(actor.systemPrompt + "\n" + settings.modeInjections
+        val identity = memoryStamp(TaskPrompt.LEDGER.text(actor, settings) + "\n" +
+            TaskPrompt.DECISION.text(actor, settings) + "\n" + actor.systemPrompt + "\n" + settings.modeInjections
             .filter { it.isActiveFor(actor.modeInjectionIds) }.sortedByDescending { it.priority }
             .joinToString("\n") { it.content })
         var changed = false
@@ -170,8 +173,8 @@ internal class MemoryDecisions(
                 }
                 rollLedger(ordered, budget, resume = saved, basis = checkpointBasis, turn = turn,
                     save = { cursor -> resume?.save(key, cursor) }) { page ->
-                    val active = checkOwner()
-                    select(active, prefix, path, title, page, budget, final)
+                    checkOwner()
+                    select(actor, prefix, path, title, page, budget, final)
                 } ?: return null
             }
             val document = ledgerDocument(title, basis, selected)
@@ -248,7 +251,7 @@ internal class MemoryDecisions(
         facts: List<LedgerFact>, budget: Int, final: Boolean,
     ): List<Int> {
         val settings = store.awaitLoaded()
-        val target = if (final) "统合所有星系，选出值得每次对话和后续记忆操作都注入的内容" else "为本星系持续更新长期账本，供跨星系决策"
+        val target = (if (final) TaskPrompt.DECISION else TaskPrompt.LEDGER).text(actor, settings)
         val prompt = """
             $prefix
             $target。把本批和前批保留项一起重审，按重要性降序排列。优先仍有效的约定、偏好、改变及重要进展。

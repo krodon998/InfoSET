@@ -103,11 +103,11 @@ internal class GalaxyReviews(context: Context, val actor: Uuid, val library: Str
 
     suspend fun start(row: MemoryGalaxy, page: List<MemoryAtom>, offset: Int, portion: Int,
         remaining: List<String>, scopes: Set<String>, home: DaddyHomeRepository, allowDelete: Boolean = false,
-        full: Boolean = false, catalog: List<MemoryGalaxy> = listOf(row)) = lock.withLock {
+        full: Boolean = false, catalog: List<MemoryGalaxy> = listOf(row), promptVersion: String = "") = lock.withLock {
         check(read() == null && row.id == source && row.memoryId == library)
         val eligible = page.filter { it.id !in scopes && it.id in row.atomIds && it.memoryId == library }
         require(eligible.isNotEmpty())
-        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v1/$allowDelete/" +
+        val policy = me.rerere.rikkahub.data.ai.memoryStamp("v1/$allowDelete/$promptVersion/" +
             catalog.filter { it.memoryId == library }.sortedBy { it.id }.joinToString("\n") {
                 listOf(it.id, it.name, it.description, it.status, it.lockLevel).joinToString("\u0000")
             })

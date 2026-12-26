@@ -1,0 +1,175 @@
+package me.rerere.rikkahub.ui.pages.assistant.detail
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.util.Locale
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.ai.ContextComposer
+import me.rerere.rikkahub.data.ai.NARRATION_PERSPECTIVE
+import me.rerere.rikkahub.data.ai.prompts.*
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.PromptBook
+import me.rerere.rikkahub.ui.pages.setting.ContextWorkbenchPage
+
+@Composable
+internal fun AssistantPromptStudio(
+    actor: Assistant, settings: Settings, vm: AssistantDetailVM,
+    narration: @Composable () -> Unit,
+) {
+    val tabs = listOf("叙说与模板", "上下文编排", "任务提示词")
+    val pager = rememberPagerState { tabs.size }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            tabs.forEachIndexed { i, label ->
+                FilterChip(pager.currentPage == i, { scope.launch { pager.animateScrollToPage(i) } },
+                    label = { Text(label, maxLines = 1) })
+            }
+        }
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 2,
+            userScrollEnabled = false) { tab ->
+            when (tab) {
+                0 -> narration()
+                1 -> ContextWorkbenchPage(forAssistant = actor.id)
+                else -> TaskPrompts(actor, settings, vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskPrompts(actor: Assistant, settings: Settings, vm: AssistantDetailVM) {
+    var editing by remember { mutableStateOf<TaskPrompt?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var remove by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    val book = actor.promptBook
+    fun write(revision: Long, change: (PromptBook) -> PromptBook) {
+        vm.updateSettings { current ->
+            val target = current.assistants.single { it.id == actor.id }
+            check(target.promptBook.revision == revision) { "提示词已更新，请重新打开这项任务" }
+            val next = target.copy(promptBook = change(target.promptBook))
+            current.copy(assistants = current.assistants.map { if (it.id == target.id) next else it })
+        }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(actor.name.ifBlank { "当前助手" } + " · 任务预设", style = MaterialTheme.typography.titleLarge)
+        Text("仅用于这个助手。保存后从下一次任务生效。预设记录任务正文，沿用默认值的项目继续跟随来源。",
+            style = MaterialTheme.typography.bodySmall)
+        Row(Modifier.horizontalScroll(rememberScrollState())) {
+            TextButton({ name = ""; saving = true }) { Text("另存任务预设") }
+            TextButton({ write(book.revision) { it.restore() } }, enabled = book.history.isNotEmpty()) { Text("撤销上一版") }
+            Text("第 ${book.revision} 版", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.labelMedium)
+        }
+        book.presets.forEach { (label, preset) ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                TextButton({ write(book.revision) { it.applyPreset(label) } }, enabled = preset != book.values) {
+                    Text(if (preset == book.values) "使用中" else "应用")
+                }
+                TextButton({ remove = label }) { Text("移除") }
+            }
+        }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("查找任务") })
+        TaskPrompt.entries.filter { (it.group + it.title).contains(query.trim(), true) }
+            .groupBy { it.group }.forEach { (group, tasks) ->
+                Text(group, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column {
+                        tasks.forEach { task ->
+                            Row(Modifier.fillMaxWidth().clickable { editing = task }.heightIn(min = 52.dp)
+                                .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(task.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                                Text(if (task.name in book.values) "已自定义" else "沿用默认", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        Spacer(Modifier.height(32.dp))
+    }
+    if (saving) AlertDialog(onDismissRequest = { saving = false }, title = { Text("另存任务预设") },
+        text = { OutlinedTextField(name, { name = it.take(48) }, singleLine = true, label = { Text("预设名称") },
+            isError = name.trim() in book.presets) },
+        confirmButton = { TextButton({
+            val title = name.trim()
+            write(book.revision) { it.save(title) }
+            saving = false
+        }, enabled = name.isNotBlank() && name.trim() !in book.presets && book.presets.size < 16) { Text("保存") } },
+        dismissButton = { TextButton({ saving = false }) { Text("取消") } })
+    remove?.let { label ->
+        AlertDialog(onDismissRequest = { remove = null }, title = { Text("移除预设「$label」？") },
+            text = { Text("当前任务正文会保留。") },
+            confirmButton = { TextButton({ write(book.revision) { it.forget(label) }; remove = null }) { Text("移除") } },
+            dismissButton = { TextButton({ remove = null }) { Text("取消") } })
+    }
+    editing?.let { task -> key(task) {
+        val initial = remember { book.revision }
+        val original = remember { task.original(settings) }
+        var draft by remember { mutableStateOf(task.text(actor, settings)) }
+        var preview by remember { mutableStateOf(false) }
+        var midTurn by remember { mutableStateOf(false) }
+        Dialog(onDismissRequest = { editing = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(task.title, style = MaterialTheme.typography.titleLarge)
+                    Text(task.help(), style = MaterialTheme.typography.bodySmall)
+                    if (task == TaskPrompt.COMPRESSION) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(preview, { preview = !preview }, label = { Text("系统指令预览") })
+                            if (preview) FilterChip(midTurn, { midTurn = !midTurn }, label = { Text("轮中压缩") })
+                        }
+                    }
+                    val shown = remember(preview, draft, midTurn) {
+                        if (preview) buildCompressPrompt("", Locale.getDefault().displayName, midTurn, draft) +
+                            "\n" + NARRATION_PERSPECTIVE else draft
+                    }
+                    OutlinedTextField(shown, { if (!preview) draft = it }, Modifier.fillMaxWidth().weight(1f),
+                        readOnly = preview, label = { Text(if (preview) "不含原话和本次附言" else "任务正文") })
+                    Text("约 ${ContextComposer.estimateTextTokens(shown)} tokens", style = MaterialTheme.typography.labelSmall)
+                    if (book.revision != initial) Text("提示词已变更，请重新打开。", color = MaterialTheme.colorScheme.error)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                        TextButton({ editing = null }) { Text("取消") }
+                        TextButton({ draft = original; preview = false }) { Text("恢复默认") }
+                        Button({
+                            val value = draft.takeUnless { it == original }
+                            write(initial) { it.edit(task.name, value) }
+                            editing = null
+                        }, enabled = draft.isNotBlank() && draft.length <= 64000 && initial == book.revision) {
+                            Text("保存")
+                        }
+                    }
+                }
+            }
+        }
+    } }
+}
+
+private fun TaskPrompt.help() = when (this) {
+    TaskPrompt.COMPRESSION -> "保留七个英文标题。{{locale}} 取设备语言。预览包含固定叙说规范，原话单独发送。"
+    TaskPrompt.TITLE, TaskPrompt.SUGGEST -> "{content} 为最近消息，{locale} 为设备语言。"
+    TaskPrompt.TRANSLATE -> "{source_text} 为原文，{target_lang} 为目标语言。专用翻译接口沿用自身协议。"
+    TaskPrompt.OCR -> "不支持直接读图时，图片随识别指令发送。"
+    TaskPrompt.NUDGE -> "只返回 REST、LOOK_ROOM 或 CHECK_TASKS。"
+    TaskPrompt.LEDGER, TaskPrompt.DECISION -> "编辑筛选目标。系统附加可见资料、字数限制和返回格式。"
+    TaskPrompt.PRIVATE_ORGANIZE -> "{{fields}} 为获准整理的字段。保留 JSON 返回格式。"
+    else -> if (group == "私库") "只使用获准的私库模型和资料。请保留原输出格式。"
+        else "仅编辑此项任务指令。背景、证据和工具由任务按权限装配，请保留输出格式。"
+}

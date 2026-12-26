@@ -71,6 +71,7 @@ data class Assistant(
     val styleProfileOverride: StyleProfileOverride? = null,
     val autonomousActivityOverride: AutonomousActivityPolicy? = null,
     val recallPolicy: RecallPolicy = RecallPolicy(),
+    val promptBook: PromptBook = PromptBook(),
 )
 
 const val AUTO_CONTEXT_TOKEN_BUDGET = 48_000

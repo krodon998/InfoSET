@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -28,6 +30,7 @@ internal enum class VaultRecordKind(val prefix: String) { JOURNAL("JRN"), HANDOF
 internal data class VaultBrainBinding(val actor: Uuid, val chat: Uuid, val model: String, val endpoint: String)
 
 internal interface VaultBrain {
+    fun instruction(task: TaskPrompt, original: String): String = original
     fun verify() = Unit
     val binding: VaultBrainBinding
     suspend fun run(instruction: String, input: String): String
@@ -317,6 +320,8 @@ internal fun privateBrain(
     }
     val destination = selected(settings) ?: return null
     return object : VaultBrain {
+        override fun instruction(task: TaskPrompt, original: String): String =
+            task.resolve(settings.assistants.singleOrNull { it.id == actor }, original)
         override val binding = VaultBrainBinding(actor, chat, checkNotNull(destination.pin),
             destination.endpoint?.url?.toString() ?: "${destination.type} · ${destination.target.id}")
         override suspend fun run(instruction: String, input: String): String {

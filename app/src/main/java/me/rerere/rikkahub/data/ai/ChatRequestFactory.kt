@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.datastore.contextFor
+import me.rerere.rikkahub.data.datastore.saveContextFor
+
 import me.rerere.ai.core.ToolTiming
 import me.rerere.ai.core.timedToolStage
 import android.content.Context
@@ -219,7 +222,7 @@ class ChatRequestFactory(
         val atomicBudget = (minOf(intent.budget, available) -
             ContextComposer.estimateTextTokens(ATOMIC_EVIDENCE_CONTRACT) - 4).coerceAtLeast(0)
         val wantAtoms = assistant.enableMemory && recallPrefs.includeAtoms && atomicBudget > 0
-        val configuration = settings.contextConfiguration
+        val configuration = settings.contextFor(assistant.id)
         val ledgerFiles = if (assistant.enableMemory && recallPrefs.includeGalaxyLedgers &&
             atomicBudget > 0 && !configuration.minimalMode) {
             val slot = configuration.previewSlots().firstOrNull { it.id == "retrieved_memory" }
@@ -420,7 +423,7 @@ class ChatRequestFactory(
                 val key = listOf(
                     turn.conversationId, runtimeTaskId, activeTurn.assistant.id, activeTurn.projectContext,
                     prepared.providerSetting.id, prepared.model.id, profile,
-                    settingsStore.awaitLoaded().contextConfiguration.reloadGeneration,
+                    settingsStore.awaitLoaded().contextFor(activeTurn.assistant.id).reloadGeneration,
                     state.context, state.current, state.selfContext, requestTime,
                 )
                 val restored = resume?.let { turn.continuation.resume(key, messages, it) }
@@ -737,8 +740,8 @@ class ChatRequestFactory(
                     turn.passiveSurface?.injectedContent?.isNotBlank() == true ||
                     turn.passiveSurface?.candidates?.any { it.injected } == true,
         )
-        val latest = settingsStore.awaitLoaded().contextConfiguration
-        val configuration = turn.settings.contextConfiguration.forRequest(latest)
+        val latest = settingsStore.awaitLoaded().contextFor(assistant.id)
+        val configuration = turn.settings.contextFor(assistant.id).forRequest(latest)
         val effectiveSlots = configuration.effectiveSlots(slotEnvironment)
         consumeOneRequestSlots(turn, modelHistory, effectiveSlots)
         fun activeSlot(id: String) = effectiveSlots.firstOrNull { it.id == id }
@@ -1380,13 +1383,17 @@ class ChatRequestFactory(
         if (newlyConsumed.isEmpty()) return
         if (consumedOnceSlots.size > 2_048) consumedOnceSlots.clear()
         settingsStore.update { settings ->
-            val current = settings.contextConfiguration
+            val owner = turn.assistant.id
+            val current = settings.contextFor(owner)
+            fun write(contextConfiguration: ContextConfiguration) =
+                if (owner.toString() in settings.assistantContexts) settings.saveContextFor(owner, contextConfiguration)
+                else settings.copy(contextConfiguration = contextConfiguration)
             val existing = current.slots.associateBy(ContextSlot::id)
             val applicable = newlyConsumed.filter { id -> existing[id]?.scope?.once == true }
             if (applicable.isEmpty()) {
                 settings
             } else {
-                settings.copy(
+                write(
                     contextConfiguration = current.changed(
                         actor = "runtime",
                         reason = "临时一次请求 Slot 已使用",

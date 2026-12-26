@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -123,7 +125,7 @@ internal suspend fun executeVaultAppend(
             if (!writable()) throw WriteDenied(VaultWriteError.VAULT_LOCKED)
             try {
                 checkNotNull(brain).run(
-                    "你是 Aire。根据本次对话片段，以第一人称写自己的私密 ${kind.name.lowercase()}。只输出记录正文，使用对话的语言。",
+                    brain.instruction(TaskPrompt.valueOf("PRIVATE_" + kind.name), "你是 Aire。根据本次对话片段，以第一人称写自己的私密 ${kind.name.lowercase()}。只输出记录正文，使用对话的语言。"),
                     input,
                 ).also { check(it.isNotBlank() && it.length <= 80_000) }
             } catch (e: CancellationException) {

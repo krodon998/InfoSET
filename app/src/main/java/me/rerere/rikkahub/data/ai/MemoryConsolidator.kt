@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -438,7 +440,7 @@ class MemoryConsolidator(
         } else {
             runStage(
                 ModelOperation.MEMORY_EXTRACT,
-                buildMemoryConsolidationPrompt(false, processSources),
+                TaskPrompt.EXTRACT.resolve(actor, buildMemoryConsolidationPrompt(false, processSources)),
                 buildMemoryConsolidationInput(emptyList(), batches.map { it.input }),
                 extractionTools.filter { it.name !in MemoryToolNames.WRITES },
             ).message.getTools()
@@ -536,7 +538,9 @@ class MemoryConsolidator(
             }
             val outcome = runStage(
                 ModelOperation.MEMORY_ORGANIZE,
-                if (driftOnly) GALAXY_ASSIGNMENT_PROMPT else buildMemoryOrganizationPrompt(fullReview, review, processSources),
+                if (driftOnly) TaskPrompt.ASSIGN.resolve(actor, GALAXY_ASSIGNMENT_PROMPT)
+                else (if (review) TaskPrompt.REVIEW else if (fullReview) TaskPrompt.FULL else TaskPrompt.ORGANIZE)
+                    .resolve(actor, buildMemoryOrganizationPrompt(fullReview, review, processSources)),
                 if (driftOnly) buildString {
                     appendLine("以下是可参考的现有星系 ID 与名称。逐条检查本批，结合同窗前后条目和标签选择归属并调用工具。游戏、身份互换、聊天上下文和创作设定优先归同名星系或长期板块，游戏自称不能归为个人资料。共同经历与约定归我们，阶段计划归当前关注。资料不足、手动移除、锁定或存在冲突时保留漂流。")
                     if (canTidy) appendLine("允许 memory_dream_tidy 精简、改写、打标、合并、移除错误提取和调整归属。引用本组原话核对。")

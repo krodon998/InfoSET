@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.isHiddenFromTimeline
 import me.rerere.ai.ui.isPermanentlyDeleted
@@ -26,7 +28,7 @@ class ConversationMetaGenerator(
         conversation = conversation,
         operation = ModelOperation.TITLE,
         source = UsageSource.TITLE,
-        prompt = settings.titlePrompt,
+        prompt = TaskPrompt.TITLE.resolve(settings.assistants.singleOrNull { it.id == conversation.assistantId }, settings.titlePrompt),
         recentMessages = 4,
         parse = { it.trim() },
         commit = commit,
@@ -41,7 +43,7 @@ class ConversationMetaGenerator(
         conversation = conversation,
         operation = ModelOperation.SUGGESTION,
         source = UsageSource.SUGGESTION,
-        prompt = settings.suggestionPrompt,
+        prompt = TaskPrompt.SUGGEST.resolve(settings.assistants.singleOrNull { it.id == conversation.assistantId }, settings.suggestionPrompt),
         recentMessages = 8,
         parse = { raw ->
             raw.split("\n")

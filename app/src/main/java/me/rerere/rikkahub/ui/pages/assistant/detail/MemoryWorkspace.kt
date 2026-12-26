@@ -981,7 +981,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
                 if (p == null) launchChange {
                     withContext(Dispatchers.IO) {
                         session.start(source, page, offset, portion, ordered.drop(offset + page.size).map { it.id },
-                            repository.recallScopes(library).keys, home, allowDelete, full = fullReview, catalog = rows)
+                            repository.recallScopes(library).keys, home, allowDelete, full = fullReview, catalog = rows,
+                            promptVersion = assistant.promptBook.values["AUDIT"]?.let { me.rerere.rikkahub.data.ai.memoryStamp(it) }.orEmpty())
                     }
                 } else if (!applying) launchChange {
                     pendingOnly = false

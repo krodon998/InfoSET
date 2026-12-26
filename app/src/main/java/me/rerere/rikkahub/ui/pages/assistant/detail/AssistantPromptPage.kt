@@ -168,7 +168,7 @@ fun AssistantPromptPage(id: String) {
         Column(Modifier.fillMaxSize().padding(innerPadding)) {
             PagerTabs(pager, AssistantConfigurationTab.entries,
                 contentPadding = PaddingValues(horizontal = 16.dp))
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), beyondViewportPageCount = 1) { page ->
                 when (AssistantConfigurationTab.entries[page]) {
                     AssistantConfigurationTab.MODEL -> Column(
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -185,15 +185,17 @@ fun AssistantPromptPage(id: String) {
                         }
                     }
                     AssistantConfigurationTab.PROMPT -> key(assistant.id) {
-                        AssistantPromptContent(
+                        AssistantPromptStudio(assistant, settings, vm) {
+                            AssistantPromptContent(
                             innerPadding = PaddingValues(0.dp),
                             assistant = assistant,
                             settings = settings,
                             providers = providers,
                             onSystemPrompt = { value -> vm.editPromptText(systemPrompt = value) },
                             onSharedState = { value -> vm.editPromptText(sharedState = value) },
-                            onUpdate = { vm.update(it) },
-                        )
+                                onUpdate = { vm.update(it) },
+                            )
+                        }
                     }
                 }
             }
@@ -225,14 +227,6 @@ private fun AssistantPromptContent(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        CardGroup {
-            item(
-                onClick = { navigator.navigate(Screen.ContextWorkbench) },
-                headlineContent = { Text(stringResource(R.string.context_workbench_title)) },
-                supportingContent = { Text("全局共享 · 预设与插槽") },
-                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-            )
-        }
         CardGroup {
             formItem {
                 val systemPromptValue = rememberTextFieldState(

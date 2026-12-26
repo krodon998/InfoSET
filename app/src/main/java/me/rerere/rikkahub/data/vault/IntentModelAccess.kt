@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.vault
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import android.content.Context
 import kotlin.uuid.Uuid
 import me.rerere.ai.provider.ProviderSetting
@@ -41,6 +43,7 @@ internal object IntentModelAccess {
             ?: throw IntentReviewFailure("PRIVATE_MODEL_CHANGED")
         return object : VaultBrain {
             override val binding = isolated.binding
+            override fun instruction(task: TaskPrompt, original: String) = isolated.instruction(task, original)
             override suspend fun run(instruction: String, input: String): String {
                 verify()
                 val reply = isolated.run(instruction, input)

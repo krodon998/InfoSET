@@ -119,6 +119,7 @@ data class Settings(
     val memoryUniverseV2: Boolean = true,
     val memoryUniverseSafeView: Boolean = false,
     val contextConfiguration: ContextConfiguration = ContextConfiguration(),
+    val assistantContexts: Map<String, ContextConfiguration> = emptyMap(),
     val sponsorAlertDismissedAt: Int = 0,
     val graphEdgeStyles: Map<String, Map<String, GraphEdgeStyle>> = emptyMap(),
     val windowOrder: Map<String, List<String>> = emptyMap(),

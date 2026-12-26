@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.data.ai.tools
 
+import me.rerere.rikkahub.data.ai.adultPermissionEnabled
+
+import me.rerere.rikkahub.data.datastore.promptView
+import me.rerere.rikkahub.data.datastore.saveContextFor
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -88,6 +93,16 @@ fun buildContextWorkbenchTools(
             )
         },
         execute = { args ->
+            suspend fun updateOwned(edit: (me.rerere.rikkahub.data.datastore.Settings) -> me.rerere.rikkahub.data.datastore.Settings) {
+                settingsStore.update { live ->
+                    val current = live.promptView(assistant.id)
+                    val next = edit(current).contextConfiguration
+                    require(next.adultPermissionEnabled() == current.contextConfiguration.adultPermissionEnabled()) {
+                        "共用授权需在权限设置中修改"
+                    }
+                    live.saveContextFor(assistant.id, next)
+                }
+            }
             val obj = args.jsonObject
             val action = obj.text("action") ?: error("action is required")
             if (action !in setOf("list", "inspect_compiled", "export_slots", "export_preset_md")) {
@@ -96,7 +111,7 @@ fun buildContextWorkbenchTools(
             }
             when (action) {
                 "list" -> {
-                    val config = settingsStore.awaitLoaded().contextConfiguration
+                    val config = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                     buildJsonObject {
                         put("status", "listed")
                         put("version", config.version)
@@ -119,7 +134,7 @@ fun buildContextWorkbenchTools(
 
                 "export_slots" -> {
                     home.requireCapability(DaddyCapability.CONTEXT_TUNE)
-                    val current = settingsStore.awaitLoaded().contextConfiguration
+                    val current = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                     val ids = obj.getValue("slot_ids").jsonArray.map { it.jsonPrimitive.content }.toSet()
                     val slots = current.slots.filter { it.id in ids && it.editable && !it.locked &&
                         it.sourceType == me.rerere.rikkahub.data.ai.ContextSlotSourceType.CUSTOM_PROMPT }
@@ -132,7 +147,7 @@ fun buildContextWorkbenchTools(
                 "import_slots" -> {
                     val slots = obj.getValue("slots").jsonArray.map { Json.decodeFromJsonElement(ContextSlot.serializer(), it) }
                     val version = requireNotNull(obj.integer("version"))
-                    settingsStore.update { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
+                    updateOwned { it.copy(contextConfiguration = it.contextConfiguration.importCustomSlots(
                         slots, version, assistant.name.ifBlank { "Aire" })) }
                     ok("imported")
                 }
@@ -156,7 +171,7 @@ fun buildContextWorkbenchTools(
                 }
                 "delete" -> {
                     val id = obj.text("slot_id") ?: error("slot_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         settings.copy(contextConfiguration = settings.contextConfiguration.changed(
                             actor = assistant.name.ifBlank { "Aire" },
                             reason = obj.text("reason") ?: "删除自定义插槽",
@@ -167,7 +182,7 @@ fun buildContextWorkbenchTools(
                 }
                 "update" -> {
                     val id = obj.text("slot_id") ?: error("slot_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val original = current.slots.find { it.id == id } ?: error("Slot not found: $id")
                         check(!original.locked) { "Slot is locked" }
@@ -205,7 +220,7 @@ fun buildContextWorkbenchTools(
                     val name = obj.text("name") ?: error("name is required")
                     val content = obj.textPreserveBlank("content") ?: error("content is required")
                     var createdId = ""
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val slot = ContextSlot(
                             name = name.take(120),
@@ -239,7 +254,7 @@ fun buildContextWorkbenchTools(
                         val id = obj.text("preset_id") ?: throw PresetProblem("PRESET_NOT_FOUND")
                         val expected = obj.integer("version") ?: throw PresetProblem("VERSION_REQUIRED")
                         if (action == "export_preset_md") {
-                            val config = settingsStore.awaitLoaded().contextConfiguration
+                            val config = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                             val file = config.presetDocument(id, expected)
                             buildJsonObject {
                                 put("status", "preset_exported")
@@ -253,12 +268,12 @@ fun buildContextWorkbenchTools(
                             val name = if (action == "rename_preset") {
                                 obj.text("name") ?: throw PresetProblem("INVALID_NAME")
                             } else null
-                            settingsStore.update { settings ->
+                            updateOwned { settings ->
                                 settings.copy(contextConfiguration = settings.contextConfiguration.editPreset(
                                     id, expected, assistant.name.ifBlank { "Aire" }, name, obj.text("reason"),
                                 ))
                             }
-                            val saved = settingsStore.awaitLoaded().contextConfiguration
+                            val saved = settingsStore.awaitLoaded().promptView(assistant.id).contextConfiguration
                             val found = saved.presets.singleOrNull { it.id == id }
                             if (if (name == null) found != null || saved.activePresetId == id else found?.name != name) {
                                 throw PresetProblem("WRITE_UNCONFIRMED")
@@ -283,7 +298,7 @@ fun buildContextWorkbenchTools(
                 "save_preset" -> {
                     val name = obj.text("name") ?: error("name is required")
                     var presetId = ""
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         check(current.presets.size < 100) { "已达 100 个预设上限" }
                         val base = current.slots.associateBy { it.id }
@@ -309,7 +324,7 @@ fun buildContextWorkbenchTools(
 
                 "activate_preset" -> {
                     val id = obj.text("preset_id") ?: error("preset_id is required")
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         val preset = current.presets.find { it.id == id } ?: error("Preset not found: $id")
                         settings.copy(
@@ -325,14 +340,14 @@ fun buildContextWorkbenchTools(
                 }
 
                 "rollback" -> {
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         settings.copy(contextConfiguration = settings.contextConfiguration.rollbackLast(assistant.name.ifBlank { "Aire" }))
                     }
                     ok("rolled_back")
                 }
 
                 "reload" -> {
-                    settingsStore.update { settings ->
+                    updateOwned { settings ->
                         val current = settings.contextConfiguration
                         settings.copy(contextConfiguration = current.changed(
                             actor = assistant.name.ifBlank { "Aire" },

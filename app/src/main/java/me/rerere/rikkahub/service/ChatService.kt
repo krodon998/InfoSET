@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
+
 import me.rerere.ai.core.ToolTiming
 import me.rerere.rikkahub.data.model.updateBubbleVisibility
 import kotlinx.coroutines.ensureActive
@@ -2175,6 +2177,7 @@ class ChatService(
         incarnation: Int = session.incarnation,
     ) {
         val conversation = source
+        val promptOwner = settingsStore.awaitLoaded().assistants.singleOrNull { it.id == conversation.assistantId }
         val nodes = conversation.messageNodes
         val checkpointIndex = nodes.indexOfLast { it.currentMessage.isContextCheckpoint }
         // 压缩范围是 (checkpointIndex, endIndex)，之后的节点原样保留
@@ -2213,6 +2216,7 @@ class ChatService(
                     conversation = conversation,
                     messages = messages,
                     compressPrompt = buildCompressPrompt(
+                        template = promptOwner?.promptBook?.values?.get(TaskPrompt.COMPRESSION.name),
                         additionalPrompt = additionalPrompt,
                         locale = Locale.getDefault().displayName,
                         midTurn = midTurn,
@@ -2673,6 +2677,7 @@ class ChatService(
                     session.update { it.withTranslation(message.id, loadingText) }
 
                     translationHandler.translateText(
+                        owner = session.state.value.assistantId,
                         settings = settings,
                         sourceText = messageText,
                         targetLanguage = targetLanguage,

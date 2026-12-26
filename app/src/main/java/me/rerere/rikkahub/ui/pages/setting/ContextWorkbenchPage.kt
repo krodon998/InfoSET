@@ -1,5 +1,8 @@
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.data.datastore.promptView
+import me.rerere.rikkahub.data.datastore.saveContextFor
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.key
@@ -99,8 +102,14 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
-fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = null) {
-    val settings by vm.settings.collectAsStateWithLifecycle()
+fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = null, forAssistant: Uuid? = null) {
+    val raw by vm.settings.collectAsStateWithLifecycle()
+    if (raw.init || (forAssistant != null && raw.assistants.none { it.id == forAssistant })) return
+    val settings = remember(raw, forAssistant) { if (forAssistant == null) raw else raw.promptView(forAssistant) }
+    fun applyContext(live: Settings, next: ContextConfiguration): Settings =
+        if (forAssistant == null) live.copy(contextConfiguration = next) else live.saveContextFor(forAssistant, next)
+    fun currentConfig(live: Settings) = if (forAssistant == null) live.contextConfiguration
+        else live.promptView(forAssistant).contextConfiguration
     val context = LocalContext.current
     val conversations = koinInject<ConversationRepository>()
     val facts = koinInject<RuntimeFactStore>()
@@ -184,7 +193,9 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         }
     }
 
-    val displayed = remember(draft) { draft.previewSlots() }
+    val displayed = remember(draft, forAssistant) { draft.previewSlots().filter {
+        forAssistant == null || it.id != me.rerere.rikkahub.data.ai.PERMISSION_SLOT
+    } }
     var saving by remember { mutableStateOf(false) }
     val canSave = !saving && !settings.init
     fun managePreset(id: String, name: String?) {
@@ -192,7 +203,7 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         val version = draft.version
         saving = true
         vm.updateConfirmed({ live ->
-            live.copy(contextConfiguration = live.contextConfiguration.editPreset(id, version, "user", name))
+            applyContext(live, currentConfig(live).editPreset(id, version, "user", name))
         }) { ok ->
             saving = false
             val outcome = when {
@@ -209,12 +220,12 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         val snapshot = draft
         saving = true
         vm.updateConfirmed({ live ->
-            val current = live.contextConfiguration
+            val current = currentConfig(live)
             check(current.version == snapshot.version) { "上下文配置已变动" }
             val next = if (undo) current.rollbackLast() else current.changed(
                 actor = "user", reason = reason, source = source, preset = snapshot.activePresetId,
             ) { snapshot.copy(history = current.history, version = current.version) }
-            live.copy(contextConfiguration = next)
+            applyContext(live, next)
         }) { ok ->
             saving = false
             val outcome = when {
@@ -229,8 +240,8 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("上下文编排") },
+            if (forAssistant == null) LargeFlexibleTopAppBar(
+                title = { Text("上下文编排 · 共用默认值") },
                 navigationIcon = { BackButton() },
                 actions = {
                     IconButton(
@@ -301,6 +312,11 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 ) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("下一轮上下文", style = MaterialTheme.typography.titleLarge)
+                        if (forAssistant != null) Text(
+                            if (forAssistant.toString() in raw.assistantContexts) "独立编排 · 仅用于此助手"
+                            else "沿用共用默认值 · 保存后仅用于此助手",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -958,6 +974,7 @@ private fun ContextSlot.displayContent(settings: Settings, preview: ContextPrevi
     sourceType == ContextSlotSourceType.ADULT_PERMISSION -> me.rerere.rikkahub.data.ai.PERMISSION_TEXT
     content.isNotBlank() -> content
     id == "core_identity" -> settings.getCurrentAssistant().systemPrompt
+    id == "core_bond" -> settings.getCurrentAssistant().currentSharedState
     else -> ""
 }
 
