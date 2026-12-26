@@ -13,6 +13,12 @@ internal data class WakePins(val refs: List<WakeRef> = emptyList()) {
         return refs.distinctBy { it.id }.filter { it in allowed }.take(6)
     }
 
+    /** Once observed withdrawn, a restored task needs a new explicit pin. */
+    fun prune(visible: Collection<WakeRef>): WakePins {
+        val current = live(visible)
+        return if (current == refs) this else WakePins(current)
+    }
+
     fun toggle(target: WakeRef, include: Boolean, visible: Collection<WakeRef>): WakePins {
         val current = live(visible)
         if (!include) return WakePins(current.filterNot { it.id == target.id })

@@ -1224,6 +1224,12 @@ fun MemoryUniverseScreen(
                             changeMode(MemoryDisplayMode.ARCHIVE)
                             scope.launch { archiveList.scrollToItem(0) }
                         },
+                        onDrift = {
+                            vm.updateArchiveSearchQuery("")
+                            vm.updateArchiveFilter(ArchiveFilter.DRIFTING)
+                            changeMode(MemoryDisplayMode.ARCHIVE)
+                            scope.launch { archiveList.scrollToItem(0) }
+                        },
                         onRecent = {
                             crossing = null
                             ambientEpoch += 1

@@ -94,6 +94,15 @@ internal fun BoxScope.RecordFaces(
                 }
                 RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
             }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The two principal actions are independent of the playback cursor. Opening the
+                // workbench does not start another review, and showing lyrics does not pause it.
+                QuietAction(if (working) "整理进度" else "整理", { review(galaxy.id) },
+                    Modifier.weight(1f).testTag("memory.record.review.primary"), enabled = detailInteractive)
+                QuietAction("看账本", { record.reveal(true) },
+                    Modifier.weight(1f).testTag("memory.record.ledger"), enabled = detailInteractive)
+            }
             Text(track?.statement ?: "这个星系还没有记忆", style = t.body, color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().clickable(enabled = track != null && detailInteractive) { track?.let { star(it.id) } }

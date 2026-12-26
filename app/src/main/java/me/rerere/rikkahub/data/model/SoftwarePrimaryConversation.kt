@@ -20,3 +20,9 @@ internal fun List<Conversation>.narrationWindow(owner: Uuid, trusted: Uuid? = nu
     narrationMain(owner, trusted, filter { it.assistantId == owner }.map {
         BranchMetadata(it.id, it.title, it.config?.forkOrigin, it.config?.branchJoin)
     })
+
+
+/** Separate durable activity host; never a narration branch or a second human conversation. */
+internal fun activityConversationId(owner: Uuid): Uuid = Uuid.parse(
+    UUID.nameUUIDFromBytes("infoset:activity-window:$owner".toByteArray(Charsets.UTF_8)).toString()
+)

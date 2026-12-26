@@ -107,12 +107,10 @@ class MemoryUniverseP11ManageComposeTest {
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 20, 0).any { it.kind == "RENAME" } })
         refresh { snapshot = it }
 
-        compose.onNodeWithTag("memory.galaxy.manage.lock").performClick()
-        captureManagement("lock", "memory.galaxy.lock.fixed")
-        compose.onNodeWithTag("memory.galaxy.lock.fixed").performClick()
-        waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.lockLevel == "FIXED" } }
-        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 20, 0).any { it.kind == "LOCK" } })
-        refresh { snapshot = it }
+        // 12/26 product decision: editing remains; these former manual controls are gone.
+        compose.onNodeWithTag("memory.galaxy.manage.lock").assertDoesNotExist()
+        compose.onNodeWithTag("memory.galaxy.manage.merge").assertDoesNotExist()
+        compose.onNodeWithTag("memory.galaxy.manage.split").assertDoesNotExist()
 
         compose.onNodeWithTag("memory.galaxy.manage.archive").performClick()
         waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "ARCHIVED" } }
@@ -123,48 +121,9 @@ class MemoryUniverseP11ManageComposeTest {
         assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 30, 0).any { it.kind == "RESTORE" } })
         refresh { snapshot = it }
 
-        compose.onNodeWithTag("memory.galaxy.manage.merge").performClick()
-        compose.onNodeWithTag("memory.galaxy.merge.target/g-beta").performClick()
-        captureManagement("merge", "memory.galaxy.merge.confirm")
-        compose.onNodeWithTag("memory.galaxy.merge.confirm").performClick()
-        waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-alpha")?.status == "MERGED" } }
-        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 40, 0).any { it.kind == "MERGE" } })
-
-        refresh {
-            snapshot = it
-            managedId = "g-split"
-        }
-        compose.onNodeWithTag("memory.galaxy.manage.split").performClick()
-        val firstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-split").first().atomId }
-        compose.onNodeWithTag("memory.galaxy.split.atom/$firstId").performClick()
-        compose.onNodeWithTag("memory.galaxy.split.name1").performTextReplacement("Spin child")
-        captureManagement("split", "memory.galaxy.split.confirm")
-        compose.onNodeWithTag("memory.galaxy.split.confirm").performClick()
-        waitFor {
-            runBlocking {
-                db.memoryGalaxyDao().getGalaxies(library).any {
-                    it.name == "Spin child" &&
-                        it.status == "ACTIVE"
-                }
-            }
-        }
-        assertEquals("ACTIVE", runBlocking { db.memoryGalaxyDao().getGalaxy("g-split")?.status })
-        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 50, 0).any { it.kind == "SPIN_OFF" } })
-
-        refresh {
-            snapshot = it
-            managedId = "g-full"
-        }
-        compose.onNodeWithTag("memory.galaxy.manage.split").performClick()
-        compose.onNodeWithTag("memory.galaxy.split.full").performClick()
-        val fullFirstId = runBlocking { db.memoryGalaxyDao().getMembershipsForGalaxy("g-full").first().atomId }
-        compose.onNodeWithTag("memory.galaxy.split.atom/$fullFirstId").performClick()
-        compose.onNodeWithTag("memory.galaxy.split.name1").performTextReplacement("Full left")
-        compose.onNodeWithTag("memory.galaxy.split.name2").performTextReplacement("Full right")
-        compose.onNodeWithTag("memory.galaxy.split.confirm").performClick()
-        waitFor { runBlocking { db.memoryGalaxyDao().getGalaxy("g-full")?.status == "SPLIT" } }
-        assertEquals(2, runBlocking { db.memoryUniverseDao().lineageByParent("g-full").count { it.kind == "SPLIT" } })
-        assertTrue(runBlocking { db.memoryUniverseDao().changes(library, 80, 0).any { it.kind == "SPLIT" } })
+        compose.onNodeWithTag("memory.galaxy.manage.merge").assertDoesNotExist()
+        compose.onNodeWithTag("memory.galaxy.manage.split").assertDoesNotExist()
+        compose.onNodeWithTag("memory.galaxy.manage.lock").assertDoesNotExist()
     }
 
     @Test

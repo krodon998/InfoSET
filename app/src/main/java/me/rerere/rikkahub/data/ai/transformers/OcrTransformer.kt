@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.ai.prompts.TaskPrompt
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -22,6 +23,8 @@ import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.rikkahub.data.datastore.routingForAssistant
 import me.rerere.rikkahub.data.runtime.RuntimeExecutionWaitingException
 import me.rerere.rikkahub.data.runtime.RuntimeModelExecutor
 import org.koin.core.component.KoinComponent
@@ -85,11 +88,16 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
 
     suspend fun performOcr(part: UIMessagePart.Image, actor: me.rerere.rikkahub.data.model.Assistant? = null): String {
         try {
-            val settings = get<SettingsStore>().settingsFlow.value
-            val prompt = TaskPrompt.OCR.resolve(actor, settings.ocrPrompt)
-            val key = me.rerere.rikkahub.data.ai.memoryStamp("${actor?.id}/${settings.ocrModelId}/$prompt/${part.url}")
+            val settings = get<SettingsStore>().awaitLoaded()
+            val currentActor = actor?.id?.let { id -> settings.assistants.singleOrNull { it.id == id } }
+            check(actor == null || currentActor != null) { "OCR assistant no longer exists" }
+            val prompt = TaskPrompt.OCR.resolve(currentActor, settings.ocrPrompt)
+            val routes = settings.routingForAssistant(currentActor?.id, ModelOperation.OCR)
+            val routeIdentity = routes.resolveModelCandidates(ModelOperation.OCR).joinToString { it.ref.toString() } +
+                "/" + routes.modelRoutingPolicy.version + "/" + routes.modelRoutingPolicy.effort[ModelOperation.OCR]
+            val key = me.rerere.rikkahub.data.ai.memoryStamp("${currentActor?.id}/$routeIdentity/$prompt/${part.url}")
             cache.get(key)?.let { cachedResult ->
-                Log.i(TAG, "performOcr: Using cached result for ${part.url}")
+                Log.i(TAG, "performOcr: reused scoped result")
                 return cachedResult
             }
 
@@ -106,7 +114,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                 taskId = checkpoint,
                 operation = ModelOperation.OCR,
                 checkpointRef = checkpoint,
-                usageTag = UsageTag(UsageSource.OCR),
+                usageTag = UsageTag(UsageSource.OCR, assistantId = currentActor?.id),
                 preferredCandidate = preferred,
                 requiredInputModalities = setOf(Modality.IMAGE),
                 request = { prepared ->
@@ -128,7 +136,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                         params = params,
                     )
                     val content = result.message.toText().ifBlank { "[ERROR, OCR failed]" }
-                    Log.i(TAG, "performOcr: $content")
+                    Log.i(TAG, "performOcr: completed")
                     """
                         <image_file_ocr>
                            $content
@@ -138,10 +146,12 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                 },
                 commit = { cache.put(key, it) },
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: RuntimeExecutionWaitingException) {
             throw e
-        } catch (e: Throwable) {
-            return "[ERROR, OCR failed: $e]"
+        } catch (e: Exception) {
+            return "[ERROR, OCR failed: ${e::class.simpleName ?: "request_error"}]"
         }
     }
 }

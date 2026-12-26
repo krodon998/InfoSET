@@ -39,14 +39,14 @@ import me.rerere.rikkahub.ui.pages.software.visual.glassSelection
 import me.rerere.rikkahub.ui.pages.software.visual.pressSink
 import kotlin.math.roundToInt
 
-private val everyday = listOf(ArchiveFilter.ALL, ArchiveFilter.BY_GALAXY, ArchiveFilter.DRIFTING, ArchiveFilter.RECENT)
-private val withinGalaxy = listOf(ArchiveFilter.ALL, ArchiveFilter.RECENT, ArchiveFilter.DORMANT, ArchiveFilter.HISTORY)
-private val additional = ArchiveFilter.entries.filterNot { it in everyday }
+private val everyday = listOf(ArchiveFilter.ALL, ArchiveFilter.BY_GALAXY, ArchiveFilter.DRIFTING, ArchiveFilter.IMPORTANT)
+private val withinGalaxy = listOf(ArchiveFilter.ALL, ArchiveFilter.IMPORTANT, ArchiveFilter.DORMANT, ArchiveFilter.RECENT)
+private val additional = listOf(ArchiveFilter.DORMANT, ArchiveFilter.REVIEW_GALAXIES, ArchiveFilter.ARCHIVED_GALAXIES)
 
 @Composable
 internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean, select: (ArchiveFilter) -> Unit) {
     val primary = if (scoped) withinGalaxy else everyday
-    val extra = if (scoped) listOf(ArchiveFilter.HAS_PROPOSAL) else additional
+    val extra = if (scoped) emptyList() else additional
     var expanded by rememberSaveable(scoped) { mutableStateOf(selected in extra) }
     val motion = Infoset.env.atlasMotion
     val p = Infoset.palette
@@ -117,7 +117,7 @@ internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean, select
         ) {
             rows.forEachIndexed { i, filters ->
                 key(filters) {
-                    val toggle = i == toggleRow
+                    val toggle = i == toggleRow && extra.isNotEmpty()
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(end = if (toggle) 48.dp else 0.dp)
@@ -146,7 +146,7 @@ internal fun ArchiveFilterStrip(selected: ArchiveFilter, scoped: Boolean, select
         val press = remember { MutableInteractionSource() }
         val toggleArea = bounds[toggleRow]
         val label = if (expanded) "收起分类" else "展开更多分类"
-        Box(
+        if (extra.isNotEmpty()) Box(
             Modifier.align(Alignment.TopEnd)
                 .offset {
                     androidx.compose.ui.unit.IntOffset(

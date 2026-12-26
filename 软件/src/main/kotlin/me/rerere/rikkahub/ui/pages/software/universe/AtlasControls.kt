@@ -437,11 +437,12 @@ internal fun ObservationReadout(
     onReview: () -> Unit,
     onRecent: () -> Unit,
     modifier: Modifier = Modifier,
+    onDrift: (() -> Unit)? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
     val footer = if (scene.mode == UniverseSceneMode.OVERVIEW) {
-        "${scene.galaxyIds.size} 个星系" + if (drifting > 0) "  ·  漂流 $drifting" else ""
+        "${scene.galaxyIds.size} 个星系" + if (drifting > 0 && onDrift == null) "  ·  漂流 $drifting" else ""
     } else {
         val count = scene.galaxyMemberCounts.firstOrNull() ?: 0
         if (count == 0) "这个星系还没有记忆" else "$count 颗记忆"
@@ -465,6 +466,15 @@ internal fun ObservationReadout(
                 },
                 color = p.ink2,
             )
+            if (scene.mode == UniverseSceneMode.OVERVIEW && drifting > 0 && onDrift != null) {
+                Row(
+                    Modifier.testTag("memory.universe.drift.count").atlasAction("漂流星 $drifting 颗", onDrift),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    IText("漂流 $drifting", t.mono, color = p.accent)
+                }
+            }
             if (review > 0) {
                 Row(
                     Modifier.testTag("memory.universe.review.count").atlasAction("待整理星系 $review 个", onReview),

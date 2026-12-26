@@ -6,6 +6,14 @@ import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Refresh03
 import me.rerere.hugeicons.stroke.Tick01
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.rerere.rikkahub.data.datastore.assistantTaskOperations
+import me.rerere.rikkahub.data.datastore.routingForAssistant
+import me.rerere.rikkahub.data.datastore.withAssistantPool
+import me.rerere.rikkahub.data.datastore.withAssistantEffort
+import me.rerere.rikkahub.ui.pages.setting.ModelSelectionPage
+import me.rerere.rikkahub.ui.pages.setting.EffortDialog
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -145,6 +153,24 @@ fun AssistantPromptPage(id: String) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val pager = rememberPagerState { AssistantConfigurationTab.entries.size }
     val navigator = LocalNavController.current
+    var poolOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    var effortOperation by rememberSaveable(id) { mutableStateOf<ModelOperation?>(null) }
+    if (!settings.init && assistant.id.toString() == id) {
+        poolOperation?.let { operation ->
+            BackHandler { poolOperation = null }
+            ModelSelectionPage(operation, settings.routingForAssistant(assistant.id, operation),
+                onDismiss = { poolOperation = null },
+                onReset = { vm.updateSettings { it.withAssistantPool(assistant.id, operation, null) }; poolOperation = null },
+                onSave = { refs -> vm.updateSettings { it.withAssistantPool(assistant.id, operation, refs) }; poolOperation = null })
+            return
+        }
+        effortOperation?.let { operation ->
+            EffortDialog(operation, assistant.taskRouting.effort[operation], { effortOperation = null }) { range ->
+                vm.updateSettings { it.withAssistantEffort(assistant.id, operation, range) }
+                effortOperation = null
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -174,11 +200,35 @@ fun AssistantPromptPage(id: String) {
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        AssistantModelControls(assistant, settings, providers) { vm.update(it) }
+                        AssistantModelControls(assistant, settings.routingForAssistant(assistant.id, ModelOperation.CHAT), providers) { vm.update(it) }
+                        Text("本助手任务模型", style = MaterialTheme.typography.titleMedium)
+                        assistantTaskOperations.forEach { operation ->
+                            val route = settings.routingForAssistant(assistant.id, operation)
+                            val models = route.resolveModelCandidates(operation)
+                            val name = when (operation) {
+                                ModelOperation.CHAT -> "叙说候选池"
+                                ModelOperation.TOOL_REASONING -> "工具推理"
+                                ModelOperation.COMPRESSION -> "上下文压缩"
+                                ModelOperation.BACKGROUND -> "后台活动"
+                                ModelOperation.TITLE -> "标题"
+                                ModelOperation.SUGGESTION -> "建议回复"
+                                ModelOperation.OCR -> "图文识别"
+                                ModelOperation.TRANSLATION -> "翻译"
+                                else -> error("Not assistant scoped")
+                            }
+                            CardGroup {
+                                item(headlineContent = { Text(name) }, onClick = { poolOperation = operation },
+                                    supportingContent = { Text(models.firstOrNull()?.model?.let { it.displayName.ifBlank { it.modelId } } ?: "无可用候选", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                                item(headlineContent = { Text("思考程度") }, onClick = { effortOperation = operation },
+                                    supportingContent = { Text(route.modelRoutingPolicy.effort[operation]?.let { "${it.min} – ${it.max}" } ?: "跟随任务默认") },
+                                    trailingContent = { Icon(HugeIcons.ArrowRight01, null) })
+                            }
+                        }
                         CardGroup {
                             item(
                                 onClick = { navigator.navigate(Screen.SettingModelRouting) },
-                                headlineContent = { Text("全局模型调度") },
+                                headlineContent = { Text("共用模型调度默认值") },
                                 supportingContent = { Text("共用候选池与后台任务模型") },
                                 trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                             )

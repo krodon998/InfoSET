@@ -9,6 +9,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AireNudgeRuntimeTest {
+    @Test fun activityWindowIsStablePerOwnerAndNeverNarration() {
+        val a = kotlin.uuid.Uuid.random()
+        val b = kotlin.uuid.Uuid.random()
+        val first = me.rerere.rikkahub.data.model.activityConversationId(a)
+        assertEquals(first, me.rerere.rikkahub.data.model.activityConversationId(a))
+        assertFalse(first == me.rerere.rikkahub.data.model.activityConversationId(b))
+        assertFalse(first == me.rerere.rikkahub.data.model.softwarePrimaryConversationId(a))
+    }
+
     private val tools = setOf(
         "infoset_shared_state", "infoset_now_manage", "infoset_now_interact", "infoset_now_post",
         "infoset_diary", "infoset_reading", "infoset_add_prize", "mailbox_query", "mailbox_write_letter",

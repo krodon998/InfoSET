@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -146,6 +147,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.SealTone
 import me.rerere.rikkahub.ui.pages.software.visual.archivePaper
 import me.rerere.rikkahub.ui.pages.software.visual.envelope
+import me.rerere.rikkahub.ui.pages.software.visual.hairlineGlass
 import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.LocalDate
@@ -694,45 +696,39 @@ private fun SentLetterPreview(dao: MailboxLetterDAO, recipientId: String, readin
         }
     }
     key(readingId) {
-        SoftwareAlertDialog(
+        Dialog(
             onDismissRequest = dismiss,
-            containerColor = Infoset.palette.paper,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IText("已寄未来信", Infoset.type.title, Modifier.weight(1f))
-                    if (original != null) SentLetterStar(readingId)
-                }
-            },
-            text = {
-                LazyColumn {
-                    item {
-                        val letter = original
-                        if (readFailed) {
-                            QuietAction("信件暂不可用，点此重试", { attempt++ })
-                        } else if (letter == null) {
-                            me.rerere.ui.toast.QuietLoading("读取信件原文")
-                        } else {
-                            IText(letter.title, Infoset.type.title)
-                            IText("收件人 · $recipientLabel", Infoset.type.bodySmall)
-                            IText(
-                                "寄出 · " +
-                                    sentLetterTime.format(
-                                        Instant.ofEpochMilli(letter.mailboxSentAt() ?: letter.writtenAt).atZone(zone)
-                                    ),
-                                Infoset.type.bodySmall,
-                            )
-                            IText(
-                                "可拆 · " + sentLetterTime.format(Instant.ofEpochMilli(letter.unlockAt).atZone(zone)),
-                                Infoset.type.bodySmall,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            IText(letter.body, Infoset.type.body)
-                        }
-                    }
-                }
-            },
-            confirmButton = { QuietAction("关闭", dismiss) },
-        )
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            val density = LocalDensity.current
+            val statusInset = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+            val navInset = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+            val letter = original
+            val sentAt = letter?.let { it.mailboxSentAt() ?: it.writtenAt }
+            LetterScreen(
+                letter = letter?.let {
+                    LetterUi(it.id, it.title, it.salutation, it.body, it.signature, it.writtenAt,
+                        openedAt = it.openedAt ?: sentAt ?: it.writtenAt,
+                        showWrittenAt = false,
+                        detailLines = listOf(
+                            "收件人 · $recipientLabel",
+                            "寄出 · " + sentLetterTime.format(Instant.ofEpochMilli(sentAt ?: it.writtenAt).atZone(zone)),
+                            "可拆 · " + sentLetterTime.format(Instant.ofEpochMilli(it.unlockAt).atZone(zone)),
+                        ),
+                    )
+                },
+                loaded = readFailed || letter != null,
+                unavailable = "信件暂不可用，点此重试",
+                onRetry = { attempt++ },
+                // This is the sender's existing copy, not a receive/unseal operation.
+                onUnseal = {},
+                actions = { if (letter != null) SentLetterStar(readingId) },
+                onBack = dismiss,
+                list = rememberLazyListState(),
+                statusInset = statusInset,
+                bottomInset = navInset,
+            )
+        }
     }
 }
 
@@ -1054,7 +1050,8 @@ fun MailboxLetterPage(
                     val star = letterStar(id)
                     var menu by remember(id) { mutableStateOf(false) }
                     androidx.compose.material3.IconButton(onClick = { menu = true },
-                        modifier = Modifier.semantics { contentDescription = if (star.marked) "信件菜单，已收藏" else "信件菜单" }) {
+                        modifier = Modifier.hairlineGlass(CircleShape, Infoset.palette, tint = .80f, elevation = 4.dp)
+                            .semantics { contentDescription = if (star.marked) "信件菜单，已收藏" else "信件菜单" }) {
                         Box {
                             GlyphIcon(Glyph.Menu, Infoset.palette.ink2, size = 21.dp)
                             if (star.marked) GlyphIcon(Glyph.Star, Infoset.palette.accent,

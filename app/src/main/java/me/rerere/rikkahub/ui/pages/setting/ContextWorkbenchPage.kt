@@ -238,6 +238,38 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
         }
     }
 
+    selectedSlotId?.let { id ->
+        val slot = displayed.find { it.id == id }
+        if (slot != null && slot.sourceType != ContextSlotSourceType.CURRENT_USER_MESSAGE &&
+            (slot.sourceType != ContextSlotSourceType.PROJECT_CONTEXT || projectRouting)) {
+            androidx.activity.compose.BackHandler { selectedSlotId = null }
+            ContextSlotEditor(
+                original = slot,
+                actualContent = slot.displayContent(settings, preview),
+                preview = preview,
+                settings = settings,
+                onDismiss = { selectedSlotId = null },
+                onSave = { edited ->
+                    draft =
+                        draft.updateSlot(id) {
+                            edited.copy(updatedAt = System.currentTimeMillis(), version =
+                                it.version + 1)
+                        }
+                    selectedSlotId = null
+                },
+                onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) {
+                    null
+                } else {
+                    {
+                        draft = draft.removeEditableSlot(id)
+                        selectedSlotId = null
+                    }
+                },
+            )
+            return
+        }
+    }
+
     Scaffold(
         topBar = {
             if (forAssistant == null) LargeFlexibleTopAppBar(
@@ -412,30 +444,6 @@ fun ContextWorkbenchPage(vm: SettingVM = koinViewModel(), activeChat: String? = 
                 title = { Text("本轮用户消息") },
                 text = { Text("每次发送时，叙说会把你刚发的消息以 user 角色放入对话。此项始终启用，最小上下文也会保留。可在回复的消息详情中查看本轮 token 估算。\n\n${preview.report(slot, details = true)}") },
                 confirmButton = { TextButton(onClick = { selectedSlotId = null }) { Text("知道了") } },
-            )
-        } else if (slot != null) {
-            ContextSlotEditor(
-                original = slot,
-                actualContent = slot.displayContent(settings, preview),
-                preview = preview,
-                settings = settings,
-                onDismiss = { selectedSlotId = null },
-                onSave = { edited ->
-                    draft =
-                        draft.updateSlot(id) {
-                            edited.copy(updatedAt = System.currentTimeMillis(), version =
-                                it.version + 1)
-                        }
-                    selectedSlotId = null
-                },
-                onDelete = if (slot.managedBy == ContextSlotManager.SYSTEM || slot.locked) {
-                    null
-                } else {
-                    {
-                        draft = draft.removeEditableSlot(id)
-                        selectedSlotId = null
-                    }
-                },
             )
         }
     }
@@ -730,11 +738,32 @@ private fun ContextSlotEditor(
     var scopeKind by remember(original) { mutableStateOf(original.scope.kind()) }
     var scopeValue by remember(original) { mutableStateOf(original.scope.target().orEmpty()) }
     var activationValue by remember(original) { mutableStateOf(original.activationCondition.value.orEmpty()) }
-    SoftwareAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(original.name) },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Scaffold(topBar = {
+        LargeFlexibleTopAppBar(title = { Text(original.name) }, navigationIcon = {
+            TextButton(onClick = onDismiss) { Text("返回") }
+        })
+    }, bottomBar = {
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(
+                enabled = !scopeKind.needsTarget || scopeValue.isNotBlank(),
+                onClick = {
+                    onSave(
+                        slot.copy(
+                            maxTokens = maxTokens.toIntOrNull(),
+                            tokenBudget = tokenBudget.toIntOrNull(),
+                            scope = scopeKind.toScope(scopeValue),
+                            activationCondition = slot.activationCondition.copy(
+                                value = activationValue.ifBlank { null },
+                            ),
+                        )
+                    )
+                },
+            ) { Text("应用") }
+
+        }
+    }) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 item {
                     OutlinedTextField(
                         value = slot.name,
@@ -873,27 +902,8 @@ private fun ContextSlotEditor(
                     )
                 }
                 onDelete?.let { delete -> item { TextButton(onClick = delete) { Text("删除 Slot") } } }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = !scopeKind.needsTarget || scopeValue.isNotBlank(),
-                onClick = {
-                    onSave(
-                        slot.copy(
-                            maxTokens = maxTokens.toIntOrNull(),
-                            tokenBudget = tokenBudget.toIntOrNull(),
-                            scope = scopeKind.toScope(scopeValue),
-                            activationCondition = slot.activationCondition.copy(
-                                value = activationValue.ifBlank { null },
-                            ),
-                        )
-                    )
-                },
-            ) { Text("应用") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+        }
+    }
 }
 
 @Composable

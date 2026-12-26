@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import me.rerere.rikkahub.data.memory.universe.GalaxySplitGroup
 import me.rerere.rikkahub.data.memory.universe.MemoryGalaxyService
 import me.rerere.rikkahub.data.memory.universe.StaleRevision
 import me.rerere.rikkahub.data.memory.universe.UniverseActor
@@ -49,9 +48,6 @@ internal fun GalaxyManageSheet(
 
     var editorOpen by remember(galaxy.id) { mutableStateOf(false) }
     var createOpen by remember(galaxy.id) { mutableStateOf(false) }
-    var lockOpen by remember(galaxy.id) { mutableStateOf(false) }
-    var mergeOpen by remember(galaxy.id) { mutableStateOf(false) }
-    var splitOpen by remember(galaxy.id) { mutableStateOf(false) }
     var actionError by remember(galaxy.id) { mutableStateOf<String?>(null) }
     var busy by remember(galaxy.id) { mutableStateOf(false) }
 
@@ -83,7 +79,7 @@ internal fun GalaxyManageSheet(
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 IText(galaxy.name, t.title, color = p.ink)
                 galaxy.description?.takeIf(String::isNotBlank)?.let { IText(it, t.bodySmall, color = p.ink2) }
-                FolioDatum("${statusLabel(galaxy.status)} · ${lockLabel(galaxy.lockLevel)} · REV ${galaxy.revision}")
+                FolioDatum(statusLabel(galaxy.status))
                 if (galaxy.seedKey != null) {
                     IText("默认 Galaxy 改名后仍保留原来的角色，旧名可继续搜索", t.bodySmall, color = p.ink2)
                 }
@@ -93,14 +89,7 @@ internal fun GalaxyManageSheet(
                     { editorOpen = true },
                     modifier = Modifier.testTag("memory.galaxy.manage.edit")
                 )
-                FolioAction("锁定方式", { lockOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.lock"))
                 if (galaxy.status == "ACTIVE") {
-                    FolioAction("合并到…", { mergeOpen = true }, modifier = Modifier.testTag("memory.galaxy.manage.merge"))
-                    FolioAction(
-                        "拆分 / 分出",
-                        { splitOpen = true },
-                        modifier = Modifier.testTag("memory.galaxy.manage.split")
-                    )
                     FolioAction(
                         "归档",
                         {
@@ -203,78 +192,6 @@ internal fun GalaxyManageSheet(
         )
     }
 
-    if (lockOpen) {
-        GalaxyLockDialog(
-            currentLevel = galaxy.lockLevel,
-            onDismiss = { lockOpen = false },
-            onSelect = { level ->
-                runAction {
-                    if (level == "OPEN") {
-                        service.unlock(
-                            memoryId,
-                            UniverseActor.User,
-                            galaxy.id,
-                            galaxy.revision,
-                            "memory_universe_manage"
-                        )
-                    } else {
-                        service.lock(
-                            memoryId,
-                            UniverseActor.User,
-                            galaxy.id,
-                            level,
-                            galaxy.revision,
-                            "memory_universe_manage"
-                        )
-                    }
-                    lockOpen = false
-                }
-            },
-        )
-    }
-
-    if (mergeOpen) {
-        GalaxyMergeFlow(
-            source = galaxy,
-            snapshot = snapshot,
-            onDismiss = { mergeOpen = false },
-            onConfirm = { target ->
-                runAction {
-                    service.merge(
-                        library = memoryId,
-                        actor = UniverseActor.User,
-                        sourceIds = listOf(galaxy.id),
-                        targetId = target.id,
-                        reason = "memory_universe_manage_merge",
-                        expectedRevisions = mapOf(galaxy.id to galaxy.revision, target.id to target.revision),
-                    )
-                    mergeOpen = false
-                }
-            },
-        )
-    }
-
-    if (splitOpen) {
-        GalaxySplitFlow(
-            source = galaxy,
-            snapshot = snapshot,
-            onDismiss = { splitOpen = false },
-            onConfirm = { groups: List<GalaxySplitGroup>, retireSource: Boolean ->
-                runAction {
-                    service.split(
-                        library = memoryId,
-                        actor = UniverseActor.User,
-                        galaxyId = galaxy.id,
-                        groups = groups,
-                        retireSource = retireSource,
-                        reason = if (retireSource) "memory_universe_manage_split" else "memory_universe_manage_spin_off",
-                        expectedRevision = galaxy.revision,
-                    )
-                    splitOpen = false
-                }
-            },
-        )
-    }
 }
 
 @Composable

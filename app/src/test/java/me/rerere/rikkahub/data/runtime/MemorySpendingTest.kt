@@ -25,6 +25,24 @@ class MemorySpendingTest {
         assertNull(ledger.reserve(row("a", 1234)).finish("a", 0, 0, 0, 0, false).charges.single().estimate)
     }
 
+    @Test fun unresolvedPriorDaysCannotEscapeThroughRolloverOrRetention() {
+        val held = ledger.reserve(row("a", 1_950_000).copy(day = "2026-10-01"))
+        val recovered = held.recoverInterrupted(emptySet()).retainSince("2026-12-01")
+        assertEquals("中断待核", recovered.charges.single().status)
+        assertEquals(1_950_000L, recovered.charges.single().counted)
+        assertThrows(MemoryBudgetStop::class.java) { recovered.reserve(row("b", 100_000)) }
+        assertEquals(1, recovered.reconcile("a", 0).retainSince("2026-12-01").reserve(row("b", 100_000)).charges.size)
+        assertEquals("请求中", held.recoverInterrupted(setOf("a")).charges.single().status)
+        val unknown = MemorySpending(ledger.limits, listOf(row("?", null).copy(day = "2026-10-01")))
+        assertThrows(MemoryBudgetStop::class.java) { unknown.retainSince("2026-12-01").reserve(row("b", 1)) }
+    }
+
+    @Test fun contradictoryUsageNeverReceivesACacheDiscount() {
+        val invalid = ledger.reserve(row("a", 1234)).finish("a", 100, 2, 101, 0, false)
+        assertEquals("用量待核", invalid.charges.single().status)
+        assertEquals(1234L, invalid.charges.single().counted)
+    }
+
     @Test fun cacheSettlementTaskScopeAndRounding() {
         assertEquals(1L, price.quote(1, 0, 1))
         val paid = ledger.reserve(row("a", 500_000)).finish("a", 100000, 2000, 90000, 200, false)

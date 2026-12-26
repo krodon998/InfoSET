@@ -30,6 +30,7 @@ import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.coerceReasoningLevel
 import me.rerere.ai.provider.effectivePricing
+import me.rerere.ai.provider.supportedReasoningLevels
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.ModelCallEvidence
 import me.rerere.ai.ui.UIMessagePart
@@ -64,6 +65,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.archive.normalizeGitHubArchiveMarkdownEnvelope
 import me.rerere.rikkahub.data.datastore.ModelCandidateRef
+import me.rerere.rikkahub.data.datastore.EffortRange
 import me.rerere.rikkahub.data.datastore.ModelOperation
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
@@ -190,10 +192,14 @@ class ChatRequestFactory(
         val branchMetadata = conversationRepository.observeBranchMetadata(assistant.id).first()
         // Joins are a navigation feature. Reading their summaries requires an explicit action.
         val excluded = branchMetadata.mapNotNullTo(mutableSetOf()) { it.join?.archiveId?.toString() }
+        // Background activity is its own timeline; never passively recall its raw tool transcript into narration.
+        val activity = me.rerere.rikkahub.data.model.activityConversationId(assistant.id)
+        if (conversation.id != activity) excluded += activity.toString()
         if (assistant.enableMemory && legacyMemories.any { isMemoryProjection(it.path) }) {
             // A shared library can contain evidence from another assistant's archived branches.
             for (other in settings.assistants) {
                 if (other.id != assistant.id && other.memoryId == memoryId) {
+                    excluded += me.rerere.rikkahub.data.model.activityConversationId(other.id).toString()
                     conversationRepository.observeBranchMetadata(other.id).first()
                         .mapNotNullTo(excluded) { it.join?.archiveId?.toString() }
                 }
@@ -608,6 +614,7 @@ class ChatRequestFactory(
                 conversationId = conversation.id,
                 preferred = preferred,
                 reasoningLevel = settings.fastModelReasoningLevel,
+                retryEffortRange = settings.modelRoutingPolicy.effort[ModelOperation.COMPRESSION],
                 messages = messages,
                 compressPrompt = compressPrompt,
                 runtimeCheckpointRef = runtimeCheckpointRef,
@@ -621,6 +628,7 @@ class ChatRequestFactory(
         conversationId: Uuid,
         preferred: ModelCandidateRef?,
         reasoningLevel: ReasoningLevel,
+        retryEffortRange: EffortRange?,
         messages: List<UIMessage>,
         compressPrompt: String,
         runtimeCheckpointRef: String,
@@ -654,8 +662,19 @@ class ChatRequestFactory(
                         instructionTokens = ContextComposer.estimateTextTokens(instructions),
                         estimate = ContextComposer::estimateTextTokens,
                     ) { text, output, pass ->
+                        // Resolve the actual supported lowest effort within the configured range,
+                        // not an unsupported endpoint that would coerce to AUTO (and then the max).
+                        val effort = if (pass in setOf(CompressionPass.OUTPUT_RETRY, CompressionPass.COMPACT_OUTPUT_RETRY)) {
+                            retryEffortRange?.let { range ->
+                                val supported = prepared.model.supportedReasoningLevels().filterNot {
+                                    prepared.model.modelId.contains("deepseek", true) &&
+                                        it in setOf(ReasoningLevel.MEDIUM, ReasoningLevel.XHIGH)
+                                }
+                                range.resolve(range.min, supported)
+                            } ?: reasoningLevel
+                        } else reasoningLevel
                         val params = compressionTextGenerationParams(
-                            prepared.model, conversationId, reasoningLevel, output,
+                            prepared.model, conversationId, effort, output,
                         ).copy(
                             providerId = prepared.providerSetting.id,
                             providerName = prepared.providerSetting.name,
@@ -667,13 +686,23 @@ class ChatRequestFactory(
                                     "Summarize the supplied evidence again in all seven sections, with concise content. " +
                                     "Do not omit headings, invent facts or output a plan."
                             ).copy(isSynthetic = true)
+                            CompressionPass.OUTPUT_RETRY -> UIMessage.system(
+                                instructions + "\nThe previous response reached its total output allowance. " +
+                                    "Write all seven sections, prioritizing durable facts, exact evidence and unfinished work. " +
+                                    "Aim for no more than ${minOf(1000, (output / 3).coerceAtLeast(180))} visible summary tokens; " +
+                                    "keep any reasoning brief. Return the complete checkpoint only."
+                            ).copy(isSynthetic = true)
+                            CompressionPass.COMPACT_OUTPUT_RETRY -> UIMessage.system(
+                                instructions + "\nOnly condense the attached validated summary; do not reconstruct missing material. " +
+                                    "Keep all seven headings, exact durable evidence and unfinished work, with concise body text."
+                            ).copy(isSynthetic = true)
                             CompressionPass.COMPACT -> UIMessage.system(
                                 instructions + "\n仅精简所附摘要。保留七节、重要原话、纠正与未完事项，总计不超过 1500 字。"
                             ).copy(isSynthetic = true)
                         }
                         diagnostic = "preset=$fingerprint call=${++call} pass=$pass " +
                             "inputEstimate=${ContextComposer.estimateTextTokens(prefix.toText()) + ContextComposer.estimateTextTokens(text)} " +
-                            "outputLimit=$output context=${prepared.model.contextLength}"
+                            "outputLimit=$output requestedEffort=${params.reasoningLevel.name} context=${prepared.model.contextLength}"
                         runtimeModelExecutor.annotateAttempt(prepared.attempt.id, params, fallbackFrom = prepared.fallbackFromModel)
                         val dispatched = System.nanoTime()
                         val result = try {

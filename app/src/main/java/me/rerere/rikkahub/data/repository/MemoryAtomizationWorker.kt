@@ -164,20 +164,25 @@ internal object AtomQueue {
         }
     }
 
-    fun enqueue(context: Context, window: Uuid, force: Boolean = false, trigger: String = "", follow: Boolean = false) {
+    fun enqueue(context: Context, window: Uuid, force: Boolean = false, trigger: String = "", follow: Boolean = false, defer: Boolean = false) {
         val idle = trigger == "idle_main"
         val delayed = trigger == "daily" && !follow
         val work = OneTimeWorkRequestBuilder<MemoryAtomizationWorker>()
             .addTag("infoset.atom.progress")
             .addTag("atomize/$window")
             .setInputData(workDataOf("window" to window.toString(), "flush" to force, "trigger" to trigger))
-            .apply { if (idle && !follow) setInitialDelay(2L, java.util.concurrent.TimeUnit.MINUTES) }
+            .apply {
+                if (idle) {
+                    val delay = NightDreamSchedule.delayMillis(context, window.toString(), defer)
+                    setInitialDelay(maxOf(delay, if (!follow) 120_000L else 0L), java.util.concurrent.TimeUnit.MILLISECONDS)
+                }
+            }
             .apply { if (delayed) setInitialDelay(24L, java.util.concurrent.TimeUnit.HOURS) }
             .build()
         val key = if (idle) "idle-atoms/$window" else if (delayed) "daily-atoms/$window" else "atomize/$window"
         WorkManager.getInstance(context).enqueueUniqueWork(key,
             when {
-                idle && !follow -> ExistingWorkPolicy.REPLACE
+                idle && !follow -> ExistingWorkPolicy.KEEP
                 delayed -> ExistingWorkPolicy.KEEP
                 else -> ExistingWorkPolicy.APPEND_OR_REPLACE
             }, work)
@@ -289,6 +294,20 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         }
     }
 
+    private fun canStartNightStep(id: String): Boolean =
+        NightDreamSchedule.openEvening(applicationContext, id) != null &&
+            !androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) &&
+            runtime.state.value.tasks.none {
+                it.status !in setOf(me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.COMPLETED,
+                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.FAILED,
+                    me.rerere.rikkahub.data.runtime.RuntimeExecutionStatus.CANCELLED)
+            }
+
+    private fun deferNight(id: String): Result {
+        AtomQueue.enqueue(applicationContext, Uuid.parse(id), true, "idle_main", follow = true, defer = true)
+        return Result.success()
+    }
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val id = inputData.getString("window") ?: return@withContext Result.failure()
         val flush = inputData.getBoolean("flush", false)
@@ -304,6 +323,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 ?.let { runCatching { Uuid.parse(it) }.getOrNull() }
             val main = narrationMain(owner.id, pinned, archive.observeBranchMetadata(owner.id).first())
             if (main != initial.id) return@withContext Result.success()
+            if (!canStartNightStep(id)) return@withContext deferNight(id)
         }
         val oldState = try {
             AtomQueue.lock.withLock {
@@ -358,6 +378,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         setProgress(workDataOf("reading" to "第 " + (oldState.batchNumber + 1) + " 批 · " +
             (from + 1) + "–" + page.examined + " / " + snapshot.total +
             if (page.offset > 0) " · 长消息已读 " + page.offset + " 字" else ""))
+        if (idle && !canStartNightStep(id)) return@withContext deferNight(id)
         val digest = if (useModel && from < page.examined) {
             try {
                 selectEvidence(initial, lines, prior, owner.memoryId)
@@ -496,6 +517,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         if (latest == null || latest.id != owner.id || latest.memoryId != owner.memoryId || !latest.enableMemory ||
             !latest.atomizationEnabled || !latest.atomizationModelEnabled || !latest.autoConsolidateMemory ||
             latest.atomizationTrigger != "idle_main" || latest.atomizationWindow != id) return Result.success()
+        if (!canStartNightStep(id)) return deferNight(id)
+        val evening = NightDreamSchedule.openEvening(applicationContext, id) ?: return deferNight(id)
         try {
             val committed = AtomQueue.lock.withLock {
                 val state = AtomQueue.read(applicationContext, owner, id)
@@ -523,6 +546,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             }
             // Never hold the queue lock while a model is running.
             setProgress(workDataOf("reading" to "做梦中 · 复核与整理 " + selection.size + " 颗星"))
+            if (!canStartNightStep(id)) return deferNight(id)
             val result = if (selection.isEmpty()) null else dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
             val ok = selection.isEmpty() || result != null && result.error == null
             val retry = !ok && runAttemptCount < 2 && result?.error?.let(::retryIdleFailure) == true
@@ -537,6 +561,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     AtomQueue.save(applicationContext, owner, id, saved.copy(idleBatch = expected, status = "统合记忆中"))
                 }
                 setProgress(workDataOf("reading" to "做梦中 · 统合长期记忆"))
+                if (!canStartNightStep(id)) return deferNight(id)
                 dreams.completeMemoryCycle(owner.memoryId, owner.id)
             }
             AtomQueue.lock.withLock {
@@ -547,7 +572,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val next = saved.finishIdle(expected, ok, resume, selection, retry)
                 AtomQueue.save(applicationContext, owner, id, next)
                 if (retry) return Result.retry()
-                if (!next.paused) AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
+                if (next.paused && ok && finalize) {
+                    NightDreamSchedule.close(applicationContext, id, evening)
+                    // Catch a new turn that was enqueued just as this worker completed.
+                    // This next-night check is free if there is no new source material.
+                    AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
+                } else if (!next.paused) AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -571,6 +601,8 @@ internal data class StarReview(
     val merge: me.rerere.rikkahub.data.model.MemoryAtom? = null,
     val rewrite: String? = null,
     val retireReason: String? = null,
+    val mergeSummary: String? = null,
+    val mergeKind: String? = null,
 )
 
 internal suspend fun auditGalaxy(
@@ -590,7 +622,7 @@ internal suspend fun auditGalaxy(
         extractableMemory(it.statement + it.tags.joinToString() + it.topic.orEmpty()) }
     require(extractableMemory(source.name) && selected.isNotEmpty())
     val suggestions = mutableListOf<StarReview>()
-    val batches = selected.memoryPages()
+    val batches = themeReviewPages(selected)
     for (batch in batches) {
         currentCoroutineContext().ensureActive()
         val settings = store.awaitLoaded()
@@ -609,7 +641,10 @@ internal suspend fun auditGalaxy(
                     put("n", index); put("text", atom.statement.take(800))
                     put("quotes", atom.reviewEvidence())
                     put("topic", atom.topic?.take(60)); put("tags", atom.tags.joinToString().take(160))
-                    put("event", atom.occurredAt)
+                    put("occurred_at", atom.occurredAt)
+                    put("event", atom.event?.take(80))
+                    put("people", atom.people.joinToString("、").take(160))
+                    put("place", atom.place?.take(80))
                 }) }
             })
         }
@@ -626,7 +661,8 @@ internal suspend fun auditGalaxy(
                         if (level == ReasoningLevel.OFF && model.modelId.contains("gpt-6.3-astra", true)) ReasoningLevel.LOW else level)
                     runtime.annotateAttempt(prepared.attempt.id, params)
                     prepared.provider.generateText(prepared.providerSetting, listOf(
-                        UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" + injection),
+                        UIMessage.system(TaskPrompt.AUDIT.resolve(actor, galaxyAuditText) + "\n" +
+                            """结构化输出补充：互补的同一主题事实可用 {"n":0,"synthesize":{"peer":1,"text":"依据两颗星证据重写为完整总结","kind":"theme"}}；保留双方源边和各自信息。稳定偏好变化可用 kind=evolution，清楚区分过去与现在。不同事件不能统合，不能编造或平均化矛盾。不能只是拼接，也不能只留下其中一条。reference 只供理解。其余结构仍按原任务。""" + "\n" + injection),
                         UIMessage.user(input.toString())
                     ), params).message.toText()
                 })
@@ -643,7 +679,10 @@ internal suspend fun auditGalaxy(
             if (choice.tags == atom.tags || choice.rewrite == atom.statement) continue
             if ((choice.rewrite != null || choice.retireReason != null) &&
                 (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE || atom.statement.length > 800)) continue
-            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other, choice.rewrite, choice.retireReason)
+            if (choice.mergeSummary != null && (other == null ||
+                    synthesisText(atom, other, choice.mergeSummary, choice.mergeKind) == null)) continue
+            suggestions += StarReview(atom, choice.destination?.let { editable[it] }, choice.tags, other,
+                choice.rewrite, choice.retireReason, choice.mergeSummary, choice.mergeKind)
         }
     }
     return suggestions

@@ -1,8 +1,5 @@
 package me.rerere.rikkahub.ui.pages.software
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
-import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.items
@@ -13,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.rikkahub.data.files.FilesManager
@@ -23,7 +19,6 @@ import me.rerere.rikkahub.ui.pages.software.visual.Infoset
 import me.rerere.rikkahub.ui.pages.software.visual.Mono
 import me.rerere.rikkahub.ui.pages.software.visual.QuietAction
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -37,8 +32,9 @@ internal fun MomentScheduleBox(
 ) {
     val rows by vm.scheduled.collectAsStateWithLifecycle(initialValue = emptyList())
     val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
+    var targetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var targetAt by rememberSaveable { mutableStateOf<Long?>(null) }
 
     QuietAction(
         if (rows.isEmpty()) "定时发布" else "定时发布 · ${rows.size}",
@@ -82,7 +78,8 @@ internal fun MomentScheduleBox(
                                     onContinue()
                                 }, enabled = !vm.scheduleBusy && !vm.draftBusy)
                                 QuietAction("修改发布时间", {
-                                    pickMomentSchedule(context, row.scheduledAt) { at -> vm.reschedule(row.id, at) }
+                                    targetId = row.id
+                                    targetAt = row.scheduledAt
                                 }, enabled = !vm.scheduleBusy)
                                 QuietAction("转为草稿继续编辑", {
                                     vm.cancelScheduleToDraft(row.id, continueEditing = true)
@@ -107,6 +104,11 @@ internal fun MomentScheduleBox(
         },
         confirmButton = { QuietAction("关闭", { open = false }, enabled = !vm.scheduleBusy) },
     )
+    targetId?.let { id ->
+        MomentSchedulePicker(targetAt,
+            cancel = { targetId = null },
+            save = { at -> targetId = null; vm.reschedule(id, at) })
+    }
 }
 
 @Composable
@@ -117,59 +119,21 @@ internal fun MomentScheduleCurrentAction(
     hasComposerContent: Boolean,
 ) {
     val editingScheduledAt by vm.editingScheduledAt.collectAsStateWithLifecycle()
-    val context = LocalContext.current
+    var pickerOpen by rememberSaveable { mutableStateOf(false) }
     QuietAction(
         if (editingScheduledAt == null) "定时发布" else "修改发布时间",
-        {
-            pickMomentSchedule(context, editingScheduledAt) { at ->
-                vm.scheduleCurrent(authorLabel, at, files)
-            }
-        },
+        { pickerOpen = true },
         enabled = hasComposerContent &&
             !vm.scheduleBusy &&
             !vm.draftBusy &&
             !vm.publishing &&
             !vm.importingVideo,
     )
-}
-
-private fun pickMomentSchedule(
-    context: Context,
-    initial: Long? = null,
-    onPicked: (Long) -> Unit,
-) {
-    val now = System.currentTimeMillis()
-    val seed = Calendar.getInstance().apply {
-        timeInMillis = initial?.takeIf { it > now } ?: (now + 60L * 60_000L)
+    if (pickerOpen) {
+        MomentSchedulePicker(editingScheduledAt,
+            cancel = { pickerOpen = false },
+            save = { at -> pickerOpen = false; vm.scheduleCurrent(authorLabel, at, files) })
     }
-    DatePickerDialog(
-        context,
-        { _, year, month, day ->
-            val date = Calendar.getInstance().apply {
-                clear()
-                set(year, month, day, seed.get(Calendar.HOUR_OF_DAY), seed.get(Calendar.MINUTE))
-            }
-            TimePickerDialog(
-                context,
-                { _, hour, minute ->
-                    date.set(Calendar.HOUR_OF_DAY, hour)
-                    date.set(Calendar.MINUTE, minute)
-                    date.set(Calendar.SECOND, 0)
-                    date.set(Calendar.MILLISECOND, 0)
-                    val at = date.timeInMillis
-                    if (at > System.currentTimeMillis()) onPicked(at)
-                },
-                seed.get(Calendar.HOUR_OF_DAY),
-                seed.get(Calendar.MINUTE),
-                true,
-            ).show()
-        },
-        seed.get(Calendar.YEAR),
-        seed.get(Calendar.MONTH),
-        seed.get(Calendar.DAY_OF_MONTH),
-    ).apply {
-        datePicker.minDate = now - 1_000L
-    }.show()
 }
 
 private val scheduleTime = SimpleDateFormat("yyyy.MM.dd HH:mm", Locale.getDefault())

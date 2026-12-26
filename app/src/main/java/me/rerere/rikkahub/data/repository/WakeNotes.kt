@@ -40,7 +40,14 @@ internal class WakeNotes(context: Context, private val owner: String, private va
             val refs = read()
             if (refs.refs.isEmpty()) return@withLock emptyList()
             val rows = wakeRows(owner, tasks.snapshotAll(owner)).associateBy { it.wakeRef() }
-            refs.live(rows.keys).mapNotNull { rows[it] }
+            val live = refs.prune(rows.keys)
+            // Persist the withdrawal so restoring a completed/archived/edited task
+            // does not silently grant its previous disclosure consent again.
+            if (live !== refs) {
+                file.write(key, live)
+                version.value += 1
+            }
+            live.refs.mapNotNull { rows[it] }
         }
     }
 

@@ -245,7 +245,7 @@ class AssistantDetailVM internal constructor(
                     settings.copy(assistants = settings.assistants.map {
                         if (it.id == assistant.id) {
                             replaced = it
-                            assistant.copy(recallPolicy = it.recallPolicy, promptBook = it.promptBook)
+                            assistant.copy(recallPolicy = it.recallPolicy, promptBook = it.promptBook, taskRouting = it.taskRouting)
                         } else {
                             it
                         }

@@ -13,8 +13,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -39,13 +37,9 @@ private fun LazyListState.centerItem(): Int {
 @Composable
 private fun Wheel(state: LazyListState, count: Int, name: String, modifier: Modifier, label: (Int) -> String) {
     val p = Infoset.palette
-    val feedback = LocalHapticFeedback.current
     val still = Infoset.env.reducedMotion || Infoset.env.lowGpu || Infoset.env.thermalSevere
     val center by remember(state) { derivedStateOf { state.centerItem() } }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(center) {
-        if (state.isScrollInProgress) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
     val row = 44.dp
     LazyColumn(modifier.height(row * 5).semantics {
         contentDescription = name
@@ -170,6 +164,81 @@ internal fun NoticeWheel(
             if (failed || issue.isNotEmpty()) Text(if (failed) "保存失败，请再试一次" else issue, Modifier.padding(8.dp), color = p.accent)
             if (old != null) TextButton(onClick = { save(null) }, enabled = !busy,
                 modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("关闭提醒") }
+        }
+    }
+}
+
+/** Same wheel interaction as reminders; scheduling a post must not silently turn
+ * an invalid local clock time into a different hour at a daylight-saving gap. */
+internal fun futureMomentSchedule(
+    local: LocalDateTime, zone: ZoneId, now: Long, reference: Long?
+): Long? {
+    val offsets = zone.rules.getValidOffsets(local)
+    if (offsets.isEmpty()) return null
+    val priorOffset = reference?.let { Instant.ofEpochMilli(it).atZone(zone).offset }
+    val offset = priorOffset?.takeIf { it in offsets } ?: offsets.first()
+    return local.toInstant(offset).toEpochMilli().takeIf { it > now }
+}
+
+@Composable
+internal fun MomentSchedulePicker(
+    initial: Long?,
+    cancel: () -> Unit,
+    save: (Long) -> Unit,
+) {
+    val p = Infoset.palette
+    val zone = remember { ZoneId.systemDefault() }
+    val today = remember { LocalDate.now(zone) }
+    val seed = remember {
+        val now = System.currentTimeMillis()
+        Instant.ofEpochMilli(initial?.takeIf { it > now } ?: (now + 60L * 60_000L))
+            .atZone(zone).toLocalDateTime().withSecond(0).withNano(0)
+    }
+    val date = rememberLazyListState(36500)
+    val hour = rememberLazyListState(24 * 400 + seed.hour)
+    val minute = rememberLazyListState(60 * 400 + seed.minute)
+    var issue by remember { mutableStateOf("") }
+    val moving = date.isScrollInProgress || hour.isScrollInProgress || minute.isScrollInProgress
+    fun day(index: Int): LocalDate = seed.toLocalDate().plusDays(index.toLong() - 36500)
+    Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = RoundedCornerShape(31.dp)
+        Column(Modifier.safeDrawingPadding().padding(12.dp).widthIn(max = 420.dp)
+            .fillMaxWidth().hairlineGlass(shape, p, tint = .94f, elevation = 12.dp)
+            .clip(shape).background(p.base.copy(.97f)).verticalScroll(rememberScrollState())
+            .padding(14.dp).testTag("moment.schedule.wheel")) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = cancel) { Text("取消") }
+                Text("发布时间", style = Infoset.type.title, color = p.ink)
+                TextButton(enabled = !moving, onClick = {
+                    val selected = day(date.centerItem()).atTime(hour.centerItem() % 24, minute.centerItem() % 60)
+                    val next = futureMomentSchedule(selected, zone, System.currentTimeMillis(), initial)
+                    if (next == null) {
+                        issue = if (zone.rules.getValidOffsets(selected).isEmpty())
+                            "这个时区里没有这个时刻" else "选一个还没到的时间"
+                    } else save(next)
+                }) { Text("完成") }
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().height(44.dp).background(p.accent.copy(.085f), CircleShape))
+                Row(Modifier.fillMaxWidth()) {
+                    Wheel(date, 73001, "日期", Modifier.weight(1.9f)) { index ->
+                        val d = day(index)
+                        val label = when (d) {
+                            today -> "今天"
+                            today.plusDays(1) -> "明天"
+                            else -> "${d.monthValue}月${d.dayOfMonth}日"
+                        }
+                        label + "周" + "一二三四五六日"[d.dayOfWeek.value - 1]
+                    }
+                    Wheel(hour, 24 * 800, "时", Modifier.weight(1f)) { (it % 24).toString().padStart(2, '0') + " 时" }
+                    Wheel(minute, 60 * 800, "分", Modifier.weight(1f)) { (it % 60).toString().padStart(2, '0') + " 分" }
+                }
+            }
+            Text("${day(date.centerItem()).year} 年 · ${zone.id}",
+                Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
+                style = Infoset.type.label, color = p.ink2)
+            if (issue.isNotEmpty()) Text(issue, Modifier.padding(8.dp), color = p.accent)
         }
     }
 }

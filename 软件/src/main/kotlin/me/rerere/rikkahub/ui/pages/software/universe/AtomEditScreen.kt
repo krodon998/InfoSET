@@ -90,7 +90,7 @@ internal fun AtomEditScreen(
         ) {
             RoundBack(onBack = onBack, label = "返回记忆详情")
             Spacer(Modifier.weight(1f))
-            SpecimenMark(null, pinned)
+            SpecimenMark(null, (atom.importance ?: 0.0) >= .7)
             IText("编辑记忆", t.title, Modifier.padding(start = 8.dp), color = p.ink)
         }
         HorizontalDivider(color = p.lineFaint)
@@ -171,13 +171,6 @@ internal fun AtomEditScreen(
                 )
                 if (occurredAt != null) {
                     FolioAction("清除发生日期", { occurredAt = null })
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Checkbox(checked = pinned, onCheckedChange = { pinned = it })
-                    IText("置顶", t.bodySmall, color = p.ink)
                 }
                 failure?.let {
                     IText(it, t.bodySmall, color = p.signal)

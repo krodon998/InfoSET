@@ -176,6 +176,47 @@ class ReviewProgressTest {
         assertEquals(a.statement + "\n" + another.statement, mergeText(a, another))
     }
 
+    @Test fun supplementalSourceOrMembershipChangesDirtyOnlyAffectedRows() {
+        val a = atom("a").copy(sourceKind = "CHAT", sourceRef = "w#a")
+        val b = atom("b").copy(sourceKind = "CHAT", sourceRef = "w#b")
+        val primary = "CHAT" to "w#a"
+        val legacy = reviewIdentity(a, "g", listOf("g"), emptySet())
+        assertEquals(legacy, reviewIdentity(a, "g", listOf("g"), setOf(primary)))
+        val extra = reviewIdentity(a, "g", listOf("g"), setOf(primary, "CHAT" to "w#second"))
+        val moved = reviewIdentity(a, "g", listOf("g", "g2"), setOf(primary))
+        assertNotEquals(legacy.stamp, extra.stamp)
+        assertNotEquals(legacy.stamp, moved.stamp)
+        val untouched = reviewIdentity(b.copy(statement = "其他"), "g", listOf("g"), emptySet())
+        val saved = ReviewIndex("same", mapOf(a.id to legacy.stamp, b.id to untouched.stamp))
+        assertTrue(incrementalReview(listOf(legacy, untouched), saved, "same").isEmpty())
+        assertEquals(setOf(a.id), incrementalReview(listOf(extra, untouched), saved, "same"))
+        assertEquals(setOf(a.id), incrementalReview(listOf(moved, untouched), saved, "same"))
+    }
+
+    @Test fun complementaryThemeSynthesisPreservesBothAnchorsAndSeparateEvents() {
+        val first = atom("a", "偏好蓝色星图").copy(topic = "视觉偏好", sourceKind = "CHAT",
+            sourceRef = "w#a", sourceExcerpt = "偏好蓝色星图", tags = listOf("偏好"))
+        val second = first.copy(id = "b", statement = "偏好柔和光环",
+            sourceRef = "w#b", sourceExcerpt = "偏好柔和光环")
+        val summary = "星图偏好蓝色与柔和光环"
+        assertTrue(themeEligible(first, second))
+        assertTrue(autoSynthesizable(first, second, summary, "theme"))
+        assertEquals(summary, synthesisText(first, second, summary, "theme"))
+        assertNull(synthesisText(first, second, first.statement, "theme"))
+        assertNull(synthesisText(first, second, first.statement + "\n" + second.statement, "theme"))
+        assertNull(synthesisText(first, second, summary + " 100 倍", "theme"))
+        assertNull(synthesisText(first, second.copy(event = "独立的旅行"), summary, "evolution"))
+        assertFalse(themeEligible(first, second.copy(pinned = true)))
+        assertFalse(themeEligible(first, second.copy(memoryId = "other")))
+        val later = second.copy(occurredAt = 100L)
+        assertTrue(themeEligible(first, later))
+        assertEquals(summary, synthesisText(first, later, summary, "evolution"))
+        assertFalse(autoSynthesizable(first, later, summary, "evolution"))
+        val ordered = reviewOrder(listOf(first, atom("unrelated", "其他"), second))
+        assertEquals(listOf(first, second), ordered.take(2))
+        assertEquals(listOf(first, second), themeReviewPages(ordered).first().take(2))
+    }
+
     @Test fun contextHasABoundAndCannotCrossAConversationOrLeakAnExcludedAtom() {
         val related = List(32) { atom("a$it", "一起看月亮的约定 第${it}项") }
         val refs = memoryReferences(related, mapOf("a0" to "conversation:private"), emptySet(),

@@ -262,8 +262,12 @@ internal fun ModelSelectionPage(
         mutableStateOf(initialOrder.distinct())
     }
     val selectedSet = remember(selected) { selected.toSet() }
-    val rows = remember(options, selected) {
-        selected + options.map { it.third }.filterNot { it in selectedSet }
+    var query by rememberSaveable(operation) { mutableStateOf("") }
+    val rows = remember(options, selected, query) {
+        val needle = query.trim()
+        selected + options.filter { (provider, model, ref) -> ref !in selectedSet &&
+            (needle.isBlank() || listOf(provider.name, model.modelId, model.displayName).any { it.contains(needle, ignoreCase = true) })
+        }.map { it.third }
     }
     val list = rememberLazyListState()
     fun keyOf(ref: ModelCandidateRef) = "candidate:${ref.providerId}:${ref.modelId}"
@@ -271,6 +275,7 @@ internal fun ModelSelectionPage(
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("routing.picker"),
         topBar = {
+            Column {
             TopAppBar(
                 title = { Text("选择模型", maxLines = 1) },
                 navigationIcon = {
@@ -285,6 +290,9 @@ internal fun ModelSelectionPage(
                     }
                 },
             )
+            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+                singleLine = true, label = { Text("查找模型或供应商") })
+            }
         },
     ) { padding ->
         LiftReorderList(

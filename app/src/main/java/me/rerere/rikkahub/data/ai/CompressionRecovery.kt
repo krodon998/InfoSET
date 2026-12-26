@@ -10,7 +10,7 @@ internal val summarySections = listOf(
     "Errors and Resolutions", "Open Items", "Current State",
 )
 
-internal enum class CompressionPass { SUMMARY, FORMAT_RETRY, COMPACT }
+internal enum class CompressionPass { SUMMARY, FORMAT_RETRY, OUTPUT_RETRY, COMPACT, COMPACT_OUTPUT_RETRY }
 
 internal class CompressionOutputInterrupted(detail: String = "") : IllegalStateException("compression_output_truncated $detail".trim())
 
@@ -135,16 +135,20 @@ internal suspend fun recoverCompression(
 ): String {
     check(transcript.isNotBlank()) { "compression_empty_source" }
     val window = contextLength.takeIf { it > 0 } ?: 65536
-    val output = minOf(maxOutputTokens?.takeIf { it > 0 } ?: 8192, 8192, window / 3)
-    // Reserve room for the format-retry instruction and provider framing.
-    val room = window - output - instructionTokens - 512
-    check(output >= 256 && room >= 512) { "compression_window_small" }
+    val configuredMaximum = maxOutputTokens?.takeIf { it > 0 } ?: 8192
+    // Do not exceed an explicit model cap. Only a known larger cap permits one bounded
+    // expansion after the provider positively reports output truncation.
+    val ceiling = minOf(configuredMaximum, 16384, window / 3, window - instructionTokens - 1024)
+    var output = minOf(ceiling, 8192)
+    fun availableInput() = window - output - instructionTokens - 512
+    check(output >= 256 && availableInput() >= 512) { "compression_window_small" }
     var offset = 0
     var rolling = ""
-    var limit = minOf(room, 96000)
+    var chunkLimit = 96000
     var reductions = 0
     var calls = 0
     var formatRetryUsed = false
+    var outputRecoveries = 0
     suspend fun call(text: String, pass: CompressionPass): String {
         currentCoroutineContext().ensureActive()
         check(++calls <= 24) { "compression_call_limit" }
@@ -153,50 +157,68 @@ internal suspend fun recoverCompression(
     while (offset < transcript.length) {
         currentCoroutineContext().ensureActive()
         val prior = if (rolling.isEmpty()) "" else "[previous summary]\n$rolling\n[continued transcript]\n"
-        val remaining = limit - estimate(prior)
+        val remaining = minOf(chunkLimit, availableInput() - estimate(prior))
         check(remaining >= 256) { "compression_window_small" }
         val end = compressionEnd(transcript, offset, remaining)
         check(end > offset) { "compression_window_small" }
         val input = prior + transcript.substring(offset, end)
-        val raw = try {
-            call(input, CompressionPass.SUMMARY)
+        var compacting = false
+        try {
+            val raw = call(input, if (outputRecoveries > 0) CompressionPass.OUTPUT_RETRY else CompressionPass.SUMMARY)
+            var valid = normalizeCheckpoint(raw)
+            if (valid == null && !formatRetryUsed) {
+                // Never repair a structurally incomplete draft from itself; repeat the same evidence once.
+                formatRetryUsed = true
+                val retry = call(input, CompressionPass.FORMAT_RETRY)
+                valid = normalizeCheckpoint(retry)
+                if (valid == null) error(if (retry.isBlank()) "compression_empty_response" else "compression_invalid_format")
+            }
+            if (valid == null) error(if (raw.isBlank()) "compression_empty_response" else "compression_invalid_format")
+            if (estimate(valid) > 3072) {
+                // Only compact a validated draft, never re-send original evidence to trim it.
+                compacting = true
+                val compact = "[previous summary]\n$valid"
+                check(estimate(compact) <= availableInput()) { "compression_oversize" }
+                val reply = try {
+                    call(compact, CompressionPass.COMPACT)
+                } catch (failure: CompressionOutputInterrupted) {
+                    // This is a separate short draft, not the original transcript.
+                    // Permit one recovery, using only the configured ceiling.
+                    if (outputRecoveries >= 3) throw failure
+                    outputRecoveries++
+                    output = ceiling
+                    check(estimate(compact) <= availableInput()) { "compression_oversize" }
+                    call(compact, CompressionPass.COMPACT_OUTPUT_RETRY)
+                }
+                valid = normalizeCheckpoint(reply) ?: error("compression_invalid_format")
+                check(estimate(valid) <= 3072) { "compression_oversize" }
+            }
+            rolling = valid
+            offset = end
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
+            if (compacting) throw failure
+            val consumed = estimate(transcript.substring(offset, end))
             if (failure is CompressionOutputInterrupted) {
-                if (formatRetryUsed) throw failure
-                formatRetryUsed = true
-                // Hidden reasoning may consume the output allowance. Replay only this chunk,
-                // once, asking for a shorter complete summary.
-                call(input, CompressionPass.FORMAT_RETRY)
-            } else {
-                // A smaller request is useful only for explicit input overflow, never auth/network.
-                if (reductions >= 3 || !compressionContextRejected(failure.message.orEmpty())) throw failure
-                val consumed = estimate(transcript.substring(offset, end))
-                if (consumed <= 512) throw failure
-                reductions++
-                limit = estimate(prior) + consumed / 2
+                // A shorter material slice can reduce total generation/reasoning without
+                // discarding any evidence. Offset does not advance until a validated result.
+                if (outputRecoveries >= 3) throw failure
+                val first = outputRecoveries == 0
+                outputRecoveries++
+                if (output < ceiling) {
+                    output = ceiling
+                } else if (consumed > 512) {
+                    chunkLimit = minOf(chunkLimit, consumed / 2)
+                } else if (!first) throw failure
+                // Small evidence gets one concise retry at the same cap, not endless replays.
                 continue
             }
+            // A smaller request is useful only for explicit input overflow, never auth/network.
+            if (reductions >= 3 || !compressionContextRejected(failure.message.orEmpty()) || consumed <= 512) throw failure
+            reductions++
+            chunkLimit = minOf(chunkLimit, consumed / 2)
         }
-        var valid = normalizeCheckpoint(raw)
-        if (valid == null && !formatRetryUsed) {
-            // A malformed draft may omit facts. Retry the exact evidence, not the malformed draft.
-            formatRetryUsed = true
-            val retry = call(input, CompressionPass.FORMAT_RETRY)
-            valid = normalizeCheckpoint(retry)
-            if (valid == null) error(if (retry.isBlank()) "compression_empty_response" else "compression_invalid_format")
-        }
-        if (valid == null) error(if (raw.isBlank()) "compression_empty_response" else "compression_invalid_format")
-        if (estimate(valid) > 3072) {
-            // Compact only the validated draft once. Never bill another pass over the complete transcript.
-            check(estimate(valid) <= room) { "compression_oversize" }
-            valid = normalizeCheckpoint(call("[previous summary]\n$valid", CompressionPass.COMPACT))
-                ?: error("compression_invalid_format")
-            check(estimate(valid) <= 3072) { "compression_oversize" }
-        }
-        rolling = valid
-        offset = end
     }
     return rolling
 }

@@ -47,6 +47,8 @@ data class ModelRoutingPolicy(
     val version: Long = 1L,
     val pools: List<OperationModelPool> = emptyList(),
     val effort: Map<ModelOperation, EffortRange> = emptyMap(),
+    val decisionPool: OperationModelPool? = null,
+    val decisionEffort: EffortRange? = null,
 )
 
 data class ResolvedModelCandidate(
@@ -153,6 +155,94 @@ private fun Settings.legacyCandidate(operation: ModelOperation): ModelCandidateR
     val provider = providers.firstOrNull { candidate -> candidate.models.any { it.id == modelId } } ?: return null
     return ModelCandidateRef(provider.id, modelId)
 }
+
+/** Role-local task settings; memory stages and the pinned private-model route deliberately remain separate. */
+internal val assistantTaskOperations = listOf(
+    ModelOperation.CHAT, ModelOperation.TOOL_REASONING, ModelOperation.COMPRESSION,
+    ModelOperation.BACKGROUND, ModelOperation.TITLE, ModelOperation.SUGGESTION,
+    ModelOperation.OCR, ModelOperation.TRANSLATION,
+)
+
+/** Project only the actual executing assistant's policy onto the shared defaults. Explicit empty
+ * pools remain authoritative; a deleted or absent owner cannot borrow another assistant's policy. */
+internal fun Settings.routingForAssistant(ownerId: Uuid?, operation: ModelOperation): Settings {
+    if (operation !in assistantTaskOperations || ownerId == null) return this
+    val actor = assistants.singleOrNull { it.id == ownerId } ?: return this
+    val local = actor.taskRouting
+    val pools = local.pools.filter { it.operation in assistantTaskOperations }
+    val overridden = pools.mapTo(hashSetOf()) { it.operation }
+    val effective = modelRoutingPolicy.copy(
+        version = modelRoutingPolicy.version + local.version - 1L,
+        pools = modelRoutingPolicy.pools.filterNot { it.operation in overridden } + pools,
+        effort = modelRoutingPolicy.effort + local.effort.filterKeys { it in assistantTaskOperations },
+    )
+    val complete = copy(modelRoutingPolicy = effective, chatModelId = actor.chatModelId ?: chatModelId)
+    if (operation == ModelOperation.BACKGROUND && complete.effectiveModelPool(operation) == null) {
+        // An unconfigured autonomous activity follows the same assistant's narration, not the
+        // unrelated fast model. A configured shared or local candidate pool still takes priority.
+        val narration = complete.effectiveModelPool(ModelOperation.CHAT)
+        if (narration != null) return complete.copy(modelRoutingPolicy = effective.copy(
+            pools = effective.pools + narration.copy(operation = ModelOperation.BACKGROUND),
+        ))
+        return complete.copy(fastModelId = actor.chatModelId ?: chatModelId)
+    }
+    return complete
+}
+
+internal fun Settings.withAssistantPool(owner: Uuid, op: ModelOperation, ordered: List<ModelCandidateRef>?): Settings {
+    require(op in assistantTaskOperations)
+    val actor = assistants.single { it.id == owner }
+    val old = actor.taskRouting
+    val existing = old.pools.firstOrNull { it.operation == op }
+    val unique = ordered?.distinct()
+    require(ordered == null || ordered == unique)
+    if (unique == null && existing == null) return this
+    if (unique != null && existing?.allowedCandidates == unique && existing?.priority == unique) return this
+    val next = old.copy(
+        version = old.version + 1,
+        pools = old.pools.filterNot { it.operation == op } + listOfNotNull(unique?.let {
+            OperationModelPool(op, it, (existing?.version ?: 0L) + 1L, it)
+        }),
+    )
+    return copy(assistants = assistants.map { if (it.id == owner) it.copy(taskRouting = next) else it })
+}
+
+internal fun Settings.withAssistantEffort(owner: Uuid, op: ModelOperation, range: EffortRange?): Settings {
+    require(op in assistantTaskOperations)
+    val actor = assistants.single { it.id == owner }
+    val old = actor.taskRouting
+    if (old.effort[op] == range) return this
+    val next = old.copy(
+        version = old.version + 1,
+        effort = if (range == null) old.effort - op else old.effort + (op to range),
+    )
+    return copy(assistants = assistants.map { if (it.id == owner) it.copy(taskRouting = next) else it })
+}
+
+/** Only the final decision request uses this projection. Ledger/galaxy work still follows organization. */
+internal fun Settings.routingForMemoryStage(operation: ModelOperation, memoryStage: String?): Settings {
+    if (operation != ModelOperation.MEMORY_ORGANIZE || memoryStage != "总决策") return this
+    val local = modelRoutingPolicy.decisionPool
+    val effort = modelRoutingPolicy.decisionEffort
+    if (local == null && effort == null) return this
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(
+        pools = if (local == null) modelRoutingPolicy.pools else modelRoutingPolicy.pools.filterNot { it.operation == operation } + local,
+        effort = if (effort == null) modelRoutingPolicy.effort else modelRoutingPolicy.effort + (operation to effort),
+    ))
+}
+
+internal fun Settings.withDecisionPool(refs: List<ModelCandidateRef>?): Settings {
+    val current = modelRoutingPolicy.decisionPool
+    if (refs == null && current == null) return this
+    require(refs == null || refs == refs.distinct())
+    val next = refs?.let { OperationModelPool(ModelOperation.MEMORY_ORGANIZE, it, (current?.version ?: 0L) + 1L, it) }
+    return copy(modelRoutingPolicy = modelRoutingPolicy.copy(version = modelRoutingPolicy.version + 1, decisionPool = next))
+}
+
+internal fun Settings.withDecisionEffort(range: EffortRange?): Settings =
+    if (modelRoutingPolicy.decisionEffort == range) this else copy(modelRoutingPolicy = modelRoutingPolicy.copy(
+        version = modelRoutingPolicy.version + 1, decisionEffort = range,
+    ))
 
 /** A missing range preserves the task's own preference. Equal bounds request a fixed effort. */
 @Serializable

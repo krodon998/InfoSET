@@ -55,6 +55,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -475,6 +476,7 @@ data class LetterUi(
     val writtenAt: Long,
     val openedAt: Long?,
     val showWrittenAt: Boolean = true,
+    val detailLines: List<String> = emptyList(),
 )
 
 enum class LetterPhase { Sealed, Unsealing, Open }
@@ -498,6 +500,7 @@ fun LetterScreen(
     statusInset: Dp,
     bottomInset: Dp,
     modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
 ) {
     val p = Infoset.palette
     val t = Infoset.type
@@ -561,7 +564,10 @@ fun LetterScreen(
                 letter == null -> Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
-                ) { IText(unavailable, t.body.copy(color = p.ink2)) }
+                ) {
+                    if (onRetry != null) QuietAction(unavailable, onRetry)
+                    else IText(unavailable, t.body.copy(color = p.ink2))
+                }
                 phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f, topInset = statusInset + 62.dp)
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val boxH = maxHeight
@@ -661,7 +667,8 @@ fun LetterScreen(
         if (reading) {
             Row(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                    .padding(top = statusInset + 6.dp, start = 12.dp, end = 12.dp),
+                    .padding(top = statusInset + 6.dp, start = 12.dp, end = 12.dp)
+                    .testTag("letter.reader.controls"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RoundBack(onBack, "返回信箱", alwaysGlass = true)
@@ -680,10 +687,11 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
     val paragraphs =
         remember(letter.body) { letter.body.split(Regex("\n\\s*\n")).map { it.trim() }.filter { it.isNotEmpty() } }
     FadingColumn(
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().testTag("letter.reader.body"),
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp + topInset, bottom = 32.dp + bottomInset),
+        fadeBottom = bottomInset + 20.dp,
     ) {
         item(key = "sheet") {
             Column(
@@ -716,6 +724,9 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
                     t.section.copy(fontSize = t.section.fontSize * 1.1f, color = paper.ink),
                     Modifier.semantics { heading() }
                 )
+                letter.detailLines.forEach { line ->
+                    IText(line, t.label.copy(color = paper.ink.copy(alpha = .72f)))
+                }
                 letter.salutation?.takeIf { it.isNotBlank() }?.let {
                     IText(
                         it,

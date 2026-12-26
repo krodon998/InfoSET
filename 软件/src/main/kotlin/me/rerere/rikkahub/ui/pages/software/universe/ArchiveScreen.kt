@@ -501,7 +501,8 @@ internal fun ArchiveScreen(
 internal fun archiveFilterLabel(filter: ArchiveFilter): String =
     when (filter) {
         ArchiveFilter.ALL -> "全部"
-        ArchiveFilter.BY_GALAXY -> "按星系"
+        ArchiveFilter.BY_GALAXY -> "已分类"
+        ArchiveFilter.IMPORTANT -> "重要"
         ArchiveFilter.DRIFTING -> "漂流星"
         ArchiveFilter.DORMANT -> "沉睡"
         ArchiveFilter.RECENT -> "最近"
@@ -626,7 +627,7 @@ private fun ArchiveAtomRowView(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    val date = archiveDate(row.atom.occurredAt ?: row.atom.createdAt)
+    val date = row.atom.occurredAt?.let(::archiveDate) ?: "来源时间未知"
     val mark = row.membershipDots.firstOrNull { it.galaxyId == row.groupGalaxyId }?.let(::archiveDotColor) ?: p.accent
     val address = AtlasAddress(row.atom.id, row.groupGalaxyId, row.anchorInGroup)
     val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
@@ -712,7 +713,7 @@ private fun ArchiveAtomRowView(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 IText(date, t.mono, color = p.ink2)
-                if (row.atom.pinned) ArchiveBadge("置顶")
+                if ((row.atom.importance ?: 0.0) >= .7) ArchiveBadge("重要")
                 if (row.isNew) ArchiveBadge("新")
                 if (row.reviewOnly) ArchiveBadge("待整理星系")
                 if (row.atom.state == MemoryAtomState.DORMANT) ArchiveBadge("沉睡")

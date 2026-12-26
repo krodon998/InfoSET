@@ -32,14 +32,10 @@ import org.koin.core.component.inject
 internal suspend fun observeMemorySyncSchedule(context: Context, store: SettingsStore) {
     val manager = WorkManager.getInstance(context)
     val name = "infoset-memory-github-sync"
-    store.settingsFlow.filterNot { it.init }.map { s -> s.memorySync.values.any { it.enabled && it.categories.isNotEmpty() } }
-        .distinctUntilChanged().collect { enabled ->
-            if (enabled) {
-                val constraints = Constraints.Builder().setRequiresDeviceIdle(true).setRequiredNetworkType(NetworkType.CONNECTED).build()
-                manager.enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.KEEP,
-                    PeriodicWorkRequestBuilder<MemorySyncWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build())
-            } else manager.cancelUniqueWork(name)
-        }
+    manager.cancelUniqueWork(name)
+    store.awaitLoaded().memorySync.keys.forEach { library ->
+        manager.cancelUniqueWork("infoset-dream-sync/$library")
+    }
 }
 
 // A dream and the periodic job can finish together. Serialize their read/compare/write
@@ -48,7 +44,7 @@ private val syncRun = Mutex()
 private const val SYNC_LIBRARY = "dream_library"
 
 internal fun enqueueDreamSync(context: Context, library: String) =
-    scheduleDreamSync(context, library, 30, ExistingWorkPolicy.KEEP)
+    WorkManager.getInstance(context).cancelUniqueWork("infoset-dream-sync/$library")
 
 private fun scheduleDreamSync(context: Context, library: String, delay: Long, mode: ExistingWorkPolicy) {
     val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()
@@ -156,6 +152,12 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         var failed = false
         for ((library, policy) in store.awaitLoaded().memorySync) {
             if (requested != null && requested != library) continue
+            // Stop queued work from older releases before any repository lookup, inventory,
+            // download, or upload. Never delete the existing remote backup files.
+            if (!policy.legacyMirrorEnabled) {
+                checkpoints.edit().putString("status/$library", "旧分项同步已停止 · 仅保留总账本接入").apply()
+                continue
+            }
             fun deferOutsideWindow(): Boolean {
                 val delay = policy.nextWindowDelaySeconds(java.time.ZonedDateTime.now()) ?: return true
                 if (delay == 0L) return false

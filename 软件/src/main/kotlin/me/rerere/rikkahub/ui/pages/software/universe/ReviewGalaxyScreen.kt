@@ -47,8 +47,6 @@ internal fun ReviewGalaxyScreen(
 ) {
     val p = Infoset.palette
     val t = Infoset.type
-    var mergeTarget by remember(group.galaxy.id) { mutableStateOf<UniverseGalaxy?>(null) }
-    var choosing by remember(group.galaxy.id) { mutableStateOf(false) }
     BackHandler(enabled = LocalAtlasTransfer.current == null, onBack = onBack)
     Box(modifier.fillMaxSize().cataloguePaper(p).testTag("memory.review.screen")) {
         FadingColumn(
@@ -74,7 +72,7 @@ internal fun ReviewGalaxyScreen(
                     IText(if (group.memberCount == 0) {
                         "这个星系是空的。保留后可放入记忆，归档后可恢复。"
                     } else {
-                        "保留会把它放回星图。合并会把记忆移入另一个星系。归档后仍可恢复。"
+                        "保留会把它放回星图。归档后仍可恢复。"
                     }, t.bodySmall, color = p.ink2)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                         QuietAction(
@@ -82,37 +80,11 @@ internal fun ReviewGalaxyScreen(
                             { onKeep(group.galaxy) },
                             Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.keep")
                         )
-                        if (activeTargets.isNotEmpty()) {
-                            QuietAction(
-                                if (choosing) "收起" else "合并到…",
-                                { choosing = !choosing },
-                                Modifier.heightIn(min = 48.dp).testTag("memory.review.merge")
-                            )
-                        }
                         QuietAction(
                             "归档",
                             { onArchive(group.galaxy) },
                             Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).testTag("memory.review.archive")
                         )
-                    }
-                    if (choosing) {
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            activeTargets.forEach { target ->
-                                QuietAction(
-                                    (if (mergeTarget?.id == target.id) "● " else "○ ") + target.name,
-                                    { mergeTarget = target },
-                                    Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
-                                        .testTag("memory.review.merge.target/${target.id}")
-                                )
-                            }
-                        }
-                        mergeTarget?.let { target ->
-                            QuietAction(
-                                "确认合并到 ${target.name}",
-                                { onMerge(group.galaxy, target) },
-                                Modifier.heightIn(min = 48.dp).testTag("memory.review.merge.confirm")
-                            )
-                        }
                     }
                 }
             }

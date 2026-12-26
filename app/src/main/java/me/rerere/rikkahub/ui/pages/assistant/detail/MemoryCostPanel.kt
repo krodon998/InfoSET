@@ -43,7 +43,8 @@ internal fun MemoryCostPanel(settings: Settings) {
     if (state == null) return
     val policy = state.limits
     val today = LocalDate.now().toString()
-    val rows = state.charges.filter { it.day == today }
+    val rows = state.charges.filter { it.day == today || it.unresolved }
+    val carried = rows.count { it.day != today }
     val unpriced = rows.count { it.counted == null }
     val subtotal = rows.sumOf { it.counted ?: 0L }.yuan()
     val p = Infoset.palette
@@ -53,9 +54,9 @@ internal fun MemoryCostPanel(settings: Settings) {
         IText("记忆费用", t.title, Modifier.weight(1f))
         IText(when {
             policy.paused -> "已暂停"
-            unpriced > 0 -> "今日 $unpriced 笔未定价"
+            unpriced > 0 -> "$unpriced 笔未定价"
             policy.enabled -> "¥$subtotal / ${policy.daily.yuan()}"
-            else -> "今日估计 ¥$subtotal"
+            else -> "估算与预留 ¥$subtotal"
         }, t.label)
     }
     if (!expanded) return
@@ -71,7 +72,7 @@ internal fun MemoryCostPanel(settings: Settings) {
             meter.configure { it.copy(enabled = value) }
         } } })
     }
-    IText("仅本机，按人民币估算。开启后未定价会停发。未结请求保留预留额，已发出的请求继续执行。", t.bodySmall, color = p.ink2)
+    IText("仅本机，按人民币估算。开启后未定价会停发。未结请求跨天保留预留额，已发出的请求继续执行。非服务商实际账单，不跨设备合并。", t.bodySmall, color = p.ink2)
     var day by remember(policy.daily) { mutableStateOf(policy.daily.yuan()) }
     var task by remember(policy.task) { mutableStateOf(policy.task.yuan()) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,7 +121,8 @@ internal fun MemoryCostPanel(settings: Settings) {
         } }
     }) { Text("保存限额和当前单价") }
     if (rows.isNotEmpty()) {
-        IText("今日已计 ¥$subtotal · 待核 ${rows.count { it.estimate == null }} 笔", t.title)
+        IText("今日与未结预留 ¥$subtotal · 待核 ${rows.count { it.unresolved }} 笔", t.title)
+        if (carried > 0) IText("含此前日期未结 $carried 笔", t.bodySmall, color = p.ink2)
         rows.groupBy { it.stage }.forEach { (stage, group) ->
             IText("$stage · ${group.size} 次 · ¥${group.sumOf { it.counted ?: 0L }.yuan()}" +
                 (if (group.any { it.counted == null }) " + 未定价" else ""), t.bodySmall)
@@ -129,7 +131,7 @@ internal fun MemoryCostPanel(settings: Settings) {
     var count by remember { mutableIntStateOf(8) }
     var inspect by remember { mutableStateOf("") }
     var actual by remember(inspect) { mutableStateOf("") }
-    state.charges.asReversed().take(count).forEach { item ->
+    state.charges.asReversed().sortedByDescending { it.unresolved }.take(count).forEach { item ->
         val time = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(item.created))
         val amount = item.counted?.let { "¥" + it.yuan() } ?: "未定价"
         Column(Modifier.fillMaxWidth().clickable { inspect = if (inspect == item.id) "" else item.id }.padding(vertical = 6.dp)) {

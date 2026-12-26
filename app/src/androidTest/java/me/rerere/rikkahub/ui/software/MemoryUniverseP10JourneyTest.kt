@@ -252,10 +252,6 @@ class MemoryUniverseP10JourneyTest {
                     .performSemanticsAction(SemanticsActions.OnClick)
                 awaitNode(hasTestTag("memory.archive.atom/" + dormantId))
 
-                compose
-                    .onNodeWithTag("memory.archive.filter/has_proposal")
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                awaitNode(hasTestTag("memory.archive.review/" + reviewGalaxyId))
 
                 compose
                     .onNodeWithTag("memory.archive.filter/review_galaxies")

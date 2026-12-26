@@ -15,6 +15,8 @@ internal data class ReviewNote(
     val mergeVersion: Long? = null,
     val rewrite: String? = null,
     val retireReason: String? = null,
+    val mergeSummary: String? = null,
+    val mergeKind: String? = null,
 )
 
 @Serializable
@@ -176,6 +178,36 @@ internal fun memoryReferences(
 private val spaces = Regex("\\s+")
 internal fun MemoryAtom.reviewText() = statement.trim().replace(spaces, " ")
 
+/** Legacy single-source/single-owner stamps stay reusable. Other memberships or
+ * supplementary evidence are extra version evidence, even when the atom row did not change. */
+internal fun reviewIdentity(
+    atom: MemoryAtom, source: String, memberships: Collection<String>,
+    sourceEdges: Set<Pair<String, String>>,
+): ReviewIdentity {
+    val legacy = me.rerere.rikkahub.data.ai.memoryStamp(listOf(
+        atom.id, atom.updatedAt, atom.statement, atom.sourceKind, atom.sourceRef, atom.sourceExcerpt,
+        atom.occurredAt, atom.topic, atom.tags, atom.state, atom.pinned, atom.relations, atom.negativeFeedbackCount
+    ).joinToString("\u0000"))
+    val primary = atom.sourceKind?.trim()?.takeIf(String::isNotEmpty)?.let { kind ->
+        atom.sourceRef?.trim()?.takeIf(String::isNotEmpty)?.let { kind to it }
+    }
+    val otherSources = sourceEdges.filter { it != primary }.toSet()
+    val otherMemberships = memberships.filter { it != source }.distinct().sorted()
+    val stamp = if (otherSources.isEmpty() && otherMemberships.isEmpty()) legacy else
+        me.rerere.rikkahub.data.ai.memoryStamp("review-material-v1/" + legacy + "/" +
+            me.rerere.rikkahub.data.repository.segmentEvidenceVersion(atom,
+                otherSources + listOfNotNull(primary), "library") + "/" +
+            otherMemberships.joinToString("\u0000"))
+    return ReviewIdentity(atom.id, stamp, buildList {
+        add(reviewMatchKey(atom.statement))
+        atom.topic?.trim()?.takeIf { it.length > 1 }?.let { add("topic/$it") }
+        atom.event?.trim()?.takeIf { it.length > 1 }?.let { add("event/$it") }
+    })
+}
+
+internal fun membershipIds(rows: List<MemoryGalaxy>): Map<String, List<String>> =
+    rows.flatMap { row -> row.atomIds.map { it to row.id } }.groupBy({ it.first }, { it.second })
+
 // A legacy ledger comparison stamped the quotation's message time into occurredAt.
 // Only invite an individual review for this narrow case. Never bypass sameFact's date guard.
 internal fun repeatedLedgerPreference(a: MemoryAtom, b: MemoryAtom): Boolean {
@@ -211,6 +243,9 @@ internal fun reviewOrder(selected: List<MemoryAtom>): List<MemoryAtom> {
     }
     collect({ it.reviewText() }, ::sameFact)
     collect({ reviewMatchKey(it.statement) }) { a, b -> canCoalesce(a, b) || repeatedLedgerPreference(a, b) }
+    // The review model must see complementary material, not only near-identical strings.
+    // This stays inside the already selected changed rows and their bounded neighbours.
+    collect({ it.topic?.trim()?.lowercase().orEmpty() }, ::themeEligible)
     selected.filterTo(result) { it.id !in paired }
     return result
 }
@@ -242,6 +277,83 @@ internal fun mergeText(a: MemoryAtom, b: MemoryAtom): String? {
     val y = grams(b.statement)
     if (x.size < 4 || y.size < 4 || (x intersect y).size * 10 < (x union y).size * 6) return null
     return a.statement.trim() + "\n" + b.statement.trim()
+}
+
+/** A thematic merge is not permission to combine unrelated historical events.
+ * Different mention dates are permitted only for explicitly stable, eventless preferences,
+ * and the worker requires individual confirmation for those and any evolution.
+ */
+internal fun themeEligible(a: MemoryAtom, b: MemoryAtom): Boolean {
+    if (a.sourceKind != "CHAT" || b.sourceKind != "CHAT" ||
+        a.sourceRef.isNullOrBlank() || b.sourceRef.isNullOrBlank() ||
+        a.sourceExcerpt.isNullOrBlank() || b.sourceExcerpt.isNullOrBlank() ||
+        a.topic.isNullOrBlank() || a.topic != b.topic) return false
+    if (canCoalesce(a, b)) return true
+    val stable = listOf(a, b).all {
+        it.event == null && it.place == null &&
+            it.tags.any { tag -> tag in setOf("偏好", "长期偏好", "约定", "长期约定") } &&
+            !storyMaterial.containsMatchIn(it.tags.joinToString())
+    }
+    return stable && a.occurredAt != b.occurredAt &&
+        canCoalesce(a, b.copy(occurredAt = a.occurredAt))
+}
+
+private val synthesisNumbers = Regex("""\d+(?:[.:/-]\d+)*""")
+private val synthesisChange = Regex("""不|没|无|未|否|别|禁|以前|现在|曾经|取消|停止|从未|never|not|no\b""", RegexOption.IGNORE_CASE)
+
+/** Validate structure and concrete anchors locally. Models do not acquire authority from confidence. */
+internal fun synthesisText(a: MemoryAtom, b: MemoryAtom, summary: String, kind: String?): String? {
+    if (!themeEligible(a, b) || kind !in setOf("theme", "evolution")) return null
+    val text = summary.trim()
+    if (text.length !in 1..1200 || !extractableMemory(text)) return null
+    fun words(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
+    val first = words(a.statement)
+    val second = words(b.statement)
+    if (words(text) in setOf(first, second, first + second, second + first)) return null
+    // Prevent a nominal synthesis from just repeating a single atom or dropping all anchors
+    // from its peer. Original evidence remains separate and independently addressable.
+    fun grams(s: String) = s.lowercase().filter(Char::isLetterOrDigit).windowed(2).toSet()
+    fun containsEvidence(s: String): Boolean {
+        val keys = grams(s)
+        return if (keys.size < 4) text.contains(s.trim()) else (keys intersect grams(text)).size * 5 >= keys.size
+    }
+    if (!containsEvidence(a.statement) || !containsEvidence(b.statement)) return null
+    val originalNumbers = (synthesisNumbers.findAll(a.statement) + synthesisNumbers.findAll(b.statement))
+        .map { it.value }.toSet()
+    if (synthesisNumbers.findAll(text).map { it.value }.toSet() != originalNumbers) return null
+    return text
+}
+
+/** Temporal evolution or distinct mention dates must remain an explicit review proposal.
+ * Different polarity may describe a real preference change rather than a contradiction.
+ */
+internal fun autoSynthesizable(a: MemoryAtom, b: MemoryAtom, summary: String, kind: String?): Boolean {
+    if (kind != "theme" || !canCoalesce(a, b) || synthesisText(a, b, summary, kind) == null) return false
+    fun cues(s: String) = synthesisChange.findAll(s).map { it.value.lowercase() }.toSet()
+    return cues(a.statement) == cues(b.statement) && cues(summary) == cues(a.statement)
+}
+
+/** Split beneath the normal material limit, but keep an eligible neighbouring pair together when possible. */
+internal fun themeReviewPages(rows: List<MemoryAtom>): List<List<MemoryAtom>> = buildList {
+    var page = mutableListOf<MemoryAtom>()
+    var cost = 0
+    fun weight(atom: MemoryAtom) = minOf(900, atom.statement.length) +
+        minOf(me.rerere.rikkahub.data.ai.MAX_ATOM_EVIDENCE, atom.sourceExcerpt.orEmpty().length) + 640
+    var index = 0
+    while (index < rows.size) {
+        val first = rows[index++]
+        val group = if (index < rows.size && themeEligible(first, rows[index]) &&
+            weight(first) + weight(rows[index]) <= 12500) listOf(first, rows[index++]) else listOf(first)
+        val next = group.sumOf(::weight)
+        if (page.isNotEmpty() && (page.size + group.size > 16 || cost + next > 12500)) {
+            add(page)
+            page = mutableListOf()
+            cost = 0
+        }
+        page.addAll(group)
+        cost += next
+    }
+    if (page.isNotEmpty()) add(page)
 }
 
 internal fun exactPairs(batch: List<MemoryAtom>): List<ReviewNote> {

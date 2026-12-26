@@ -119,8 +119,8 @@ internal fun AtomQueueSettings(
         val linked = actor.autoConsolidateMemory && actor.atomizationTrigger == "idle_main" && actor.atomizationWindow == id
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("主时间线 · 空闲做梦", style = MaterialTheme.typography.titleSmall)
-                Text("分批提取原子、归类、整理星系与账本，更新记忆决策并按设置同步。",
+                Text("主时间线 · 每晚一次做梦", style = MaterialTheme.typography.titleSmall)
+                Text("有新增才开始；回到应用后不开始下一步。保留断点，分批提取、整理、决策与同步。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             SetGlassSwitch(linked, { on ->
@@ -130,7 +130,31 @@ internal fun AtomQueueSettings(
                 if (previous != null && (!on || previous != id)) {
                     WorkManager.getInstance(context).cancelUniqueWork("idle-atoms/$previous")
                 }
+                if (on) AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
             })
+        }
+        if (linked) {
+            var hour by remember(id) { mutableIntStateOf(NightDreamSchedule.startHour(context, id)) }
+            var choosing by remember(id) { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { choosing = true }) { Text("夜间开始 %02d:00 · 06:00 前".format(hour)) }
+                DropdownMenu(expanded = choosing, onDismissRequest = { choosing = false }) {
+                    (20..23).forEach { value ->
+                        DropdownMenuItem(text = { Text("%02d:00".format(value)) }, onClick = {
+                            try {
+                                NightDreamSchedule.setStartHour(context, id, value)
+                                hour = value
+                                AtomQueue.enqueue(context, kotlin.uuid.Uuid.parse(id), true, "idle_main")
+                            } catch (_: Exception) {
+                                note = "夜间时段保存失败，未替换原设置。"
+                            }
+                            choosing = false
+                        })
+                    }
+                }
+            }
+            Text("实际执行由 Android 调度，不保证准点；未完成的原文与断点保留。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     fun back() {
