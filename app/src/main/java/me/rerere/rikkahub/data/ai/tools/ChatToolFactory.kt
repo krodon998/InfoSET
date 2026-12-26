@@ -65,6 +65,7 @@ import me.rerere.rikkahub.data.repository.RecoverySchedulerRepository
 import me.rerere.rikkahub.data.repository.SharedStateRepository
 import me.rerere.rikkahub.data.repository.SourceMigrationRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.repository.accepts
 import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.data.search.AppLocalSearchRuntime
 import me.rerere.rikkahub.data.skills.SkillManager
