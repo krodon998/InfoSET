@@ -114,6 +114,7 @@ run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#prizeReque
 run_case 'me.rerere.rikkahub.data.repository.ReadingRepositoryTest#repairTwoImportedVolumesOnceAndNeverIncludeIndexes' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#pendingFutureLetterRemainsUnreadAfterMigration' both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#readPagedWindowAndDeleteSelectedWindows' both
+run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archiveSearchOpensOlderUnselectedMessage' both
 run_case me.rerere.rikkahub.ui.pages.mailbox.ImmersiveLetterReaderTest both
 run_case me.rerere.rikkahub.ui.software.MemoryUniverseP10JourneyTest both
 run_case me.rerere.rikkahub.ui.software.MemoryUniverseP11GovernanceComposeTest both

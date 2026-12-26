@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -96,10 +97,6 @@ class SearchVM(
     var archiveResults by mutableStateOf<List<ArchiveBrowseResult>>(emptyList())
         private set
     var isLoading by mutableStateOf(false)
-        private set
-    var isRebuilding by mutableStateOf(false)
-        private set
-    var rebuildProgress by mutableStateOf(0 to 0)
         private set
 
     init {
@@ -217,20 +214,6 @@ class SearchVM(
         }
     }
 
-    fun rebuildIndex() {
-        viewModelScope.launch {
-            isRebuilding = true
-            rebuildProgress = 0 to 0
-            try {
-                conversationRepo.rebuildAllIndexes { current, total ->
-                    rebuildProgress = current to total
-                }
-            } finally {
-                isRebuilding = false
-            }
-        }
-    }
-
     private suspend fun performSearch(request: SearchRequest) {
         results = emptyList()
         if (request.query.isBlank()) {
@@ -261,5 +244,38 @@ class SearchVM(
                 anchorKey = anchorKey,
             )
         }.onFailure { Log.w(TAG, "Unable to persist App-local search state", it) }
+    }
+}
+
+
+/** Search indexes are derived from retained messages; rebuilding is maintenance, not a search filter. */
+class SearchIndexMaintenanceVM(
+    private val conversationRepo: ConversationRepository,
+) : ViewModel() {
+    var running by mutableStateOf(false)
+        private set
+    var progress by mutableStateOf(0 to 0)
+        private set
+    var result by mutableStateOf<Boolean?>(null)
+        private set
+
+    fun rebuild() {
+        if (running) return
+        running = true
+        progress = 0 to 0
+        result = null
+        viewModelScope.launch {
+            try {
+                conversationRepo.rebuildAllIndexes { current, total -> progress = current to total }
+                result = true
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Log.w(TAG, "Unable to rebuild derived message search index", failure)
+                result = false
+            } finally {
+                running = false
+            }
+        }
     }
 }

@@ -25,6 +25,7 @@ import me.rerere.rikkahub.ui.pages.memory.MemoryFileVM
 import me.rerere.rikkahub.ui.pages.memory.MemoryRecallInspectorVM
 import me.rerere.rikkahub.ui.pages.memory.universe.MemoryUniverseViewModel
 import me.rerere.rikkahub.ui.pages.search.SearchVM
+import me.rerere.rikkahub.ui.pages.search.SearchIndexMaintenanceVM
 import me.rerere.rikkahub.ui.pages.setting.CrossAppOperationVM
 import me.rerere.rikkahub.ui.pages.setting.ObjectReferenceVM
 import me.rerere.rikkahub.ui.pages.setting.AutonomousActivityVM
@@ -151,5 +152,6 @@ val viewModelModule = module {
     }
     viewModelOf(::FavoriteVM)
     viewModelOf(::SearchVM)
+    viewModelOf(::SearchIndexMaintenanceVM)
     viewModelOf(::StatsVM)
 }

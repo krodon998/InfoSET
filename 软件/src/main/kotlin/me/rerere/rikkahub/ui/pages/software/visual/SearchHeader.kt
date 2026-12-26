@@ -128,6 +128,7 @@ internal fun SearchCapsule(
     clearLabel: String? = null,
     closeLabel: String = "收起搜索",
     showClose: Boolean = true,
+    collapseOnEmpty: Boolean = false,
     submit: (() -> Unit)? = null,
     extra: (@Composable () -> Unit)? = null,
 ) {
@@ -205,13 +206,18 @@ internal fun SearchCapsule(
                 }
             },
         )
-        if (clearLabel != null && value.isNotEmpty()) {
+        if (clearLabel != null && (value.isNotEmpty() || collapseOnEmpty)) {
             val clear = remember { MutableInteractionSource() }
             Box(
                 Modifier.size(48.dp).clickable(clear, null, role = Role.Button) {
-                    edit("")
-                    focus.requestFocus()
-                }.semantics { contentDescription = clearLabel },
+                    if (value.isEmpty() && collapseOnEmpty) {
+                        manager.clearFocus()
+                        close()
+                    } else {
+                        edit("")
+                        focus.requestFocus()
+                    }
+                }.semantics { contentDescription = if (value.isEmpty()) closeLabel else clearLabel },
                 contentAlignment = Alignment.Center,
             ) {
                 ToolFace(clear, 40.dp) {
