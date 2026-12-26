@@ -165,7 +165,7 @@ internal class CanonicalLedgerSync(
             ledger.install(library, UniverseActor.Aire("canonical-sync"), local, revision, remote)
             return@withLock "总账本已一致"
         }
-        home.requireCapability(DaddyCapability.GITHUB_DIRECT_MAIN, binding.scope)
+        home.requireCapability(DaddyCapability.GITHUB_DIRECT_MAIN, "${binding.owner}/${binding.repository}")
         val commit = gateway.writeTextFile(binding.id, path, next, "更新长期记忆总账本", "main", remote.sha)
         check(commit.matches(Regex("[0-9a-f]{40}"))) { "远端写入回执未确认，请重新刷新" }
         val written = gateway.readTextFile(binding.id, path, commit)
