@@ -1538,8 +1538,8 @@ class RouteActivity : ComponentActivity() {
                                 SkillDetailPage(skillName = key.skillName)
                             }
 
-                            entry<Screen.MessageSearch> {
-                                SearchPage()
+                            entry<Screen.MessageSearch> { key ->
+                                SearchPage(initialQuery = key.initialQuery)
                             }
 
                             entry<Screen.Stats> {
@@ -2039,7 +2039,7 @@ sealed interface Screen : NavKey {
     data class SkillDetail(val skillName: String) : Screen
 
     @Serializable
-    data object MessageSearch : Screen
+    data class MessageSearch(val initialQuery: String? = null) : Screen
 
     @Serializable
     data object Stats : Screen

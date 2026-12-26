@@ -58,17 +58,22 @@ private data class SearchRequest(
     val debounce: Boolean,
 )
 
+data class MessageSearchSeed(val query: String?)
+
 class SearchVM(
     private val context: Application,
     private val conversationRepo: ConversationRepository,
     private val settingsStore: SettingsStore,
     private val appLocalSearchRuntime: AppLocalSearchRuntime,
+    seed: MessageSearchSeed,
 ) : ViewModel() {
     private val searchRequests = Channel<SearchRequest>(Channel.CONFLATED)
     private var currentAssistantId: Uuid? = null
     private var browseJob: Job? = null
 
-    var searchQuery by mutableStateOf("")
+    private var queryEdited = seed.query != null
+
+    var searchQuery by mutableStateOf(seed.query.orEmpty())
         private set
     var searchMode by mutableStateOf(ArchiveSearchMode.TEXT)
         private set
@@ -102,7 +107,7 @@ class SearchVM(
             runCatching {
                 appLocalSearchRuntime.state(AppLocalSearchActors.HUMAN, AppLocalSearchApps.CHAT)
             }.onSuccess { state ->
-                if (searchQuery.isBlank() && state?.query?.isNotBlank() == true) {
+                if (!queryEdited && searchQuery.isBlank() && state?.query?.isNotBlank() == true) {
                     searchQuery = state.query
                     requestSearch()
                 }
@@ -125,6 +130,7 @@ class SearchVM(
     }
 
     fun onQueryChange(query: String) {
+        queryEdited = true
         searchQuery = query
         if (searchMode == ArchiveSearchMode.TEXT) requestSearch(debounce = true)
     }

@@ -73,6 +73,7 @@ import me.rerere.rikkahub.ui.pages.software.visual.SearchCapsule
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import org.koin.androidx.compose.koinViewModel
+import org.koin.core.parameter.parametersOf
 
 internal class SearchSelection {
     // Menu presses must not also open the row underneath the popup.
@@ -89,7 +90,10 @@ internal class SearchSelection {
 }
 
 @Composable
-fun SearchPage(vm: SearchVM = koinViewModel()) {
+fun SearchPage(
+    initialQuery: String? = null,
+    vm: SearchVM = koinViewModel(parameters = { parametersOf(MessageSearchSeed(initialQuery)) }),
+) {
     val navController = LocalNavController.current
     val context = LocalContext.current
     val software = LocalSoftwareSurface.current

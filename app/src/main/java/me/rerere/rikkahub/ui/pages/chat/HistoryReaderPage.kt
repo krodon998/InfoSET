@@ -446,7 +446,7 @@ internal fun WindowBrowser(
                                 "搜索窗口",
                                 ::back,
                                 active = searching && !selecting,
-                                submit = { nav.navigate(Screen.MessageSearch) },
+                                submit = { nav.navigate(Screen.MessageSearch(initialQuery = query)) },
                             )
                         }
                     } else {
@@ -627,7 +627,7 @@ internal fun WindowBrowser(
             if (searching && !selecting) {
                 item(key = "search-messages") {
                     TextButton(
-                        onClick = { nav.navigate(Screen.MessageSearch) },
+                        onClick = { nav.navigate(Screen.MessageSearch(initialQuery = query)) },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("搜索消息正文") }
                 }
