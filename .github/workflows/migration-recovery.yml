@@ -104,19 +104,19 @@ jobs:
           retention-days: 7
 
 
-  # Single approved 1240 rc.1 preview. Normal pushes still run the migration suite.
+  # Single approved 1241 rc.1 preview. Normal pushes still run the migration suite.
   sign:
-    name: 1240 rc.1 APK · Build and sign ARM64 release
+    name: 1241 rc.1 APK · Build and sign ARM64 release
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
       github.ref == 'refs/heads/fix/tool-efficiency-reliability' &&
-      github.event.before == 'b17136192d978f5456be151cf0c92815edde4c59'
+      github.event.before == '2180b2383450424e047dd94c498bab5cbb8935b0'
     runs-on: ubuntu-latest
     timeout-minutes: 80
     permissions:
       contents: read
     env:
-      INFOSET_VERSION_NAME: 0.1.0-preview.1240-rc.1
+      INFOSET_VERSION_NAME: 0.1.0-preview.1241-rc.1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -125,7 +125,7 @@ jobs:
       - name: Check preview scope
         run: |
           case "$(git rev-parse HEAD^)" in
-            b17136192d978f5456be151cf0c92815edde4c59) ;;
+            2180b2383450424e047dd94c498bab5cbb8935b0) ;;
             *) exit 1 ;;
           esac
           git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/migration-recovery.yml'
@@ -201,8 +201,8 @@ jobs:
           }
           signing=$(cert "$apk")
           [[ "$signing" =~ ^[[:xdigit:]]{64}$ ]]
-          old=v0.1.0-preview.1239-rc.1
-          baseline_sha=4380cf97f8675b9df7500bdc873533f585e6d3d6fa9d75b429db94a208625a31
+          old=v0.1.0-preview.1240-rc.1
+          baseline_sha=ae8ba5fae8dba902d2d802074fa8e94ac08423b1deba1556ff28d4e3073506a6
           gh release download "$old" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir baseline
           for prior in baseline/*.apk; do
             [[ "$(sha256sum "$prior" | cut -d' ' -f1)" == "$baseline_sha" ]]
@@ -243,7 +243,7 @@ jobs:
           overwrite: true
 
   preview:
-    name: 1240 rc.1 APK · Publish GitHub Release
+    name: 1241 rc.1 APK · Publish GitHub Release
     needs: sign
     if: >-
       github.event_name == 'push' && github.repository == 'krodon998/InfoSET' &&
