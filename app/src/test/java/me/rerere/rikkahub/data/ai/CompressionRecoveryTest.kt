@@ -23,7 +23,7 @@ class CompressionRecoveryTest {
         var attempts = 0
         val seen = StringBuilder()
         val result = recoverCompression(source, 8192, 2048, 200, String::length) { text, max, repair ->
-            assertFalse(repair)
+            assertEquals(CompressionPass.SUMMARY, repair)
             assertTrue(text.length + max + 200 <= 8192)
             if (attempts++ == 0) error("maximum context length exceeded")
             val chunk = text.substringAfter("[continued transcript]\n")
@@ -40,13 +40,53 @@ class CompressionRecoveryTest {
         var times = 0
         val result = recoverCompression("source", 32768, null, 900, String::length) { text, _, repair ->
             times++
-            if (repair) {
+            if (repair == CompressionPass.COMPACT) {
                 assertFalse("source" in text)
                 draft()
             } else draft("字".repeat(550))
         }
         assertEquals(2, times)
         assertEquals(draft(), result)
+    }
+
+    @Test fun malformedOutputGetsOneExactEvidenceRetry() = runBlocking {
+        val source = "事实和未完成任务"
+        val passes = mutableListOf<CompressionPass>()
+        val result = recoverCompression(source, 8192, 2048, 400, String::length) { input, _, pass ->
+            assertEquals(source, input)
+            passes.add(pass)
+            if (pass == CompressionPass.SUMMARY) draft().substringBefore("## Current State")
+            else draft()
+        }
+        assertEquals(listOf(CompressionPass.SUMMARY, CompressionPass.FORMAT_RETRY), passes)
+        assertEquals(draft(), result)
+    }
+
+    @Test fun truncatedProviderOutputAndRepeatedMalformedRepliesNeverCommit() = runBlocking {
+        var count = 0
+        val failure = runCatching {
+            recoverCompression("source", 8192, 2048, 400, String::length) { _, _, pass ->
+                count++
+                if (pass == CompressionPass.SUMMARY) throw CompressionOutputInterrupted()
+                draft().substringBefore("## Current State")
+            }
+        }.exceptionOrNull()
+        assertEquals(2, count)
+        assertEquals("compression_invalid_format", failure?.message)
+        assertTrue(compressionOutputInterrupted("MAX_TOKENS"))
+        assertFalse(compressionOutputInterrupted("content_filter"))
+    }
+
+    @Test fun providerDiagnosticsDoNotPersistEchoedSecrets() {
+        val secret = "DO_NOT_STORE_sample_bearer"
+        val detail = compressionProviderFailureDetail(IllegalStateException(
+            "Failed to get response: 400 context_length_exceeded $secret"
+        ))
+        assertTrue(detail.contains("HTTP 400"))
+        assertTrue(compressionContextRejected(detail))
+        assertFalse(detail.contains(secret))
+        assertTrue(compressionProviderFailureDetail(IllegalStateException("Failed to get response: 401 $secret"))
+            .contains("HTTP 401"))
     }
 
     @Test fun cancellationAndNonSizeFailuresDoNotReplay() = runBlocking {

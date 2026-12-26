@@ -23,6 +23,9 @@ internal fun waitingGuidance(
                     "compression_oversize" in detail || "摘要仍过长" in detail -> "精简后摘要仍超过 3072"
                     "compression_empty_source" in detail -> "没有可压缩的正文"
                     "compression_empty_response" in detail -> "返回空正文，检查思考与输出上限"
+                    "compression_output_truncated" in detail -> "输出额度不足，返回被截断"
+                    "compression_incomplete_response" in detail -> "服务端返回未完成的结果"
+                    "compression_call_limit" in detail -> "本轮分段调用已达安全上限"
                     "compression_tool_response" in detail -> "返回了工具调用"
                     "compression_window_small" in detail ||
                         me.rerere.rikkahub.data.ai.compressionContextRejected(detail) -> "上下文不足，换用更长窗口的压缩模型"
