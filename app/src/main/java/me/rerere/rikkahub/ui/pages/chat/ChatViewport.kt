@@ -62,8 +62,13 @@ internal fun shouldRepinTimeline(
     parkedOffset: Int,
     firstIndex: Int,
     firstOffset: Int,
-): Boolean = countChanged || firstIndex > parkedIndex ||
-    (firstIndex == parkedIndex && firstOffset >= parkedOffset)
+    // Index of the previously parked *message* in the new page. Index numbers
+    // from different Paging generations cannot be compared directly.
+    relocatedParkedIndex: Int? = null,
+): Boolean {
+    val reference = if (countChanged) relocatedParkedIndex ?: return true else parkedIndex
+    return firstIndex > reference || (firstIndex == reference && firstOffset >= parkedOffset)
+}
 
 /** Remember a message, never the index of a page that might be evicted while paused. */
 @Composable
@@ -114,19 +119,9 @@ internal fun RestoreChatViewport(
                     if (it is DragInteraction.Start) intentionalDrag = true
                 }
             }
-            if (!followJump && message == null && !state.isScrollInProgress) {
-                state.requestScrollToItem(Int.MAX_VALUE / 2)
-            }
-            // Room paging can replace an entire page between STARTED and first layout.
-            // Keep following the footer while refresh is pending, but yield to an explicit scroll.
-            if (!followJump && message == null && !intentionalDrag && archive != null) {
-                snapshotFlow {
-                    Triple(archive.loadState.refresh, state.layoutInfo.totalItemsCount, state.isScrollInProgress)
-                }.first { (refresh, count, moving) ->
-                    if (!moving && !intentionalDrag && count > 0 && state.canScrollForward) state.requestScrollToItem(Int.MAX_VALUE / 2)
-                    moving || refresh !is LoadState.Loading
-                }
-            }
+            // New timeline states already start at the tail. Do not post an eager
+            // second jump before Paging has published the matching measured rows:
+            // that pending request can overtake the reader's own first scroll.
             // The footer exists even before the first DB page. Never use it as proof of readiness.
             snapshotFlow {
                 val rows = archive?.itemCount ?: nodes.size
@@ -168,6 +163,9 @@ internal fun RestoreChatViewport(
                 // Schedule a position for the next lazy-list measure instead, then
                 // acknowledge only a measured layout, never the requested index alone.
                 val layoutBeforeRequest = state.layoutInfo
+                if (row == null && !state.canScrollForward &&
+                    layoutBeforeRequest.visibleItemsInfo.lastOrNull()?.key == "ScrollBottomKey"
+                ) break // Already measured at the live end. No deferred jump remains to steal a scroll.
                 state.requestScrollToItem(if (found) index else Int.MAX_VALUE / 2, if (found) offset else 0)
                 // A prepend or same-size refresh can move the target between resolving
                 // it and measuring it. Re-resolve on a new snapshot, not on a timer.
@@ -190,6 +188,7 @@ internal fun RestoreChatViewport(
             var intentional = found || skipRestore || intentionalDrag
             var lastCount = state.layoutInfo.totalItemsCount
             var lastPage = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
+            var parkedRow: MessageNode? = null
             var parkedIndex = state.firstVisibleItemIndex
             var parkedOffset = state.firstVisibleItemScrollOffset
             snapshotFlow<Triple<String?, String?, Int>?> {
@@ -215,9 +214,18 @@ internal fun RestoreChatViewport(
                     // page. Item count alone cannot distinguish it from a deliberate jump.
                     val page = archive?.itemSnapshotList?.items?.let { it.firstOrNull()?.id to it.lastOrNull()?.id }
                     val changed = lastCount != state.layoutInfo.totalItemsCount || lastPage != page
+                    // Prepending (or a Room invalidation) and a backwards scroll can
+                    // arrive in one frame. Only a genuinely displaced tail should
+                    // follow; keep a deliberate move above the same stable message.
+                    val relocated = if (!changed) null else parkedRow?.let { old ->
+                        timelineAnchorIndex(
+                            chatId, old.sourceConversationId ?: chatId, old.currentMessage.id,
+                            history, if (archive == null) nodes else unifiedTail(history, nodes),
+                        ).takeIf { it >= 0 }
+                    }
                     if ((changed || follow) && shouldRepinTimeline(
                             changed, parkedIndex, parkedOffset,
-                            state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset,
+                            state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, relocated,
                         )) return@snapshotFlow Triple(null, null, -1)
                     intentional = true
                 }
@@ -225,6 +233,7 @@ internal fun RestoreChatViewport(
                 if (!state.canScrollForward) {
                     // A transient empty layout or placeholder must not overwrite a reading anchor.
                     if (view.visibleItemsInfo.lastOrNull()?.key != "ScrollBottomKey") return@snapshotFlow null
+                    parkedRow = row
                     parkedIndex = state.firstVisibleItemIndex
                     parkedOffset = state.firstVisibleItemScrollOffset
                     return@snapshotFlow Triple(null, null, 0)

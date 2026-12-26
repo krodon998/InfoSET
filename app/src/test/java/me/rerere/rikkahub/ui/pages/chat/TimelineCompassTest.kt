@@ -33,6 +33,11 @@ class TimelineCompassTest {
         assertTrue(shouldRepinTimeline(true, 64, 7, 1, 20))
         assertFalse(shouldRepinTimeline(false, 9, 208, 9, 180))
         assertFalse(shouldRepinTimeline(false, 9, 208, 3, 500))
+        // Old tail begins at 58; after prepending 64 rows it begins at 122.
+        // The new first index 90 is numerically larger but the reader moved back.
+        assertFalse(shouldRepinTimeline(true, 58, 12, 90, 0, relocatedParkedIndex = 122))
+        assertFalse(shouldRepinTimeline(true, 58, 12, 122, 5, relocatedParkedIndex = 122))
+        assertTrue(shouldRepinTimeline(true, 58, 12, 122, 12, relocatedParkedIndex = 122))
     }
 
     @Test

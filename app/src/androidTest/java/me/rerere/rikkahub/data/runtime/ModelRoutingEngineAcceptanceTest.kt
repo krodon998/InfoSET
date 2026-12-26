@@ -65,7 +65,7 @@ class ModelRoutingEngineAcceptanceTest {
     private lateinit var fallbackChat: Model
 
     @Before
-    fun setUp() = runBlocking {
+    fun setUp() = runBlocking<Unit> {
         directory = Files.createTempDirectory(context.cacheDir.toPath(), "runtime-routing-acceptance-").toFile()
         File(context.noBackupFilesDir, "runtime").deleteRecursively()
         scope = AppScope()
@@ -162,7 +162,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun allTwelveOperationsRouteThroughActualEngineAndPersistEvidence() = runBlocking {
+    fun allTwelveOperationsRouteThroughActualEngineAndPersistEvidence() = runBlocking<Unit> {
         assertEquals(12, ModelOperation.entries.size)
         for (operation in ModelOperation.entries) {
             val taskId = "routing-" + operation.name.lowercase()
@@ -280,7 +280,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback() = runBlocking {
+    fun compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback() = runBlocking<Unit> {
         val operation = ModelOperation.COMPRESSION
         val taskId = "compression-empty-pool-retry"
         val boundary = "compression:fixture-empty"
@@ -303,7 +303,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded() = runBlocking {
+    fun requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded() = runBlocking<Unit> {
         val primary = ref(primaryProvider, chat)
         val requested = ref(fallbackProvider, fallbackChat)
         setPool(ModelOperation.CHAT, listOf(primary, requested))
@@ -361,7 +361,7 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
-    fun toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork() = runBlocking {
+    fun toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork() = runBlocking<Unit> {
         // A tool at the start of an approved continuation can precede the first
         // model request. A late process-start observer must not seize that live turn.
         val chatId = Uuid.random()
