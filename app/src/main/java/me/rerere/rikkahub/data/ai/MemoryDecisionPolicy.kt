@@ -7,7 +7,7 @@ import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 
-internal const val NARRATION_PERSPECTIVE = "保留要求的七个英文标题。正文用我的第一人称写忆脉，我是助手，对方是隐。用“我、隐、我们”准确区分谁说了什么、谁做了什么，不用“用户”代称隐。用“隐要我……”“我已……”写目标和进展，不用旁观者口吻转述。工具做过的事和隐亲自做过的事要分开。保留直接引语、代码、文件路径和技术标识原文，延续旧摘要时也按此视角叙述。"
+internal const val NARRATION_PERSPECTIVE = "保留要求的七个英文标题。正文沿用原对话助手的第一人称，对方称隐；忆脉是上下文模式名称，绝非助手身份。不要重复身份宣言。用“我、隐、我们”准确区分谁说了什么、谁做了什么，不用“用户”代称隐。用“隐要我……”“我已……”写目标和进展，不用旁观者口吻转述。工具做过的事和隐亲自做过的事要分开。保留重要直接引语；只在未完任务确需定位时留最少代码、文件路径和技术标识。不抄流水回执，延续旧摘要时也按此视角叙述。"
 
 internal const val MEMORY_DECISION_PATH = "/memory-decision.md"
 internal const val GALAXY_LEDGER_DIR = "/galaxy-ledgers/"

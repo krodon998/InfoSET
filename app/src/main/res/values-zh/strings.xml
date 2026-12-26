@@ -202,7 +202,7 @@
   <string name="assistant_page_tab_local_tools">本地工具</string>
   <string name="assistant_page_tab_mcp">MCP</string>
   <string name="assistant_page_tab_memory">记忆</string>
-  <string name="assistant_page_tab_prompt">提示词</string>
+  <string name="assistant_page_tab_prompt">模型与提示词</string>
   <string name="assistant_page_tab_request">自定义请求</string>
   <string name="auto">自动</string>
   <string name="assistant_advanced_settings">高级设置</string>
@@ -2088,7 +2088,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="infoos_settings_personal_info">个人信息</string>
   <string name="infoos_settings_login_security">登录与安全</string>
   <string name="infoos_settings_general">通用</string>
-  <string name="infoos_settings_aire_intelligence">Aire</string>
+  <string name="infoos_settings_aire_intelligence">Agent与智能</string>
   <string name="infoos_settings_autonomous_activity">自主活动</string>
   <string name="infoos_settings_apps_services">App 与服务</string>
   <string name="infoos_settings_software_update">软件更新</string>

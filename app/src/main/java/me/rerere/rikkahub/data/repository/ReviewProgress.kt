@@ -116,6 +116,7 @@ internal data class ReviewProgress(
             merged = if (item.action == "已合并") (merged - 1).coerceAtLeast(0) else merged,
             rewritten = if (item.action == "已改写") (rewritten - 1).coerceAtLeast(0) else rewritten,
             retired = if (item.action == "已移除") (retired - 1).coerceAtLeast(0) else retired,
+            placed = if (item.action.startsWith("移到「")) (placed - 1).coerceAtLeast(0) else placed,
             receipts = receipts + receipt,
             changes = changes.map { if (it == item) it.copy(undo = receipt) else it },
         )

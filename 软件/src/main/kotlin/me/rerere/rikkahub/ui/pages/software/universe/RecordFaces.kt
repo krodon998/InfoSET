@@ -12,6 +12,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -46,6 +50,7 @@ internal fun BoxScope.RecordFaces(
     working: Boolean,
     overview: () -> Unit,
     info: (String) -> Unit,
+    rename: (String) -> Unit,
     star: (String) -> Unit,
     review: (String) -> Unit,
     step: (Int) -> Unit,
@@ -58,6 +63,10 @@ internal fun BoxScope.RecordFaces(
     val important = remember(tracks) { tracks.count { it.pinned || (it.importance ?: 0.0) >= .8 } }
     val dormant = remember(tracks) { tracks.count { it.state == MemoryAtomState.DORMANT } }
     val motion = Infoset.env.atlasMotion
+    // The outgoing face is visual only during a swipe. Never let an invisible
+    // play/queue/rename action receive a tap through the incoming lyrics.
+    val detailInteractive = !record.lyrics && record.drag == null && turn <= .01f
+    val lyricsInteractive = record.lyrics && record.drag == null && turn >= .99f
     val gold = Color(0xFFFFD285)
     if (turn < 1f) {
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = bottom)
@@ -67,7 +76,7 @@ internal fun BoxScope.RecordFaces(
             .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).testTag("memory.galaxy.focused.name")
-                    .clickable { info(galaxy.id) }.padding(horizontal = 8.dp)) {
+                    .clickable(enabled = detailInteractive, onClickLabel = "重命名星系") { rename(galaxy.id) }.padding(horizontal = 8.dp)) {
                     Text(galaxy.name, style = t.section, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         IText("${tracks.size} 颗", t.mono, color = p.ink)
@@ -75,11 +84,11 @@ internal fun BoxScope.RecordFaces(
                         IText("·  $dormant 颗", t.mono, color = p.ink2)
                     }
                 }
-                RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info")) { info(galaxy.id) }
+                RecordButton(RecordIcon.Info, "星系信息", Modifier.testTag("memory.galaxy.focused.info"), enabled = detailInteractive) { info(galaxy.id) }
             }
             Text(track?.statement ?: "这个星系还没有记忆", style = t.body, color = p.ink,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().clickable(enabled = track != null) { track?.let { star(it.id) } }
+                modifier = Modifier.fillMaxWidth().clickable(enabled = track != null && detailInteractive) { track?.let { star(it.id) } }
                     .padding(horizontal = 8.dp, vertical = 12.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -103,14 +112,14 @@ internal fun BoxScope.RecordFaces(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
-                RecordButton(RecordIcon.Spiral, "返回全部星系", action = overview)
-                RecordButton(RecordIcon.Previous, "上一颗", enabled = tracks.size > 1) { step(-1) }
+                RecordButton(RecordIcon.Spiral, "返回全部星系", enabled = detailInteractive, action = overview)
+                RecordButton(RecordIcon.Previous, "上一颗", enabled = tracks.size > 1 && detailInteractive) { step(-1) }
                 RecordButton(if (record.playing) RecordIcon.Pause else RecordIcon.Play,
-                    if (record.playing) "暂停轮播" else "播放记忆", enabled = tracks.size > 1) {
+                    if (record.playing) "暂停轮播" else "播放记忆", enabled = tracks.size > 1 && detailInteractive) {
                     record.playing = !record.playing
                 }
-                RecordButton(RecordIcon.Next, "下一颗", enabled = tracks.size > 1) { step(1) }
-                RecordButton(RecordIcon.Queue, "切换星系", action = queue)
+                RecordButton(RecordIcon.Next, "下一颗", enabled = tracks.size > 1 && detailInteractive) { step(1) }
+                RecordButton(RecordIcon.Queue, "切换星系", enabled = detailInteractive, action = queue)
             }
         }
     }
@@ -133,10 +142,18 @@ internal fun BoxScope.RecordFaces(
             .padding(top = 58.dp, bottom = bottom + 66.dp).padding(horizontal = 24.dp)) {
             Text(galaxy.name, style = t.section, color = p.ink.copy(alpha = turn),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 12.dp))
-            FadingColumn(Modifier.fillMaxSize().testTag("memory.record.lyrics"), state = reading,
-                contentPadding = PaddingValues(vertical = 14.dp)) {
-                if (visible.isEmpty() && lines != null) item {
-                    IText(if (searching) "没有匹配的歌词" else if (content == null) "等待成曲…" else "暂无入选记忆",
+            // Do not mount an empty lazy list while ledger evidence is being verified:
+            // Compose would clamp the saved reading position to row zero.
+            if (content == null) {
+                IText(if (searching) "没有匹配的歌词" else "等待成曲…", t.body,
+                    Modifier.padding(vertical = 14.dp), color = p.ink2.copy(alpha = turn))
+            } else if (lines != null) FadingColumn(
+                Modifier.fillMaxSize().testTag("memory.record.lyrics")
+                    .then(if (Infoset.env.lowGpu || Infoset.env.thermalSevere) Modifier else Modifier.lyricBottomFade(reading)),
+                state = reading, contentPadding = PaddingValues(vertical = 14.dp),
+            ) {
+                if (visible.isEmpty()) item {
+                    IText(if (searching) "没有匹配的歌词" else "暂无入选记忆",
                         t.body, color = p.ink2.copy(alpha = turn))
                 }
                 itemsIndexed(visible, key = { _, atom -> atom.id }) { i, atom ->
@@ -146,7 +163,7 @@ internal fun BoxScope.RecordFaces(
                         val amount = ((turn - lag) / (1f - lag)).coerceIn(0f, 1f)
                         alpha = amount
                         translationY = if (motion) 20.dp.toPx() * (1f - amount) else 0f
-                    }.clickable { star(atom.id) }.padding(vertical = 12.dp)) {
+                    }.clickable(enabled = lyricsInteractive) { star(atom.id) }.padding(vertical = 12.dp)) {
                         if (heading != null) IText(heading, t.label, Modifier.padding(bottom = 5.dp), color = gold)
                         Text(atom.statement, style = t.title.copy(lineHeight = 30.sp),
                             color = if (track?.id == atom.id) p.accent else p.ink)
@@ -156,13 +173,32 @@ internal fun BoxScope.RecordFaces(
         }
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = bottom + 6.dp)
             .graphicsLayer { alpha = turn }.testTag("memory.record.review")
-            .atlasAction("查看星系整理进度") { review(galaxy.id) }.padding(start = 12.dp, end = 58.dp)) {
+            .then(if (lyricsInteractive) Modifier.atlasAction("查看星系整理进度") { review(galaxy.id) } else Modifier.sizeIn(minHeight = 48.dp))
+            .padding(start = 12.dp, end = 58.dp)) {
             Text(status ?: if (content == null) "等待成曲…" else "星系整理",
                 style = t.label, color = p.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     RecordArm(Modifier.fillMaxSize().padding(bottom = bottom), turn, p.ink)
 }
+
+/** Fade only the trailing glyphs, never the star field or the floating dock. */
+private fun Modifier.lyricBottomFade(state: androidx.compose.foundation.lazy.LazyListState): Modifier =
+    graphicsLayer {
+        compositingStrategy = if (state.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }.drawWithCache {
+        val height = minOf(size.height, 42.dp.toPx()).coerceAtLeast(1f)
+        val brush = Brush.verticalGradient(
+            listOf(Color.Transparent, Color.Black), startY = size.height - height, endY = size.height,
+        )
+        onDrawWithContent {
+            drawContent()
+            if (state.canScrollForward) {
+                drawRect(brush, topLeft = Offset(0f, size.height - height),
+                    size = Size(size.width, height), blendMode = BlendMode.DstOut)
+            }
+        }
+    }
 
 @Composable
 private fun RecordArm(modifier: Modifier, turn: Float, color: Color) {

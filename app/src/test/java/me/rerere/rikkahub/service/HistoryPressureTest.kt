@@ -3,10 +3,31 @@ package me.rerere.rikkahub.service
 import me.rerere.rikkahub.data.model.availableContextTokens
 import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.parseContextBudget
+import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.toMessageNode
 import org.junit.Assert.*
+import kotlin.uuid.Uuid
 import org.junit.Test
 
 class HistoryPressureTest {
+    @Test fun proactiveCheckpointPreservesWholeRecentTurnsAndAcceptsFreshTail() {
+        val messages = (0 until 10).flatMap { listOf(UIMessage.user("u$it"), UIMessage.assistant("a$it")) }
+        assertEquals(6, proactiveCompressionKeepRecent(messages))
+        assertNull(proactiveCompressionKeepRecent(messages.take(6)))
+        assertEquals(48_000, proactiveCompressionThreshold(64_000))
+        val source = Conversation.ofId(Uuid.random()).updateCurrentMessages(messages)
+        val end = messages.size - requireNotNull(proactiveCompressionKeepRecent(messages))
+        val appended = source.copy(messageNodes = source.messageNodes + UIMessage.user("new tail").toMessageNode())
+        assertTrue(compressionPrefixMatches(source, appended, end))
+        val modified = appended.copy(messageNodes = appended.messageNodes.toMutableList().also {
+            it[1] = UIMessage.assistant("edited prefix").toMessageNode()
+        })
+        assertFalse(compressionPrefixMatches(source, modified, end))
+        assertFalse(compressionPrefixMatches(source, source.copy(assistantId = Uuid.random()), end))
+        assertFalse(compressionPrefixMatches(source, source.copy(messageNodes = source.messageNodes.take(end - 1)), end))
+    }
+
     @Test fun queuedInputAndApprovalCannotTriggerCompression() {
         assertTrue(canAutoCompress(false, false, false))
         assertFalse(canAutoCompress(true, false, false))

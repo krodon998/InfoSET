@@ -1093,6 +1093,47 @@ class MessageFtsManagerTest {
     }
 
     @Test
+    fun activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals() = runBlocking {
+        val library = assistantId.toString()
+        val original = "前".repeat(720) + " quartz page marker " + "后".repeat(7_000)
+        val message = UIMessage.user(original)
+        val nearby = UIMessage.user("quartz nearby")
+        val archive = conversation("recall fixture", message, nearby)
+        repository.insertConversation(archive)
+        val atoms = AtomicMemoryRepository(database.memoryAtomDao(), database.objectReferenceDao())
+        val home = DaddyHomeRepository(database.daddyHomeDao())
+        home.grant(DaddyCapability.TOOL_EXECUTE)
+        home.grant(DaddyCapability.MEMORY_READ)
+        home.grant(DaddyCapability.ARCHIVE_READ)
+        val tool = buildActiveMemoryRecallTools(atoms, repository, library, assistantId, archive.id, database, home) { 200 }
+            .single { it.name == "memory_recall" }
+        suspend fun call(args: JsonObject): JsonObject =
+            Json.parseToJsonElement((tool.execute(args).single() as UIMessagePart.Text).text).jsonObject
+        val search = call(buildJsonObject { put("query", "quartz") })
+        val hits = search.getValue("archive").jsonArray
+        val preview = hits.first { it.jsonObject["source"]!!.jsonObject["message_id"]!!.jsonPrimitive.content == message.id.toString() }.jsonObject
+        assertTrue(preview.getValue("text").jsonPrimitive.content.contains("quartz"))
+        assertTrue(preview.getValue("text").jsonPrimitive.content.length <= 640)
+        assertTrue(preview.getValue("text_truncated").jsonPrimitive.boolean)
+        assertTrue(preview.getValue("context").jsonArray.isEmpty())
+        suspend fun page(offset: Int, id: Uuid = archive.id, version: String? = null): JsonObject =
+            call(buildJsonObject {
+                put("conversation_id", id.toString())
+                put("message_id", message.id.toString())
+                put("text_offset", offset)
+                put("text_limit", 6_000)
+                version?.let { put("if_source_version", it) }
+            })
+        val first = page(0).getValue("archive").jsonArray.single().jsonObject
+        val version = first.getValue("source_version").jsonPrimitive.content
+        val second = page(first.getValue("next_text_offset").jsonPrimitive.int, version = version)
+            .getValue("archive").jsonArray.single().jsonObject
+        assertTrue(runCatching { page(0, version = "stale") }.isFailure)
+        assertEquals(original, first.getValue("text").jsonPrimitive.content + second.getValue("text").jsonPrimitive.content)
+        assertTrue(page(0, Uuid.random()).getValue("archive").jsonArray.isEmpty())
+    }
+
+    @Test
     fun atomizationIsOneAtomicReplayableAndReversibleBatch() = runBlocking {
         val library = assistantId.toString()
         val archive = archiveInputWindow(

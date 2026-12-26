@@ -437,8 +437,8 @@ internal fun atomReadWriteTools(
 
 
 /**
- * Background consolidation writes directly to the canonical atomic store. source_message_id must
- * come from the exact batch handed to the organizer, so provenance cannot point at arbitrary history.
+ * Background consolidation writes directly to the canonical atomic store. Every cited message
+ * must come from the exact batch and same assistant, so provenance cannot point at arbitrary history.
  */
 fun buildMemoryConsolidationAtomTools(
     repository: AtomicMemoryRepository,
@@ -489,7 +489,8 @@ fun buildMemoryConsolidationAtomTools(
         name = "memory_atom_consolidate",
         description = """
             Create or update one canonical durable MemoryAtom extracted from the supplied new turns.
-            source_message_id is required and must be one of the exact messages in this consolidation batch.
+            source_message_id is the primary exact message in this batch. Use source_message_ids for any
+            additional messages needed to resolve references or support a fact. All must be in this batch.
             Call memory_atom_find first. Update a known atom when later user evidence changes the same fact;
             otherwise create once. Do not copy whole passages.
         """.trimIndent().replace("\n", " "),
@@ -497,7 +498,8 @@ fun buildMemoryConsolidationAtomTools(
             InputSchema.Obj(
                 properties = buildJsonObject {
                     put("atom_id", stringSchema("Existing stable atom id to update; omit to create."))
-                    put("source_message_id", stringSchema("Exact message_id shown in <new_turns> that states this fact."))
+                    put("source_message_id", stringSchema("Primary exact message_id shown in <new_turns>."))
+                    put("source_message_ids", stringArraySchema("Up to 7 additional exact message_ids in this batch; cite contextual evidence when one message is ambiguous."))
                     put("statement", stringSchema("Concise durable statement in the user's wording."))
                     put("topic", stringSchema("Optional short topic."))
                     put("occurred_at_ms", buildJsonObject {
@@ -520,6 +522,14 @@ fun buildMemoryConsolidationAtomTools(
         execute = { args ->
             val obj = args.jsonObject
             val sourceMessageId = obj.requiredString("source_message_id")
+            val ids = (listOf(sourceMessageId) + (if ("source_message_ids" in obj) {
+                val array = obj["source_message_ids"] as? JsonArray ?: error("source_message_ids must be an array")
+                require(array.size <= 7)
+                array.map { value ->
+                    require(value is JsonPrimitive && value.isString)
+                    requireNotNull(value.contentOrNull).also { require(it.isNotBlank()) }
+                }
+            } else emptyList())).distinct()
             val sourceRef = chatSourcesByMessageId[sourceMessageId]
                 ?: error("source_message_id is not part of this consolidation batch")
             val statement = obj.requiredString("statement").trim()
@@ -529,6 +539,12 @@ fun buildMemoryConsolidationAtomTools(
             val atomId = obj.optionalString("atom_id")
             val actorId = actorByMessageId[sourceMessageId]
                 ?: error("source_message_id has no consolidation assistant")
+            val sources = ids.mapTo(linkedSetOf()) { id ->
+                require(actorByMessageId[id] == actorId) { "Evidence must belong to the same consolidation assistant" }
+                AtomicMemoryRepository.CHAT_SOURCE to requireNotNull(chatSourcesByMessageId[id]) {
+                    "Evidence is outside the consolidation batch"
+                }
+            }
             val atom =
                 database.withTransaction {
                     val persisted =
@@ -545,9 +561,16 @@ fun buildMemoryConsolidationAtomTools(
                                 importance = importance,
                                 tags = obj.stringList("tags"),
                                 relations = repository.validateRelations(memoryId, "", obj.stringList("relations")),
-                            )
+                            ).let { created ->
+                                val initial = repository.revision(memoryId, created.id)
+                                if (initial.sources.containsAll(sources)) created
+                                else repository.replaceRevision(initial.copy(sources = initial.sources + sources), initial)
+                            }
                         } else {
-                            val current = repository.getAtom(memoryId, atomId) ?: error("memory atom not found")
+                            val previous = repository.revision(memoryId, atomId)
+                            val current = previous.atom
+                            check(previous.scope == "library") { "Background consolidation cannot rewrite scoped atoms" }
+                            check(!current.pinned) { "Background consolidation cannot rewrite pinned atoms" }
                             check(current.state != MemoryAtomState.TOMBSTONED) { "tombstoned atoms cannot be reused" }
                             check(current.sourceKind != AtomicMemoryRepository.MARKDOWN_SOURCE) {
                                 "Markdown-projected atoms remain owned by their compatibility source file"
@@ -565,6 +588,9 @@ fun buildMemoryConsolidationAtomTools(
                                 topic = if ("topic" in obj) obj.optionalString("topic") else current.topic,
                                 sourceKind = AtomicMemoryRepository.CHAT_SOURCE,
                                 sourceRef = sourceRef,
+                                // A primary quote from the previous source must never appear
+                                // as a quote from the new primary message.
+                                sourceExcerpt = current.sourceExcerpt.takeIf { current.sourceRef == sourceRef },
                                 importance = if ("importance" in obj) importance else current.importance,
                                 tags = if ("tags" in obj) obj.stringList("tags") else current.tags,
                                 relations =
@@ -574,7 +600,9 @@ fun buildMemoryConsolidationAtomTools(
                                         current.relations
                                     },
                                 updatedAt = System.currentTimeMillis(),
-                            ).also { repository.upsert(it) }
+                            ).let { edited ->
+                                repository.replaceRevision(previous.copy(atom = edited, sources = previous.sources + sources), previous)
+                            }
                         }
                     database.daddyHomeDao().upsertAuditEvent(
                         ActorAuditEventEntity(
@@ -595,6 +623,7 @@ fun buildMemoryConsolidationAtomTools(
                                 buildJsonObject {
                                     put("source_message_id", sourceMessageId)
                                     put("source_ref", sourceRef)
+                                    put("source_message_ids", JsonArray(ids.map(::JsonPrimitive)))
                                 }.toString(),
                             occurredAt = System.currentTimeMillis(),
                         )

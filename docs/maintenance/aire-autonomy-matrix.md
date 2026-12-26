@@ -308,3 +308,10 @@ DADDY-014/018/019/020/021/022/036、CHAT-028、MEM-009。栖所和设置进入�
 - CHAT / MAIL 沿用叙说对象引用和原信定位，UI 与模型都保留稳定 ID；原读信路径决定权限，打开引用不写入信件、不自动拆封。MomentShareTest、DeliveryJournalTest、ChatInputStateTest；设备待验。
 - DADDY-018/019/020/021/022/036、CHAT-028、MEM-009：WakePlan 与 HeartbeatAgenda 修复既有游戏类别和独立只读方向，九种议程动作与真实实现对齐。沿用原发起人、能力、授权、回执、预算、调度及跨模式仓库；无新增权限或外部执行。WakeBudgetTest、AireNudgeRuntimeTest。
 - MEM：SegmentEvidenceVersions 服从原子范围和版本，旧片段失效不修改原文；重写沿用原版本校验，显式读取保留原授权。SegmentEvidenceVersionsTest、MessageFtsManagerTest。完整 CI 与真机待验。
+
+### 1241 · 连续性、证据与共享服务（源码待 CI）
+
+- CHAT-027/034：压缩走 ChatService → ChatRequestFactory → RuntimeModelExecutor（保留授权模型池），后台与交互槽分开，前缀版本/权限与持久化 checkpoint 为事实；现有手动压缩仍同一服务，无新增主动权限。HistoryPressureTest、ConversationSessionTest、ModelRoutingEngineAcceptanceTest。
+- MEM-003/009/010/011/012/019：多证据使用 AtomicMemoryRepository，移动由 MemoryGalaxyService 原事务及 ReviewChange 撤回共享；原文读取仅 memory_recall 指定可见来源/版本，原子原档不替换；账本写入前复核实际归属和事实。Room 数据与跨模式刷新不另造库。MemoryGalaxyServiceTest、MemoryUniverseP6Test、MessageFtsManagerTest、RecallIntentTest、ArchivePreviewBudgetTest。
+- DADDY-018/019/020/021/022/036：WakeSession 与 AireNudgeRuntime 共用既有活动日志和预算配置，独立机会计数不替换记录作者或真实工具回执；保留原有工具发现、许可、审批、失败及隐私边界。WakeBudgetTest。
+- MEM-014/017、SET：银河标题重命名走现有 MemoryGalaxyService.rename，已有模型工具与人工界面共用稳定 ID 和版本，未增加扩权入口；星图浏览不触发整理。GalaxyRecordTest、SettingCatalogTest、GlassMotionTest。其余独立秘书/预算/全量回归未完成，见 1241 发行稿。

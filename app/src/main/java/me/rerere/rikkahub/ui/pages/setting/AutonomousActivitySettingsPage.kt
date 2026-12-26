@@ -48,6 +48,8 @@ import me.rerere.rikkahub.data.repository.ActivityPeriod
 import me.rerere.rikkahub.data.repository.DaddyHomeRepository
 import me.rerere.rikkahub.data.repository.activityRange
 import me.rerere.rikkahub.service.AIRE_NUDGE_EXECUTION_SOURCE
+import me.rerere.rikkahub.service.NEUTRAL_PEEK_EXECUTION_SOURCE
+import me.rerere.rikkahub.service.WakeOpportunityBudget
 import me.rerere.rikkahub.service.AireNudgeRuntime
 import me.rerere.rikkahub.service.AireNudgeRuntimeState
 import me.rerere.rikkahub.ui.components.nav.BackButton
@@ -167,7 +169,8 @@ fun AutonomousActivitySettingsPage(
                 val completed = recent.count {
                     it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE && it.result == "SUCCEEDED"
                 }
-                CardGroup(title = { Text("今日轻拍 $completed/${policy.maxActivitiesPerDay} · " + when {
+                val opportunities = WakeOpportunityBudget.used(context, key)
+                CardGroup(title = { Text("今日完成 $completed · 模型唤醒 $opportunities/${policy.maxActivitiesPerDay} · " + when {
                     !policy.enabled -> "已关闭"
                     policy.paused -> "已暂停"
                     else -> runtimeSnapshot?.state?.label() ?: "待调度"
@@ -228,7 +231,7 @@ fun AutonomousActivitySettingsPage(
                     }
                     formItem(
                         headlineContent = { Text("每日自主活动额度") },
-                        supportingContent = { Text("一轮行动只计一次。休息、略过和只投递轻拍不扣额度。") },
+                        supportingContent = { Text("一轮完成行动只计一次；系统巡查不冒充 Aire 的活动。另限制每日模型唤醒机会：发起后即预留一次，休息或中断也算机会。未发起的略过不扣。非人民币计费上限。") },
                         trailingContent = { CardGroupValue("${policy.maxActivitiesPerDay} 次") },
                     ) {
                         SetGlassSlider(
@@ -367,7 +370,7 @@ class AutonomousActivityVM(
     fun recent(assistantId: String): Flow<List<ActivityJournalEntity>> =
         home.observeAssistantActivities(assistantId, activityRange(ActivityPeriod.DAY))
             .map { rows ->
-                rows.filter { it.executionSource == AIRE_NUDGE_EXECUTION_SOURCE ||
+                rows.filter { it.executionSource in setOf(AIRE_NUDGE_EXECUTION_SOURCE, NEUTRAL_PEEK_EXECUTION_SOURCE) ||
                     it.executionSource == me.rerere.rikkahub.data.ai.tools.WAKE_ACTION }
             }
 }

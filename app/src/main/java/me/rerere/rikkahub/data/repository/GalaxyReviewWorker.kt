@@ -430,11 +430,15 @@ internal class GalaxyReviewWorker(context: Context, params: WorkerParameters) :
             note.destination != null -> {
                 val dest = rows[note.destination]?.takeIf { it.status == "ACTIVE" && it.lockLevel != "FIXED" &&
                     it.revision == note.destinationVersion } ?: return skip()
-                val receipts = mutableListOf<String>()
-                if (dest.id !in members.getValue(a.id)) receipts += service.assign(
-                    library, actor, listOf(a.id), dest.id, expectedRevision = dest.revision, reason = "星系复核归类").changeId
-                receipts += service.unassign(library, actor, listOf(a.id), source, row.revision, "星系复核移出错放记忆").changeId
-                logged(p.copy(placed = p.placed + 1), "移到「" + dest.name.take(18) + "」", *receipts.toTypedArray())
+                // Reuse the review history's existing atom snapshot undo, so the
+                // visible "撤回" action restores both memberships in one operation.
+                val receipt = merge.editSelection(library, listOf(a.id)) {
+                    service.transferMemberships(library, actor, listOf(a.id), source, dest.id,
+                        row.revision, dest.revision, "星系复核归类")
+                }
+                p.copy(placed = p.placed + 1, receipts = p.receipts + receipt,
+                    changes = listOf(ReviewChange(a.id, "移到「" + dest.name.take(18) + "」",
+                        receipt, operation = "memory_atom_batch")) + p.changes)
             }
             note.tags != null -> {
                 val tags = note.tags.distinct()

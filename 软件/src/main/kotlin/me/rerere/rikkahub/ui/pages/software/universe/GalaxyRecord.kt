@@ -10,10 +10,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -31,7 +33,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.abs
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.delay
 import me.rerere.rikkahub.data.ai.ledgerFact
@@ -49,6 +50,8 @@ internal class GalaxyRecord(
     star: String = "",
     playing: Boolean = true,
     lyrics: Boolean = false,
+    readingIndex: Int = 0,
+    readingOffset: Int = 0,
 ) {
     var galaxy by mutableStateOf(galaxy)
     var star by mutableStateOf(star)
@@ -57,8 +60,8 @@ internal class GalaxyRecord(
     var drag by mutableStateOf<Float?>(null)
     var query by mutableStateOf("")
     var finding by mutableStateOf(false)
-    var reading = androidx.compose.foundation.lazy.LazyListState()
-    var matches = androidx.compose.foundation.lazy.LazyListState()
+    var reading = LazyListState(readingIndex, readingOffset)
+    var matches = LazyListState()
 
     fun reveal(show: Boolean) {
         lyrics = show
@@ -74,8 +77,14 @@ internal class GalaxyRecord(
 internal fun rememberGalaxyRecord(memoryId: String) = rememberSaveable(
     memoryId,
     saver = listSaver<GalaxyRecord, Any>(
-        save = { listOf(it.galaxy, it.star, it.playing, it.lyrics) },
-        restore = { GalaxyRecord(it[0] as String, it[1] as String, it[2] as Boolean, it[3] as Boolean) },
+        save = {
+            listOf(it.galaxy, it.star, it.playing, it.lyrics,
+                it.reading.firstVisibleItemIndex, it.reading.firstVisibleItemScrollOffset)
+        },
+        restore = {
+            GalaxyRecord(it[0] as String, it[1] as String, it[2] as Boolean, it[3] as Boolean,
+                it.getOrNull(4) as? Int ?: 0, it.getOrNull(5) as? Int ?: 0)
+        },
     ),
 ) { GalaxyRecord() }
 
@@ -94,17 +103,17 @@ internal fun Modifier.recordSwipe(record: GalaxyRecord) = pointerInput(record) {
                     break
                 }
                 if (!change.pressed) {
-                    if (turning) record.reveal((record.drag ?: start) >= .5f)
+                    if (turning) record.reveal(RecordTurnPolicy.finish(record.drag ?: start))
                     break
                 }
                 val travel = change.position - down.position
                 if (!turning) {
                     if (travel.getDistance() < viewConfiguration.touchSlop) continue
-                    if (abs(travel.x) <= abs(travel.y) || (travel.x > 0) != record.lyrics) break
+                    if (!RecordTurnPolicy.claim(record.lyrics, travel.x, travel.y)) break
                     turning = true
                 }
                 change.consume()
-                record.drag = (start - travel.x / (size.width.coerceAtLeast(1) * .65f)).coerceIn(0f, 1f)
+                record.drag = RecordTurnPolicy.progress(record.lyrics, travel.x, size.width.toFloat())
             }
         }
     } finally {
@@ -138,10 +147,12 @@ internal fun BoxScope.GalaxyRecordSurface(
     onMode: () -> Unit,
     onStar: (String) -> Unit,
     onInfo: (String) -> Unit,
+    onRename: (String) -> Unit,
     onManage: (String) -> Unit,
     onReview: (String) -> Unit,
     footer: (Int) -> Unit,
     overviewExtras: @Composable () -> Unit,
+    interact: Boolean = true,
 ) {
     val palette = Infoset.palette
     val env = Infoset.env
@@ -154,8 +165,8 @@ internal fun BoxScope.GalaxyRecordSurface(
         if (id != null && record.galaxy != id) {
             record.galaxy = id
             record.star = ""
-            record.reading = androidx.compose.foundation.lazy.LazyListState()
-            record.matches = androidx.compose.foundation.lazy.LazyListState()
+            record.reading = LazyListState()
+            record.matches = LazyListState()
             record.reveal(false)
         }
         if (focused == null) record.reveal(false)
@@ -169,7 +180,7 @@ internal fun BoxScope.GalaxyRecordSurface(
     fun step(delta: Int) {
         if (tracks.isNotEmpty()) record.star = tracks[(index + delta + tracks.size) % tracks.size].id
     }
-    val running = sky && env.active && record.playing && !choosing && tracks.size > 1
+    val running = sky && env.active && record.playing && !choosing && interact && tracks.size > 1
     LaunchedEffect(running, track?.id, id, tracks) {
         if (running) {
             delay(6500L)
@@ -214,14 +225,14 @@ internal fun BoxScope.GalaxyRecordSurface(
             }
         }
     } else {
-        BackHandler(record.lyrics) {
+        BackHandler(record.lyrics && interact && !choosing) {
             if (record.finding) {
                 record.finding = false
                 record.query = ""
             } else record.reveal(false)
         }
         RecordFaces(record, current, tracks, index, bottom, turn, signal?.title, reviewing,
-            onOverview, onInfo, onStar, onReview, { step(it) }, { choosing = true }, footer)
+            onOverview, onInfo, onRename, onStar, onReview, { step(it) }, { choosing = true }, footer)
     }
 
     Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().heightIn(min = 56.dp)) {
@@ -281,7 +292,8 @@ private fun GalaxyQueue(
     manage: (String) -> Unit,
 ) {
     val p = Infoset.palette
-    ModalBottomSheet(onDismissRequest = dismiss, containerColor = p.base) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = sheetState, containerColor = p.base) {
         LazyColumn(Modifier.fillMaxWidth().fillMaxHeight(.92f).testTag("memory.record.queue"),
             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)) {
             items(rows, key = { it.id }) { row ->

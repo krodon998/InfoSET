@@ -74,7 +74,22 @@ class RecallIntent internal constructor(query: String, val excludedWindows: Set<
         return if (value >= (if (short) .66 else .43)) value.coerceAtMost(1.0) else 0.0
     }
 
+    /** Match structured subject metadata even when a short summary omits a person's name or topic.
+     * Do not use source snippets, source identifiers or invisible evidence as surrogate query matches.
+     */
+    fun relevance(atom: MemoryAtom): Double {
+        val statement = relevance(atom.statement)
+        val metadata = listOfNotNull(
+            atom.topic, atom.event, atom.place,
+            atom.people.joinToString(" ").takeIf { it.isNotBlank() },
+            atom.tags.joinToString(" ").takeIf { it.isNotBlank() },
+        ).joinToString(" ")
+        val structured = relevance(metadata)
+        return maxOf(statement, structured * .72)
+    }
+
     fun recency(time: Long?, now: Long): Double {
+        // Unknown event time must not be interpreted as recent insertion time (or as ancient history).
         if (time == null || time <= 0) return 0.0
         val weight = 90.0 / (90.0 + ((now.toDouble() - time) / 86400000).coerceAtLeast(0.0))
         return if (oldFirst) 1 - weight else weight
@@ -172,11 +187,11 @@ internal fun vectorCandidates(
     val candidates = rows.asSequence().filter {
         it.state != me.rerere.rikkahub.data.model.MemoryAtomState.TOMBSTONED &&
             it.statement.isNotBlank() && focus.accepts(it) && !focus.personal(it)
-    }.map { it to focus.relevance(it.statement) }
+    }.map { it to focus.relevance(it) }
         .filter { it.second > 0.0 }
         .sortedWith(compareByDescending<Pair<MemoryAtom, Double>> { it.second }
             .thenByDescending { it.first.authorityScore() }
-            .thenByDescending { it.first.occurredAt ?: it.first.updatedAt }
+            .thenByDescending { it.first.occurredAt ?: Long.MIN_VALUE }
             .thenBy { it.first.id })
         .map { it.first }
         .distinctBy { it.statement.trim() }

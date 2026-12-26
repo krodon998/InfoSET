@@ -188,7 +188,7 @@ data class AutonomousActivityPolicy(
     /** Local wall-clock active window; end <= start means the window crosses midnight. */
     val activeStartMinutes: Int = 8 * 60,
     val activeEndMinutes: Int = 23 * 60,
-    /** Completed autonomous activities. Choosing to rest does not consume this budget. */
+    /** Completed autonomous activities and a separate cap on model wake opportunities. Rest does not count as a completed action. */
     val maxActivitiesPerDay: Int = 4,
     val allowedKinds: Set<AutonomousActivityKind> = AutonomousActivityKind.entries.toSet(),
 )

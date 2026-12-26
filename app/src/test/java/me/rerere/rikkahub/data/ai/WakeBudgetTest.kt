@@ -3,6 +3,10 @@ package me.rerere.rikkahub.data.ai
 import kotlin.uuid.Uuid
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
+import me.rerere.rikkahub.data.ai.tools.WakeProgress
+import me.rerere.rikkahub.data.ai.tools.WAKE_STEP_LIMIT
+import me.rerere.rikkahub.data.ai.tools.WAKE_TOOL_LIMIT
+import me.rerere.rikkahub.data.repository.ActivityResult
 import me.rerere.rikkahub.data.ai.tools.wakeSchema
 import me.rerere.rikkahub.data.ai.tools.wakeActionTitle
 import me.rerere.rikkahub.data.ai.tools.wakeAllows
@@ -11,6 +15,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WakeBudgetTest {
+    @Test fun wakeProgressPreservesMixedOutcomesAndCountsRestSeparately() {
+        val pending = requireNotNull(WakeProgress().reserveCall())
+        val first = pending.received(failed = false)
+        val awaiting = requireNotNull(first.reserveCall())
+        val afterApprovalGate = awaiting.approvalRequired()
+        assertEquals(first, afterApprovalGate)
+        val resumed = requireNotNull(afterApprovalGate.copy().reserveCall())
+        assertEquals(ActivityResult.FAILED, resumed.result(spoke = true, stepLimit = false))
+        val mixed = resumed.received(failed = true)
+        assertEquals(ActivityResult.FAILED, mixed.result(spoke = true, stepLimit = false))
+        assertEquals(1, mixed.completed)
+        assertEquals(1, mixed.failures)
+        assertEquals(ActivityResult.RESTED, WakeProgress().result(false, false))
+        assertEquals(ActivityResult.SUCCEEDED, first.result(false, false))
+        assertEquals(ActivityResult.FAILED, first.result(true, true))
+    }
+
+    @Test fun wakeBudgetCannotRestartAtAnApprovalOrARebuiltRegistry() {
+        var progress = WakeProgress()
+        repeat(WAKE_STEP_LIMIT) { progress = requireNotNull(progress.reserveStep()) }
+        assertNull(progress.copy().reserveStep())
+        repeat(WAKE_TOOL_LIMIT) { progress = requireNotNull(progress.reserveCall()) }
+        assertNull(progress.copy().reserveCall())
+        assertNotNull(progress.approvalRequired().reserveCall())
+    }
+
     @Test fun memoryPublishingNeedsAnOrganizingWakeAndAnExactOperationReceipt() {
         val tool = "memory_review"
         for (op in listOf("status", "ledger", "decide")) {

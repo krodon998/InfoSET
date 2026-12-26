@@ -996,6 +996,55 @@ class MemoryGalaxyService(
             commit(library, "UNASSIGN", actor, reason, plan, row.id, value.resolution.resolvedFrom)
         }
 
+    /**
+     * A classified atom cannot fall through to drift during an ordinary move.
+     * Validate both endpoints and snapshot both in a single reversible change;
+     * preserve every unrelated membership and the existing anchor preference.
+     */
+    internal suspend fun transferMemberships(
+        library: String,
+        actor: UniverseActor,
+        atomIds: Collection<String>,
+        sourceId: String,
+        targetId: String,
+        sourceRevision: Int,
+        targetRevision: Int,
+        reason: String,
+    ): ChangeReceipt = transact {
+        requireHuman(actor, GalaxyOperation.SET_MEMBERSHIPS)
+        requireReason(actor, reason)
+        require(atomIds.isNotEmpty())
+        val source = checked(library, actor, GalaxyOperation.UNASSIGN, sourceId, sourceRevision)
+        val target = checked(library, actor, GalaxyOperation.ASSIGN, targetId, targetRevision)
+        direct(source)
+        direct(target)
+        val from = source.row
+        val to = target.row
+        require(from.id != to.id && from.id == sourceId && to.id == targetId) {
+            "Transfer requires distinct current galaxy IDs"
+        }
+        check(from.lockLevel != "FIXED" && to.lockLevel != "FIXED")
+        check(!hasPendingSyncConflict(library, from.id) && !hasPendingSyncConflict(library, to.id))
+        val rows = allRows(library)
+        val now = clock()
+        val plan = Mutation()
+        for (atomId in atomIds.distinct()) {
+            val old = atomMembers(library, atomId, rows)
+            val removed = old.singleOrNull { it.galaxyId == from.id }
+                ?: error("Atom is no longer in its transfer source")
+            val already = old.firstOrNull { it.galaxyId == to.id }
+            val next = old.filterNot { it.galaxyId == from.id } +
+                listOfNotNull(if (already == null) membership(actor, to.id, atomId, now) else null)
+            // If another membership was the anchor, keep it. Otherwise move that
+            // anchor together with its atom, rather than promoting an unrelated one.
+            plan.members(old, normalizeAnchor(next, rows, now, to.id.takeIf { removed.role == "ANCHOR" }))
+        }
+        commit(library, "UNASSIGN", actor, reason, plan, from.id, basis = buildJsonObject {
+            put("mode", "transfer")
+            put("targetGalaxyId", to.id)
+        })
+    }
+
     suspend fun setMemberships(
         library: String,
         actor: UniverseActor,

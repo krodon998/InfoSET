@@ -295,11 +295,12 @@ class AtomicMemoryRepository(
             val primaryDeleted = atom.sourceKind == sourceKind && atom.sourceRef in cleanRefs
             val remaining = sourceEdgesOf(atomId)
             when {
-                // A combined quote may depend on any supporting turn, including one that is
-                // not the primary edge. Retaining the distilled statement would leak that turn.
-                sourceKind == CHAT_SOURCE && atom.sourceExcerpt != null &&
+                // A combined statement may depend on any supporting turn, including a
+                // secondary edge. References do not prove the remaining evidence can
+                // independently support the old conclusion. Scrub the derived statement,
+                // while keeping the remaining source edges for a future explicit review.
+                sourceKind == CHAT_SOURCE && (atom.sourceExcerpt != null || remaining.isNotEmpty()) &&
                     (primaryDeleted || atomId in edgeIds) -> {
-                    objectReferenceDao.deleteOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
                     dao.upsertAtom(tombstone(atom).toEntity())
                 }
                 !primaryDeleted -> Unit

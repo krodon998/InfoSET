@@ -275,6 +275,7 @@ fun MemoryUniverseScreen(
             var archiveActionError by remember(memoryId) { mutableStateOf<String?>(null) }
             var governanceEntry by remember(memoryId, initialGovernanceEntry) { mutableStateOf(initialGovernanceEntry) }
             var managedGalaxyId by remember(memoryId) { mutableStateOf<String?>(null) }
+            var renameGalaxyId by rememberSaveable(memoryId) { mutableStateOf<String?>(null) }
             var playedEventIds by remember(memoryId) { mutableStateOf<Set<String>>(emptySet()) }
             var activeEventId by remember(memoryId) { mutableStateOf<String?>(null) }
             var overlappingStars by remember(memoryId, focused) { mutableStateOf<List<String>>(emptyList()) }
@@ -615,7 +616,7 @@ fun MemoryUniverseScreen(
             val playing = eventPlan.playing
             val clearSky =
                 overlappingStars.isEmpty() && mode == MemoryDisplayMode.SKY && !phenomenaSheetOpen && !searchOpen &&
-                    governanceEntry == null && managedGalaxyId == null && previewGalaxyId == null &&
+                    governanceEntry == null && managedGalaxyId == null && renameGalaxyId == null && previewGalaxyId == null &&
                     selectedNebulaFingerprint == null && crossing == null && outgoing == null &&
                     entryPose == null && returnStart == null && settleAt == null && scene?.mode == sceneMode
             LaunchedEffect(eventPlan.markSeenNow) {
@@ -1152,7 +1153,7 @@ fun MemoryUniverseScreen(
             val record = rememberGalaxyRecord(memoryId)
             val player = playerActor != null && archiveReaderId == null && !reviewEntry && !safeNotice
             var archiveSearching by remember { mutableStateOf(false) }
-            val canPage = player && clearSky && focused != null && selected == null
+            val canPage = player && clearSky && focused != null && selected == null && !record.finding
             BackHandler(
                 enabled = (player && !sky) || phenomenaSheetOpen || (searchOpen && sky) || transfer != null || selected != null ||
                     focused != null || archiveReaderId != null || archiveState.selectedAtomIds.isNotEmpty(),
@@ -1236,7 +1237,7 @@ fun MemoryUniverseScreen(
                                 enabled = !(player && record.lyrics) && selected == null && mode == MemoryDisplayMode.SKY &&
                                     currentScene.mode == sceneMode && env.active && overlappingStars.isEmpty() &&
                                     !phenomenaSheetOpen && previewGalaxyId == null && selectedNebulaFingerprint == null &&
-                                    governanceEntry == null && managedGalaxyId == null,
+                                    governanceEntry == null && managedGalaxyId == null && renameGalaxyId == null,
                                 damped = env.atlasMotion && !jank.degraded && !searchOpen,
                                 viewportMinPx = min(width, height).toFloat(),
                                 onGalaxyHit = { index ->
@@ -1847,9 +1848,12 @@ fun MemoryUniverseScreen(
                                     onMode = { changeMode(if (sky) MemoryDisplayMode.ARCHIVE else MemoryDisplayMode.SKY) },
                                     onStar = { if (record.lyrics) selectedId = it else startAtomEntry(it) },
                                     onInfo = { previewGalaxyId = it },
+                                    onRename = { renameGalaxyId = it },
                                     onManage = { managedGalaxyId = it }, onReview = onReviewGalaxy,
                                     footer = { footerHeight = it },
                                     overviewExtras = { SkyReadout(Modifier) },
+                                    interact = !phenomenaSheetOpen && previewGalaxyId == null &&
+                                        renameGalaxyId == null && selectedNebulaFingerprint == null,
                                 )
                             }
                         }
@@ -1953,6 +1957,15 @@ fun MemoryUniverseScreen(
                                 )
                         },
                     )
+                }
+
+                LaunchedEffect(renameGalaxyId, snapshot.version) {
+                    if (renameGalaxyId != null && snapshot.activeGalaxies.none { it.id == renameGalaxyId }) {
+                        renameGalaxyId = null
+                    }
+                }
+                snapshot.activeGalaxies.firstOrNull { it.id == renameGalaxyId }?.let { galaxy ->
+                    GalaxyRenameDialog(galaxy, snapshot, galaxyService) { renameGalaxyId = null }
                 }
 
                 managedGalaxyId?.let { galaxyId ->

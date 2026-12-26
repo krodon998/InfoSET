@@ -63,6 +63,7 @@ run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#removingJoinedB
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#sameGitLetterHasOneTargetInEitherOrder' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#exactNewerLetterUndoIsScopedIdempotentAndRestorable' both
 run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#atomizationIsOneAtomicReplayableAndReversibleBatch' both
+run_case 'me.rerere.rikkahub.data.db.fts.MessageFtsManagerTest#activeRecallReturnsCompactPreviewsAndPagesAuthorizedOriginals' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#offlineZipImportCanMoveRepeatAndUndoWithoutLosingSource' both
 run_case me.rerere.rikkahub.data.repository.MonthlyLetterTransactionTest both
 run_case me.rerere.rikkahub.service.DeliveryRestartTest write
@@ -78,6 +79,7 @@ run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#archivedPrimary
 run_case 'me.rerere.rikkahub.ui.software.SoftwareMomentJourneyTest#replyReturnsToSameTimelineItemWithUpdatedCount' both
 run_case 'me.rerere.rikkahub.ui.software.SoftwareVisualSettingsTest#armillaryTitleTogglesTheInstrumentInPlace' both
 run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#toolUnavailableRecoveryAutoResumesOnlySafeRetryableWork' both
+run_case 'me.rerere.rikkahub.data.runtime.ModelRoutingEngineAcceptanceTest#compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback' both
 run_case me.rerere.rikkahub.ui.software.MemoryOrganizationJourneyTest both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#resumeKeepsTheTailOrTheMessageBeingRead' both
 run_case 'me.rerere.rikkahub.ui.software.ChatTimelineJourneyTest#returningFromMemorySettingsAndRecreatingKeepsNarrationViewport' both
@@ -91,6 +93,8 @@ run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_chainedUndo
 run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d12_cascadeFailureRollsBackEarlierUndoSteps' both
 run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#d15_autoOnlyAddsAndDoesNotUndoManualRemoval' both
 run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#ledgerRefreshIsScopedVersionedAndPreservesManualPlacement' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryGalaxyServiceTest#transferOfLastMembershipIsAtomicAndOneUndoRestoresAllMemberships' both
+run_case 'me.rerere.rikkahub.data.memory.MemoryUniverseP6Test#consolidationBindsMultipleEvidenceTurnsAndRevocationScrubsDependentSummary' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#skyKeepsTenDrawsAndPreservesSavedSnapshotsAndPool' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#datedBoxUsesOriginalScheduleOnFirstImportAndRetry' both
 run_case 'me.rerere.rikkahub.data.repository.LifeRandomRepositoryTest#prizeRequestIsIdempotentAndIsolated' both

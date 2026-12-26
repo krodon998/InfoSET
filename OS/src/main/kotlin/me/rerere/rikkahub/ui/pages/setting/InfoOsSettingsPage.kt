@@ -562,24 +562,6 @@ fun InfoOsSettingsPage(
                             trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
                         )
                         item(
-                            onClick = { navController.navigate(Screen.SettingModelRouting) },
-                            headlineContent = { Text("模型与提示词") },
-                            supportingContent = { Text("默认模型 · 调度与思考范围 · 提示词") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.ContextWorkbench) },
-                            headlineContent = { Text("上下文编排") },
-                            supportingContent = { Text("Prompt Slots · 顺序 · 预算 · Preset · 最小上下文") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SourceMigration) },
-                            headlineContent = { Text("迁入 / 来源") },
-                            supportingContent = { Text("扫描来源、稳定对象身份、原始字节迁入、版本与冲突") },
-                            trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
-                        )
-                        item(
                             onClick = { navController.navigate(Screen.Assistant) },
                             headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
                             supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },

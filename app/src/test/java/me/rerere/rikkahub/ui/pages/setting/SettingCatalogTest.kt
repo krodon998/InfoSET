@@ -165,7 +165,10 @@ class SettingCatalogTest {
         val aire = R.string.infoos_settings_aire_intelligence
         val routes = mapOf(
             "search.page" to listOf(settings, aire, R.string.setting_page_providers),
-            "models.page" to listOf(settings, aire, R.string.setting_model_routing_title),
+            "models.page" to listOf(settings, aire, R.string.setting_page_assistant,
+                R.string.assistant_page_tab_prompt, R.string.setting_model_routing_title),
+            "aire.context_workbench" to listOf(settings, aire, R.string.setting_page_assistant,
+                R.string.assistant_page_tab_prompt),
             "infoos.autonomous_activity" to listOf(settings, aire, R.string.setting_page_assistant),
             "aire.daddy_home" to listOf(settings, aire, R.string.infoset_desktop_habitat),
             "infoos.appearance" to listOf(settings, display),

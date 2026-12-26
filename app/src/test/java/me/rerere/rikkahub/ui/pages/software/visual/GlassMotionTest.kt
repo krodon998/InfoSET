@@ -7,6 +7,17 @@ import org.junit.Test
 
 class GlassMotionTest {
     @Test
+    fun navigationPullIsRestlessOnlyWithinHalfOfOrdinaryGlassTravel() {
+        for (delta in listOf(-1000f, -24f, -4f, 0f, 4f, 24f, 1000f)) {
+            val normal = glassPull(delta, 8f)
+            val navigation = navigationGlassPull(delta, 8f)
+            assertEquals(normal * .48f, navigation, .0001f)
+            assertTrue(kotlin.math.abs(navigation) <= 4f)
+        }
+        assertEquals(0f, navigationGlassPull(Float.NaN, 8f), 0f)
+    }
+
+    @Test
     fun dragResponseIsSymmetricAndBounded() {
         var previous = 0f
         for (step in 0..1000) {

@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -154,7 +155,7 @@ private class CardGroupScopeImpl : CardGroupScope {
     }
 }
 
-// 带开关的项，点整行也能切换
+// 普通设置项只在开关本体接收指针；整行语义仍提供带标题的读屏操作。
 fun CardGroupScope.switchItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -164,20 +165,16 @@ fun CardGroupScope.switchItem(
     leadingContent: (@Composable () -> Unit)? = null,
     headlineContent: @Composable () -> Unit,
 ) = item(
-    onClick = if (enabled) {
-        { onCheckedChange(!checked) }
-    } else {
-        null
-    },
     modifier = modifier.semantics(mergeDescendants = true) {
         role = Role.Switch
         toggleableState = ToggleableState(checked)
         if (!enabled) disabled()
+        else onClick { onCheckedChange(!checked); true }
     },
     supportingContent = supportingContent,
     leadingContent = leadingContent,
     trailingContent = {
-        // Let the thumb receive drags. The surrounding row is the single accessible switch.
+        // The thumb alone accepts direct touch; the row remains the labeled accessible switch.
         SetGlassSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,

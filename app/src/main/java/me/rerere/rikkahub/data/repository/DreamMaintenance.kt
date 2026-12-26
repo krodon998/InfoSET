@@ -72,7 +72,7 @@ class DreamMaintenance internal constructor(
         return AtomQueue.sourceText(chat, ref)
     }
 
-    private suspend fun checked(library: String, expected: MemoryAtom): MemoryAtom {
+    private suspend fun checked(library: String, expected: MemoryAtom, movingFrom: String? = null): MemoryAtom {
         val row = requireNotNull(atoms.getAtom(library, expected.id))
         check(row == expected && row.memoryId == library && dreamEligible(row))
         val revision = atoms.revision(library, row.id)
@@ -81,7 +81,12 @@ class DreamMaintenance internal constructor(
         val all = db.memoryGalaxyDao().getGalaxies(library).associateBy { it.id }
         check(galaxies.memberships(library, row.id).all {
             val galaxy = all[it.galaxyId]
-            it.role != "ANCHOR" && galaxy != null && galaxy.status == "ACTIVE" && galaxy.lockLevel != "FIXED"
+            // A move is allowed to preserve the old anchor in a new ACTIVE galaxy.
+            // Keep the unrelated anchor as-is; do not permit silent retirement of
+            // a classified atom, or moving a membership explicitly locked by the user.
+            (it.role != "ANCHOR" || movingFrom != null) &&
+                (it.galaxyId != movingFrom || it.origin != "MANUAL") &&
+                galaxy != null && galaxy.status == "ACTIVE" && galaxy.lockLevel != "FIXED"
         })
         return row
     }
@@ -133,7 +138,7 @@ class DreamMaintenance internal constructor(
             check(dao.findActiveGrant(DADDY_ACTOR_ID, DaddyCapability.MEMORY_WRITE.name,
                 "GALAXY_REVIEW", reviewRun, System.currentTimeMillis()) != null)
         }
-        val a = checked(library, expected)
+        val a = checked(library, expected, movingFrom = from.takeIf { op == "move" })
         val source = original(library, requireNotNull(a.sourceRef)) ?: return@withTransaction null
         val related = atoms.sourcesOf(library, a.id).mapNotNull { (_, ref) ->
             if (ref == a.sourceRef) null else original(library, ref) ?: return@withTransaction null
@@ -171,11 +176,11 @@ class DreamMaintenance internal constructor(
                     it.status == "ACTIVE" && it.lockLevel == "OPEN"
                 })
                 val old = galaxies.memberships(library, a.id).map { it.galaxyId }
-                check(before.id in old && after.id !in old)
+                check(before.id in old)
                 val who = UniverseActor.Aire(DADDY_ACTOR_ID)
                 id = merge.editSelection(library, listOf(a.id)) {
-                    galaxies.assign(library, who, listOf(a.id), after.id, expectedRevision = after.revision, reason = "做梦整理归属")
-                    galaxies.unassign(library, who, listOf(a.id), before.id, before.revision, "做梦整理归属")
+                    galaxies.transferMemberships(library, who, listOf(a.id), before.id, after.id,
+                        before.revision, after.revision, "做梦整理归属")
                 }
                 edit = DreamEdit.MOVE
             }

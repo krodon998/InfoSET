@@ -37,6 +37,7 @@ internal data class GlassPress(
     val lift: Boolean = true,
     val edgeToEdge: Boolean = false,
     val bubbleClip: Boolean = false,
+    val restrainedPull: Boolean = false,
 ) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = GlassPressNode(interactionSource, this)
 }
@@ -162,8 +163,10 @@ private class GlassPressNode(
         }
         val light = Offset(point.x.coerceIn(0f, size.width), point.y.coerceIn(0f, size.height))
         val lift = if (style.still || !style.lift || size.height > 96.dp.toPx()) 0f else displacement
-        val dx = glassPull(point.x - origin.x, 8.dp.toPx()) * lift
-        val dy = glassPull(point.y - origin.y, 6.dp.toPx()) * lift
+        val dx = (if (style.restrainedPull) navigationGlassPull(point.x - origin.x, 8.dp.toPx())
+            else glassPull(point.x - origin.x, 8.dp.toPx())) * lift
+        val dy = (if (style.restrainedPull) navigationGlassPull(point.y - origin.y, 6.dp.toPx())
+            else glassPull(point.y - origin.y, 6.dp.toPx())) * lift
         val compact = size.maxDimension <= 64.dp.toPx()
         val growth = if (compact) {
             size.minDimension * .105f * lift

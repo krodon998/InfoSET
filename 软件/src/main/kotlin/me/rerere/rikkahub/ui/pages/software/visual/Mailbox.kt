@@ -530,8 +530,11 @@ fun LetterScreen(
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         onUnseal()
     }
+    val reading = loaded && letter != null && phase == LetterPhase.Open && seq.value >= 1f
     Box(modifier.fillMaxSize().background(paper.ground).paperGrain(.06f, p.night)) {
         Column(Modifier.fillMaxSize()) {
+            // Once open, the paper scrolls behind the floating controls instead of reserving a fixed bar.
+            if (!reading) {
             Spacer(Modifier.height(statusInset))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -552,13 +555,14 @@ fun LetterScreen(
                 Spacer(Modifier.weight(1f))
                 if (phase == LetterPhase.Open) actions()
             }
+            }
             when {
                 !loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Mono("正在取信…") }
                 letter == null -> Box(
                     Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) { IText(unavailable, t.body.copy(color = p.ink2)) }
-                phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f)
+                phase == LetterPhase.Open && seq.value >= 1f -> LetterPaper(letter, list, bottomInset, develop = 1f, topInset = statusInset + 62.dp)
                 else -> BoxWithConstraints(Modifier.fillMaxSize()) {
                     val boxH = maxHeight
                     val s = seq.value * 2300f
@@ -654,11 +658,22 @@ fun LetterScreen(
                 }
             }
         }
+        if (reading) {
+            Row(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .padding(top = statusInset + 6.dp, start = 12.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RoundBack(onBack, "返回信箱", alwaysGlass = true)
+                Spacer(Modifier.weight(1f))
+                actions()
+            }
+        }
     }
 }
 
 @Composable
-private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, develop: Float) {
+private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, develop: Float, topInset: Dp = 0.dp) {
     val p = Infoset.palette
     val t = Infoset.type
     val paper = archivePaper(p)
@@ -668,7 +683,7 @@ private fun LetterPaper(letter: LetterUi, list: LazyListState, bottomInset: Dp, 
         Modifier.fillMaxSize(),
         state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 32.dp + bottomInset),
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp + topInset, bottom = 32.dp + bottomInset),
     ) {
         item(key = "sheet") {
             Column(

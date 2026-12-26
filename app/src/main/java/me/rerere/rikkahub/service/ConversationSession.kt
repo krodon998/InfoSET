@@ -300,6 +300,28 @@ class ConversationSession(
     // 生成任务（内聚在 session 中）
     private val _generationJob = MutableStateFlow<Job?>(null)
     private val activeJobs = mutableSetOf<Job>()
+    // Proactive compression is independent of the interactive turn slot.
+    @Volatile private var backgroundCompression: Job? = null
+
+    internal fun hasBackgroundCompression(): Boolean = backgroundCompression != null
+
+    @Synchronized
+    internal fun cancelBackgroundCompression() { backgroundCompression?.cancel() }
+
+    @Synchronized
+    internal fun setBackgroundCompression(job: Job) {
+        check(backgroundCompression == null)
+        backgroundCompression = job
+        activeJobs.add(job)
+        job.invokeOnCompletion {
+            synchronized(this) {
+                activeJobs.remove(job)
+                if (backgroundCompression === job) backgroundCompression = null
+                if (refCount.get() <= 0) scheduleIdleCheck()
+            }
+        }
+        job.start()
+    }
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
     val isGenerating: Boolean get() = _generationJob.value?.isActive == true
 
@@ -319,7 +341,7 @@ class ConversationSession(
     var autoCompressedReplyId: Uuid? = null
 
     val isInUse: Boolean
-        get() = refCount.get() > 0 || _generationJob.value != null ||
+        get() = refCount.get() > 0 || _generationJob.value != null || hasBackgroundCompression() ||
             inbox.state.value.items.isNotEmpty() ||
             // A real approval may outlive the screen (e.g. return from Android permissions).
             // Evicting the session here discards the already compiled prompt and tool registry.

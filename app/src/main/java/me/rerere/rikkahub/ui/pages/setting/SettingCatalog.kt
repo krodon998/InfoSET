@@ -101,6 +101,8 @@ object SettingCatalog {
             R.string.context_workbench_title,
             SettingDestination.CONTEXT_WORKBENCH,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             aliases = setOf("上下文编排", "prompt slots", "context layers", "最小上下文", "提示词插槽"),
         ),
         entry(
@@ -214,7 +216,7 @@ object SettingCatalog {
             R.string.infoos_settings_aire_intelligence,
             SettingDestination.AIRE_INTELLIGENCE,
             R.string.infoos_settings_aire_intelligence,
-            aliases = setOf("Aire 与智能", "助手", "模型", "Provider", "智能")
+            aliases = setOf("Agent与智能", "Agent 与智能", "Aire 与智能", "助手", "模型", "Provider", "智能")
         ),
         entry(
             "aire.daddy_home",
@@ -1079,6 +1081,8 @@ object SettingCatalog {
             R.string.setting_page_default_model,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             aliases = setOf("默认模型", "提示词", "models")
         ),
@@ -1087,6 +1091,8 @@ object SettingCatalog {
             R.string.setting_model_routing_title,
             SettingDestination.MODEL_ROUTING,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             aliases = setOf("模型调度", "候选模型", "候选池", "candidate pool", "routing", "fallback", "runtime")
         ),
         entry(
@@ -1094,6 +1100,8 @@ object SettingCatalog {
             R.string.setting_model_page_chat_model,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             R.string.setting_page_default_model,
             aliases = setOf("聊天模型", "chat model")
@@ -1103,6 +1111,8 @@ object SettingCatalog {
             R.string.setting_model_page_fast_model,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             R.string.setting_page_default_model,
             aliases = setOf("快速模型", "fast model")
@@ -1112,6 +1122,8 @@ object SettingCatalog {
             R.string.setting_model_page_ocr_model,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             R.string.setting_page_default_model,
             aliases = setOf("识图", "ocr model")
@@ -1121,6 +1133,8 @@ object SettingCatalog {
             R.string.setting_model_page_translate_model,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             R.string.setting_page_default_model,
             aliases = setOf("翻译模型", "translate model")
@@ -1130,6 +1144,8 @@ object SettingCatalog {
             R.string.setting_model_page_enable_suggestion,
             SettingDestination.MODELS,
             aire,
+            R.string.setting_page_assistant,
+            R.string.assistant_page_tab_prompt,
             R.string.setting_model_routing_title,
             R.string.setting_page_default_model,
             aliases = setOf("建议回复", "suggestion")

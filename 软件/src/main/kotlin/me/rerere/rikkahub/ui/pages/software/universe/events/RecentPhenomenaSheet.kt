@@ -107,7 +107,7 @@ private fun PhenomenaRow(
             .clickable(remember(item.eventId) { MutableInteractionSource() },
                 GlassPress(Infoset.env.reducedMotion || Infoset.env.lowGpu, p.accent, lift = false, edgeToEdge = true)) { onOpen(item) }
             .testTag("memory.phenomena.item.${item.eventId}")
-            .ledgerEntry(p, filled = !item.seen),
+            .ledgerEntry(p, filled = false),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -117,7 +117,6 @@ private fun PhenomenaRow(
         ) {
             PhenomenonGlyph(item.kind)
             IText(item.kindLabel, t.label, Modifier.weight(1f), color = p.accent)
-            IText(if (item.seen) "已看" else "未看", t.label, color = if (item.seen) p.ink2 else p.ink)
         }
         FolioDatum(formatTime(item.occurredAt, zone))
         IText(item.subjectLabel, t.bodyDetail, color = p.ink)

@@ -34,6 +34,7 @@ import me.rerere.rikkahub.data.repository.SKY_DAY_MICROS
 import me.rerere.rikkahub.data.repository.skyMicros
 import me.rerere.rikkahub.data.repository.skyStamp
 import me.rerere.rikkahub.ui.pages.software.visual.Infoset
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.fourStar
 import me.rerere.rikkahub.ui.pages.software.visual.rememberAmbientSeconds
 import org.koin.compose.koinInject
@@ -282,10 +283,9 @@ internal fun ShakeLifeSurface(
                 Modifier.fillMaxWidth().padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SkyAction(
-                    SkyGlyph.Back,
-                    if (phase == SkyPhase.Idle && tray == Tray.None) "万象" else "返回",
-                    action = ::back,
+                RoundBack(
+                    onBack = ::back,
+                    label = if (phase == SkyPhase.Idle && tray == Tray.None) "万象" else "返回",
                 )
                 Text(
                     when (tray) {

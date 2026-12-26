@@ -13,6 +13,7 @@ import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.pages.mailbox.mailGlass
 import me.rerere.rikkahub.ui.pages.software.visual.Glyph
+import me.rerere.rikkahub.ui.pages.software.visual.RoundBack
 import me.rerere.rikkahub.ui.pages.software.visual.GlyphIcon
 import me.rerere.rikkahub.ui.theme.CustomColors
 import androidx.compose.animation.AnimatedContent
@@ -632,10 +633,7 @@ private fun DiaryActions(row: DiaryPageView, now: Long, busy: Boolean, still: Bo
 
 @Composable
 internal fun LifeBack(click: () -> Unit) {
-    Box(Modifier.hairlineGlass(CircleShape, Infoset.palette, tint = .72f, elevation = 4.dp),
-        contentAlignment = Alignment.Center) {
-        LifeAction(HugeIcons.ArrowLeft01, "返回", click)
-    }
+    RoundBack(onBack = click, alwaysGlass = true)
 }
 
 @Composable
@@ -651,7 +649,7 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
     Scaffold(
         topBar = {
             LargeFlexibleTopAppBar(title = { Text("日记设置") },
-                navigationIcon = { LifeAction(HugeIcons.ArrowLeft01, "返回", close) },
+                navigationIcon = { RoundBack(onBack = close) },
                 actions = { LifePress({ info = true }) {
                     val ink = LocalContentColor.current
                     Canvas(Modifier.size(21.dp).semantics { contentDescription = "日记与分享说明" }) {
@@ -669,9 +667,9 @@ private fun DaybookPreferences(dense: Boolean, tilt: Boolean, density: (Boolean)
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
                 CardGroup {
-                    item(onClick = { density(!dense) }, headlineContent = { Text("紧凑排版") },
+                    item(headlineContent = { Text("紧凑排版") },
                         trailingContent = { SetGlassSwitch(dense, density) })
-                    item(onClick = { motion(!tilt) }, headlineContent = { Text("倾斜手机看星空") },
+                    item(headlineContent = { Text("倾斜手机看星空") },
                         trailingContent = { SetGlassSwitch(tilt, motion) })
                 }
             }

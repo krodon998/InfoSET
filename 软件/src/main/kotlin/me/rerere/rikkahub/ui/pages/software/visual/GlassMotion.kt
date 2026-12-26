@@ -8,6 +8,10 @@ internal fun glassPull(delta: Float, extent: Float): Float {
     return delta / (abs(delta) + 2f * extent) * extent
 }
 
+/** Navigation should read as elastic deformation rather than the hit target following the finger. */
+internal fun navigationGlassPull(delta: Float, extent: Float): Float =
+    glassPull(delta, extent) * .48f
+
 /** Lens coordinates are continuous. Navigation only uses the nearest stop on release. */
 internal fun axisLensIndex(position: Float, width: Float, count: Int, rtl: Boolean): Float {
     if (!position.isFinite() || width <= 0f || count < 2) return 0f

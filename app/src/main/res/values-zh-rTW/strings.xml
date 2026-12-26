@@ -124,7 +124,7 @@
   <string name="assistant_page_tab_local_tools">本地工具</string>
   <string name="assistant_page_tab_mcp">MCP</string>
   <string name="assistant_page_tab_memory">記憶</string>
-  <string name="assistant_page_tab_prompt">提示詞</string>
+  <string name="assistant_page_tab_prompt">模型與提示詞</string>
   <string name="assistant_page_tab_request">自定義請求</string>
   <string name="assistant_page_tags">標籤</string>
   <string name="assistant_page_temperature">溫度</string>
@@ -1961,6 +1961,6 @@
   <string name="setting_search_placeholder">搜尋設定</string>
   <string name="setting_search_clear">清除設定搜尋</string>
   <string name="setting_search_no_results">找不到相關設定</string>
-  <string name="infoos_settings_aire_intelligence">Aire</string>
+  <string name="infoos_settings_aire_intelligence">Agent與智能</string>
   <string name="aire_activity_journal">前往棲所查看活動紀錄</string>
 </resources>

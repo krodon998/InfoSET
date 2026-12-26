@@ -5,6 +5,7 @@ import me.rerere.rikkahub.data.ai.ledgerFact
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,42 @@ class GalaxyRecordTest {
         val other = a.copy(id = "other")
         assertEquals(listOf(c, a), recordLyrics(page, listOf(a, other, c)))
         assertEquals(listOf(b, a), recordLyrics(page, listOf(a, b, c.copy(memoryId = "different"))))
+    }
+
+    @Test
+    fun recordFaceClaimsOnlyHorizontalTravelTowardTheOtherFace() {
+        assertTrue(RecordTurnPolicy.claim(false, -80f, 15f))
+        assertFalse(RecordTurnPolicy.claim(false, 80f, 15f))
+        assertTrue(RecordTurnPolicy.claim(true, 80f, 15f))
+        assertFalse(RecordTurnPolicy.claim(true, -80f, 15f))
+        assertFalse(RecordTurnPolicy.claim(true, 30f, 100f))
+        assertFalse(RecordTurnPolicy.claim(false, -30f, 100f))
+    }
+
+    @Test
+    fun pageTurnCanBeReversedUntilReleaseAndCannotOvershoot() {
+        val width = 400f
+        assertTrue(RecordTurnPolicy.finish(RecordTurnPolicy.progress(false, -170f, width)))
+        assertFalse(RecordTurnPolicy.finish(RecordTurnPolicy.progress(false, -20f, width)))
+        assertFalse(RecordTurnPolicy.finish(RecordTurnPolicy.progress(true, 170f, width)))
+        assertTrue(RecordTurnPolicy.finish(RecordTurnPolicy.progress(true, 20f, width)))
+        assertEquals(1f, RecordTurnPolicy.progress(false, -1000f, width), .001f)
+        assertEquals(0f, RecordTurnPolicy.progress(true, 1000f, width), .001f)
+    }
+
+    @Test
+    fun lyricReaderKeepsItsPositionWhenChangingFaces() {
+        val record = GalaxyRecord(galaxy = "g", star = "b", lyrics = true, readingIndex = 3, readingOffset = 18)
+        record.query = "query"
+        record.finding = true
+        record.reveal(false)
+        record.reveal(true)
+        assertEquals("g", record.galaxy)
+        assertEquals("b", record.star)
+        assertEquals(3, record.reading.firstVisibleItemIndex)
+        assertEquals(18, record.reading.firstVisibleItemScrollOffset)
+        assertEquals("", record.query)
+        assertFalse(record.finding)
     }
 
     @Test

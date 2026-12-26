@@ -225,6 +225,18 @@ class AssistantDetailVM internal constructor(
         }
     }
 
+    /** Continuous text edits must not rewrite model/effort changed in the same page. */
+    internal fun editPromptText(systemPrompt: String? = null, sharedState: String? = null) {
+        updateSettings { settings ->
+            settings.copy(assistants = settings.assistants.map { current ->
+                if (current.id != assistantId) current else current.copy(
+                    systemPrompt = systemPrompt ?: current.systemPrompt,
+                    currentSharedState = sharedState ?: current.currentSharedState,
+                )
+            })
+        }
+    }
+
     fun update(assistant: Assistant) {
         viewModelScope.launch {
             try {

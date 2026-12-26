@@ -5,7 +5,6 @@ import java.time.LocalTime
 import kotlin.uuid.Uuid
 import me.rerere.rikkahub.data.datastore.AutonomousActivityKind
 import me.rerere.rikkahub.service.heartbeatAgenda
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import me.rerere.ai.core.Tool
@@ -35,8 +34,6 @@ class WakeSession internal constructor(
     private val kinds = event.metadata.field(WAKE_ALLOWED).orEmpty().split(",").filter { it.isNotBlank() }.toSet()
     private val activityId = event.metadata.field(WAKE_ID).orEmpty()
     private val label = activityId.take(6)
-    private val completed = AtomicInteger()
-    private val failures = AtomicInteger()
     private val metadata = event.metadata
     private val window = metadata.field(WAKE_WINDOW)
     internal fun agenda(names: Set<String>) = heartbeatAgenda(
@@ -49,10 +46,9 @@ class WakeSession internal constructor(
         taskCount = metadata.field(WAKE_TASKS)?.toIntOrNull() ?: 0,
     )
 
-    private val calls = AtomicInteger()
-    private val steps = AtomicInteger()
+    private val progress = WakeProgressStore(context, actor, activityId)
 
-    internal val remainingSteps get() = (WAKE_STEP_LIMIT - steps.get()).coerceAtLeast(1)
+    internal val remainingSteps get() = (WAKE_STEP_LIMIT - progress.read().steps).coerceAtLeast(1)
 
     internal suspend fun checkLive(step: Boolean = false) {
         val settings = store.awaitLoaded()
@@ -70,11 +66,10 @@ class WakeSession internal constructor(
         val journal = home.observeActivity(activityId).first()
         check(journal != null && journal.executionSource == AIRE_NUDGE_EXECUTION_SOURCE &&
             journal.relatedKind == "assistant" && journal.relatedRef == actor &&
-            (journal.result == ActivityResult.RUNNING.name ||
-                journal.result == ActivityResult.SUCCEEDED.name && completed.get() > 0)) {
+            journal.result == ActivityResult.RUNNING.name) {
             "这次轻拍已结束或来源已变更"
         }
-        if (step) check(steps.incrementAndGet() <= WAKE_STEP_LIMIT) { "本轮轻拍已到模型步数上限" }
+        if (step) check(progress.update(WakeProgress::reserveStep)) { "本轮轻拍已到模型步数上限" }
     }
 
     internal fun accepts(name: String) = wakeAllows(kinds, name, discovery = true)
@@ -89,8 +84,7 @@ class WakeSession internal constructor(
         if (tool.name.startsWith("mailbox_")) check(LocalToolOption.Mailbox in current.localTools) { "信箱已关闭" }
         if (tool.name.startsWith("memory_")) check(current.enableMemory) { "记忆已关闭" }
         val title = wakeActionTitle(tool.name, action)
-        if (calls.incrementAndGet() > WAKE_TOOL_LIMIT) {
-            calls.decrementAndGet()
+        if (!progress.update(WakeProgress::reserveCall)) {
             record("本轮已用完 $WAKE_TOOL_LIMIT 次调用", ActivityResult.RESTED)
             error("本次轻拍已到工具上限")
         }
@@ -99,46 +93,48 @@ class WakeSession internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (pending: ToolApprovalRequiredException) {
-            calls.decrementAndGet() // Approval was revoked before dispatch.
+            check(progress.update(WakeProgress::approvalRequired)) // No dispatch occurred.
             throw pending
         } catch (failure: Exception) {
-            failures.incrementAndGet()
+            progress.update { it.received(failed = true) }
             record("调用未完成", ActivityResult.FAILED, tool.name, title)
             throw failure
         }
         val receipts = result.filterIsInstance<UIMessagePart.Text>().map { wakeOutcome(tool.name, action, it.text) }
         val outcome = receipts.firstOrNull { it.failed } ?: receipts.firstOrNull()
             ?: WakeOutcome(if (result.isEmpty()) "调用结束，未返回内容" else "收到工具返回", failed = result.isEmpty())
-        if (outcome.failed) failures.incrementAndGet()
-        else if (completed.incrementAndGet() == 1) {
-            // Reserve one daily activity on the first receipt, even across approval or a process exit.
-            settle(ActivityResult.SUCCEEDED, "首个回执 · $title")
-        }
+        // Never complete the entire wake on its first tool receipt. Approval, later failures
+        // and cancellation still have to settle the same RUNNING activity.
+        // Once dispatch returned, a local counter write failure must not replay the external action.
+        val counted = progress.update { it.received(outcome.failed) }
+        if (!counted) record("已有工具返回，计数保存失败；请核对回执，勿重复执行", ActivityResult.FAILED, tool.name, title)
         record(outcome.summary, if (outcome.failed) ActivityResult.FAILED else ActivityResult.SUCCEEDED,
             tool.name, title)
         result
     })
 
     internal suspend fun finish(waiting: Boolean, spoke: Boolean, stepLimit: Boolean) {
-        val (result, message) = when {
-            waiting -> return record("等待你确认工具操作", ActivityResult.RESTED)
-            stepLimit -> ActivityResult.FAILED to "已到步数上限 · 收到 ${completed.get()} 次回执，后续未核对"
-            completed.get() > 0 && failures.get() > 0 ->
-                ActivityResult.FAILED to "收到 ${completed.get()} 次回执 · ${failures.get()} 次未完成"
-            completed.get() > 0 -> ActivityResult.SUCCEEDED to "收到 ${completed.get()} 次行动回执"
-            calls.get() > 0 -> ActivityResult.FAILED to "本次未收到成功回执"
-            spoke -> ActivityResult.SUCCEEDED to "已在叙说回复"
-            else -> ActivityResult.RESTED to "本次休息，未执行工具"
+        val p = progress.read()
+        if (waiting) return record("等待你确认工具操作", ActivityResult.RESTED)
+        val result = p.result(spoke, stepLimit)
+        val message = when {
+            stepLimit -> "已到步数上限 · 收到 ${p.completed} 次回执，后续未核对"
+            result == ActivityResult.FAILED ->
+                "收到 ${p.completed} 次成功回执 · ${p.failures} 次失败 · ${p.unresolvedCalls} 次待核对"
+            p.completed > 0 -> "收到 ${p.completed} 次行动回执"
+            spoke -> "已在叙说回复"
+            else -> "本次休息，未执行工具"
         }
-        if (calls.get() == 0 || stepLimit || failures.get() > 0 && completed.get() > 0) record(message, result)
+        if (p.calls == 0 || result == ActivityResult.FAILED) record(message, result)
         settle(result, message)
     }
 
     internal suspend fun interrupted(cancelled: Boolean) {
         val result = if (cancelled) ActivityResult.CANCELLED else ActivityResult.FAILED
         val detail = if (cancelled) "本轮已打断" else "本轮运行中断"
-        if (completed.get() > 0) record("$detail · 已有回执请先核对", result)
-        else settle(result, detail)
+        val p = progress.read()
+        if (p.completed > 0) record("$detail · 已有回执请先核对", result)
+        settle(result, detail + if (p.completed > 0) " · 已有回执请先核对" else "")
     }
 
     // Count a whole wake once, including after an approval resume or several successful calls.
@@ -148,6 +144,7 @@ class WakeSession internal constructor(
             if (row.executionSource != AIRE_NUDGE_EXECUTION_SOURCE || row.relatedRef != actor ||
                 row.result != ActivityResult.RUNNING.name) return
             home.finishAssistantActivity(actor, activityId, result, summary = "$label · $summary")
+            progress.clear()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) { /* A journal error must never replay the action. */ }

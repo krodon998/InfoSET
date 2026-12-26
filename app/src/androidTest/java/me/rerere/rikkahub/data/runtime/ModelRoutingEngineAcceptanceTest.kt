@@ -280,6 +280,29 @@ class ModelRoutingEngineAcceptanceTest {
     }
 
     @Test
+    fun compressionWaitingNoCandidateRefreshesCurrentExplicitPoolWithoutFallback() = runBlocking {
+        val operation = ModelOperation.COMPRESSION
+        val taskId = "compression-empty-pool-retry"
+        val boundary = "compression:fixture-empty"
+        setPool(operation, emptyList())
+        engine.startTask(taskId, operation, "model:0", boundary)
+        val waiting = engine.selectNext(taskId)
+        assertEquals(RuntimeExecutionStatus.WAITING_MODEL, waiting.task.status)
+        assertEquals("no_available_candidate", waiting.task.waitingReason)
+        assertNull(waiting.attempt)
+
+        val replacement = ref(fallbackProvider, fallbackChat)
+        setPool(operation, listOf(replacement))
+        val refreshed = engine.startTask(taskId, operation, "model:0", boundary)
+        assertEquals(waiting.task.attemptEpoch + 1, refreshed.attemptEpoch)
+        assertEquals(listOf(replacement), refreshed.routingSnapshot.candidates)
+        val selected = engine.selectNext(taskId)
+        assertEquals(fallbackChat.id, selected.model?.id)
+        engine.finishAttempt(requireNotNull(selected.attempt).id, succeeded = true)
+        engine.finishTask(taskId)
+    }
+
+    @Test
     fun requestProfileBudgetsReasoningModelOverrideAndTerminalCleanupStayBounded() = runBlocking {
         val primary = ref(primaryProvider, chat)
         val requested = ref(fallbackProvider, fallbackChat)

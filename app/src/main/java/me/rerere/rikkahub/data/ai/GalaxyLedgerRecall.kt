@@ -39,7 +39,7 @@ internal class GalaxyLedgerRecall(
                     pages.none { atom.id in it.first.atomIds }) continue
                 if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
                     atom.sourceRef != AIRE_LEDGER_LOCAL) continue
-                if (intent.relevance(atom.statement) <= 0.0 || intent.personal(atom)) continue
+                if (intent.relevance(atom) <= 0.0 || intent.personal(atom)) continue
                 val fact = atom.ledgerFact() ?: continue
                 val owner = pages.firstOrNull { (galaxy, refs) ->
                     atom.id in galaxy.atomIds && fact.ref in refs

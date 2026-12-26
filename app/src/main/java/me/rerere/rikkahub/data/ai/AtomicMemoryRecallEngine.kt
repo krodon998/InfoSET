@@ -28,7 +28,7 @@ object AtomicMemoryRecallEngine {
             if (intent != null && (!intent.accepts(atom) || atom.state == MemoryAtomState.TOMBSTONED)) return@mapNotNull null
             val atomTerms = if (intent == null) termsOf(atom.searchableText()) else emptySet()
             val overlap = queryTerms.intersect(atomTerms).size
-            val lexical = intent?.relevance(atom.statement) ?: if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
+            val lexical = intent?.relevance(atom) ?: if (queryTerms.isEmpty() || atomTerms.isEmpty()) {
                 0.0
             } else {
                 (overlap.toDouble() / queryTerms.size * 0.65 + overlap.toDouble() / atomTerms.size * 0.35)
@@ -45,7 +45,7 @@ object AtomicMemoryRecallEngine {
                 stability * weights.stability + confidence * weights.confidence + feedback * weights.feedback +
                 weights.dateScore(atom.occurredAt, now) + (if (atom.pinned) weights.pinned else 0.0)
             val total = if (intent == null) original else
-                .54 * lexical + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt ?: atom.createdAt, now) +
+                .54 * lexical + .14 * atom.authorityScore() + .12 * intent.recency(atom.occurredAt, now) +
                     .14 * original.coerceIn(0.0, 1.0) + .06 * feedback
             Scored(atom, total, lexical, activation, importance, relation = 0.0)
         }
@@ -78,7 +78,8 @@ object AtomicMemoryRecallEngine {
         val candidates = ranked.mapIndexed { index, scored ->
             val topic = scored.atom.topic?.trim()?.lowercase().orEmpty()
             val fact = with(scored.atom) {
-                listOf(memoryId, statement.trim().replace(endings, ""), people, place, event, change, reflection, occurredAt)
+                listOf(memoryId, statement.trim().replace(endings, ""), people, place, event, change, reflection, occurredAt,
+                    if (intent != null && occurredAt == null) sourceRef ?: id else null)
             }
             val line = scored.atom.injectionLine()
             val tokens = ContextComposer.estimateTextTokens(line) + if (intent == null) 0 else 12
@@ -97,6 +98,7 @@ object AtomicMemoryRecallEngine {
                 intent != null && (sources.getOrDefault(source, 0) >= intent.sourceLimit ||
                     (personal && sensitive) || kept.any {
                         it.occurredAt == scored.atom.occurredAt && it.people == scored.atom.people &&
+                            (it.occurredAt != null || (it.sourceRef != null && it.sourceRef == scored.atom.sourceRef)) &&
                             sameRecallEvidence(it.statement, scored.atom.statement)
                     }) -> MemoryRecallFilterReason.DIVERSITY_LIMIT
                 fact in facts -> MemoryRecallFilterReason.DIVERSITY_LIMIT

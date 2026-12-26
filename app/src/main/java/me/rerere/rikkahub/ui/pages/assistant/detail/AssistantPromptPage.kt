@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.key
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,6 +71,17 @@ import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.datastore.ModelOperation
+import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.datastore.resolveModelCandidates
+import me.rerere.ai.provider.ModelType
+import me.rerere.rikkahub.ui.components.ai.ModelField
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.ReasoningButton
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
+import me.rerere.rikkahub.ui.context.LocalNavController
+import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.rikkahub.data.ai.transformers.DefaultPlaceholderProvider
 import me.rerere.rikkahub.data.ai.transformers.TemplateTransformer
 import me.rerere.rikkahub.data.ai.transformers.TransformerContext
@@ -113,6 +125,7 @@ fun AssistantPromptPage(id: String) {
     )
     val assistant by vm.assistant.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
+    val providers by vm.providers.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
@@ -131,10 +144,16 @@ fun AssistantPromptPage(id: String) {
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
+        if (settings.init || assistant.id.toString() != id) {
+            return@Scaffold
+        }
         AssistantPromptContent(
             innerPadding = innerPadding,
             assistant = assistant,
             settings = settings,
+            providers = providers,
+            onSystemPrompt = { value -> vm.editPromptText(systemPrompt = value) },
+            onSharedState = { value -> vm.editPromptText(sharedState = value) },
             onUpdate = { vm.update(it) }
         )
     }
@@ -145,10 +164,14 @@ private fun AssistantPromptContent(
     innerPadding: PaddingValues,
     assistant: Assistant,
     settings: Settings,
+    providers: List<me.rerere.ai.provider.ProviderSetting>,
+    onSystemPrompt: (String) -> Unit,
+    onSharedState: (String) -> Unit,
     onUpdate: (Assistant) -> Unit
 ) {
     val context = LocalContext.current
     val templateTransformer = koinInject<TemplateTransformer>()
+    val navigator = LocalNavController.current
 
     Column(
         modifier = Modifier
@@ -160,18 +183,28 @@ private fun AssistantPromptContent(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        AssistantModelControls(assistant, settings, providers, onUpdate)
+        CardGroup {
+            item(
+                onClick = { navigator.navigate(Screen.ContextWorkbench) },
+                headlineContent = { Text(stringResource(R.string.context_workbench_title)) },
+                supportingContent = { Text("全局共享 · 预设与插槽") },
+                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+            )
+            item(
+                onClick = { navigator.navigate(Screen.SettingModelRouting) },
+                headlineContent = { Text("全局模型调度") },
+                trailingContent = { Icon(HugeIcons.ArrowRight01, null) },
+            )
+        }
         CardGroup {
             formItem {
                 val systemPromptValue = rememberTextFieldState(
                     initialText = assistant.systemPrompt,
                 )
                 LaunchedEffect(Unit) {
-                    snapshotFlow { systemPromptValue.text }.collect {
-                        onUpdate(
-                            assistant.copy(
-                                systemPrompt = it.toString()
-                            )
-                        )
+                    snapshotFlow { systemPromptValue.text }.drop(1).collect {
+                        onSystemPrompt(it.toString())
                     }
                 }
 
@@ -213,8 +246,8 @@ private fun AssistantPromptContent(
             ) {
                 val sharedState = rememberTextFieldState(initialText = assistant.currentSharedState)
                 LaunchedEffect(Unit) {
-                    snapshotFlow { sharedState.text }.collect {
-                        onUpdate(assistant.copy(currentSharedState = it.toString()))
+                    snapshotFlow { sharedState.text }.drop(1).collect {
+                        onSharedState(it.toString())
                     }
                 }
                 TextArea(
@@ -733,5 +766,109 @@ private fun AssistantRegexCard(
         onDismiss = { showDeleteDialog = false },
     ) {
         Text(stringResource(R.string.common_delete_confirm_message, regex.name))
+    }
+}
+
+@Composable
+private fun AssistantModelControls(
+    assistant: Assistant,
+    settings: Settings,
+    providers: List<me.rerere.ai.provider.ProviderSetting>,
+    onUpdate: (Assistant) -> Unit,
+) {
+    val explicitChatPool = settings.modelRoutingPolicy.pools.firstOrNull {
+        it.operation == ModelOperation.CHAT
+    }
+    val allowedChatRefs = explicitChatPool?.allowedCandidates?.toSet()
+    val selectableProviders = if (allowedChatRefs == null) {
+        providers
+    } else {
+        providers.mapNotNull { provider ->
+            val models = provider.models.filter { model ->
+                allowedChatRefs.any { it.providerId == provider.id && it.modelId == model.id }
+            }
+            provider.copyProvider(models = models).takeIf { models.isNotEmpty() }
+        }
+    }
+    val modelListState = rememberModelListState(
+        modelId = assistant.chatModelId,
+        providers = selectableProviders,
+        type = ModelType.CHAT,
+    )
+    ModelListSheet(
+        state = modelListState,
+        onSelect = { onUpdate(assistant.copy(chatModelId = it.id)) },
+    )
+    val preferredModelId = assistant.chatModelId ?: settings.chatModelId
+    val preferredModel = settings.findModelById(preferredModelId)
+    val preferredProvider = providers.firstOrNull { provider ->
+        provider.models.any { it.id == preferredModelId }
+    }
+    val preferredLabel = listOfNotNull(
+        preferredModel?.let { model -> model.displayName.ifBlank { model.modelId } },
+        preferredProvider?.name?.takeIf(String::isNotBlank),
+    ).distinct().joinToString(" · ").ifBlank { stringResource(R.string.model_list_select_model) }
+    val resolvedChatPool = settings.resolveModelCandidates(ModelOperation.CHAT)
+    val preferredInPool = resolvedChatPool.any { it.model.id == preferredModelId }
+
+    CardGroup {
+        formItem(
+            headlineContent = { Text(stringResource(R.string.assistant_page_chat_model)) },
+            supportingContent = { Text(stringResource(R.string.assistant_page_chat_model_desc)) },
+        ) {
+            ModelField(
+                model = modelListState.currentModel,
+                onClick = { modelListState.open() },
+                placeholder = stringResource(R.string.assistant_page_chat_model_follow_global),
+                onClear = { onUpdate(assistant.copy(chatModelId = null)) },
+            )
+        }
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_page_chat_model_effective)) },
+            supportingContent = {
+                Text(
+                    when {
+                        explicitChatPool != null && preferredInPool -> stringResource(
+                            R.string.assistant_page_chat_model_pool_preferred,
+                            preferredLabel,
+                            resolvedChatPool.size,
+                        )
+                        explicitChatPool != null -> stringResource(
+                            R.string.assistant_page_chat_model_pool_controlled,
+                            resolvedChatPool.size,
+                        )
+                        assistant.chatModelId != null -> stringResource(
+                            R.string.assistant_page_chat_model_assistant_preferred,
+                            preferredLabel,
+                        )
+                        else -> stringResource(
+                            R.string.assistant_page_chat_model_global_preferred,
+                            preferredLabel,
+                        )
+                    }
+                )
+            },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
+            trailingContent = {
+                ReasoningButton(
+                    reasoningLevel = assistant.reasoningLevel,
+                    onUpdateReasoningLevel = { level ->
+                        onUpdate(assistant.copy(reasoningLevel = level))
+                    }
+                )
+            },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_context_budget)) },
+            supportingContent = { Text(stringResource(R.string.assistant_context_budget_auto_desc)) },
+            trailingContent = { Text(stringResource(R.string.auto)) },
+        )
+        item(
+            headlineContent = { Text(stringResource(R.string.assistant_max_output_tokens)) },
+            supportingContent = { Text(stringResource(R.string.assistant_max_output_tokens_auto_desc)) },
+            trailingContent = { Text(stringResource(R.string.auto)) },
+        )
     }
 }

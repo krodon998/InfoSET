@@ -132,8 +132,10 @@ internal class MemoryDecisions(
             .joinToString("\n") { it.content })
         var changed = false
         var submitted = 0
+        val reports = mutableMapOf<String, List<LedgerFact>>()
         suspend fun submit(
             path: String, title: String, entries: List<LedgerFact>, final: Boolean, sibling: Boolean = false,
+            sourceGalaxyId: String? = null,
         ): List<LedgerFact>? {
             val old = previous[path]
             val prior = parseLedger(old?.content)
@@ -165,6 +167,31 @@ internal class MemoryDecisions(
             if (old?.content != document && (old != null || entries.isNotEmpty() || final || galaxyId != null ||
                     (reviewTarget != null && !sibling))) {
                 checkOwner()
+                // The provider may have taken minutes; a move, source revocation,
+                // edit or scope change meanwhile invalidates that selection.
+                // Re-read only the local authoritative material, never spend a
+                // second model request to accept a stale result.
+                val liveArchived = store.awaitLoaded().assistants.filter { it.memoryId == library }.flatMap { a ->
+                    chats.observeBranchMetadata(a.id).first().mapNotNull { it.join?.archiveId?.toString() }
+                }.toSet()
+                val livePrivacy = RecallIntent("", liveArchived)
+                val liveFacts = atoms.liveFacts(library, livePrivacy)
+                val liveGalaxies = galaxies.observe(library).first().filter {
+                    it.status == "ACTIVE" && !livePrivacy.sensitive(it.name)
+                }.associateBy { it.id }
+                if (!final) {
+                    val current = requireNotNull(liveGalaxies[requireNotNull(sourceGalaxyId)]) { "星系已变动，请重新整理" }
+                    check(title == current.name + " · 长期账本" &&
+                        entries == current.atomIds.sorted().mapNotNull(liveFacts::get)) {
+                        "星系成员或记忆证据有变动，请重新整理"
+                    }
+                } else {
+                    check(reports.all { (id, report) ->
+                        val current = liveGalaxies[id] ?: return@all false
+                        val refs = current.atomIds.mapNotNull(liveFacts::get).mapTo(hashSetOf()) { it.ref }
+                        report.all { it.ref in refs }
+                    }) { "账本来源有变动，请重新决策" }
+                }
                 check(records.writeFile(library, path, document, old?.version ?: MemoryRepository.NEW_FILE_VERSION)
                     is MemoryWriteResult.Success) { "账本有并行变动，请重新整理" }
                 changed = true
@@ -172,7 +199,6 @@ internal class MemoryDecisions(
             resume?.clear(key)
             return selected
         }
-        val reports = mutableMapOf<String, List<LedgerFact>>()
         // Submit the selected galaxy first. Build the decision in canonical order
         // below, independent of which of several reviews obtains the next turn.
         val ordered = if (reviewTarget == null) all else all.sortedByDescending { it.id == reviewTarget }
@@ -180,7 +206,7 @@ internal class MemoryDecisions(
             if (galaxyId != null && row.id != galaxyId) continue
             val entries = row.atomIds.sorted().mapNotNull(facts::get)
             val report = submit(galaxyLedgerPath(row.id), row.name + " · 长期账本", entries, final = false,
-                sibling = reviewTarget != null && row.id != reviewTarget) ?: return null
+                sibling = reviewTarget != null && row.id != reviewTarget, sourceGalaxyId = row.id) ?: return null
             if (report.isNotEmpty() || galaxyId != null) submitted++
             if (decide) reports[row.id] = report
         }

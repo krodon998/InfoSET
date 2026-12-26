@@ -4,9 +4,8 @@ import me.rerere.ai.core.ToolTiming
 import me.rerere.ai.core.timedToolStage
 import android.content.Context
 import android.util.Log
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import me.rerere.ai.agent.AgentHooks
@@ -598,7 +597,7 @@ class ChatRequestFactory(
         val preferred = settings.getChatModelOf(conversation)?.let { model ->
             model.findProvider(settings.providers)?.let { ModelCandidateRef(it.id, model.id) }
         }
-        val work = CoroutineScope(Dispatchers.IO).async {
+        return withContext(Dispatchers.IO) {
             requestCompressionSummary(
                 assistantId = conversation.assistantId,
                 conversationId = conversation.id,
@@ -609,11 +608,6 @@ class ChatRequestFactory(
                 runtimeCheckpointRef = runtimeCheckpointRef,
                 commit = commit,
             )
-        }
-        return try {
-            work.await()
-        } finally {
-            work.cancel()
         }
     }
 

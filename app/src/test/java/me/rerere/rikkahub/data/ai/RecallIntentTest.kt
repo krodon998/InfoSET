@@ -80,6 +80,27 @@ class RecallIntentTest {
         assertTrue(vectorCandidates("呜呜呜", rows).isEmpty())
     }
 
+    @Test fun structuredSubjectMatchesWithoutTreatingSourceExcerptAsEvidence() {
+        val cue = "之前的星图观测地点是什么？查一下"
+        val matched = atom("match", "周末去了一趟").copy(topic = "星图观测地点")
+        val sourceOnly = atom("source", "与查询无关").copy(sourceExcerpt = "星图观测地点")
+        val hidden = matched.copy(id = "private", tags = listOf("私密"))
+        val ranked = recall(cue, listOf(sourceOnly, matched, hidden)).candidates.filter { it.injected }
+        assertEquals(listOf("match"), ranked.map { it.atom.id })
+    }
+
+    @Test fun undatedImportedAndRepeatedSeparateEventsAreNotCollapsedOrRankedByImportTime() {
+        val now = 1_800_000_000_000L
+        val cue = "以前的星图观测地点是什么？查一下"
+        val base = atom("a", "星图观测地点是公园")
+        val imported = base.copy(id = "b", sourceRef = "another#msg", createdAt = now, importedAt = now)
+        val known = base.copy(id = "c", sourceRef = "dated#msg", occurredAt = now - 86400000L)
+        val ranked = AtomicMemoryRecallEngine.recall(listOf(base, imported, known), cue, 1200,
+            intent = RecallIntent(cue), now = now).candidates.filter { it.injected }
+        assertEquals("c", ranked.first().atom.id)
+        assertEquals(setOf("a", "b", "c"), ranked.map { it.atom.id }.toSet())
+    }
+
     @Test fun negativeFeedbackSuppressesPassiveRepeatsAndSurvivesRoundTrip() {
         val item = atom("bad", "星系记忆合并").copy(negativeFeedbackCount = 1)
         assertEquals("", recall("记忆合并", listOf(item)).content)

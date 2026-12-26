@@ -26,16 +26,16 @@ internal fun buildCompressPrompt(
         What the user wants to achieve, including how their requests evolved over the conversation.
 
         ## Key Context
-        Facts, background, constraints, and preferences the user stated or that were established, including any earlier summary at the start of the conversation.
+        Lived experiences, significant emotions, facts, exact meaningful quotations, constraints, and preferences established in the actual dialogue. Do not mistake the context mode or archive label for anyone’s identity.
 
         ## Decisions and Conclusions
         Choices that were made, answers that were reached, and the reasons behind them.
 
         ## Tool Results and Artifacts
-        Important details from tool calls and their results that are needed to continue: file paths, commands, code, data, links, and search findings. Quote exact values instead of describing them.
+        Only durable outcomes and unfinished work; name the artifact and preserve an exact locating reference only if necessary to continue. The original full tool execution archive remains available. Never list routine UUIDs, request receipts, object IDs, timings, payload lengths or repeated results merely because they exist.
 
         ## Errors and Resolutions
-        Problems that came up and how they were resolved, or that they remain unresolved.
+        Only unresolved problems and durable lessons from resolved ones. No historical error transcript or repeated troubleshooting receipts.
 
         ## Open Items
         Unfinished tasks, open questions, and anything the user is waiting for.
@@ -47,8 +47,8 @@ internal fun buildCompressPrompt(
         - Keep the section headings as given above, but write the content in the same language as the conversation; if unclear, use $locale
         - Aim for 1200–1600 estimated tokens and never more than 3000; prioritize the next action, exact evidence references, and durable facts over transcript reproduction.
         - State each distinct fact once. Fold repeated progress reports into the latest verified state.
-        - Omit boilerplate, repeated tool output and superseded plans. For projected reads, record the revision, path or call reference and relevant evidence; do not invent omitted text. Retain corrections, unresolved risks and identifiers.
-        - Be specific and concrete; prefer exact names and values over general descriptions
+        - Omit boilerplate, repeated tool output and superseded plans. For projected reads, record the revision, path or call reference and relevant evidence; do not invent omitted text. Retain corrections, important original expressions and unresolved risks. Prefer the original archive over copying routine identifiers.
+        - Be specific and concrete about human experiences and decisions; retain the minimum exact technical values necessary for an unfinished action. Do not invent a commitment or claim intended work has happened.
         - Do not add any explanation or commentary outside the summary
         """.trimIndent()
     )

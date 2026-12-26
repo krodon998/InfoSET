@@ -203,7 +203,7 @@
   <string name="assistant_page_tab_local_tools">Local Tools</string>
   <string name="assistant_page_tab_mcp">MCP</string>
   <string name="assistant_page_tab_memory">Memory</string>
-  <string name="assistant_page_tab_prompt">Prompts</string>
+  <string name="assistant_page_tab_prompt">Model &amp; prompts</string>
   <string name="assistant_page_tab_request">Custom Request</string>
   <string name="auto">Auto</string>
   <string name="assistant_advanced_settings">Advanced</string>
@@ -2087,7 +2087,7 @@
     <string name="infoos_settings_personal_info">Personal Information</string>
     <string name="infoos_settings_login_security">Login &amp; Security</string>
     <string name="infoos_settings_general">General</string>
-    <string name="infoos_settings_aire_intelligence">Aire</string>
+    <string name="infoos_settings_aire_intelligence">Agent &amp; intelligence</string>
     <string name="infoos_settings_autonomous_activity">Autonomous Activity</string>
     <string name="infoos_settings_apps_services">Apps &amp; Services</string>
     <string name="infoos_settings_software_update">Software Update</string>

@@ -698,6 +698,45 @@ class MemoryGalaxyServiceTest {
     }
 
     @Test
+    fun transferOfLastMembershipIsAtomicAndOneUndoRestoresAllMemberships() = runBlocking<Unit> {
+        create("from")
+        create("to")
+        create("other")
+        val atom = atoms.create(library, "transferable atom")
+        service.assign(library, user, listOf(atom.id), "from", anchor = true)
+        service.assign(library, user, listOf(atom.id), "other")
+        val before = dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet()
+        val sourceRevision = row("from").revision
+        val targetRevision = row("to").revision
+        val receipt = service.transferMemberships(library, aire, listOf(atom.id), "from", "to",
+            sourceRevision, targetRevision, "same fact belongs elsewhere")
+        assertEquals(setOf("to", "other"), dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+        assertEquals("to", anchor(atom.id))
+        service.undo(library, user, receipt.changeId)
+        assertEquals(before, dao.getMembershipsForAtom(atom.id).map { it.galaxyId }.toSet())
+        assertEquals("from", anchor(atom.id))
+
+        val single = atoms.create(library, "sole membership")
+        service.assign(library, user, listOf(single.id), "from")
+        assertTrue(runCatching {
+            service.transferMemberships(library, aire, listOf(single.id), "from", "to",
+                row("from").revision, targetRevision, "stale target")
+        }.isFailure)
+        assertEquals(setOf("from"), dao.getMembershipsForAtom(single.id).map { it.galaxyId }.toSet())
+        service.lock(library, user, "to", "FIXED")
+        assertTrue(runCatching {
+            service.transferMemberships(library, aire, listOf(single.id), "from", "to",
+                row("from").revision, row("to").revision, "locked target")
+        }.isFailure)
+        assertEquals(setOf("from"), dao.getMembershipsForAtom(single.id).map { it.galaxyId }.toSet())
+        service.unlock(library, user, "to")
+        service.transferMemberships(library, aire, listOf(single.id), "from", "to",
+            row("from").revision, row("to").revision, "sole membership")
+        assertEquals(setOf("to"), dao.getMembershipsForAtom(single.id).map { it.galaxyId }.toSet())
+        assertEquals("to", anchor(single.id))
+    }
+
+    @Test
     fun d12_undoRenameArchiveAndAssignAndDetectLaterChanges() = runBlocking<Unit> {
         create("g", "before")
         val renamed = service.rename(library, user, "g", "after")
