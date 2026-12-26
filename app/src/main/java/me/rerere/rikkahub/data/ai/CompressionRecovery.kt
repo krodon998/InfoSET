@@ -38,7 +38,8 @@ internal fun compressionReceiptDiagnostic(reason: String?, usage: TokenUsage?): 
     } ?: if (reason.isNullOrBlank()) "missing" else "unknown"
     return "finish=$finish " + (usage?.let {
         "usage(input=${it.promptTokens},output=${it.completionTokens},reasoning=${it.reasoningTokens}," +
-            "cache=${it.cachedTokens},total=${it.totalTokens})"
+            "cache=${if (it.cacheReadReported == true) it.cachedTokens.toString() else "unknown"}," +
+            "write=${if (it.cacheWriteReported == true) it.cacheWriteTokens.toString() else "unknown"},total=${it.totalTokens})"
     } ?: "usage=unknown")
 }
 
@@ -96,7 +97,7 @@ internal fun compressionContextRejected(detail: String): Boolean =
         "context length exceeded", "超出上下文", "上下文长度超限").any { detail.contains(it, true) }
 
 /** A sent request may have completed even if its response was lost. Never replay it automatically. */
-internal class CompressionUnknownDispatchException(detail: String) :
+internal class CompressionUnknownDispatchException(detail: String, val runtimeTaskId: String? = null) :
     IllegalStateException("compression_unknown_dispatch $detail")
 
 /** Recognize status only at the transport-generated prefix, never words in a remote body. */

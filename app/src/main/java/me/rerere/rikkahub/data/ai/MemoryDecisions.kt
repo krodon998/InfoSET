@@ -39,13 +39,49 @@ private suspend fun AtomicMemoryRepository.liveFacts(
 // The remote Markdown body never becomes a system message. Resolve selected references locally again.
 internal suspend fun liveDecision(
     file: MemoryFile?, atoms: AtomicMemoryRepository, memoryId: String, intent: RecallIntent,
-    rows: List<MemoryAtom>? = null, capacity: Int = 1320,
+    rows: List<MemoryAtom>? = null, capacity: Int = 1320, total: MemoryFile? = null,
 ): String {
-    val page = parseLedger(file?.content) ?: return ""
+    val page = verifiedDecisionPage(file?.content, total?.content) ?: return ""
     if (page.refs.isEmpty()) return ""
     val live = atoms.liveFacts(memoryId, intent, rows ?: atoms.getAtoms(memoryId), page.refs.toSet())
     return page.injection(live.values.associateBy { it.ref }, capacity)
 }
+
+/** An old decision may still mention a valid fact that a newly committed total
+ * deliberately dropped. It must not remain standing while the next decision writes. */
+internal fun verifiedDecisionPage(decision: String?, total: String?): LedgerPage? {
+    val page = parseLedger(decision) ?: return null
+    if (total == null) return page // legacy installation without a distinct total yet
+    val aggregate = parseLedger(total) ?: return null
+    val eligible = aggregate.refs.toHashSet()
+    return page.copy(refs = page.refs.filter { it in eligible })
+}
+
+/** Read-only display projection. Never render old Markdown body as current evidence.
+ * The caller supplies the current active membership set from its Room snapshot. */
+internal suspend fun verifiedLedgerPresentation(
+    file: MemoryFile, library: String, atoms: AtomicMemoryRepository, guard: RecallIntent,
+    members: Set<String>, includeCanonical: Boolean, total: MemoryFile? = null,
+): MemoryFile {
+    val original = parseLedger(file.content)
+        ?: return file.copy(content = "账本无法核验，等待重新整理。")
+    val page = if (file.path == MEMORY_DECISION_PATH) verifiedDecisionPage(file.content, total?.content)
+        else original
+    val eligibleRefs = page?.refs.orEmpty().toSet()
+    val rows = atoms.getAtoms(library).filter { atom ->
+        atom.id in members || (includeCanonical && atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
+            atom.sourceRef == AIRE_LEDGER_LOCAL)
+    }
+    val proof = atoms.liveFacts(library, guard, rows, eligibleRefs).values.associateBy { it.ref }
+    val resolved = page?.resolve(proof).orEmpty()
+    return file.copy(content = verifiedLedgerBody(original, resolved))
+}
+
+internal fun verifiedLedgerBody(page: LedgerPage, facts: List<LedgerFact>): String = buildString {
+    facts.forEach { appendLine("- " + it.text) }
+    if (facts.size < page.refs.size) appendLine("部分记录已失效，等待重新整理。")
+    else if (facts.isEmpty()) appendLine("本轮没有需要常驻的记录。")
+}.trim()
 
 internal fun LedgerPage.injection(live: Map<String, LedgerFact>, capacity: Int): String {
     var left = capacity
@@ -62,7 +98,8 @@ internal suspend fun memoryStageContext(
     check(actor.enableMemory)
     val guard = RecallIntent("", archived)
     val prior = if (atoms == null) "" else liveDecision(records.getFile(actor.memoryId, MEMORY_DECISION_PATH),
-        atoms, actor.memoryId, guard, rows, actor.memoryLedgerCapacity.normalized().injectionChars)
+        atoms, actor.memoryId, guard, rows, actor.memoryLedgerCapacity.normalized().injectionChars,
+        records.getFile(actor.memoryId, MEMORY_TOTAL_PATH))
     return stagePrompt(records, actor, stage, project, settings, guard, prior)
 }
 
@@ -130,7 +167,7 @@ internal class MemoryDecisions(
         val previous = records.getFiles(library).filter { isMemoryProjection(it.path) }.associateBy { it.path }
         val canonicalPath = me.rerere.rikkahub.data.repository.AIRE_LEDGER_LOCAL
         val canonicalVersion = records.getFile(library, canonicalPath)?.version
-        val injected = parseLedger(previous[MEMORY_DECISION_PATH]?.content)
+        val injected = verifiedDecisionPage(previous[MEMORY_DECISION_PATH]?.content, previous[MEMORY_TOTAL_PATH]?.content)
             ?.injection(facts.values.associateBy { it.ref }, capacity.injectionChars).orEmpty()
         val prefix = stagePrompt(records, actor, "长期记忆", "", settings, privacy, injected)
         val identity = memoryStamp(TaskPrompt.LEDGER.text(actor, settings) + "\n" +

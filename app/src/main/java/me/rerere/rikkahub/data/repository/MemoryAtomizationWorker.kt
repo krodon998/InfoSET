@@ -251,6 +251,18 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
     private val canonicalLedger by inject<CanonicalLedgerSync>()
     private val wakeRuntime by inject<me.rerere.rikkahub.service.AireNudgeRuntime>()
 
+    private fun noticeKey(owner: Assistant, window: String) = "${owner.id}/${owner.memoryId}/$window"
+
+    private fun nightResult(owner: Assistant, window: String, evening: java.time.LocalDate?, outcome: NightOutcome) {
+        if (evening == null) return
+        val live = store.settingsFlow.value
+        val agent = live.getAssistantById(owner.id) ?: return
+        if (live.assistantId != owner.id || agent.memoryId != owner.memoryId || !agent.enableMemory ||
+            !agent.atomizationModelEnabled || !agent.autoConsolidateMemory || agent.atomizationWindow != window ||
+            agent.atomizationTrigger != "idle_main") return
+        NightOutcomeNotice.finish(applicationContext, noticeKey(owner, window), evening, outcome)
+    }
+
     private suspend fun selectEvidence(
         chat: Conversation, lines: Map<Int, EvidenceLine>, previous: String, library: String,
     ): WindowDigest {
@@ -331,6 +343,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
         val flush = inputData.getBoolean("flush", false)
         val trigger = inputData.getString("trigger").orEmpty()
         val idle = trigger == "idle_main"
+        val startedEvening = if (idle) NightDreamSchedule.openEvening(applicationContext, id) else null
         fun Assistant.allowed() = enableMemory && atomizationEnabled && atomizationModelEnabled && flush && (trigger.isEmpty() ||
             (idle && atomizationTrigger == trigger && atomizationWindow == id && autoConsolidateMemory))
         val initial = archive.atomHeader(Uuid.parse(id)) ?: return@withContext Result.success()
@@ -426,6 +439,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { false }
             if (waitingForWake || !canStartNightStep(id)) return@withContext deferNight(id)
+            NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
         }
         val digest = if (useModel && from < page.examined) {
             try {
@@ -444,9 +458,11 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 }
                 AtomQueue.lock.withLock {
                     val live = AtomQueue.read(applicationContext, owner, id)
-                    if (oldState.sameExtractionInput(live))
+                    if (oldState.sameExtractionInput(live)) {
                         AtomQueue.save(applicationContext, owner, id, live.copy(status = message,
                             paused = !retry || live.pauseRequested, pauseRequested = false))
+                        if (idle && !retry && !live.pauseRequested) nightResult(owner, id, startedEvening, NightOutcome.FAILED)
+                    }
                 }
                 val paused = AtomQueue.read(applicationContext, owner, id).paused
                 return@withContext if (retry && !paused) Result.retry() else Result.failure()
@@ -561,7 +577,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         20
                     )
                 ))
-                if (runAttemptCount < 2) Result.retry() else Result.failure()
+                if (runAttemptCount < 2) Result.retry() else {
+                    if (idle && !old.pauseRequested) nightResult(actor, id, startedEvening, NightOutcome.FAILED)
+                    Result.failure()
+                }
             }
         }
         pendingIdleReview?.let { reviewBatch(owner, id, it) } ?: completed
@@ -652,6 +671,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
             // Never hold the queue lock while a model is running.
             setProgress(workDataOf("reading" to "做梦中 · 复核与整理 " + selection.size + " 颗星"))
             if (!canStartNightStep(id)) return deferNight(id)
+            if (selection.isNotEmpty()) NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
             val result = if (selection.isEmpty()) null else dreams.afterAtomBatch(owner.memoryId, selection, owner.id)
             val ok = selection.isEmpty() || result != null && result.error == null
             val retry = !ok && runAttemptCount < 2 && result?.error?.let(::retryIdleFailure) == true
@@ -696,6 +716,7 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     AtomQueue.save(applicationContext, owner, id, saved.copy(decisionAutoClock = decisionGate.clock))
                 }
                 if (decisionGate.ready) {
+                    NightOutcomeNotice.started(applicationContext, noticeKey(owner, id), evening)
                     dreams.completeMemoryCycle(owner.memoryId, owner.id)
                     AtomQueue.lock.withLock {
                         val saved = AtomQueue.read(applicationContext, owner, id)
@@ -723,7 +744,12 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                     else stamped
                 }
                 AtomQueue.save(applicationContext, owner, id, next)
+                if (saved.pauseRequested) return Result.success()
                 if (retry && !next.paused) return Result.retry()
+                if (!ok && next.paused && !retry) {
+                    nightResult(owner, id, evening, NightOutcome.FAILED)
+                    return Result.failure()
+                }
                 if (next.paused && ok && finalize) {
                     val timedAtom = batch.deferExtraction && (latest.atomAutoTrigger.cooldownMinutes?.let { it > 0 } == true ||
                         latest.atomAutoTrigger.maxWaitMinutes?.let { it > 0 } == true)
@@ -735,6 +761,8 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                         return Result.success()
                     }
                     NightDreamSchedule.close(applicationContext, id, evening)
+                    if (!batch.deferExtraction && !decisionPending && (galaxyGate.ready || galaxyGate.clock.pendingSince == null))
+                        nightResult(owner, id, evening, NightOutcome.COMPLETED)
                     // Catch a new turn that was enqueued just as this worker completed.
                     // This next-night check is free if there is no new source material.
                     AtomQueue.enqueue(applicationContext, chat.id, true, "idle_main", follow = true)
@@ -748,6 +776,10 @@ class MemoryAtomizationWorker(context: Context, params: WorkerParameters) : Coro
                 val current = saved.idleBatch
                 if (current?.key == batch.key && !saved.paused) {
                     AtomQueue.save(applicationContext, owner, id, saved.finishIdle(current, success = false, more = false))
+                    if (!saved.pauseRequested) {
+                        nightResult(owner, id, evening, NightOutcome.FAILED)
+                        return Result.failure()
+                    }
                 }
             }
         }

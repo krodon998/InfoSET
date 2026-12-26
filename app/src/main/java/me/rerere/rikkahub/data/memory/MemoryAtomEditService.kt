@@ -95,7 +95,7 @@ internal class MemoryAtomEditService(
             if (current.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE) {
                 check(current.state != MemoryAtomState.TOMBSTONED)
                 val original = MemoryAtomEditDraft.from(current)
-                check(draft.copy(tags = original.tags, pinned = original.pinned) == original) {
+                check(draft.copy(tags = original.tags, pinned = original.pinned, importance = original.importance) == original) {
                     "Edit ledger text at its source"
                 }
             } else checkEditable(current)

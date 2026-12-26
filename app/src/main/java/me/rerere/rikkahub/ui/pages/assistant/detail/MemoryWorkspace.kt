@@ -199,6 +199,47 @@ internal fun observedMemoryFile(library: String, path: String): MemoryFile? = ke
     }.collectAsStateWithLifecycle(initialValue = null).value
 }
 
+/** Management ledger cards use only current validated facts. The record/lyrics
+ * observer still reads the original selection metadata and verifies it separately. */
+@Composable
+internal fun observedVerifiedMemoryFile(library: String, path: String): MemoryFile? = key(library, path) {
+    val db = koinInject<AppDatabase>()
+    val repository = koinInject<AtomicMemoryRepository>()
+    val settings = koinInject<SettingsStore>()
+    val archive = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    remember(db, repository, settings, archive, library, path) {
+        val owners = settings.settingsFlow.map { state ->
+            if (state.init) emptyList() else state.assistants.filter { it.memoryId == library }.map { it.id }
+        }.distinctUntilChanged()
+        kotlinx.coroutines.flow.combine(owners, db.invalidationTracker.createFlow(
+            "memory_file", "memory_atom", "memory_galaxy", "memory_galaxy_membership", "object_reference_edge",
+            "ConversationEntity"
+        )) { ids, _ -> ids }.map { ids ->
+            if (ids.isEmpty()) return@map null
+            val archived = ids.flatMap { id -> archive.observeBranchMetadata(id).first().mapNotNull { row ->
+                row.join?.archiveId?.toString()
+            } }.toSet()
+            db.withTransaction {
+                val row = db.memoryDao().getFile(library, path) ?: return@withTransaction null
+                val file = MemoryFile(row.path, row.content, row.updatedAt)
+                val guard = me.rerere.rikkahub.data.ai.RecallIntent("", archived)
+                val scopedGalaxy = path.startsWith(me.rerere.rikkahub.data.ai.GALAXY_LEDGER_DIR)
+                val groups = db.memoryGalaxyDao().getGalaxies(library).filter {
+                    it.status == "ACTIVE" && !guard.sensitive(it.name) &&
+                        (!scopedGalaxy || galaxyLedgerPath(it.id) == path)
+                }
+                val members = groups.flatMap { db.memoryGalaxyDao().getMembershipsForGalaxy(it.id) }.mapTo(hashSetOf()) { it.atomId }
+                val total = if (path != me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH) null else
+                    db.memoryDao().getFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)?.let {
+                        MemoryFile(it.path, it.content, it.updatedAt)
+                    }
+                me.rerere.rikkahub.data.ai.verifiedLedgerPresentation(file, library, repository, guard,
+                    members, includeCanonical = !scopedGalaxy, total = total)
+            }
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null).value
+}
+
 @Composable
 internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistant: Assistant,
     running: Boolean = false, open: (String, String) -> Unit) {
@@ -308,6 +349,20 @@ internal fun GalaxyWorkspace(library: String, rows: List<MemoryGalaxy>, assistan
     }
 }
 
+/** Importance and selection for a ledger are separate facts. Never pin merely to mark important. */
+internal fun workspaceAtomImportant(atom: MemoryAtom): Boolean = (atom.importance ?: 0.0) >= .7
+
+internal fun workspaceAtomImportanceDraft(atom: MemoryAtom, important: Boolean): MemoryAtomEditDraft =
+    MemoryAtomEditDraft.from(atom).copy(importance = if (important) maxOf(atom.importance ?: 0.0, .7) else null)
+
+internal fun workspaceAtomMembershipNames(atomId: String, galaxies: List<MemoryGalaxy>,
+    memberships: List<me.rerere.rikkahub.data.db.entity.MemoryGalaxyMembershipEntity>): List<String> {
+    val active = galaxies.filter { it.status == "ACTIVE" && atomId in it.atomIds }
+    val anchor = memberships.firstOrNull { it.atomId == atomId && it.role == "ANCHOR" &&
+        active.any { galaxy -> galaxy.id == it.galaxyId } }?.galaxyId
+    return active.sortedByDescending { it.id == anchor }.map { it.name }
+}
+
 internal fun filterWorkspaceAtoms(rows: List<MemoryAtom>, galaxies: List<MemoryGalaxy>, filter: String,
     duplicates: Boolean): List<MemoryAtom> {
     val active = galaxies.filter { it.status == "ACTIVE" }
@@ -318,7 +373,7 @@ internal fun filterWorkspaceAtoms(rows: List<MemoryAtom>, galaxies: List<MemoryG
             "all" -> true
             "drifting" -> it.id !in assigned
             "placed" -> it.id in assigned
-            "important" -> it.pinned || (it.importance ?: 0.0) >= .8
+            "important" -> workspaceAtomImportant(it)
             else -> it.id in ids
         }
     }
@@ -350,8 +405,10 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     var selection by remember(library) { mutableStateOf(emptyList<MemoryAtom>()) }
     var showRemoved by remember(library, ownerId) { mutableStateOf(false) }
     val rows = remember(atoms, galaxies, filter, query, source, duplicates) {
-        filterWorkspaceAtoms(editableAtoms(atoms, query, source, includeLedger = true), galaxies, filter, duplicates)
+        filterWorkspaceAtoms(editableAtoms(atoms, query, source, includeLedger = true, explicitTagSearchOnly = true), galaxies, filter, duplicates)
     }
+    val membershipRows by remember(db, library) { db.memoryGalaxyDao().observeMemberships(library) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val picked = rows.filter { it.id in selected }
     val ledgerPicked = picked.any { it.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE }
     val choices = listOf("all" to "全部", "placed" to "已分类", "drifting" to "漂流星", "important" to "重要") +
@@ -386,8 +443,8 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     if (picked.isNotEmpty()) {
         Text("已选 ${picked.size}/${rows.size}", style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (ledgerPicked) Text("账本星可打标、置顶和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
-        listOf("标签", "归属", "归类", "合并", "重要", "删除").chunked(3).forEach { line ->
+        if (ledgerPicked) Text("账本星可标记重要和归类。合并或删除原文请到来源账本。", style = MaterialTheme.typography.bodySmall)
+        listOf("归属", "归类", "合并", "重要", "删除").chunked(3).forEach { line ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 line.forEach { op ->
                     TextButton({ start(op) }, enabled = !busy && when (op) {
@@ -409,8 +466,8 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     MemoryNotice(note) { note = "" }
     if (rows.isEmpty()) Text(if (duplicates) "当前范围没有相同原文" else "当前范围没有可整理的原子")
     rows.take(count).forEach { atom ->
-        val memberships = galaxies.filter { atom.id in it.atomIds }.map { it.name }
-        MemoryTile(atom.statement, (memberships.ifEmpty { listOf("漂流星") } + atom.tags.map { "#$it" }).joinToString(" · "),
+        val memberships = workspaceAtomMembershipNames(atom.id, galaxies, membershipRows)
+        MemoryTile(atom.statement, memberships.ifEmpty { listOf("漂流星") }.joinToString(" · "),
             atom.id in selected, "memory.atom." + atom.id, {
                 if (selected.isEmpty() && openAtom != null) openAtom(atom.id)
                 else selected = if (atom.id in selected) selected - atom.id else selected + atom.id
@@ -421,7 +478,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
     if (action.isEmpty()) return
     var cap by remember(action) { mutableIntStateOf(80) }
     val group = if (action == "归类") selection.take(cap) else selection
-    val unpin = group.all { it.pinned }
+    val clearImportance = group.all(::workspaceAtomImportant)
     val destination = target
     val remove = destination != null && group.all { it.id in destination.atomIds }
     val removesLastHome = remove && group.any { atom ->
@@ -457,7 +514,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                         Text("约 ${(group.size + 15) / 16} 批，每批最多 16 颗。每批可能多次调用模型。只补充星系归属，保留现有分类和长期摘要。")
                     }
                     "删除" -> Text("从记忆库删除所选原子，保留聊天原文。")
-                    "重要" -> Text(if (unpin) "取消所选原子的置顶？" else "置顶所选原子，供记忆决策复核？")
+                    "重要" -> Text(if (clearImportance) "取消所选原子的重要标记？" else "标记为重要记忆？不会自动将它们设为常驻候选。")
                 }
                 group.take(4).forEach { Text(it.statement, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall) }
@@ -496,7 +553,7 @@ internal fun AtomWorkspace(library: String, atoms: List<MemoryAtom>, galaxies: L
                                         else {
                                             val draft = MemoryAtomEditDraft.from(atom)
                                             edit.update(library, atom.id, atom.updatedAt, when (op) {
-                                                "重要" -> draft.copy(pinned = !unpin)
+                                                "重要" -> workspaceAtomImportanceDraft(atom, !clearImportance)
                                                 else -> draft.copy(tags = if (group.size == 1) tags else (atom.tags + tags).distinct())
                                             })
                                         }
@@ -961,8 +1018,8 @@ internal fun GalaxyReviewPage(source: MemoryGalaxy, rows: List<MemoryGalaxy>,
             if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MemoryResult("星系账本", observedMemoryFile(library, galaxyLedgerPath(source.id)), "memory.galaxy.ledger", true)
-                MemoryResult("整库常驻决策", observedMemoryFile(library,
+                MemoryResult("星系账本", observedVerifiedMemoryFile(library, galaxyLedgerPath(source.id)), "memory.galaxy.ledger", true)
+                MemoryResult("整库常驻决策", observedVerifiedMemoryFile(library,
                     me.rerere.rikkahub.data.ai.MEMORY_DECISION_PATH), "memory.review.decision")
             }
         }

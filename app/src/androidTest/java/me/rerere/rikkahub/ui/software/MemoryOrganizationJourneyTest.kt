@@ -30,16 +30,17 @@ import org.junit.runner.RunWith
 class MemoryOrganizationJourneyTest {
     @Test fun selectedGalaxyDriftersAndDuplicatesHaveIndependentScopes() {
         val first = MemoryAtom("a", "lib", "同一句", createdAt = 1L, updatedAt = 1L)
-        val second = first.copy(id = "b", pinned = true)
+        val second = first.copy(id = "b", importance = .8)
+        val pinnedOnly = first.copy(id = "d", statement = "候选", pinned = true)
         val third = first.copy(id = "c", statement = "其他原文")
         val custom = me.rerere.rikkahub.data.repository.MemoryGalaxy("oc", "lib", "OC", null, null, "user",
             1L, 1L, setOf("a", "b"))
         val archived = custom.copy(id = "archived", status = "ARCHIVED", atomIds = setOf("c"))
         fun pick(filter: String, repeated: Boolean = false) =
             me.rerere.rikkahub.ui.pages.assistant.detail.filterWorkspaceAtoms(
-                listOf(first, second, third), listOf(custom, archived), filter, repeated)
+                listOf(first, second, third, pinnedOnly), listOf(custom, archived), filter, repeated)
         assertEquals(listOf(first, second), pick("oc"))
-        assertEquals(listOf(third), pick("drifting"))
+        assertEquals(listOf(third, pinnedOnly), pick("drifting"))
         assertEquals(listOf(first, second), pick("placed"))
         assertEquals(listOf(second), pick("important"))
         assertEquals(listOf(first, second), pick("all", true))

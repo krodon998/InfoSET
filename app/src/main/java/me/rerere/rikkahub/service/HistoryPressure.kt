@@ -31,6 +31,17 @@ internal fun shouldCompressHistory(
     return used >= threshold && hot >= threshold / 4
 }
 
+/** Same hard window/output reservation and task cap as the actual chat composer. */
+internal fun compressionContextLimit(
+    requestedBudget: Int,
+    modelContext: Int,
+    outputLimit: Int?,
+    taskInputLimit: Int?,
+): Int {
+    val hard = me.rerere.rikkahub.data.model.availableContextTokens(requestedBudget, modelContext, outputLimit)
+    return minOf(hard, taskInputLimit ?: hard)
+}
+
 /** Start a manual-window checkpoint with room for the next live turns. */
 internal fun proactiveCompressionThreshold(limit: Int, headroomTokens: Int? = null): Int =
     if (headroomTokens == null) (limit.toLong() * 3L / 4L).toInt()

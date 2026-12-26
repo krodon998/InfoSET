@@ -328,8 +328,8 @@ fun AssistantMemoryPage(
                     }
                     Text("原文与星系", style = MaterialTheme.typography.titleSmall)
                     Text("从窗口分批提取原子，保留摘要与原话。点星系查看整理进度、原子和账本，长按管理星系。星系账本汇入记忆决策，决定每轮注入的内容。主时间线空闲时可自动做梦。")
-                    Text("召回检查器", style = MaterialTheme.typography.titleSmall)
-                    Text("输入一句话，可以查看哪些记忆被选中、来源在哪里，以及其他候选为何被过滤。叙说按当轮上下文预算使用记忆。")
+                    Text("召回记录", style = MaterialTheme.typography.titleSmall)
+                    Text("叙说消息旁的召回图标可打开该轮实际选中的记忆与来源。召回按当轮上下文预算使用记忆。")
                     Text(stringResource(R.string.memory_universe_context_desc))
                     Text(stringResource(R.string.memory_universe_unknown_time_desc))
                     Text("Aire 可以在叙说中维护记忆和星系，并在授权范围内调整同步设置。")
@@ -467,8 +467,8 @@ fun AssistantMemoryPage(
                                     }
                                 }.collectAsStateWithLifecycle(initialValue = hashSetOf<String>())
                             }
-                            val decision = observedMemoryFile(library, MEMORY_DECISION_PATH)
-                            val totalLedger = observedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
+                            val decision = observedVerifiedMemoryFile(library, MEMORY_DECISION_PATH)
+                            val totalLedger = observedVerifiedMemoryFile(library, me.rerere.rikkahub.data.ai.MEMORY_TOTAL_PATH)
                             val active = memoryGalaxies.filter { it.status == "ACTIVE" }
                             val submitted = active.count { galaxyLedgerPath(it.id) in paths }
                             Text("星系账本 · $submitted / ${active.size}", style = MaterialTheme.typography.titleMedium)

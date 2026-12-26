@@ -269,7 +269,8 @@ class ChatRequestFactory(
             !intent.declinesMemory && !configuration.minimalMode) {
             liveDecision(legacyMemories.firstOrNull { it.path == MEMORY_DECISION_PATH },
                 atomicMemoryRepository, memoryId, intent, if (wantAtoms) atoms else null,
-                assistant.memoryLedgerCapacity.normalized().injectionChars)
+                assistant.memoryLedgerCapacity.normalized().injectionChars,
+                legacyMemories.firstOrNull { it.path == MEMORY_TOTAL_PATH })
         } else ""
         // Only reserve deduplication for a standing summary already active without a recall.
         // buildStep resolves conditional slots again with the actual tools and model.
@@ -834,7 +835,7 @@ class ChatRequestFactory(
                         failure is me.rerere.ai.provider.providers.openai.DiscountedProcessingException) throw failure
                     if (failure is CompressionUnknownDispatchException) {
                         throw CompressionUnknownDispatchException(
-                            "$diagnostic; calls=${callDiagnostics.joinToString("|").takeLast(1100)}")
+                            "$diagnostic; calls=${callDiagnostics.joinToString("|").takeLast(1100)}", runtimeCheckpointRef)
                     }
                     // This detail contains only bounded stage/budget metadata and safe failure codes.
                     val detail = if (failure is IllegalStateException && failure.message.orEmpty().startsWith("compression_")) {

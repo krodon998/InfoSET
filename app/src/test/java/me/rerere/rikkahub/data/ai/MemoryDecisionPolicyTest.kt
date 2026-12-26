@@ -37,6 +37,20 @@ class MemoryDecisionPolicyTest {
         assertTrue(ledgerDocument("title", "basis", fitted).toByteArray().size <= me.rerere.rikkahub.data.model.MemoryFile.MAX_BYTES)
     }
 
+    @Test fun currentTotalAndLiveEvidenceGateOldDecisionAndPresentation() {
+        val a = atom(1).ledgerFact()!!
+        val b = atom(2).ledgerFact()!!
+        val old = ledgerDocument("decision", "old", listOf(a, b))
+        val total = ledgerDocument("total", "new", listOf(b))
+        assertEquals(listOf(b.ref), verifiedDecisionPage(old, total)?.refs)
+        assertNull(verifiedDecisionPage(old, "not a valid selection"))
+        assertEquals(listOf(a.ref, b.ref), verifiedDecisionPage(old, null)?.refs)
+        val body = verifiedLedgerBody(parseLedger(old)!!, listOf(b))
+        assertFalse(body.contains(a.text))
+        assertTrue(body.contains(b.text))
+        assertTrue(body.contains("已失效"))
+    }
+
     @Test fun explicitRequesterWinsAndLossOfAccessNeverFallsThroughToAnotherOwner() {
         val a = Assistant(enableMemory = true, useGlobalMemory = true)
         val b = Assistant(enableMemory = true, useGlobalMemory = true)

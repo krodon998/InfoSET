@@ -91,6 +91,17 @@ class HistoryPressureTest {
         assertEquals(200_000, availableContextTokens(200_000, 0, 8_000))
     }
 
+    @Test fun precompressionRespectsTheActualTaskProfileCap() {
+        val live = compressionContextLimit(64_000, 128_000, 8_192, 32_000)
+        assertEquals(32_000, live)
+        val proactive = proactiveCompressionThreshold(live, 8_000)
+        assertEquals(24_000, proactive)
+        assertFalse(shouldCompressHistory(20_000, 23_999, 100_000, 70_000, proactive))
+        assertTrue(shouldCompressHistory(20_000, 24_000, 100_000, 70_000, proactive))
+        assertEquals(120_000, compressionContextLimit(200_000, 128_000, 8_000, 150_000))
+        assertEquals(64_000, compressionContextLimit(64_000, 128_000, 8_192, null))
+    }
+
     @Test fun largePrefixAndShortDirectoryTurnDoNotLoop() {
         assertFalse(shouldCompressHistory(800, 85000, 80000, 70000))
         assertFalse(shouldCompressHistory(0, 105000, 80000, 70000))

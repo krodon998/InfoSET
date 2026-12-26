@@ -81,7 +81,7 @@ jobs:
             --tests '*ChatInputHoldTargetTest' --tests '*ArmillaryMotionTest' --tests '*CompressionWindowTest' \
             --tests '*GravityBeatTest' --tests '*CompressionSignalTest' --tests '*MomentShareTest' \
             --tests '*TimelineCompassTest' --tests '*MessageQueuePanelTest' \
-            --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
+            --tests '*AssistantTaskRoutingTest' --tests '*PromptBookActivePresetTest' --tests '*AtomicMemoryDormancyTest' --tests '*NightDreamScheduleTest' --tests '*NightOutcomeTest' --tests '*DiagnosticExportTest' --tests '*QuietInteractionHapticsTest' --tests '*ArchiveFiltersTest' --tests '*MomentSchedulePickerTest' \
             --tests '*CanonicalLedgerSyncTest' --tests '*ChatActionBadgesTest' --tests '*CompressionLeaseTest' --tests '*ContextCachePolicyTest' --tests '*GeneratedSpeechReceiptTest' --tests '*RequestPrefixEvidenceTest' --tests '*StableRequestPrefixTest' --tests '*TaskModelProfileTest' --tests '*TaskProfileDispatchTest' --tests '*UsageRecorderTest' --tests '*WakeProjectionTest' \
             --tests '*DelegatedActionBadgeTest' --tests '*MemoryWorkObserverTest' --tests '*NightWakeClaimTest' --tests '*ScheduledLocalActionTest' \
             --tests '*CacheKeepAliveEvidenceTest' --tests '*HybridRecallTest' \

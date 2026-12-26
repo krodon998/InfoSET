@@ -69,7 +69,6 @@ class SettingCatalogTest {
             "召回条数" to "recall/count",
             "召回预算上限" to "recall/limit",
             "召回默认预算" to "recall/budget",
-            "召回检查器" to "recall/inspector",
             "请求上下文总预算" to "recall/request",
             "回滚批次" to "windows",
             "历史压缩" to "compression",
@@ -84,11 +83,17 @@ class SettingCatalogTest {
     }
 
     @Test fun recallSearchOpensAireMemoryGroup() {
-        for (q in listOf("召回", "召回条数", "最低匹配分", "召回检查器")) {
+        for (q in listOf("召回", "召回条数", "最低匹配分")) {
             val hit = SettingCatalog.search(q) { "" }.first()
             assertEquals("recall", hit.memorySection)
             assertEquals(R.string.infoos_settings_aire_intelligence, hit.breadcrumbRes[1])
         }
+    }
+
+    @Test fun obsoleteSyntheticRecallIsNotASettingsDestination() {
+        assertEquals(null, SettingCatalog.recentEntry("memory.recall.inspector"))
+        assertTrue(SettingCatalog.entries.none { it.memoryRoute == "recall/inspector" })
+        assertTrue(SettingCatalog.search("recall inspector") { "" }.none { it.memoryRoute == "recall/inspector" })
     }
 
     @Test

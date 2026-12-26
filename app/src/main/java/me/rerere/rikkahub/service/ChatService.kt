@@ -119,7 +119,6 @@ import me.rerere.rikkahub.data.model.invalidateReplySnapshots
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.model.dismissPastApproval
-import me.rerere.rikkahub.data.model.availableContextTokens
 import me.rerere.rikkahub.data.model.manualContextBudget
 import me.rerere.rikkahub.data.model.localFileUrls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
@@ -275,14 +274,15 @@ class ChatService(
         runtimeTaskId: String? = null,
         activeModel: ActiveChatRequestModel? = null,
     ) {
+        val taskId = runtimeTaskId ?: (error as? me.rerere.rikkahub.data.ai.CompressionUnknownDispatchException)?.runtimeTaskId
         diagnosticCenter.report(
             error = error,
             conversationId = conversationId,
             title = title,
             solution = solution,
-            runtimeTaskId = runtimeTaskId,
+            runtimeTaskId = taskId,
             activeModel = activeModel,
-            runtimeDiagnostic = runtimeTaskId?.let(::runtimeDiagnostic),
+            runtimeDiagnostic = taskId?.let(::runtimeDiagnostic),
         )
     }
 
@@ -2252,16 +2252,23 @@ class ChatService(
         if (fresh.none { it.id == reply.id }) return false
         val model = settings.findModelById(reply.modelId) ?: settings.getChatModelOf(conversation) ?: return false
         val assistant = settings.getAssistantOf(conversation)
-        val manualLimit = manualContextBudget(
+        val profile = settings.taskModelProfile(assistant.id, TaskModelKey.CHAT)
+        val manualBudget = manualContextBudget(
             conversation.config?.windowTokenBudget, assistant.contextTokenBudgetOverride,
-        )?.let { availableContextTokens(it, model.contextLength, assistant.maxTokens ?: model.maxOutputTokens) }
-        val proactiveLimit = if (proactive) {
-            val liveBudget = manualLimit ?: availableContextTokens(
-                assistant.effectiveContextTokenBudget(), model.contextLength,
-                assistant.maxTokens ?: model.maxOutputTokens,
-            )
+        )
+        // Align with the actual ChatRequestFactory compiler. A task-specific
+        // input cap can be lower than the conversation or assistant window.
+        // Otherwise proactive compression begins after the composer already drops raw turns.
+        val liveBudget = compressionContextLimit(
+            requestedBudget = manualBudget ?: assistant.effectiveContextTokenBudget(),
+            modelContext = model.contextLength,
+            outputLimit = listOfNotNull(assistant.maxTokens ?: model.maxOutputTokens, profile?.maxOutputTokens).minOrNull(),
+            taskInputLimit = profile?.contextTokens,
+        )
+        val manualLimit = liveBudget.takeIf { manualBudget != null || profile?.contextTokens != null }
+        val proactiveLimit = if (proactive)
             proactiveCompressionThreshold(liveBudget, settings.autoCompressHeadroomTokens)
-        } else null
+        else null
         return shouldCompressHistory(
             hot = cache.estimate(fresh),
             actual = reply.contextTokens(),
