@@ -16,6 +16,12 @@ class DreamSyncWindowTest {
         assertEquals(15 * 3600L + 1, policy.nextWindowDelaySeconds(now.withHour(7).withMinute(0)))
     }
 
+    @Test fun savedLegacyMirrorCannotAuthorizeNetworkSync() {
+        assertFalse(policy.legacyMirrorEnabled)
+        assertFalse(policy.copy(categories = MemorySyncCategory.entries, directory = "legacy",
+            bindingId = "previous-binding", startHour = 0, endHour = 0).legacyMirrorEnabled)
+    }
+
     @Test fun rescheduleAcrossMidnightAndDaylightSaving() {
         val daytime = policy.copy(startHour = 9, endHour = 17)
         assertEquals(10 * 3600L + 1, daytime.nextWindowDelaySeconds(ZonedDateTime.parse("2026-12-22T23:00:00+08:00")))

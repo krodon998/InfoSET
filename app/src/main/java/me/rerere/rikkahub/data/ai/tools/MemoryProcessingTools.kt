@@ -32,15 +32,8 @@ internal fun Settings.rankMemoryStage(stage: ModelOperation, ordered: List<Strin
 
 internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, library: String) = Tool(
     name = "memory_stage_models",
-    description = "Inspect memory-stage model pools and rank already-authorized candidates. priority only reorders the current authorized pool; add or remove candidates in memory settings or with model_routing action=set. Also reads or updates GitHub multi-device sync settings.",
+    description = "Inspect memory-stage model pools and rank already-authorized candidates. priority only reorders the current authorized pool; add or remove candidates in memory settings or with model_routing action=set. GitHub category mirroring is retired; use memory_ledger for the single canonical ledger.",
     parameters = { InputSchema.Obj(properties = buildJsonObject {
-        put("sync_directory", buildJsonObject { put("type", "string"); put("description", "Sync folder relative to the authorized repository prefix. Empty restores the default.") })
-        put("sync_binding", buildJsonObject { put("type", "string"); put("description", "Existing repository binding ID. Empty restores Aire-memory.") })
-        put("sync_enabled", buildJsonObject { put("type", "boolean") })
-        for (key in listOf("sync_start_hour", "sync_end_hour")) put(key, buildJsonObject {
-            put("type", "integer"); put("minimum", 0); put("maximum", 23)
-        })
-        put("sync_order", buildJsonObject { put("type", "array"); put("description", "Rank already selected GitHub sync categories only."); put("items", buildJsonObject { put("type", "string") }) })
         put("stage", buildJsonObject { put("type", "string"); put("enum", buildJsonArray { memoryStages.forEach { add(it.name) } }) })
         put("priority", buildJsonObject {
             put("type", "array")
@@ -50,23 +43,7 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
     }, required = emptyList()) },
     execute = { args ->
         val obj = args.jsonObject
-        if (obj.keys.any { it.startsWith("sync_") }) {
-            home.requireCapability(DaddyCapability.SETTINGS_WRITE)
-            val binding = obj["sync_binding"]?.jsonPrimitive?.content?.ifBlank { null }
-            if (binding != null) require(home.observeRepositoryBindings().first().any { it.id == binding })
-            store.update { s -> s.updateMemorySync(library) { current ->
-                val order = obj["sync_order"]?.jsonArray?.map { MemorySyncCategory.valueOf(it.jsonPrimitive.content) }
-                val next = (order?.let(current::ranked) ?: current).copy(
-                    bindingId = if ("sync_binding" in obj) binding else current.bindingId,
-                    directory = if ("sync_directory" in obj) syncDirectory(obj.getValue("sync_directory").jsonPrimitive.content) else current.directory,
-                    startHour = obj["sync_start_hour"]?.jsonPrimitive?.int ?: current.startHour,
-                    endHour = obj["sync_end_hour"]?.jsonPrimitive?.int ?: current.endHour,
-                    enabled = obj["sync_enabled"]?.jsonPrimitive?.boolean ?: current.enabled,
-                )
-                require(next.startHour in 0..23 && next.endHour in 0..23 && (!next.enabled || next.categories.isNotEmpty()))
-                next
-            } }
-        }
+        require(obj.keys.none { it.startsWith("sync_") }) { "旧分项同步已停止，请使用长期记忆总账本入口" }
         obj["priority"]?.jsonArray?.let { list ->
             home.requireCapability(DaddyCapability.SETTINGS_WRITE)
             val stage = ModelOperation.valueOf(obj.getValue("stage").jsonPrimitive.content)
@@ -74,15 +51,10 @@ internal fun memoryStageTool(store: SettingsStore, home: DaddyHomeRepository, li
         }
         val settings = store.awaitLoaded()
         listOf(UIMessagePart.Text(buildJsonObject {
-            val sync = settings.memorySync[library] ?: MemorySyncPolicy()
-            put("bound_repositories", buildJsonArray {
-                home.observeRepositoryBindings().first().forEach { binding -> add(buildJsonObject {
-                    put("id", binding.id); put("repository", "${binding.owner}/${binding.repository}")
-                }) }
-            })
-            put("sync_directory", sync.root(library)); put("sync_binding", sync.bindingId)
-            put("sync_enabled", sync.enabled); put("sync_start_hour", sync.startHour); put("sync_end_hour", sync.endHour)
-            put("sync_order", buildJsonArray { settings.memorySync[library]?.categories.orEmpty().forEach { add(it.name) } })
+            put("sync_enabled", false)
+            put("sync_mode", "canonical_ledger_pull_only")
+            put("sync_path", AIRE_LEDGER_REMOTE)
+            put("sync_writeback", false)
             memoryStages.forEach { stage -> put(stage.name, buildJsonArray {
                 val pool = settings.effectiveModelPool(stage)
                 settings.resolveModelCandidates(stage).forEach { c -> add(buildJsonObject {
@@ -280,13 +252,13 @@ internal fun memoryReviewTool(
             "decide" -> worker.decideMemory(library, owner)
             else -> null
         }
-        val sync = store.awaitLoaded().memorySync[library]
         listOf(UIMessagePart.Text(buildJsonObject {
             put("action", action)
             put("status", if (count != null) "completed" else if (active) "running" else "idle")
             count?.let { put(if (action == "ledger") "ledgers" else "selected", it) }
             put("model_enabled", actor.atomizationModelEnabled)
-            put("ledger_sync_enabled", sync?.enabled == true && MemorySyncCategory.LEDGER in sync.categories)
+            put("ledger_sync_enabled", false)
+            put("ledger_sync_mode", "canonical_ledger_pull_only")
         }.toString()))
     },
 )

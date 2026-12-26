@@ -32,79 +32,9 @@ import org.koin.core.component.inject
 internal suspend fun observeMemorySyncSchedule(context: Context, store: SettingsStore) {
     val manager = WorkManager.getInstance(context)
     val name = "infoset-memory-github-sync"
-    store.settingsFlow.filterNot { it.init }.map { s -> s.memorySync.values.any { it.enabled && it.categories.isNotEmpty() } }
-        .distinctUntilChanged().collect { enabled ->
-            if (enabled) {
-                val constraints = Constraints.Builder().setRequiresDeviceIdle(true).setRequiredNetworkType(NetworkType.CONNECTED).build()
-                manager.enqueueUniquePeriodicWork(name, ExistingPeriodicWorkPolicy.KEEP,
-                    PeriodicWorkRequestBuilder<MemorySyncWorker>(30, TimeUnit.MINUTES).setConstraints(constraints).build())
-            } else manager.cancelUniqueWork(name)
-        }
-}
-
-// A dream and the periodic job can finish together. Serialize their read/compare/write
-// cycles and recheck the active library, time window, binding and categories at run time.
-private val syncRun = Mutex()
-private const val SYNC_LIBRARY = "dream_library"
-
-internal fun enqueueDreamSync(context: Context, library: String) =
-    scheduleDreamSync(context, library, 30, ExistingWorkPolicy.KEEP)
-
-private fun scheduleDreamSync(context: Context, library: String, delay: Long, mode: ExistingWorkPolicy) {
-    val request = OneTimeWorkRequestBuilder<MemorySyncWorker>()
-        .setInitialDelay(delay, TimeUnit.SECONDS)
-        .setInputData(workDataOf(SYNC_LIBRARY to library))
-        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-        .build()
-    WorkManager.getInstance(context).enqueueUniqueWork(
-        "infoset-dream-sync/$library", mode, request,
-    )
-}
-
-internal fun gitBlobId(content: String): String {
-    val bytes = content.toByteArray()
-    val sha = MessageDigest.getInstance("SHA-1")
-    sha.update("blob ${bytes.size}\u0000".toByteArray())
-    return sha.digest(bytes).joinToString("") { "%02x".format(it) }
-}
-
-internal enum class MemorySyncAction { IDENTICAL, PUSH, PULL, CONFLICT }
-
-internal fun memorySyncAction(
-    oldLocal: String?, oldRemote: String?, local: String?, remote: String?,
-): MemorySyncAction = when {
-    local == remote || (local == oldLocal && remote == oldRemote) -> MemorySyncAction.IDENTICAL
-    local != null && remote == oldRemote && (remote != null || oldLocal == null) -> MemorySyncAction.PUSH
-    remote != null && local == oldLocal && (local != null || oldRemote == null) -> MemorySyncAction.PULL
-    else -> MemorySyncAction.CONFLICT
-}
-
-private fun encoded(atom: MemoryAtom) = JsonInstant.encodeToString(atom.copy(sourceExcerpt = null))
-private fun encoded(galaxy: MemoryGalaxy) = JsonInstant.encodeToString(galaxy.copy(atomIds = galaxy.atomIds.toSortedSet()))
-
-internal fun memoryGalaxyEligibleForV1Sync(galaxy: MemoryGalaxy): Boolean =
-    galaxy.status == "ACTIVE" || galaxy.status == "REVIEW"
-
-internal fun memorySyncCategoryRoot(
-    policy: MemorySyncPolicy,
-    library: String,
-    category: MemorySyncCategory,
-): String =
-    "${policy.root(library)}/" +
-        if (category == MemorySyncCategory.GALAXIES) GalaxySyncV2Layout.ROOT_LABEL else category.label
-
-internal enum class GalaxySyncV2PathKind {
-    GALAXY,
-    CHANGE,
-}
-
-internal fun galaxySyncV2PathKind(path: String): GalaxySyncV2PathKind? {
-    val parts = path.split('/')
-    if (parts.size != 2 || !parts[1].endsWith(".json") || parts[1].removeSuffix(".json").isBlank()) return null
-    return when (parts[0]) {
-        "galaxies" -> GalaxySyncV2PathKind.GALAXY
-        "changes" -> GalaxySyncV2PathKind.CHANGE
-        else -> null
+    manager.cancelUniqueWork(name)
+    store.awaitLoaded().memorySync.keys.forEach { library ->
+        manager.cancelUniqueWork("infoset-dream-sync/$library")
     }
 }
 
@@ -156,6 +86,12 @@ class MemorySyncWorker(context: Context, params: WorkerParameters) : CoroutineWo
         var failed = false
         for ((library, policy) in store.awaitLoaded().memorySync) {
             if (requested != null && requested != library) continue
+            // Stop queued work from older releases before any repository lookup, inventory,
+            // download, or upload. Never delete the existing remote backup files.
+            if (!policy.legacyMirrorEnabled) {
+                checkpoints.edit().putString("status/$library", "旧分项同步已停止 · 仅保留总账本接入").apply()
+                continue
+            }
             fun deferOutsideWindow(): Boolean {
                 val delay = policy.nextWindowDelaySeconds(java.time.ZonedDateTime.now()) ?: return true
                 if (delay == 0L) return false

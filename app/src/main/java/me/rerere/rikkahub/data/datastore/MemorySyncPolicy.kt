@@ -14,6 +14,10 @@ data class MemorySyncPolicy(
     val directory: String? = null,
     val bindingId: String? = null,
 ) {
+    // Compatibility metadata for earlier multi-file mirrors; no deployed setting may
+    // authorize that obsolete network writer. The canonical ledger has its own scoped entry.
+    val legacyMirrorEnabled: Boolean get() = false
+
     fun root(library: String): String = directory ?: "InfoSET/忆脉/$library"
 
     fun permits(hour: Int) = enabled && when {
