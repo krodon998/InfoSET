@@ -151,6 +151,12 @@ class AtomicMemoryRepository(
     internal suspend fun recallScopes(library: String) =
         objectReferenceDao.atomRecallScopes(library).associate { it.ownerObjectId to it.sourceObjectId }
 
+    /** A single local read of the library's source edges, not an N+1 query per ledger fact. */
+    internal suspend fun ledgerSourceEdges(library: String): Map<String, Set<Pair<String, String>>> =
+        objectReferenceDao.libraryAtomSourceEdges(library).asSequence()
+            .filter { it.slotKey.startsWith("source_") }.mapNotNull { edge -> decodeSourceEdge(edge)?.let { edge.ownerObjectId to it } }
+            .groupBy({ it.first }, { it.second }).mapValues { (_, edges) -> edges.toSet() }
+
     private suspend fun sourceEdgesOf(atomId: String): List<Pair<String, String>> =
         objectReferenceDao.getOwnerEdges(MEMORY_APP_ID, MEMORY_ATOM_OBJECT_TYPE, atomId)
             .mapNotNull(::decodeSourceEdge)
@@ -649,7 +655,8 @@ class AtomicMemoryRepository(
         }
         // Both sources share one ranking, trace and feedback row per real atom.
         val live = if (ledgers == null) null else eligibleRows()
-        val sources = ledgers?.sources(live.orEmpty(), scopes.keys).orEmpty()
+        val sources = ledgers?.sources(live.orEmpty(), scopes.keys,
+            ledgerSourceEdges(memoryId)).orEmpty()
         val traceId = traceKey?.let {
             val policyStamp = if (intent == null) "" else digest("intent-v3|" + query + "|" + tokenBudget +
                 "|" + intent.excludedWindows.sorted().joinToString())

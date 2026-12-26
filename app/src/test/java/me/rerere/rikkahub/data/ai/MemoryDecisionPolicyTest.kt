@@ -186,6 +186,29 @@ class MemoryDecisionPolicyTest {
         assertNull(parseLedger("---\ntitle: 外部文本\n---\n随意内容"))
     }
 
+    @Test fun ledgerProofIncludesEverySecondarySourceWithoutInvalidatingSingleSourceHistory() {
+        val a = atom().copy(sourceKind = "CHAT", sourceRef = "thread#primary", sourceExcerpt = "蓝色")
+        val primary = "CHAT" to "thread#primary"
+        val second = "CHAT" to "thread#second"
+        val third = "CHAT" to "other#third"
+        val single = a.ledgerFact()!!
+        assertEquals(single, a.ledgerFact(setOf(primary)))
+        val multiple = a.ledgerFact(setOf(primary, second))!!
+        assertNotEquals(single.ref, multiple.ref)
+        assertEquals(multiple, a.ledgerFact(linkedSetOf(second, primary)))
+        assertEquals(multiple, a.copy(recallCount = 5, updatedAt = 900).ledgerFact(setOf(primary, second)))
+        val legacy = parseLedger(ledgerDocument("旧账本", "v1", listOf(single)))!!
+        assertTrue(legacy.resolve(mapOf(multiple.ref to multiple)).isEmpty())
+        val page = parseLedger(ledgerDocument("新账本", "v2", listOf(multiple)))!!
+        assertEquals(listOf(multiple), page.resolve(mapOf(multiple.ref to multiple)))
+        for (sources in listOf(setOf(primary), setOf(primary, third), setOf(primary, second, third))) {
+            val live = a.ledgerFact(sources)!!
+            assertNotEquals(multiple.ref, live.ref)
+            assertTrue(page.resolve(mapOf(live.ref to live)).isEmpty())
+            assertNull(page.submitted(listOf(live), "new", sibling = true))
+        }
+    }
+
     @Test fun validateOrdinalsAndNamespaceSeparatelyFromTheSource() {
         assertEquals(listOf(2, 1), selectedOrdinals("""{"keep":[2,2,1]}""", 3))
         for (bad in listOf("""{"keep":["0"]}""", """{"keep":[-1]}""", """{"keep":[3]}""", "{}"))

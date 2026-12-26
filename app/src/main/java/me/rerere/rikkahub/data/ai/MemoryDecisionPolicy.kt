@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 import me.rerere.rikkahub.data.model.MemoryAtom
 import me.rerere.rikkahub.data.model.MemoryAtomState
+import me.rerere.rikkahub.data.repository.segmentEvidenceVersion
 
 internal const val NARRATION_PERSPECTIVE = "保留要求的七个英文标题。正文沿用原对话助手的第一人称，对方称隐；忆脉是上下文模式名称，绝非助手身份。不要重复身份宣言。用“我、隐、我们”准确区分谁说了什么、谁做了什么，不用“用户”代称隐。用“隐要我……”“我已……”写目标和进展，不用旁观者口吻转述。工具做过的事和隐亲自做过的事要分开。保留重要直接引语；只在未完任务确需定位时留最少代码、文件路径和技术标识。不抄流水回执，延续旧摘要时也按此视角叙述。"
 
@@ -24,14 +25,25 @@ internal data class LedgerFact(val ref: String, val text: String, val context: S
     val cost get() = text.length + 3
 }
 
-internal fun MemoryAtom.ledgerFact(): LedgerFact? {
+internal fun MemoryAtom.ledgerFact(sourceEdges: Set<Pair<String, String>> = emptySet()): LedgerFact? {
     if (state != MemoryAtomState.ACTIVE || negativeFeedbackCount > 0 || statement.isBlank()) return null
     val summary = statement.trim().replace(lineBreaks, " ")
     // Never cut the end of a negation or turn a truncated statement into a new claim.
     if (summary.length > 1200) return null
     val meta = listOfNotNull(topic, tags.joinToString("、"), (occurredAt ?: createdAt).toString(),
         if (pinned) "置顶" else null, importance?.toString(), stability?.toString()).joinToString(" ").take(180)
-    val key = memoryStamp(listOf(memoryId, id, summary, meta, sourceRef, sourceExcerpt).joinToString("\u0000")).take(32)
+    val legacyKey = memoryStamp(listOf(memoryId, id, summary, meta, sourceRef, sourceExcerpt).joinToString("\u0000")).take(32)
+    val primary = sourceKind?.trim()?.takeIf(String::isNotEmpty)?.let { kind ->
+        sourceRef?.trim()?.takeIf(String::isNotEmpty)?.let { ref -> kind to ref }
+    }
+    val sources = sourceEdges + listOfNotNull(primary)
+    // Preserve existing single-source pages. For a multi-source atom the primary
+    // quote is not the full evidence: an added, replaced or revoked secondary
+    // edge changes its key, even if the visible summary remains identical.
+    val key = if (sources.any { it != primary }) {
+        memoryStamp("multi-evidence-v1/$legacyKey/" +
+            segmentEvidenceVersion(this, sources, "library")).take(32)
+    } else legacyKey
     return LedgerFact(key, summary, meta)
 }
 

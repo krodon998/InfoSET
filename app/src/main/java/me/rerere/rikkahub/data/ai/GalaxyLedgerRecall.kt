@@ -31,7 +31,10 @@ internal class GalaxyLedgerRecall(
 
     // Input already excludes archived evidence edges. A locally granted scoped atom
     // may still be recalled as an atom, but cannot masquerade as a shared ledger fact.
-    fun sources(rows: List<MemoryAtom>, scoped: Set<String>): Map<String, LedgerSource> {
+    fun sources(
+        rows: List<MemoryAtom>, scoped: Set<String>,
+        evidence: Map<String, Set<Pair<String, String>>> = emptyMap(),
+    ): Map<String, LedgerSource> {
         if (pages.isEmpty() || intent.quiet) return emptyMap()
         return buildMap {
             for (atom in rows) {
@@ -40,7 +43,7 @@ internal class GalaxyLedgerRecall(
                 if (atom.sourceKind == AtomicMemoryRepository.MARKDOWN_SOURCE &&
                     atom.sourceRef != AIRE_LEDGER_LOCAL) continue
                 if (intent.relevance(atom) <= 0.0 || intent.personal(atom)) continue
-                val fact = atom.ledgerFact() ?: continue
+                val fact = atom.ledgerFact(evidence[atom.id].orEmpty()) ?: continue
                 val owner = pages.firstOrNull { (galaxy, refs) ->
                     atom.id in galaxy.atomIds && fact.ref in refs
                 }?.first ?: continue
