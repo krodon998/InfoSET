@@ -50,6 +50,20 @@ internal fun toolDirectoryCategory(name: String): String = when {
 
 private const val GITHUB_HISTORY = "historical_import_github"
 
+/** Deterministic local secretary: no secondary model, no write, no private-vault delegation. */
+private val secretaryLocalTools = setOf("infoset_tasks", "infoset_reading", "infoset_event_inbox", "infoset_app_local_search", "activity_journal")
+internal fun secretaryMayRead(name: String, arguments: JsonObject): Boolean {
+    val action = (arguments["action"] as? JsonPrimitive)?.contentOrNull
+    return when (name) {
+        "infoset_tasks" -> action in setOf("list", "read")
+        "infoset_reading" -> action in setOf("list_items", "list_groups", "list_sections", "search")
+        "infoset_event_inbox" -> action in setOf("list", "read")
+        "infoset_app_local_search" -> action in setOf("capabilities", "search")
+        "activity_journal" -> action in setOf("list", "policy")
+        else -> false
+    }
+}
+
 private fun duplicateLetterRequest(text: String): Boolean {
     val lower = text.lowercase()
     return listOf("信件", "信箱", "封信", "生活信", "letter").any { it in lower } &&
@@ -171,6 +185,7 @@ internal fun toolDirectoryTool(
     val ambiguousNames = grouped.filterValues { it.size > 1 }.keys.sorted()
     val byName = grouped.filterValues { it.size == 1 }.mapValues { (_, tools) -> tools.single() }
     require("infoset_tool_directory" !in grouped)
+    val hasSecretaryReads = byName.keys.any { it in secretaryLocalTools }
 
     val entries = byName.values.sortedBy { it.name }.map {
         ToolDirectoryEntry(
@@ -270,7 +285,8 @@ internal fun toolDirectoryTool(
     return Tool(
         name = "infoset_tool_directory",
         description = "Search InfoSET by query/category or catalog. Describe tool_name once if needed. " +
-            "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again.",
+            "Execute with arguments and schema_version. Reuse version for unchanged schemas. On SCHEMA_CHANGED describe again. " +
+            (if (hasSecretaryReads) "delegate_read: neutral secretary runs up to 3 local reads; no model or write." else ""),
         systemPrompt = { _, messages ->
             val latest = messages.lastOrNull { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
             val privatePlan = "infoset_vault_intent" in byName && (preferred == "infoset_vault_intent" ||
@@ -300,7 +316,8 @@ internal fun toolDirectoryTool(
                 properties = buildJsonObject {
                     put("action", buildJsonObject {
                         put("type", "string")
-                        put("enum", JsonArray(listOf("catalog", "search", "describe", "execute").map(::JsonPrimitive)))
+                        put("enum", JsonArray((listOf("catalog", "search", "describe", "execute") +
+                            if (hasSecretaryReads) listOf("delegate_read") else emptyList()).map(::JsonPrimitive)))
                     })
                     put("query", buildJsonObject {
                         put("type", "string")
@@ -322,6 +339,18 @@ internal fun toolDirectoryTool(
                     put("arguments", buildJsonObject {
                         put("type", "object")
                     })
+                    if (hasSecretaryReads) put("calls", buildJsonObject {
+                        put("type", "array"); put("minItems", 1); put("maxItems", 3)
+                        put("items", buildJsonObject {
+                            put("type", "object")
+                            put("properties", buildJsonObject {
+                                put("tool_name", buildJsonObject { put("type", "string") })
+                                put("schema_version", buildJsonObject { put("type", "string") })
+                                put("arguments", buildJsonObject { put("type", "object") })
+                            })
+                            put("required", JsonArray(listOf("tool_name", "arguments").map(::JsonPrimitive)))
+                        })
+                    })
                 },
                 required = listOf("action"),
             )
@@ -329,7 +358,7 @@ internal fun toolDirectoryTool(
         needsApproval = { raw ->
             runCatching {
                 when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
-                    "catalog", "search", "describe" -> false
+                    "catalog", "search", "describe", "delegate_read" -> false
                     "execute" -> {
                         if (invalid(raw) != null) {
                             false
@@ -345,6 +374,7 @@ internal fun toolDirectoryTool(
         executionPolicy = { raw ->
             when (raw.jsonObject["action"]?.jsonPrimitive?.contentOrNull) {
                 "catalog", "search", "describe" -> ToolExecutionPolicy("infoset_tool_directory", true)
+                "delegate_read" -> ToolExecutionPolicy("infoset_tool_directory", false)
                 "execute" -> {
                     if (invalid(raw) != null) {
                         ToolExecutionPolicy("infoset_tool_directory", false)
@@ -445,6 +475,54 @@ internal fun toolDirectoryTool(
                         doc.text
                     }
                     listOf(UIMessagePart.Text(result))
+                }
+
+                "delegate_read" -> {
+                    require(hasSecretaryReads)
+                    val calls = obj["calls"] as? JsonArray ?: error("calls must be an array")
+                    require(calls.size in 1..3)
+                    val receipts = mutableListOf<JsonObject>()
+                    for (call in calls) {
+                        val args = call as? JsonObject ?: error("call must be an object")
+                        val name = (args["tool_name"] as? JsonPrimitive)?.contentOrNull ?: error("tool_name required")
+                        val input = args["arguments"] as? JsonObject ?: error("arguments required")
+                        var code = "not_permitted"
+                        var preview = ""
+                        var truncated = false
+                        val target = byName[name]
+                        if (target != null && secretaryMayRead(name, input)) {
+                            try {
+                                when {
+                                    invalid(args) != null -> code = "schema_invalid"
+                                    target.needsApproval(input) -> code = "use_direct_approval"
+                                    else -> {
+                                        val parts = target.execute(input)
+                                        val value = parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
+                                        preview = value.take(1400)
+                                        truncated = value.length > preview.length || parts.any { it !is UIMessagePart.Text }
+                                        code = if (parts.isEmpty()) "empty_result" else "returned"
+                                    }
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: ToolApprovalRequiredException) {
+                                code = "use_direct_approval"
+                            } catch (_: Exception) {
+                                code = "unavailable"
+                            }
+                        }
+                        receipts += buildJsonObject {
+                            put("tool_name", name)
+                            put("status", code)
+                            put("preview", preview)
+                            put("truncated", truncated)
+                        }
+                    }
+                    listOf(UIMessagePart.Text(buildJsonObject {
+                        put("mode", "local_read_only")
+                        put("results", JsonArray(receipts))
+                        put("notice", "实际工具回执的有限预览；需要完整原文或授权操作时直接调用对应工具，不代表业务写入成功。")
+                    }.toString()))
                 }
 
                 "execute" -> {

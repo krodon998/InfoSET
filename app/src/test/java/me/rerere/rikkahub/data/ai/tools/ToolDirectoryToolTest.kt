@@ -19,6 +19,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ToolDirectoryToolTest {
+    @Test fun secretaryOnlyRunsActualAllowedLocalReadsAndRefusesApprovalOrWrite() = runBlocking {
+        var calls = 0
+        val schema = { InputSchema.Obj(buildJsonObject {
+            put("action", buildJsonObject { put("type", "string") })
+        }, listOf("action")) }
+        val tasks = Tool("infoset_tasks", "tasks", parameters = schema, execute = {
+            calls++
+            listOf(UIMessagePart.Text("""{"id":"task/123","title":"read a book"}"""))
+        })
+        val inbox = Tool("infoset_event_inbox", "inbox", parameters = schema, needsApproval = { true },
+            execute = { calls++; emptyList() })
+        val directory = toolDirectoryTool(listOf(tasks, inbox), model)
+        val result = directory.execute(buildJsonObject {
+            put("action", "delegate_read")
+            put("calls", kotlinx.serialization.json.buildJsonArray {
+                fun call(name: String, action: String) = buildJsonObject {
+                    put("tool_name", name)
+                    put("arguments", buildJsonObject { put("action", action) })
+                }
+                add(call(tasks.name, "list")); add(call(tasks.name, "delete")); add(call(inbox.name, "read"))
+            })
+        }).single() as UIMessagePart.Text
+        assertEquals(1, calls)
+        assertTrue("task/123" in result.text)
+        assertTrue("not_permitted" in result.text && "use_direct_approval" in result.text)
+    }
+
     @Test fun liveAgendaStaysInsideTheWakeDirectoryAndNeverChangesDispatchApproval() = runBlocking {
         var calls = 0
         val tool = Tool("memory_regenerate_segment", "rewrite", needsApproval = { true },
