@@ -1382,6 +1382,7 @@ private fun ChatPageContent(
                             conversation
                         },
                         state = chatListState,
+                        readingPosition = readingPosition,
                         restoreHistory = readingPosition.message != null || focusMessageId != null ||
                             LocalChatBranchUi.current.slidingFrom != null,
                         selectionState = selectionState,

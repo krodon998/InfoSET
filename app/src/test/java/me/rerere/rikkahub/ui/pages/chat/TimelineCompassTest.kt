@@ -13,6 +13,20 @@ import kotlin.uuid.Uuid
 
 class TimelineCompassTest {
     @Test
+    fun explicitReaderNavigationSurvivesAnEntireScrollBetweenLayoutSamples() {
+        val position = ReadingPosition()
+        assertFalse(position.hasReaderIntent())
+        position.beginReaderScroll()
+        assertTrue(position.hasReaderIntent())
+        position.recordReaderIntent()
+        assertTrue(position.hasReaderIntent())
+        position.endReaderScroll()
+        assertTrue(position.hasReaderIntent())
+        position.recordReaderIntent()
+        assertFalse(position.hasReaderIntent())
+    }
+
+    @Test
     fun restoreFollowsTheOriginalWindowAcrossPrependAndEqualSizeRefresh() {
         val chat = Uuid.random()
         val source = Uuid.random()
