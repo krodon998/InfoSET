@@ -7,6 +7,13 @@ const reduce =
   params.get("reduce") === "1" ||
   matchMedia("(prefers-reduced-motion:reduce)").matches;
 const nativeHost = params.get("native") === "1";
+const darkHome = params.get("palette") === "night";
+const homeColors = darkHome
+  ? { base: "#151929", ink: "#e4e6f0", accent: "#adbdff", card: "#20273a" }
+  : { base: "#f1f3fa", ink: "#22263b", accent: "#344ec6", card: "#fafbff" };
+const dateLabel = new Date().toLocaleDateString(undefined, {
+  dateStyle: "full",
+});
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
   mix = (a, b, t) => a + (b - a) * t;
 const smooth = (x) => {
@@ -256,7 +263,10 @@ function flightPath() {
     pt = (x, y) => [cx + x * R, cy + y * R],
     edge = E[chosenEdge].map((i) => project(V[i]).slice(0, 2));
   if (!slideForward) edge.reverse();
-  const path = [...edge],
+  const firstEdgeSteps = 32;
+  const path = Array.from({ length: firstEdgeSteps + 1 }, (_, i) =>
+      lerp(edge[0], edge[1], i / firstEdgeSteps),
+    ),
     B = (x1, y1, x2, y2, x3, y3) =>
       bezier(path, pt(x1, y1), pt(x2, y2), pt(x3, y3));
   // The hand-drawn route winds in, drops below the core, takes a wider orbit, then descends to the horizon.
@@ -286,7 +296,7 @@ function flightPath() {
     length += dist(path[j], path[j - 1]);
     lengths.push(length);
   }
-  return { path, lengths, length, join };
+  return { path, lengths, length, join, firstEdgeSteps };
 }
 
 let W = 1,
@@ -415,31 +425,73 @@ function star(x, y, r, a) {
   pen.fill();
   pen.restore();
 }
-function celestialPaper(t) {
+function celestialPaper(t, tip) {
   const { R, cx, cy } = atlas(),
     a = smooth((t - 0.06) / 0.26);
   pen.save();
   pen.globalAlpha = a;
+  if (t < 0.32) {
+    const far = Math.max(
+        ...[
+          [0, 0],
+          [W, 0],
+          [0, H],
+          [W, H],
+        ].map((p) => dist(tip, p)),
+      ),
+      release = smooth((t - 0.055) / 0.245);
+    const radius = Math.max(1, far * (0.032 + 1.65 * release));
+    const bloom = pen.createRadialGradient(
+      tip[0],
+      tip[1],
+      0,
+      tip[0],
+      tip[1],
+      radius,
+    );
+    bloom.addColorStop(0, "#f2f2f9");
+    bloom.addColorStop(0.34, "#dee6f6f2");
+    bloom.addColorStop(0.65, "#c2d2e5ab");
+    bloom.addColorStop(1, "#b4c7df00");
+    pen.fillStyle = bloom;
+    pen.fillRect(0, 0, W, H);
+    pen.globalAlpha = a * smooth((t - 0.16) / 0.16);
+  }
   const ground = pen.createLinearGradient(0, 0, W, H);
   ground.addColorStop(0, "#ecedf5");
   ground.addColorStop(0.48, "#f4f4f8");
   ground.addColorStop(1, "#dce3f5");
   pen.fillStyle = ground;
   pen.fillRect(0, 0, W, H);
-  const stripe = pen.createLinearGradient(0, 0, 0, cy + R * 1.16);
+  const sheet = smooth((t - 0.8) / 0.175);
+  pen.save();
+  pen.globalAlpha *= sheet;
+  pen.fillStyle = homeColors.base;
+  pen.fillRect(0, 0, W, H);
+  pen.restore();
+  const home = homeFrame(),
+    stripeTop = home.top * sheet,
+    stripeWidth = mix(R * 0.8, home.core * 2.95, sheet),
+    stripeEnd = mix(cy + R * 1.16, home.top + home.height, sheet);
+  const stripe = pen.createLinearGradient(0, stripeTop, 0, stripeEnd);
   stripe.addColorStop(0, "#1f3052");
   stripe.addColorStop(0.48, "#526998df");
   stripe.addColorStop(1, "#aebbd400");
   pen.fillStyle = stripe;
-  pen.fillRect(cx - R * 0.4, 0, R * 0.8, cy + R * 1.16);
+  pen.fillRect(
+    cx - stripeWidth / 2,
+    stripeTop,
+    stripeWidth,
+    stripeEnd - stripeTop,
+  );
   for (const [u, v, k] of seeds) {
-    const x = cx - R * 0.4 + u * R * 0.8,
-      y = v * (cy + R * 0.32);
+    const x = cx + (u - 0.5) * stripeWidth,
+      y = stripeTop + v * (stripeEnd - stripeTop) * 0.8;
     pen.fillStyle = "rgba(246,249,255," + (0.35 + k * 0.6) + ")";
     pen.fillRect(x, y, k > 0.93 ? 1.45 : 0.78, k > 0.93 ? 1.45 : 0.78);
   }
   const grid = smooth((t - 0.3) / 0.32);
-  pen.globalAlpha = a * grid;
+  pen.globalAlpha = a * grid * (1 - sheet);
   for (const k of [0.6, 1.13, 1.57]) {
     pen.beginPath();
     pen.arc(cx, cy, R * k, 0, TAU);
@@ -481,9 +533,7 @@ function celestialPaper(t) {
   pen.restore();
 }
 
-function globe(t) {
-  const { cx, cy, R } = atlas(),
-    r = R * 0.39 * smooth((t - 0.21) / 0.2);
+function globe(t, cx, cy, r) {
   if (r < 0.5) return;
   pen.save();
   pen.beginPath();
@@ -534,23 +584,30 @@ function globe(t) {
   }
   pen.restore();
 }
-let pathCache = null;
+let pathCache = null,
+  chosenAt = 0;
 // The first two path stations are the actual two projected endpoints of the selected edge.
 // The same moving piece of fabric enters the common flight path and leaves its loops around the core.
 function ribbonDistance(t, curve) {
-  const initial = curve.lengths[1],
+  const initial = curve.lengths[curve.firstEdgeSteps],
     join = curve.lengths[curve.join];
-  if (t <= 0.26) {
-    const head = mix(initial, join, smooth((t - 0.045) / 0.215));
-    return { head, tail: Math.max(0, head - initial) };
-  }
-  const head = mix(join, curve.length, smooth((t - 0.26) / 0.6));
-  const tail = mix(
-    Math.max(0, join - initial),
-    join,
-    smooth((t - 0.26) / 0.25),
+  const departure = smooth((t - 0.045) / 0.275);
+  const material = mix(
+    initial,
+    Math.max(initial, atlas().R * 0.9),
+    Math.sin((departure * pi) / 2),
   );
-  return { head, tail };
+  if (t <= 0.32) {
+    const head = mix(initial, join, departure);
+    return { head, tail: Math.max(0, head - material) };
+  }
+  const head = mix(join, curve.length, smooth((t - 0.32) / 0.49));
+  const tail = mix(
+    Math.max(0, join - material),
+    join,
+    smooth((t - 0.32) / 0.18),
+  );
+  return { head, tail: mix(tail, head, smooth((t - 0.735) / 0.185)) };
 }
 function pathPoint(curve, distance) {
   let lo = 0,
@@ -590,15 +647,19 @@ function fabricPose(curve, i, t) {
     r = atlas().R;
   let z, roll, envelope;
   if (i <= j) {
-    const progress = clamp(
-      (curve.lengths[i] - curve.lengths[1]) /
-        (curve.lengths[j] - curve.lengths[1] || 1),
-    );
-    z = mix(0.7, fabricKnots[0][0], smooth(progress));
-    roll =
-      smooth((t - 0.018) / 0.11) *
-      mix(0.82, fabricKnots[0][1], smooth(progress));
-    envelope = 0.096;
+    const travel = ribbonDistance(t, curve),
+      u = clamp(
+        (curve.lengths[i] - travel.tail) /
+          Math.max(1, travel.head - travel.tail),
+      );
+    const unfold = smooth((t - 0.041) / 0.142),
+      dock = smooth((t - 0.226) / 0.115);
+    // A torsion wave travels a material length. Both selvedges cross at its node.
+    const turn =
+      pi * unfold * (0.33 + 1.39 * u + 0.52 * smooth((t - 0.11) / 0.16));
+    roll = mix(Math.sin(turn), fabricKnots[0][1], dock);
+    z = mix(0.62 + 0.25 * Math.cos(turn), fabricKnots[0][0], dock);
+    envelope = mix(0.137 * (0.83 + 0.17 * Math.sin(pi * u)), 0.096, dock);
   } else {
     const f = (i - j) / 27,
       k = Math.min(fabricKnots.length - 2, Math.floor(f)),
@@ -642,8 +703,9 @@ function paintFabric(t, front, curve, travel) {
     ];
     const next = { nx, ny };
     if (sa.z + sb.z >= 0 === front) {
-      const strips = sa.roll + sb.roll >= 0 ? cobalt : silver;
-      if (t <= 0.019 && j <= 1) {
+      const faceSide = sa.roll + sb.roll >= 0 ? 1 : -1;
+      const strips = faceSide > 0 ? cobalt : silver;
+      if (t <= 0.041 && j <= curve.firstEdgeSteps) {
         line([a, b], selvedge, 1.32);
       } else {
         for (let k = 0; k < 5; k++) {
@@ -661,7 +723,24 @@ function paintFabric(t, front, curve, travel) {
           pen.strokeStyle = strips[k];
           pen.stroke();
         }
-        line([at(a, sa, from, 1), at(b, sb, next, 1)], selvedge, 0.72);
+        line(
+          [at(a, sa, from, faceSide), at(b, sb, next, faceSide)],
+          selvedge,
+          0.82,
+        );
+        if (j <= curve.join && t < 0.33) {
+          line(
+            [at(a, sa, from, -faceSide), at(b, sb, next, -faceSide)],
+            faceSide > 0 ? "#9bb7ff" : "#718bb6",
+            0.85,
+          );
+          if (Math.abs(sb.roll) > 0.26 && j % 2 === 0)
+            line(
+              [at(a, sa, from, -0.76), at(b, sb, next, 0.75)],
+              faceSide > 0 ? "#baceff4a" : "#7287b34a",
+              0.48,
+            );
+        }
         if (Math.abs(sb.roll) > 0.18 && j % 3 === 0) {
           const p = at(b, sb, next, -0.58);
           pen.fillStyle = sb.roll > 0 ? "#d0e4ffab" : "#5e78a693";
@@ -685,6 +764,192 @@ function gatherToFabric(t, curve, travel) {
   }
 }
 
+const defocus = document.createElement("canvas"),
+  soft = defocus.getContext("2d");
+function focusPass(source, clock, transfer) {
+  if (reduce) return;
+  const wave = (clock - ConverterWorld.lockTime) / 0.95;
+  const moving = transfer > 0 && transfer < 0.31,
+    propagating = wave > 0 && wave < 1 && !route;
+  if (!moving && !propagating) return;
+  const w = Math.max(1, Math.round(W * 0.23)),
+    h = Math.max(1, Math.round(H * 0.23));
+  if (defocus.width !== w || defocus.height !== h) {
+    defocus.width = w;
+    defocus.height = h;
+  }
+  soft.globalCompositeOperation = "copy";
+  soft.drawImage(source, 0, 0, w, h);
+  const pivot = project(origin),
+    x = (pivot[0] * w) / W,
+    y = (pivot[1] * h) / H;
+  let r, mask;
+  if (propagating) {
+    r = Math.max(2, Math.hypot(w, h) * wave);
+    mask = soft.createRadialGradient(x, y, 0, x, y, r + 7);
+    mask.addColorStop(0, "transparent");
+    mask.addColorStop(Math.max(0, (r - 6) / (r + 7)), "transparent");
+    mask.addColorStop(r / (r + 7), "#fff");
+    mask.addColorStop(1, "transparent");
+  } else {
+    r = w * 0.26;
+    mask = soft.createRadialGradient(x, y, 0, x, y, r);
+    mask.addColorStop(0, "transparent");
+    mask.addColorStop(0.42, "transparent");
+    mask.addColorStop(1, "white");
+  }
+  soft.globalCompositeOperation = "destination-in";
+  soft.fillStyle = mask;
+  soft.fillRect(0, 0, w, h);
+  pen.save();
+  pen.globalAlpha = propagating
+    ? 0.92 * Math.sin(pi * wave)
+    : smooth(transfer / 0.1) * 0.84;
+  pen.drawImage(defocus, 0, 0, W, H);
+  pen.restore();
+}
+function homeFrame() {
+  const width = Math.min(W, 680) - 44,
+    height = clamp(width * 0.83, 204, 326);
+  const inset = params.has("statusInset")
+    ? clamp(Number(params.get("statusInset")) || 0, 0, 96)
+    : clamp(H * 0.036, 20, 32);
+  const top = inset + 20 + 42;
+  const outer = Math.min(width * 0.43, height * 0.455);
+  return {
+    height,
+    top,
+    cy: top + height / 2,
+    outer,
+    core: outer * (0.055 / 0.28),
+    left: (W - width) / 2,
+  };
+}
+function orbitAssembly(t, home, settle, cy) {
+  const { cx, R } = atlas(),
+    growth = smooth((t - 0.6) / 0.24);
+  if (!growth) return;
+  pen.save();
+  for (const [i, f] of [1, 0.5714, 0.3571, 0.25].entries()) {
+    const u = smooth((growth - i * 0.08) / (1 - i * 0.08)),
+      r = mix(R * 1.08, home.outer, settle) * f;
+    pen.beginPath();
+    pen.arc(cx, cy, r, -pi * 0.5, -pi * 0.5 + TAU * u);
+    pen.strokeStyle = i ? "#5973bf42" : "#506bc879";
+    pen.lineWidth = 0.8;
+    pen.stroke();
+  }
+  if (settle) {
+    pen.globalAlpha = settle;
+    line(
+      [
+        [home.left, cy],
+        [W - home.left, cy],
+      ],
+      "#677acf40",
+      0.7,
+    );
+    line(
+      [
+        [cx, home.top],
+        [cx, home.top + home.height],
+      ],
+      "#677acf4f",
+      0.7,
+    );
+    for (let i = 0; i < 60; i++) {
+      const a = (TAU * i) / 60,
+        x = Math.cos(a),
+        y = Math.sin(a),
+        r = home.outer,
+        l = i % 5 ? 1.6 : 3.8;
+      line(
+        [
+          [cx + x * r, cy + y * r],
+          [cx + x * (r + l), cy + y * (r + l)],
+        ],
+        "#6275b770",
+        0.6,
+      );
+    }
+    pen.beginPath();
+    pen.ellipse(cx, cy, home.core * 1.84, home.core * 0.71, 0, 0, TAU);
+    pen.strokeStyle = "#7084bf8a";
+    pen.stroke();
+    for (const side of [-1, 1]) {
+      const x = cx + side * home.core * 1.84;
+      pen.beginPath();
+      pen.arc(x, cy, side > 0 ? 3.8 : 2.4, 0, TAU);
+      pen.fillStyle = side > 0 ? "#344fd1" : "#c19f60";
+      pen.fill();
+    }
+  }
+  pen.restore();
+}
+function homeFurniture(a, home) {
+  const x = W / 2,
+    baseline = H - 37,
+    accent = homeColors.accent;
+  pen.save();
+  pen.globalAlpha = a;
+  pen.translate(0, (1 - a) * 13);
+  pen.fillStyle = homeColors.ink;
+  pen.font = '34px "Noto Serif CJK SC",serif';
+  pen.fillText("此间", home.left, home.top - 9);
+  pen.font = "12px system-ui,sans-serif";
+  pen.textAlign = "right";
+  pen.fillText(dateLabel, W - home.left, home.top - 14);
+  pen.font = '14px "Noto Serif CJK SC",serif';
+  pen.textAlign = "center";
+  for (const sign of [-1, 1]) {
+    const nx = x + sign * home.outer * 0.78,
+      ny = home.cy - home.outer * 0.625;
+    pen.beginPath();
+    pen.arc(nx, ny, 4.5, 0, TAU);
+    pen.strokeStyle = accent;
+    pen.stroke();
+    pen.fillStyle = homeColors.card;
+    const px = sign < 0 ? home.left + 25 : W - home.left - 25;
+    pen.beginPath();
+    pen.roundRect(px - 24, ny + 3, 48, 24, 11);
+    pen.fill();
+    pen.fillStyle = accent;
+    pen.fillText(sign < 0 ? "信箱" : "栖所", px, ny + 20);
+  }
+  const row = home.top + home.height + 28;
+  line(
+    [
+      [home.left, row],
+      [W - home.left, row],
+    ],
+    "#9facd459",
+    0.8,
+  );
+  pen.fillStyle = homeColors.ink;
+  pen.textAlign = "left";
+  pen.font = '22px "Noto Serif CJK SC",serif';
+  pen.fillText("此刻", home.left, row + 35);
+  pen.fillStyle = accent;
+  pen.textAlign = "right";
+  pen.font = "14px system-ui,sans-serif";
+  pen.fillText("写一条", W - home.left, row + 32);
+  pen.beginPath();
+  pen.roundRect(16, baseline - 25, W - 32, 50, 25);
+  pen.fillStyle = homeColors.card;
+  pen.fill();
+  pen.strokeStyle = "#8494d581";
+  pen.stroke();
+  pen.beginPath();
+  pen.arc(36, baseline, 4, 0, TAU);
+  pen.fillStyle = accent;
+  pen.fill();
+  pen.fillStyle = homeColors.ink;
+  pen.font = '16px "Noto Serif CJK SC",serif';
+  pen.textAlign = "left";
+  pen.fillText("对 Aire 说…", 52, baseline + 5);
+  pen.restore();
+}
+
 function horizon(t) {
   const a = smooth((t - 0.824) / 0.146);
   if (a <= 0) return;
@@ -700,8 +965,8 @@ function horizon(t) {
   polygon([...pts, [cx + w, H], [cx - w, H]]);
   pen.clip();
   const g = pen.createLinearGradient(0, cy, 0, H);
-  g.addColorStop(0, "#d0ddf7");
-  g.addColorStop(1, "#e9edf8");
+  g.addColorStop(0, darkHome ? "#323c60" : "#d0ddf7");
+  g.addColorStop(1, homeColors.base);
   pen.fillStyle = g;
   pen.fillRect(0, cy, W, H - cy);
   for (let j = -12; j <= 12; j++)
@@ -730,7 +995,7 @@ function chartMarks(t) {
     a = smooth((t - 0.37) / 0.31);
   if (!a) return;
   pen.save();
-  pen.globalAlpha = a;
+  pen.globalAlpha *= a;
   for (const [u, v, r, turn] of [
     [-0.85, -1.32, 0.48, 0.16],
     [0.95, -1.12, 0.55, 2.9],
@@ -780,12 +1045,26 @@ function software(t) {
   const { cx, cy, R } = atlas(),
     curve = pathCache || (pathCache = flightPath()),
     travel = ribbonDistance(t, curve);
-  celestialPaper(t);
+  const tip = pathPoint(curve, travel.head),
+    settle = smooth((t - 0.8) / 0.175),
+    home = homeFrame();
+  const coreY = mix(cy, home.cy, settle),
+    radius = mix(R * 0.39, home.core, settle) * smooth((t - 0.24) / 0.18);
+  celestialPaper(t, tip);
   gatherToFabric(t, curve, travel);
-  chartMarks(t);
+  pen.save();
+  pen.globalAlpha = 1 - settle;
+  if (settle < 1) chartMarks(t);
+  pen.restore();
+  orbitAssembly(t, home, settle, coreY);
   paintFabric(t, false, curve, travel);
-  globe(t);
-  star(cx, cy, R * 0.43, smooth((t - 0.51) / 0.16));
+  globe(t, cx, coreY, radius);
+  star(
+    cx,
+    coreY,
+    mix(R * 0.43, home.core * 0.63, settle),
+    smooth((t - 0.43) / 0.17),
+  );
   paintFabric(t, true, curve, travel);
   const { path, lengths } = curve,
     head = travel.head;
@@ -804,33 +1083,8 @@ function software(t) {
     star(at[0], at[1], 6, 1);
   }
   horizon(t);
-  const landing = smooth((t - 0.89) / 0.11);
-  if (landing) {
-    pen.save();
-    pen.globalAlpha = landing;
-    pen.fillStyle = "#273957";
-    pen.textAlign = "left";
-    pen.font = "13px system-ui, sans-serif";
-    pen.fillText("Infoset", 22, 51);
-    pen.font = '34px "Noto Serif CJK SC", serif';
-    pen.fillText("此间", 22, 98);
-    const center = W / 2,
-      baseline = H - 33;
-    pen.beginPath();
-    pen.moveTo(center - 48, baseline - 20);
-    pen.arcTo(center + 60, baseline - 20, center + 60, baseline, 20);
-    pen.arcTo(center + 60, baseline + 20, center + 40, baseline + 20, 20);
-    pen.arcTo(center - 60, baseline + 20, center - 60, baseline, 20);
-    pen.arcTo(center - 60, baseline - 20, center - 40, baseline - 20, 20);
-    pen.closePath();
-    pen.fillStyle = "#d7e2f6";
-    pen.fill();
-    pen.textAlign = "center";
-    pen.fillStyle = "#243856";
-    pen.font = "14px system-ui, sans-serif";
-    pen.fillText("对 Aire 说…", center, baseline + 5);
-    pen.restore();
-  }
+  const landing = smooth((t - 0.886) / 0.114);
+  if (landing) homeFurniture(landing, home);
 }
 function notifyHost(destination) {
   if (nativeHost) location.assign("/enter/" + destination);
@@ -844,7 +1098,8 @@ function begin(which, id) {
   phase = "enter";
   entry = performance.now();
   edgeScrub = 0;
-  pathCache = null;
+  pathCache = which === "line" ? flightPath() : null;
+  chosenAt = age;
   if (which === "face") {
     shot = document.createElement("canvas");
     shot.width = fx.width;
@@ -898,7 +1153,7 @@ function frame(ms) {
         : 0;
   const a = reduce
     ? ConverterWorld.settledTime
-    : Math.min(age, ConverterWorld.settledTime);
+    : Math.min(route === "line" ? chosenAt : age, ConverterWorld.settledTime);
   const clock = a;
   const world = route === "face" ? smooth(t) : 0;
   if (!(route === "line" && t >= 0.33)) {
@@ -931,6 +1186,7 @@ function frame(ms) {
       point: route === "point",
     });
     pen.drawImage(frame3d, 0, 0, W, H);
+    focusPass(frame3d, a, route === "line" ? t : 0);
     setVisibleFaces();
     if (!reduce && !route) formation(a);
   }

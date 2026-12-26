@@ -55,6 +55,63 @@ class ConverterJourneyTest {
         compose.waitUntil(20_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    private fun shell(command: String): String {
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { it.readText().trim() }
+    }
+
+    private fun swipeVisibleEdge(activity: ActivityScenario<RouteActivity>) {
+        val coordinates = org.json.JSONArray(script(activity, """
+            (() => {
+                const edges = E.map(([i,j],id) => {
+                    const a=project(V[i]), b=project(V[j]), x=(a[0]+b[0])/2, y=(a[1]+b[1])/2
+                    const hit=nearGeometry(x,y)
+                    return { x,y,id,hit,len:dist(a,b) }
+                }).filter(e => e.hit.vertex===null && e.hit.edge?.i===e.id).sort((a,b)=>b.len-a.len)
+                const {x,y,hit}=edges[0], {ax,ay}=hit.edge
+                return [x/W,y/H,(x+ax*45)/W,(y+ay*45)/H]
+            })()
+        """.trimIndent()))
+        val pixels = IntArray(4)
+        activity.onActivity { host ->
+            val web = requireNotNull(firstWebView(host.window.decorView))
+            val offset = IntArray(2).also(web::getLocationOnScreen)
+            for (i in pixels.indices) {
+                val span = if (i % 2 == 0) web.width else web.height
+                pixels[i] = offset[i % 2] + (coordinates.getDouble(i) * span).toInt()
+            }
+        }
+        shell("input swipe " + pixels.joinToString(" ") + " 290")
+    }
+
+    /** Keep a device recording only for the opt-in preview CI invocation. */
+    private fun recordEntry(block: () -> Unit) {
+        val folder = "/sdcard/Download/InfoSET-native-preview"
+        shell("mkdir -p $folder")
+        fun recorderPids() = shell("pidof screenrecord").split(" ").mapNotNull(String::toIntOrNull).toSet()
+        val existing = recorderPids()
+        val fd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+            "screenrecord --size 540x1200 --bit-rate 4000000 --time-limit 25 $folder/InfoSET-Entry.mp4"
+        )
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(fd).bufferedReader().use { reader ->
+            var pid: Int? = null
+            val deadline = android.os.SystemClock.elapsedRealtime() + 3500
+            while (pid == null && android.os.SystemClock.elapsedRealtime() < deadline) {
+                android.os.SystemClock.sleep(75)
+                pid = (recorderPids() - existing).singleOrNull()
+            }
+            requireNotNull(pid) { "Device recorder failed to start" }
+            try {
+                android.os.SystemClock.sleep(650)
+                block()
+                android.os.SystemClock.sleep(1100)
+            } finally {
+                shell("kill -2 $pid")
+                reader.readText()
+            }
+        }
+    }
+
     @Test
     fun converterHandsOffToBothShellsAndReturnsThroughTheLock() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
@@ -100,11 +157,26 @@ class ConverterJourneyTest {
             awaitNode(hasTestTag("infoset.desktop.root"))
             back()
             awaitNode(unlock)
-            back()
-            ready()
-            script(activity, "dispatchEvent(new KeyboardEvent('keydown',{key:'l'}))")
-            awaitNode(hasTestTag("software.timeline"))
-            awaitNode(hasText("对 Aire 说…"))
+            val capture = InstrumentationRegistry.getArguments().getString("recordConverter") == "true"
+            val scale = if (capture) shell("settings get global animator_duration_scale") else ""
+            try {
+                if (capture) shell("settings put global animator_duration_scale 1")
+                back()
+                ready()
+                compose.waitUntil(30_000) { script(activity, "stage.diorama.exterior > .999") == "true" }
+                val enterHome = {
+                    swipeVisibleEdge(activity)
+                    // The WebView sampled the motion preference on entry. Restore the emulator
+                    // setting before Compose's independent home animations begin.
+                    if (capture) shell("settings put global animator_duration_scale $scale")
+                    awaitNode(hasTestTag("software.timeline"))
+                    awaitNode(hasText("对 Aire 说…"))
+                    Unit
+                }
+                if (capture) recordEntry(enterHome) else enterHome()
+            } finally {
+                if (capture) shell("settings put global animator_duration_scale $scale")
+            }
             mark("habitat from home")
             compose.onNode(hasText("栖所")).performClick()
             awaitNode(hasText("保险箱 · Aire 的私密记录"))
